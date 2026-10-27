@@ -186,7 +186,7 @@ pub(super) fn validate_resume(entry: &crate::history::Entry) -> Result<()> {
 /// Recover the working directory and transcript path from the exact root record.
 pub(crate) fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
     let hint = (!entry.session_file.is_empty()).then(|| Path::new(&entry.session_file));
-    let path = crate::tmux::resolve_session_file(Provider::Claude, &entry.session_id, hint)?
+    let path = crate::providers::resolve_session_file(Provider::Claude, &entry.session_id, hint)?
         .context("The exact saved Claude conversation is unavailable")?;
     let (_, cwd) = super::session_metadata(&path, Provider::Claude, &entry.session_id)
         .context("Claude transcript changed before metadata recovery")?;

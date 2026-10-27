@@ -5,7 +5,7 @@
 pub mod desktop;
 pub mod icons;
 pub mod plugin;
-pub mod process;
+pub use muxscope_protocol::process;
 pub mod rank;
 pub mod runtime;
 pub mod tmux;

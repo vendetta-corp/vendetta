@@ -1,8 +1,9 @@
 //! `muxscope tabs`: toggles the labels that the `muxscope-tabs` plugin
 //! publishes. The plugin runs under the notification worker and watches this
 //! option.
-use crate::{config::Config, plugins, tmux::Tmux};
+use crate::{config::Config, plugins};
 use anyhow::Result;
+use muxscope_tmux::Tmux;
 use std::path::PathBuf;
 
 const ENABLED: &str = "@muxscope-tabs-enabled";

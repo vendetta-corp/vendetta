@@ -592,7 +592,7 @@ impl Control {
         ensure!(
             processes
                 .get(&agent.pid)
-                .is_some_and(|(_, name)| !crate::tmux::is_shell(name)),
+                .is_some_and(|(_, name)| !muxscope_tmux::is_shell(name)),
             "Agent has exited into a shell"
         );
         let mut parent = std::process::id();
@@ -814,9 +814,12 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let file =
-            crate::tmux::resolve_session_file(agent.provider, &agent.session_id, hint.as_deref())?
-                .context("missing durable transcript")?;
+        let file = crate::providers::resolve_session_file(
+            agent.provider,
+            &agent.session_id,
+            hint.as_deref(),
+        )?
+        .context("missing durable transcript")?;
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
         self.host
             .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, false)?;
@@ -1094,7 +1097,7 @@ impl Control {
             processes.contains_key(&std::process::id()),
             "Master process discovery unavailable"
         );
-        crate::tmux::ensure_master_panes_absent(
+        crate::launch::ensure_master_panes_absent(
             project,
             panes
                 .iter()
@@ -1360,7 +1363,7 @@ impl Control {
             "delete_selection" => {
                 self.require_owner(name)?;
                 let args: DeleteSelection = serde_json::from_value(arguments)?;
-                let tmux = crate::tmux::Tmux {
+                let tmux = muxscope_tmux::Tmux {
                     socket: self.host.socket().to_path_buf(),
                 };
                 crate::deletion::Deletion::carry_out(

@@ -1,5 +1,6 @@
-use crate::{codex::process_start, tmux::Tmux};
+use crate::codex::process_start;
 use anyhow::{Context, Result, ensure};
+use muxscope_tmux::Tmux;
 use muxscope_ui_common::visibility::{Record, live_records};
 use std::{fs, path::PathBuf};
 

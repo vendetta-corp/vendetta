@@ -1,9 +1,10 @@
 use crate::{
     dialog,
+    host::TerminalRef,
     keys::{Action, Keys},
-    tmux::{TerminalRef, Tmux, validate_session},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use muxscope_tmux::{Tmux, validate_session};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 

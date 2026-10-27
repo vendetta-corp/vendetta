@@ -562,7 +562,7 @@ fn print_json(value: &impl Serialize) -> Result<()> {
 }
 
 pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
-    let socket = absolute(&crate::tmux::Tmux::new(socket)?.socket)?;
+    let socket = absolute(&muxscope_tmux::Tmux::new(socket)?.socket)?;
     if let Command::Run { startup_id } = command {
         muxscope_protocol::exit_on_panic();
         return run(&Paths::new()?, &socket, startup_id);

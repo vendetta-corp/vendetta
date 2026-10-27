@@ -1,7 +1,8 @@
 //! `muxscope hud-kitty`: toggles the panel that the `muxscope-hud-kitty` plugin shows.
 //! The plugin runs under the notification worker and watches this option.
-use crate::{config::Config, plugins, tmux::Tmux};
+use crate::{config::Config, plugins};
 use anyhow::Result;
+use muxscope_tmux::Tmux;
 use muxscope_ui_common::{desktop, runtime::runtime_file, tmux::Tmux as Server};
 use std::{fs::File, path::PathBuf};
 

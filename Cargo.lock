@@ -1928,6 +1928,7 @@ dependencies = [
  "futures-core",
  "muxscope-media",
  "muxscope-protocol",
+ "muxscope-tmux",
  "muxscope-transcription",
  "muxscope-ui-common",
  "png",
@@ -2107,6 +2108,18 @@ dependencies = [
  "ratatui",
  "serde",
  "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "muxscope-tmux"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "muxscope-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -96,7 +96,7 @@ pub(crate) fn require(config: &Config, name: &str, socket: &Path) -> Result<()> 
         plugin.enabled,
         "The {name} plugin is disabled by plugins.{name}.enabled in your config"
     );
-    let served = crate::managed::canonical_socket(&config.master.tmux_socket())?;
+    let served = muxscope_tmux::canonical_socket(&config.master.tmux_socket())?;
     ensure!(
         served == socket,
         "The notification worker serves plugins only for its tmux server (master.socket, or tmux's default); run this against that server"

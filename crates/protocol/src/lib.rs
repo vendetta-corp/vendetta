@@ -6,6 +6,7 @@ mod config;
 mod keys;
 mod master;
 mod messages;
+pub mod process;
 mod provider;
 mod questions;
 mod session;

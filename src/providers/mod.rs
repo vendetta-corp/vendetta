@@ -6,6 +6,9 @@ pub(crate) mod codex;
 pub(crate) mod detect;
 pub(crate) mod omp;
 pub(crate) mod opencode;
+pub(crate) mod sessions;
+
+pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session_file};
 
 use crate::mcp_messages::Message;
 use anyhow::{Context, Result, bail, ensure};

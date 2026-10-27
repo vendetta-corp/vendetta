@@ -1,5 +1,5 @@
+use crate::host::Pane;
 use crate::providers::detect::{is_omp_service, is_runtime, process_provider};
-use crate::tmux::Pane;
 use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -626,14 +626,14 @@ mod tests {
             dir.path().canonicalize().unwrap().to_str().unwrap()
         );
         assert!(!found.terminal);
-        let mut panes = crate::tmux::tests::panes();
+        let mut panes = crate::host::tests::panes();
         assert!(place(vec![found.clone()], &mut panes).is_empty());
         assert!(panes.iter().all(|pane| pane.agents.is_empty()));
         panes[1].pid = std::process::id();
         assert!(place(vec![found.clone()], &mut panes).is_empty());
         assert_eq!(panes[1].agents[0].pid, pid);
         assert_eq!(panes[1].agents[0].title, "Terminal title");
-        let mut panes = crate::tmux::tests::panes();
+        let mut panes = crate::host::tests::panes();
         let terminal = Discovered {
             terminal: true,
             multiplexed: false,

@@ -13,11 +13,13 @@ messaging is explicitly configured.
 - `src/server.rs`: the chooser's connection to the worker's control socket.
 - `src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
-- `src/host.rs`: the `Host` trait, everything the core asks of a terminal host: panes, project sessions, capture, pinned input, and launches. `Control` and schedule dispatch use only this.
-- `src/tmux.rs`: the tmux host: discovery, terminal capture, popup launch, and exact target navigation. The chooser and HUD/tab plugins remain tmux frontends.
+- `src/host.rs`: the `Host` trait, everything the core asks of a terminal host: panes, project sessions, capture, pinned input, and placing a launch; tmux implements it. `Control` and schedule dispatch use only this.
+- `src/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
+- `crates/tmux`: the `muxscope-tmux` crate, the tmux host: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
+- `src/navigation.rs`: chooser and CLI navigation that needs agents: the Master, an agent's exact pane, the previous agent, and project headers. The chooser and HUD/tab plugins remain tmux frontends.
 - `src/codex.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 - `src/terminal.rs`: `[launch] terminal` launches outside tmux.
-- `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `mod.rs` dispatches by `Provider` and exposes capabilities.
+- `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `sessions.rs` finds a conversation's session file and the provider executable; `mod.rs` dispatches by `Provider` and exposes capabilities.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud_kitty.rs` and `src/tabs.rs`: the `hud-kitty`/`tabs` start, stop, and toggle commands; they set the tmux option the plugins watch.
 - `plugins/hud-kitty`: the `muxscope-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, and the `view` renderer.
@@ -26,7 +28,7 @@ messaging is explicitly configured.
 - `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, plugin lifetime and status.
 - `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown).
-- `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, state directory).
+- `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, process identity, state directory).
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command.
 - `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port.
@@ -50,7 +52,6 @@ messaging is explicitly configured.
 - `src/titles.rs`: terminal titles and Codex conversation names.
 - `src/graphics.rs`: optional Kitty graphics (glyph fallbacks live in `crates/ui-common`).
 - `src/preview.rs`: terminal emulator and viewport scrolling.
-- `src/input.rs`: explicitly entered terminal input, pinned targets, and paste cleanup.
 - `src/config.rs`, `src/keys.rs`, and `config.example.toml`: configuration, shortcuts, and defaults.
 - `install.sh`: local binary, initial config, and integration installation.
 
