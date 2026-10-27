@@ -337,7 +337,7 @@ final class VoiceMode {
         speaker.onFinish = nil
         speaker.holdsSession = false
         speaker.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        VoiceRecorder.deactivateSession()
     }
 
     private func listen() {
