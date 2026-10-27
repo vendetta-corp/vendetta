@@ -43,7 +43,7 @@ messaging is explicitly configured.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the passive top-right GTK layer-shell overlay (never takes keyboard or pointer), and `hyprctl`/`wl-copy` delivery.
-- `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, the top-right layer-shell column of cards that follows the focused monitor; each card minimizes to its header.
+- `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, stacked top-right until dragged by their header; each card minimizes to its header.
 - `plugins/hud-hyprland`: the `muxscope-hud-hyprland` plugin: a column of sections over every window. `section.rs` is the desktop-neutral model every section builds and `card.rs` draws; `agents.rs` and `todo.rs` (with `tasks.rs`) are the built-ins, and `command.rs` runs a program that prints its own sections as JSON lines (`docs/hud-sections.md`). An agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux.
 - `plugins/dictation-macos`: the macOS menu-bar frontend (Swift): hotkeys, overlay, Accessibility paste; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
@@ -277,8 +277,10 @@ messaging is explicitly configured.
   tasks and shows nothing from an incomplete hub snapshot. Command sections are
   drawn as literal text, never markup; a row's click runs its argv without a
   shell, and section programs end with the HUD. Each card's minimized
-  state is a file under the runtime directory, so a key can flip it. Test it
-  without changing the user's focus.
+  state is a file under the runtime directory, so a key can flip it; a card
+  dragged by its header keeps its place, kept on screen, in a file under the
+  state directory. Test it without changing the user's focus or moving the
+  pointer.
 - Tab labels are opt-in through `muxscope tabs start`, independent of the HUD or
   desktop. Publish only the owned per-window `@muxscope-tab-label`; preserve names,
   automatic renaming, layouts, bindings, and theme formats. Clear labels when
@@ -365,8 +367,9 @@ first. Injecting encoded bytes alone does not verify the terminal's key handling
 Kitty HUD changes also run `python3 tests/tmux_hud_kitty.py`.
 Hyprland HUD changes also run `python3 tests/hyprland_panels.py` in a Hyprland
 session: an owned worker supervises the HUD with fixture agents and a scripted
-hub, and the test reads its layer without changing focus. `--snapshots DIR`
-keeps a picture of the cards, which `MUXSCOPE_PANEL_SNAPSHOTS` saves.
+hub, and the test reads each card's layer without changing focus, checking a
+dragged place through the file a drop saves. `--snapshots DIR` keeps a picture
+of each card, which `MUXSCOPE_PANEL_SNAPSHOTS` saves.
 Claude launch changes also run `python3 tests/claude_trust.py`, which launches real
 Claude Code into fresh folders with an isolated config and synthetic loopback model.
 Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, which

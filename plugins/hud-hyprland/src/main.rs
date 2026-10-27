@@ -1,9 +1,10 @@
 //! The Hyprland HUD. Started by the notification worker as
-//! `[plugins.hud-hyprland]`, it shows a column of sections in the top-right
-//! corner of the focused monitor, over every window, in the configured order:
-//! the built-in agents and to-do sections, and any program's own. Each card
-//! minimizes to its header, from its button or
-//! `muxscope-hud-hyprland toggle [SECTION]`.
+//! `[plugins.hud-hyprland]`, it shows its sections as cards over every window
+//! of the focused monitor, stacked in the top-right corner in the configured
+//! order: the built-in agents and to-do sections, and any program's own. Each
+//! card minimizes to its header, from its button or
+//! `muxscope-hud-hyprland toggle [SECTION]`, and keeps the place its header
+//! is dragged to until a double click or `reset` stacks it again.
 mod agents;
 mod card;
 mod command;
@@ -32,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The layer's name, and the start of each card's minimized state.
+/// The layers' name, and the start of each card's minimized state and place.
 const NAMESPACE: &str = "muxscope-hud";
 /// How long a failed click stays in its card's header.
 const NOTICE: Duration = Duration::from_secs(5);
@@ -63,6 +64,8 @@ enum Command {
     /// Minimize or restore a section; with none, minimize every section
     /// unless all are minimized already.
     Toggle { section: Option<String> },
+    /// Return a dragged section to the corner's stack, or every section.
+    Reset { section: Option<String> },
 }
 
 fn main() {
@@ -76,17 +79,17 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         None => serve(cli.config.as_deref()),
-        Some(command) => minimize(cli.config.as_deref(), command),
+        Some(command) => card_command(cli.config.as_deref(), command),
     }
 }
 
-fn minimize(explicit: Option<&Path>, command: Command) -> Result<()> {
+fn card_command(explicit: Option<&Path>, command: Command) -> Result<()> {
     let loaded = config::load(explicit)?;
     let ids: Vec<&str> = loaded.hud.sections.iter().map(|s| s.id()).collect();
     let (section, wanted) = match &command {
         Command::Minimize { section } => (section, Some(true)),
         Command::Restore { section } => (section, Some(false)),
-        Command::Toggle { section } => (section, None),
+        Command::Toggle { section } | Command::Reset { section } => (section, None),
     };
     let chosen = match section {
         Some(name) => {
@@ -103,6 +106,12 @@ fn minimize(explicit: Option<&Path>, command: Command) -> Result<()> {
         .iter()
         .map(|id| panel::minimized_key(NAMESPACE, id))
         .collect();
+    if let Command::Reset { .. } = command {
+        for key in &keys {
+            panel::set_position(key, None)?;
+        }
+        return Ok(());
+    }
     let minimized = wanted.unwrap_or_else(|| !keys.iter().all(|key| panel::minimized(key)));
     for key in &keys {
         panel::set_minimized(key, minimized)?;

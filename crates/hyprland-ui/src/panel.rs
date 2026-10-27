@@ -1,7 +1,9 @@
-//! A panel in the top-right corner of a monitor: a column of cards on a
-//! layer that never takes the keyboard and takes the pointer only over the
-//! cards. It stays on a configured monitor or follows the focused one. Each
-//! card minimizes to its header.
+//! A panel of cards in the top-right corner of a monitor. Each card is its
+//! own layer that never takes the keyboard and takes the pointer only over
+//! the card. Dragged by its header, a card stays where it is dropped, across
+//! restarts; the others stack down from the corner. They stay on a
+//! configured monitor or follow the focused one. Each card minimizes to its
+//! header.
 use crate::{
     hyprland,
     theme::{self, Theme},
@@ -10,7 +12,7 @@ use anyhow::{Context, Result};
 use gtk::{cairo, gdk, glib, prelude::*};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     fs,
@@ -27,15 +29,17 @@ use std::{
 const POLL: Duration = Duration::from_millis(250);
 /// How often a panel's loop runs.
 const TICK: Duration = Duration::from_millis(100);
-/// A directory where panels save a picture of their cards, for tests and
-/// for checking a panel's look when no screen shows it.
+/// A directory where panels save a picture of each card, for tests and for
+/// checking a panel's look when no screen shows it.
 const SNAPSHOTS: &str = "MUXSCOPE_PANEL_SNAPSHOTS";
 /// From the screen's edges and any bar to the cards.
 const EDGE: f64 = 16.0;
-/// Between cards.
+/// Between stacked cards.
 const GAP: f64 = 10.0;
-/// Transparent room around the cards for their shadows.
+/// Transparent room around a card for its shadow.
 const ROOM: f64 = 14.0;
+/// How far the pointer moves before a press on a header becomes a drag.
+const THRESHOLD: f64 = 4.0;
 
 /// The layer-shell layer: `top` stays under fullscreen windows, `overlay`
 /// above everything.
@@ -59,7 +63,7 @@ pub fn init() -> Result<()> {
 
 /// Where a panel goes.
 pub struct Options {
-    /// Names the layer, and with a card's ID its minimized state.
+    /// Names the layers, and with a card's ID its minimized state and place.
     pub namespace: &'static str,
     pub level: Level,
     /// A connector name such as "DP-2"; the focused monitor otherwise.
@@ -68,12 +72,64 @@ pub struct Options {
     pub width: u32,
 }
 
-/// One card: a header that stays, and a body that minimizing hides.
+/// Where a card's layer sits: its distance from the top-right corner of the
+/// monitor's free area, beside any bar, in logical pixels.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Position {
+    pub right: i32,
+    pub top: i32,
+}
+
+impl Position {
+    /// Kept on a free area of `width` by `height` for a layer of `size`.
+    fn within(self, (width, height): (i32, i32), size: (i32, i32)) -> Self {
+        Self {
+            right: self.right.clamp(0, (width - size.0).max(0)),
+            top: self.top.clamp(0, (height - size.1).max(0)),
+        }
+    }
+
+    /// Moved as far as the pointer went from `from` to `to`.
+    fn dragged(self, from: (f64, f64), to: (f64, f64)) -> Self {
+        Self {
+            right: self.right - (to.0 - from.0).round() as i32,
+            top: self.top + (to.1 - from.1).round() as i32,
+        }
+    }
+}
+
+/// The monitor the cards are on, and its area free of bars.
+#[derive(Clone, Debug, PartialEq)]
+struct Screen {
+    name: String,
+    reserved: [i32; 4],
+}
+
+/// What a card's layout and its drag share.
+#[derive(Default)]
+struct Place {
+    /// Where the layer is now.
+    shown: Position,
+    /// The free area of the monitor, once known.
+    area: Option<(i32, i32)>,
+    /// From where the pointer and the card started, while dragging.
+    drag: Option<((f64, f64), Position)>,
+}
+
+/// One card, on its own layer: a header that stays, and a body that
+/// minimizing hides.
 pub struct Card {
     pub header: Header,
     pub body: gtk::Box,
+    window: gtk::Window,
     frame: gtk::Box,
+    id: String,
     key: String,
+    place: Rc<RefCell<Place>>,
+    /// The monitor the layer was put on. Moving remaps the surface.
+    placed: Option<String>,
+    applied: Option<(u64, bool)>,
+    input: Option<[i32; 4]>,
 }
 
 impl Card {
@@ -87,20 +143,52 @@ impl Card {
             self.body.remove(&child);
         }
     }
+
+    /// The layer's natural size, the card with the room around it, in
+    /// logical pixels.
+    fn size(&self) -> (i32, i32) {
+        let (_, width, _, _) = self.frame.measure(gtk::Orientation::Horizontal, -1);
+        let (_, height, _, _) = self.frame.measure(gtk::Orientation::Vertical, width);
+        (width, height)
+    }
+
+    fn show_at(&self, position: Position) {
+        self.window.set_margin(Edge::Right, position.right);
+        self.window.set_margin(Edge::Top, position.top);
+        self.place.borrow_mut().shown = position;
+    }
+
+    /// The room around the card lets clicks through.
+    fn limit_pointer(&mut self) {
+        let Some(surface) = self.window.surface() else {
+            return;
+        };
+        let Some(bounds) = self.frame.compute_bounds(&self.window) else {
+            return;
+        };
+        let area = [
+            bounds.x().round() as i32,
+            bounds.y().round() as i32,
+            bounds.width().round() as i32,
+            bounds.height().round() as i32,
+        ];
+        if self.input != Some(area) {
+            let [x, y, width, height] = area;
+            surface.set_input_region(Some(&cairo::Region::create_rectangle(
+                &cairo::RectangleInt::new(x, y, width, height),
+            )));
+            self.input = Some(area);
+        }
+    }
 }
 
 pub struct Panel {
-    pub window: gtk::Window,
     pub cards: Vec<Card>,
-    column: gtk::Box,
     namespace: &'static str,
+    level: Level,
     width: u32,
-    monitors: Receiver<String>,
-    monitor: Option<String>,
-    /// The monitor the window was put on. Moving remaps the surface.
-    placed: Option<String>,
-    applied: Option<(Option<String>, u64, Vec<bool>)>,
-    input: Vec<[i32; 4]>,
+    screens: Receiver<Screen>,
+    screen: Option<Screen>,
     snapshots: Option<(PathBuf, Instant)>,
 }
 
@@ -112,6 +200,31 @@ impl Panel {
             monitor,
             width,
         } = options;
+        // Known before the first card appears, so starting never remaps.
+        let screen = locate(monitor.as_deref()).ok();
+        let (sender, screens) = mpsc::channel();
+        {
+            let screen = screen.clone();
+            thread::Builder::new()
+                .name("panel-placement".into())
+                .spawn(move || follow(monitor, screen, sender))
+                .context("could not start following the monitors")?;
+        }
+        Ok(Self {
+            cards: Vec::new(),
+            namespace,
+            level,
+            width,
+            screens,
+            screen,
+            snapshots: std::env::var_os(SNAPSHOTS)
+                .map(|directory| (PathBuf::from(directory), Instant::now())),
+        })
+    }
+
+    /// Add a card below the others; `id` keeps its minimized state and the
+    /// place it is dragged to.
+    pub fn add(&mut self, id: &str, icon: &str, title: &str) -> &Card {
         let window = gtk::Window::builder()
             .decorated(false)
             .resizable(false)
@@ -119,8 +232,8 @@ impl Panel {
             .build();
         window.add_css_class("muxscope-panel");
         window.init_layer_shell();
-        window.set_namespace(Some(namespace));
-        window.set_layer(match level {
+        window.set_namespace(Some(self.namespace));
+        window.set_layer(match self.level {
             Level::Top => Layer::Top,
             Level::Overlay => Layer::Overlay,
         });
@@ -128,44 +241,11 @@ impl Panel {
         window.set_exclusive_zone(0);
         window.set_anchor(Edge::Top, true);
         window.set_anchor(Edge::Right, true);
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        window.set_child(Some(&column));
-        // On its monitor before it first appears, so starting never remaps.
-        let placed = locate(monitor.as_deref())
-            .ok()
-            .filter(|name| match self::monitor(name) {
-                Some(found) => {
-                    window.set_monitor(Some(&found));
-                    true
-                }
-                None => false,
-            });
-        let (sender, monitors) = mpsc::channel();
-        {
-            let placed = placed.clone();
-            thread::Builder::new()
-                .name("panel-placement".into())
-                .spawn(move || follow(monitor, placed, sender))
-                .context("could not start following the monitors")?;
-        }
-        Ok(Self {
-            window,
-            cards: Vec::new(),
-            column,
-            namespace,
-            width,
-            monitors,
-            monitor: placed.clone(),
-            placed,
-            applied: None,
-            input: Vec::new(),
-            snapshots: std::env::var_os(SNAPSHOTS)
-                .map(|directory| (PathBuf::from(directory), Instant::now())),
-        })
-    }
-
-    /// Add a card below the others; `id` keeps its minimized state.
-    pub fn add(&mut self, id: &str, icon: &str, title: &str) -> &Card {
+        let placed = self.screen.as_ref().and_then(|screen| {
+            let found = monitor(&screen.name)?;
+            window.set_monitor(Some(&found));
+            Some(screen.name.clone())
+        });
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("panel-card");
         // A minimized card shrinks toward the right edge.
@@ -184,102 +264,215 @@ impl Panel {
         body.add_css_class("panel-body");
         frame.append(&header.row);
         frame.append(&body);
-        self.column.append(&frame);
+        window.set_child(Some(&frame));
+        let place = Rc::new(RefCell::new(Place::default()));
+        drag(&window, &header, &key, &place);
         self.cards.push(Card {
             header,
             body,
+            window,
             frame,
+            id: id.to_owned(),
             key,
+            place,
+            placed,
+            applied: None,
+            input: None,
         });
         self.cards.last().expect("a card was just added")
     }
 
     /// Follow the theme's scale, the monitor, and each card's minimized
-    /// state, and keep the pointer only over the cards.
+    /// state and place, and keep the pointer only over the cards.
     fn tick(&mut self, theme: &Theme) {
-        while let Ok(monitor) = self.monitors.try_recv() {
-            self.monitor = Some(monitor);
+        while let Ok(screen) = self.screens.try_recv() {
+            self.screen = Some(screen);
         }
-        let minimized: Vec<bool> = self.cards.iter().map(Card::minimized).collect();
-        let applied = (self.monitor.clone(), theme.scale.to_bits(), minimized);
-        if self.applied.as_ref() != Some(&applied) {
-            let width = (f64::from(self.width) * theme.scale).round() as i32;
-            for (card, minimized) in self.cards.iter().zip(&applied.2) {
+        let target = self
+            .screen
+            .as_ref()
+            .and_then(|screen| Some((screen, monitor(&screen.name)?)));
+        let area = target.as_ref().map(|(screen, monitor)| {
+            let geometry = monitor.geometry();
+            let [left, top, right, bottom] = screen.reserved;
+            (
+                geometry.width() - left - right,
+                geometry.height() - top - bottom,
+            )
+        });
+        let width = (f64::from(self.width) * theme.scale).round() as i32;
+        let room = theme.px(ROOM).round() as i32;
+        let edge = (theme.px(EDGE).round() as i32 - room).max(0);
+        let gap = theme.px(GAP).round() as i32;
+        let mut stacked = edge;
+        for card in &mut self.cards {
+            let minimized = card.minimized();
+            let applied = (theme.scale.to_bits(), minimized);
+            if card.applied != Some(applied) {
                 card.body.set_visible(!minimized);
-                card.header.show_minimized(*minimized);
+                card.header.show_minimized(minimized);
                 card.frame
-                    .set_size_request(if *minimized { -1 } else { width }, -1);
+                    .set_size_request(if minimized { -1 } else { width }, -1);
+                for set in [
+                    gtk::Widget::set_margin_top,
+                    gtk::Widget::set_margin_bottom,
+                    gtk::Widget::set_margin_start,
+                    gtk::Widget::set_margin_end,
+                ] {
+                    set(card.frame.upcast_ref(), room);
+                }
+                card.applied = Some(applied);
             }
-            let room = theme.px(ROOM).round() as i32;
-            self.column.set_spacing(theme.px(GAP).round() as i32);
-            for set in [
-                gtk::Widget::set_margin_top,
-                gtk::Widget::set_margin_bottom,
-                gtk::Widget::set_margin_start,
-                gtk::Widget::set_margin_end,
-            ] {
-                set(self.column.upcast_ref(), room);
-            }
-            let edge = (theme.px(EDGE).round() as i32 - room).max(0);
-            self.window.set_margin(Edge::Top, edge);
-            self.window.set_margin(Edge::Right, edge);
-            if let Some(name) = &self.monitor
-                && self.placed.as_ref() != Some(name)
-                && let Some(monitor) = monitor(name)
+            if let Some((screen, found)) = &target
+                && card.placed.as_ref() != Some(&screen.name)
             {
-                self.window.set_monitor(Some(&monitor));
-                self.placed = Some(name.clone());
+                card.window.set_monitor(Some(found));
+                card.placed = Some(screen.name.clone());
             }
-            self.applied = Some(applied);
+            let size = card.size();
+            let dragging = {
+                let mut place = card.place.borrow_mut();
+                place.area = area;
+                place.drag.is_some()
+            };
+            if dragging {
+                continue;
+            }
+            let position = match position(&card.key) {
+                Some(saved) => saved,
+                None => {
+                    let position = Position {
+                        right: edge,
+                        top: stacked,
+                    };
+                    stacked += size.1 - 2 * room + gap;
+                    position
+                }
+            };
+            let position = area.map_or(position, |area| position.within(area, size));
+            if card.place.borrow().shown != position {
+                card.show_at(position);
+            }
         }
-        self.limit_pointer();
+        for card in &mut self.cards {
+            card.limit_pointer();
+        }
         if let Some((directory, last)) = &mut self.snapshots
             && last.elapsed() >= Duration::from_millis(500)
         {
             *last = Instant::now();
-            let path = directory.join(format!("{}.png", self.namespace));
-            if let Err(error) = snapshot(&self.window, &self.column, &path) {
-                eprintln!("{}: snapshot: {error:#}", self.namespace);
+            for card in &self.cards {
+                let path = directory.join(format!("{}.{}.png", self.namespace, card.id));
+                if let Err(error) = snapshot(&card.window, &card.frame, &path) {
+                    eprintln!("{}: snapshot: {error:#}", self.namespace);
+                }
             }
-        }
-    }
-
-    /// The room around and between the cards lets clicks through.
-    fn limit_pointer(&mut self) {
-        let Some(surface) = self.window.surface() else {
-            return;
-        };
-        let areas: Vec<[i32; 4]> = self
-            .cards
-            .iter()
-            .filter_map(|card| card.frame.compute_bounds(&self.window))
-            .map(|bounds| {
-                [
-                    bounds.x().round() as i32,
-                    bounds.y().round() as i32,
-                    bounds.width().round() as i32,
-                    bounds.height().round() as i32,
-                ]
-            })
-            .collect();
-        if self.input != areas {
-            let rectangles: Vec<_> = areas
-                .iter()
-                .map(|[x, y, width, height]| cairo::RectangleInt::new(*x, *y, *width, *height))
-                .collect();
-            surface.set_input_region(Some(&cairo::Region::create_rectangles(&rectangles)));
-            self.input = areas;
         }
     }
 }
 
-/// The cards as the screen would show them, saved as a PNG.
-fn snapshot(window: &gtk::Window, column: &gtk::Box, path: &Path) -> Result<()> {
-    let (width, height) = (column.width(), column.height());
+/// Dragging a card's header moves its layer with the pointer; dropping it
+/// keeps the place. The minimize button stays a button.
+fn drag(window: &gtk::Window, header: &Header, key: &str, place: &Rc<RefCell<Place>>) {
+    let gesture = gtk::GestureDrag::new();
+    gesture.set_button(gdk::BUTTON_PRIMARY);
+    let row = header.row.clone();
+    row.set_cursor_from_name(Some("grab"));
+    header.toggle.set_cursor_from_name(Some("default"));
+    {
+        let (place, row, toggle) = (place.clone(), row.clone(), header.toggle.clone());
+        gesture.connect_drag_begin(move |gesture, x, y| {
+            let on_button = toggle.compute_bounds(&row).is_some_and(|bounds| {
+                bounds.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
+            });
+            match cursor() {
+                Ok(at) if !on_button => {
+                    let mut place = place.borrow_mut();
+                    place.drag = Some((at, place.shown));
+                }
+                _ => {
+                    gesture.set_state(gtk::EventSequenceState::Denied);
+                }
+            }
+        });
+    }
+    {
+        let (place, window, row) = (place.clone(), window.clone(), row.clone());
+        gesture.connect_drag_update(move |_, x, y| {
+            if x.hypot(y) < THRESHOLD && place.borrow().shown == start(&place) {
+                return;
+            }
+            let Ok(to) = cursor() else {
+                return;
+            };
+            let mut place = place.borrow_mut();
+            let Some((from, start)) = place.drag else {
+                return;
+            };
+            let size = (window.width(), window.height());
+            let moved = start.dragged(from, to);
+            let moved = place.area.map_or(moved, |area| moved.within(area, size));
+            window.set_margin(Edge::Right, moved.right);
+            window.set_margin(Edge::Top, moved.top);
+            place.shown = moved;
+            row.set_cursor_from_name(Some("grabbing"));
+        });
+    }
+    {
+        let (place, key) = (place.clone(), key.to_owned());
+        gesture.connect_drag_end(move |_, _, _| {
+            row.set_cursor_from_name(Some("grab"));
+            let mut place = place.borrow_mut();
+            if let Some((_, start)) = place.drag
+                && place.shown != start
+                && let Err(error) = set_position(&key, Some(place.shown))
+            {
+                eprintln!("{key}: {error:#}");
+            }
+            place.drag = None;
+        });
+    }
+    header.row.add_controller(gesture);
+    // A double click puts the card back in the stack.
+    let click = gtk::GestureClick::new();
+    click.set_button(gdk::BUTTON_PRIMARY);
+    {
+        let key = key.to_owned();
+        click.connect_pressed(move |_, presses, _, _| {
+            if presses == 2
+                && let Err(error) = set_position(&key, None)
+            {
+                eprintln!("{key}: {error:#}");
+            }
+        });
+    }
+    header.row.add_controller(click);
+}
+
+/// Where a drag started from, or where the card is when none is under way.
+fn start(place: &Rc<RefCell<Place>>) -> Position {
+    let place = place.borrow();
+    place.drag.map_or(place.shown, |(_, start)| start)
+}
+
+/// The pointer, in the desktop's logical pixels.
+fn cursor() -> Result<(f64, f64)> {
+    #[derive(Deserialize)]
+    struct Cursor {
+        x: f64,
+        y: f64,
+    }
+    let cursor: Cursor = hyprland::query("cursorpos")?;
+    Ok((cursor.x, cursor.y))
+}
+
+/// A card as the screen would show it, saved as a PNG.
+fn snapshot(window: &gtk::Window, frame: &gtk::Box, path: &Path) -> Result<()> {
+    let (width, height) = (frame.width(), frame.height());
     if width <= 0 || height <= 0 {
         return Ok(());
     }
-    let paintable = gtk::WidgetPaintable::new(Some(column));
+    let paintable = gtk::WidgetPaintable::new(Some(frame));
     let snapshot = gtk::Snapshot::new();
     paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
     // Nothing yet before the first frame.
@@ -298,7 +491,7 @@ fn snapshot(window: &gtk::Window, column: &gtk::Box, path: &Path) -> Result<()> 
 
 /// Run a panel until `tick` ends it: `Ok(false)` quietly, an error with
 /// that error. Every tick follows Noctalia's theme, styled with the shared
-/// rules and then `css`, and places the panel; `tick` updates its cards.
+/// rules and then `css`, and places the cards; `tick` updates their content.
 pub fn run(
     mut panel: Panel,
     css: &'static str,
@@ -316,7 +509,7 @@ pub fn run(
     provider.load_from_string(&(self::css(&current) + css));
     let main_loop = glib::MainLoop::new(None, false);
     let failure = Rc::new(RefCell::new(None));
-    let window = panel.window.clone();
+    let windows: Vec<gtk::Window> = panel.cards.iter().map(|card| card.window.clone()).collect();
     {
         let (main_loop, failure) = (main_loop.clone(), failure.clone());
         glib::timeout_add_local(TICK, move || {
@@ -337,7 +530,9 @@ pub fn run(
             }
         });
     }
-    window.present();
+    for window in &windows {
+        window.present();
+    }
     main_loop.run();
     match failure.take() {
         Some(error) => Err(error),
@@ -352,33 +547,36 @@ fn monitor(name: &str) -> Option<gdk::Monitor> {
         .find(|monitor| monitor.connector().as_deref() == Some(name))
 }
 
-fn follow(configured: Option<String>, placed: Option<String>, monitors: Sender<String>) {
-    let mut last = placed;
+fn follow(configured: Option<String>, mut last: Option<Screen>, screens: Sender<Screen>) {
     loop {
-        if let Ok(monitor) = locate(configured.as_deref())
-            && last.as_ref() != Some(&monitor)
+        if let Ok(screen) = locate(configured.as_deref())
+            && last.as_ref() != Some(&screen)
         {
-            if monitors.send(monitor.clone()).is_err() {
+            if screens.send(screen.clone()).is_err() {
                 return;
             }
-            last = Some(monitor);
+            last = Some(screen);
         }
         thread::sleep(POLL);
     }
 }
 
 /// The configured monitor while it is connected, else the focused one.
-fn locate(configured: Option<&str>) -> Result<String> {
+fn locate(configured: Option<&str>) -> Result<Screen> {
     let monitors: Vec<hyprland::Monitor> = hyprland::query("monitors")?;
     configured
         .and_then(|name| monitors.iter().find(|monitor| monitor.name == name))
         .or_else(|| monitors.iter().find(|monitor| monitor.focused))
-        .map(|monitor| monitor.name.clone())
+        .map(|monitor| Screen {
+            name: monitor.name.clone(),
+            reserved: monitor.reserved,
+        })
         .context("No monitor has focus")
 }
 
 /// A card is minimized while this file's key exists, so a keybinding's
-/// command can flip it as well as the card's own button.
+/// command can flip it as well as the card's own button. The same key names
+/// the place a card was dragged to.
 pub fn minimized_key(namespace: &str, id: &str) -> String {
     format!("{namespace}.{id}")
 }
@@ -398,19 +596,57 @@ pub fn minimized(key: &str) -> bool {
 pub fn set_minimized(key: &str, minimized: bool) -> Result<()> {
     let file = minimized_file(key);
     if minimized {
-        if let Some(directory) = file.parent() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(directory)?;
-        }
+        private_directory(&file)?;
         fs::write(&file, "")?;
-    } else if let Err(error) = fs::remove_file(&file)
-        && error.kind() != ErrorKind::NotFound
-    {
-        return Err(error.into());
+    } else {
+        remove(&file)?;
     }
     Ok(())
+}
+
+/// Places last across restarts, so they live with Muxscope's state.
+fn position_file(key: &str) -> PathBuf {
+    muxscope_protocol::state_directory()
+        .join("panels")
+        .join(format!("{key}.position.json"))
+}
+
+/// Where a card was dragged to; `None` while it stacks in the corner.
+pub fn position(key: &str) -> Option<Position> {
+    let text = crate::safe_file::read_regular_text(&position_file(key), 1024).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Keep a card at `position`, or with `None` return it to the stack.
+pub fn set_position(key: &str, position: Option<Position>) -> Result<()> {
+    let file = position_file(key);
+    match position {
+        Some(position) => {
+            private_directory(&file)?;
+            let partial = file.with_extension("json.partial");
+            fs::write(&partial, serde_json::to_vec(&position)?)?;
+            fs::rename(partial, &file)?;
+        }
+        None => remove(&file)?,
+    }
+    Ok(())
+}
+
+fn private_directory(file: &Path) -> Result<()> {
+    if let Some(directory) = file.parent() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(directory)?;
+    }
+    Ok(())
+}
+
+fn remove(file: &Path) -> Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 /// A card's header: an icon, its title, a one-line summary, and the button
@@ -573,6 +809,34 @@ mod tests {
         set_minimized(&key, false).unwrap();
         set_minimized(&key, false).unwrap();
         assert!(!minimized(&key));
+    }
+
+    #[test]
+    fn a_dragged_card_follows_the_pointer_and_stays_on_screen() {
+        let start = Position { right: 2, top: 2 };
+        // Left and down: farther from the right edge, lower from the top.
+        let moved = start.dragged((1000.0, 100.0), (700.0, 350.0));
+        assert_eq!(
+            moved,
+            Position {
+                right: 302,
+                top: 252
+            }
+        );
+        let area = (1920, 1044);
+        let size = (408, 300);
+        assert_eq!(moved.within(area, size), moved);
+        // Past the right edge, or below the free area, it stops at the edge.
+        let far = start.dragged((1000.0, 100.0), (1200.0, 2000.0));
+        assert_eq!(far.within(area, size), Position { right: 0, top: 744 });
+        // Past the left edge.
+        let left = start.dragged((1000.0, 100.0), (-2000.0, 100.0));
+        assert_eq!(left.within(area, size).right, 1512);
+        // A card larger than the area sits at the corner.
+        assert_eq!(
+            moved.within((100, 100), size),
+            Position { right: 0, top: 0 }
+        );
     }
 
     #[test]
