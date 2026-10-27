@@ -696,6 +696,47 @@ impl App {
         self.rebuild();
     }
 
+    /// The project and folder a new agent starts in from the selection: its
+    /// history entry, pane, agent, or schedule, else those of the project it
+    /// is under, such as past schedules'.
+    fn launch_place(&self) -> Option<(String, String)> {
+        if let Some(entry) = self.selected_entry() {
+            return Some((entry.project.clone(), entry.cwd.clone()));
+        }
+        if let Some(pane) = self.selected_pane() {
+            return Some((pane.project().to_owned(), pane.cwd.clone()));
+        }
+        let mut row = self.rows.get(self.selected)?;
+        loop {
+            if let Some(&index) = row.agents.first() {
+                let cwd = self.unplaced[index].agent.cwd.clone();
+                return Some((crate::codex::project(&cwd), cwd));
+            }
+            if let Some(pane) = row.pane.and_then(|index| self.panes.get(index)) {
+                return Some((pane.project().to_owned(), pane.cwd.clone()));
+            }
+            // A schedule, or the first of those grouped under this row.
+            let schedule = self.rows.iter().find_map(|candidate| {
+                let id = candidate.key.strip_prefix("cron:")?;
+                (candidate.key == row.key || candidate.parent.as_deref() == Some(&row.key))
+                    .then(|| {
+                        self.schedules
+                            .iter()
+                            .find(|record| record.schedule.id == id)
+                    })
+                    .flatten()
+            });
+            if let Some(record) = schedule {
+                return Some((
+                    record.schedule.tmux_session.clone(),
+                    record.schedule.cwd.clone(),
+                ));
+            }
+            let parent = row.parent.as_deref()?;
+            row = self.rows.iter().find(|candidate| candidate.key == parent)?;
+        }
+    }
+
     fn selected_pane(&self) -> Option<&Pane> {
         if let Some(target) = &self.interaction {
             return self.panes.iter().find(|p| target.matches(p));
@@ -4160,22 +4201,12 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                 }
                 Some(Action::NewAgent) => {
-                    let (project, cwd) = if let Some(entry) = app.selected_entry() {
-                        (entry.project.clone(), entry.cwd.clone())
-                    } else if let Some(pane) = app.selected_pane() {
-                        (pane.project().to_owned(), pane.cwd.clone())
-                    } else if let Some(&index) = app
-                        .rows
-                        .get(app.selected)
-                        .and_then(|row| row.agents.first())
-                    {
-                        let cwd = app.unplaced[index].agent.cwd.clone();
-                        (crate::codex::project(&cwd), cwd)
-                    } else {
-                        (
+                    let (project, cwd) = match app.launch_place() {
+                        Some(place) => place,
+                        None => (
                             String::new(),
                             std::env::current_dir()?.to_string_lossy().into_owned(),
-                        )
+                        ),
                     };
                     let provider = crate::harnesses::default_provider();
                     let mut dialog = crate::launch_ui::Dialog::new(
@@ -5644,6 +5675,15 @@ mod tests {
             ["cron:daily", "cron:later", group.as_str()]
         );
         assert_eq!(app.rows[3].label, "Past schedules (1)");
+        // A new agent from a schedule, or the group of past ones, starts in
+        // the schedule's project and folder.
+        for selected in [1, 3] {
+            app.selected = selected;
+            assert_eq!(
+                app.launch_place(),
+                Some(("master".to_owned(), "/tmp".to_owned()))
+            );
+        }
 
         app.selected = 3;
         app.branch(true);
