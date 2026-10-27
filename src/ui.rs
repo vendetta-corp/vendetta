@@ -199,7 +199,13 @@ fn deletion_title(deletion: &Deletion) -> String {
 
 /// Everything the deletion affects: each terminal, conversation, process,
 /// and Telegram topic, then what is kept.
-fn deletion_lines(deletion: &Deletion, icons: &IconSet, panes: &[Pane]) -> Vec<Line<'static>> {
+/// What a confirmed deletion closes and deletes, in lines `columns` wide.
+fn deletion_lines(
+    deletion: &Deletion,
+    icons: &IconSet,
+    panes: &[Pane],
+    columns: usize,
+) -> Vec<Line<'static>> {
     let muted = Style::default().fg(MUTED);
     let mut lines = Vec::new();
     if !deletion.targets.is_empty() {
@@ -239,13 +245,17 @@ fn deletion_lines(deletion: &Deletion, icons: &IconSet, panes: &[Pane]) -> Vec<L
                         if members.len() == 1 { "" } else { "s" }
                     ),
                 ),
-                (Kind::Pane, Some(pane)) => (
-                    format!(
+                (Kind::Pane, Some(pane)) => {
+                    let name = format!(
                         "pane {}:{}.{}",
                         pane.session_name, pane.window_index, pane.index
-                    ),
-                    format!("{} · {}", pane.command, shorten_home(&pane.cwd)),
-                ),
+                    );
+                    // The folder keeps its end on the terminal's own line.
+                    let used = crate::dialog::width(&name) + crate::dialog::width(&pane.command);
+                    let room = columns.saturating_sub(used + 9);
+                    let folder = crate::dialog::short_path(&pane.cwd, room);
+                    (name, format!("{} · {folder}", pane.command))
+                }
                 (_, None) => (target.target.clone(), String::new()),
             };
             lines.push(Line::from(vec![
@@ -262,7 +272,12 @@ fn deletion_lines(deletion: &Deletion, icons: &IconSet, panes: &[Pane]) -> Vec<L
     for (entry, topics) in &deletion.entries {
         let provider = Provider::parse(&entry.provider);
         let (glyph, color) = icons.provider(provider);
-        let title = clean(&entry.title);
+        // Named as the tree names it while it runs; its record can lag.
+        let live = panes
+            .iter()
+            .flat_map(|pane| pane.agents.iter())
+            .find(|agent| agent.pid == entry.pid && !agent.title.is_empty());
+        let title = clean(live.map_or(&entry.title, |agent| &agent.title));
         lines.push(Line::from(vec![
             Span::styled(format!("  {glyph} "), Style::default().fg(color)),
             Span::styled(
@@ -2950,8 +2965,13 @@ impl App {
     fn draw_deletion(&mut self, frame: &mut Frame, deletion: &Deletion) {
         let area = frame.area();
         let width = self.overlay_width(area, 84);
-        let paragraph = Paragraph::new(deletion_lines(deletion, &self.icons, &self.panes))
-            .wrap(Wrap { trim: false });
+        let paragraph = Paragraph::new(deletion_lines(
+            deletion,
+            &self.icons,
+            &self.panes,
+            usize::from(width.saturating_sub(4)),
+        ))
+        .wrap(Wrap { trim: false });
         let lines = paragraph.line_count(width.saturating_sub(4)) as u16;
         let height = lines.saturating_add(5).min(area.height);
         let inner =
