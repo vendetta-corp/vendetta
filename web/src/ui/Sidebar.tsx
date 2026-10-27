@@ -55,9 +55,6 @@ function ChatPreview({ topic }: { topic: string }) {
   );
 }
 
-/** Chats a project shows in the list before "See all". */
-const PROJECT_LIMIT = 5;
-
 export const stopConfirmation = (topic: Topic): Confirmation => ({
   title: `Stop ${chat.displayName(store.state, topic.id)}?`,
   message: "The agent process exits; its conversation is kept and can be resumed from History.",
@@ -307,16 +304,17 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
       {titles &&
         tree.sections.map((section) => {
           const folded = !query && s.collapsedProjects.includes(section.title);
+          const limit = searching || s.projectLimit <= 0 ? section.topics.length : s.projectLimit;
           return (
             <section key={section.id} className="group" aria-label={section.title}>
               <ProjectHeader section={section} collapsed={folded} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
               {!folded &&
                 section.topics
-                  .slice(0, searching ? undefined : PROJECT_LIMIT)
+                  .slice(0, limit)
                   .map((topic) => (
                     <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={onConfirm} query={query} />
                   ))}
-              {!folded && !searching && section.topics.length > PROJECT_LIMIT && (
+              {!folded && section.topics.length > limit && (
                 <a className="see-all" href={`#/${routePath({ kind: "project", project: section.title })}`}>
                   <Layers size={15} aria-hidden /> See all {section.topics.length} agents
                 </a>
