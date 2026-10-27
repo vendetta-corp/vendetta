@@ -1809,12 +1809,17 @@ fn parse_pane_fields(p: &[&str]) -> Result<Pane> {
     if p.len() != 16 && p.len() != 18 {
         bail!("Invalid tmux pane record");
     }
+    // tmux 3.8 leaves a dead pane's pid empty.
+    let pid = match p[11] {
+        "" if p[14] == "1" => 0,
+        pid => pid.parse()?,
+    };
     Ok(Pane {
         server: String::new(),
         session: p[0].into(),
         session_name: p[1].into(),
         managed_project: if p.len() == 18 {
-            crate::managed::project(p[16], p[17], p[11].parse()?).map(|_| p[1].to_owned())
+            crate::managed::project(p[16], p[17], pid).map(|_| p[1].to_owned())
         } else {
             None
         },
@@ -1827,7 +1832,7 @@ fn parse_pane_fields(p: &[&str]) -> Result<Pane> {
         id: p[8].into(),
         index: p[9].parse()?,
         active: p[10] == "1",
-        pid: p[11].parse()?,
+        pid,
         command: p[12].into(),
         cwd: p[13].into(),
         dead: p[14] == "1",
@@ -2472,6 +2477,23 @@ pub(crate) mod tests {
         let p = parse_pane(&line).unwrap();
         assert_eq!(p.window_name, "a: 'tab'");
         assert_eq!(p.cwd, "/tmp/a b/it's");
+    }
+
+    #[test]
+    fn a_dead_pane_may_have_no_pid() {
+        let pane = |pid: &str, dead: &str| {
+            parse_pane(
+                &[
+                    "$1", "work", "1", "42", "@2", "3", "tab", "1", "%4", "0", "1", pid, "true",
+                    "/tmp", dead, "title",
+                ]
+                .join("\x1f"),
+            )
+        };
+        let dead = pane("", "1").unwrap();
+        assert!(dead.dead);
+        assert_eq!(dead.pid, 0);
+        assert!(pane("", "0").is_err());
     }
 
     fn exited_entry(cwd: &Path) -> crate::history::Entry {
