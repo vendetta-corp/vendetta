@@ -1173,7 +1173,8 @@ input[type="range"] {
   color: var(--color-live);
   flex: none;
 }
-.row__more {
+.row__more,
+.row__voice {
   position: absolute;
   right: 6px;
   top: 50%;
@@ -1181,13 +1182,27 @@ input[type="range"] {
   background: var(--color-paper-3);
   transition: opacity var(--dur-micro) var(--ease-out);
 }
-:root.js .row__more {
+.row__voice {
+  right: 42px;
+}
+:root.js .row__more,
+:root.js .row__voice {
   opacity: 0;
 }
 .row:hover .row__more,
+.row:hover .row__voice,
 .row__more:focus-visible,
+.row__voice:focus-visible,
 .row__more[aria-expanded="true"] {
   opacity: 1;
+}
+.quick-voice__to {
+  margin-bottom: var(--space-sm);
+}
+.quick-voice .recording {
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-2);
 }
 .row--master {
   margin-bottom: var(--space-2xs);
@@ -4313,12 +4328,14 @@ button.task__body:hover {
     display: none;
   }
   .row__more,
+  .row__voice,
   .message__actions {
     opacity: 1;
   }
 }
 @media (pointer: coarse) {
   .row__more,
+  .row__voice,
   .project__more,
   .message__actions {
     opacity: 1;
