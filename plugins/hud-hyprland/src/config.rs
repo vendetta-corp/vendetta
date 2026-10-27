@@ -37,7 +37,7 @@ impl Default for Hud {
             _command: None,
             width_px: 380,
             opacity: 0.75,
-            font_size: 13.0,
+            font_size: 15.0,
             monitor: None,
             layer: Level::Top,
             sections: vec![Section::Agents(Agents::default())],

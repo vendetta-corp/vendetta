@@ -82,8 +82,8 @@ pub struct Options {
     /// How opaque the cards' background is, from 0 to 1; their text stays
     /// solid.
     pub opacity: f64,
-    /// The rows' text size, in Noctalia-scaled pixels; titles and notes keep
-    /// their proportion to it.
+    /// The rows' text size, in Noctalia-scaled pixels; titles are half a pixel
+    /// larger and notes a pixel smaller.
     pub font_size: f64,
 }
 
@@ -752,7 +752,7 @@ pub fn fill(label: &gtk::Label) {
 /// Noctalia's scale over a background `opacity` opaque; each panel adds its
 /// own rules after it.
 pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
-    let font = |size: f64| theme.px(font_size * size / 13.0);
+    let font = |offset: f64| theme.px(font_size + offset);
     format!(
         "
         window.muxscope-panel {{
@@ -831,9 +831,9 @@ pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
         body = theme.px(8.0),
         row_vertical = theme.px(4.0),
         row_horizontal = theme.px(6.0),
-        title = font(13.5),
-        text = font(13.0),
-        small = font(12.0),
+        title = font(0.5),
+        text = font(0.0),
+        small = font(-1.0),
     )
 }
 
@@ -896,6 +896,6 @@ mod tests {
         assert!(super::css(&theme, 13.0, 0.5).contains(&see_through));
         // Every size follows the rows' text.
         let larger = super::css(&theme, 26.0, 1.0);
-        assert!(larger.contains("font-size: 54px") && larger.contains("font-size: 52px"));
+        assert!(larger.contains("font-size: 53px") && larger.contains("font-size: 50px"));
     }
 }

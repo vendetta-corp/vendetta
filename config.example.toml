@@ -338,7 +338,7 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # [plugins.hud-hyprland]
 # Optional column of cards over every window on Hyprland; clicking an agent opens it.
 # width_px = 380
-# font_size = 13.0 # Rows' text, 6–36; titles and notes keep their proportion.
+# font_size = 15.0 # Rows' text, 6–36; titles and notes follow it.
 # opacity = 0.75 # The cards' background, 0–1; text stays solid.
 # monitor = "DP-2" # The focused monitor when unset.
 # layer = "top" # "overlay" also covers fullscreen windows.
