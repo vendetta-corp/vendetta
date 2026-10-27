@@ -163,9 +163,11 @@ interval_seconds = 1
         self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
                     'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_CACHE_HOME': str(root / 'cache'),
                     'XDG_RUNTIME_DIR': str(owned_runtime),
-                    'WAYLAND_DISPLAY': str(Path(runtime, display)),
                     'MUXSCOPE_PANEL_SNAPSHOTS': str(root / 'snapshots')}
-        for key in ('MUXSCOPE_CONFIG', 'MUXSCOPE_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE'):
+        # Like a worker started with the session, before the desktop: the HUD
+        # finds the live desktop's display itself.
+        for key in ('MUXSCOPE_CONFIG', 'MUXSCOPE_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE',
+                    'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE'):
             self.env.pop(key, None)
         self.tmux = ['tmux', '-S', self.socket]
 
