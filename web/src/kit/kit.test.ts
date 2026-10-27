@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { blocks } from "./markdown";
-import { type Message, displayed, fromWire, groupingImages, isStatus, preview, spoken } from "./models";
+import { type Message, displayed, foldingResponses, fromWire, groupingImages, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken } from "./models";
 import { questionCard } from "./question";
 import { parseRuns, parseStatus } from "./schedules";
 import { Backoff, conversationHash, pairing, parseHistory, parsePairingLink } from "./support";
@@ -309,6 +309,24 @@ describe("messages", () => {
     expect(isStatus(shown[2])).toBe(true);
     expect(preview(progress)).toBe("Then a fix");
     expect(displayed({ ...progress, responses: undefined, text: "No responses" })).toHaveLength(1);
+  });
+
+  it("folds in-between responses around final replies", () => {
+    const progress = fromWire(wire({ id: "2", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix"] }));
+    const live = fromWire(wire({ id: "5", topic: "t", from: "agent", format: "progress", text: "Reading" }));
+    const messages = [
+      fromWire(wire({ id: "1", topic: "t", from: "owner", text: "Fix it" })),
+      ...displayed(progress).filter((m) => !isStatus(m)),
+      fromWire(wire({ id: "3", topic: "t", from: "agent", format: "markdown", text: "Fixed" })),
+      fromWire(wire({ id: "4", topic: "t", from: "agent", format: "styled", text: "Exited" })),
+      live,
+    ];
+    expect(messages.map(isFinal)).toEqual([false, false, false, true, false, false]);
+    expect(messages.map(isInBetween)).toEqual([false, true, true, false, false, true]);
+    const rows = foldingResponses(messages);
+    expect(rows.map((row) => row.id)).toEqual(["1", "responses-2~0", "3", "4", "responses-5"]);
+    expect(rowMessages(rows[1]).map((m) => m.text)).toEqual(["First look", "Then a fix"]);
+    expect(latestLine({ ...live, text: "Reading the **logs**\n\n> Checking `cache` keys\n>\n" })).toBe("Checking cache keys");
   });
 
   it("parses pairing links", () => {

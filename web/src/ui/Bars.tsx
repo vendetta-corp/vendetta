@@ -75,7 +75,7 @@ export function FindBar({ query, setQuery, count, index, move, done }: { query: 
   );
 }
 
-function Dots() {
+export function Dots() {
   return (
     <span className="dots" aria-hidden>
       <span />

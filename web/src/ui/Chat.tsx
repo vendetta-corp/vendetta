@@ -1,10 +1,10 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, Images, Info, MoreHorizontal, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Images, Info, MessageSquareText, MoreHorizontal, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type Message, displayed, groupingImages, images, isStatus, sameRun, stateLabel } from "../kit/models";
+import { type ChatRow, type Message, displayed, foldingResponses, groupingImages, images, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
 import { store, useApp, type Outgoing } from "../model/store";
-import { ApprovalBanner, ConnectionBanner, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
+import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
@@ -16,6 +16,27 @@ const PAGE = 60;
 
 function dayLabel(ts: number): string {
   return new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(new Date(ts));
+}
+
+function single(row?: ChatRow): Message | undefined {
+  return row && "message" in row ? row.message : undefined;
+}
+
+/** A run of in-between responses as one row. While the turn works, it shows the newest line. */
+function FoldedResponses({ run, active, open, onToggle }: { run: Message[]; active: boolean; open: boolean; onToggle: () => void }) {
+  const line = active && !open ? latestLine(run[run.length - 1]) : "";
+  return (
+    <button type="button" className={cx("folded", active && "is-active")} onClick={onToggle} aria-expanded={open}>
+      {active ? <Dots /> : <MessageSquareText size={15} aria-hidden />}
+      <span className="folded__text">
+        <span className="folded__count">
+          {run.length} in-between {run.length === 1 ? "response" : "responses"}
+        </span>
+        {line && <span className="folded__line">{line}</span>}
+      </span>
+      <ChevronDown size={15} className={cx("folded__chevron", open && "is-open")} aria-hidden />
+    </button>
+  );
 }
 
 /** A whole message, selectable, for text too long for its bubble. */
@@ -47,6 +68,9 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const hasQueue = useApp((s) => !!topic && (!!s.state.queues[topic] || !!s.state.droppedQueues[topic]));
   const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
   const speakingHere = useApp((s) => !!s.speaker.current && s.speaker.current.topic === topic);
+  const foldResponses = useApp((s) => s.foldResponses);
+  /** Folded runs opened in this chat. */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [replyTo, setReplyTo] = useState<Message>();
   const [shown, setShown] = useState(PAGE);
   const [reading, setReading] = useState<Message>();
@@ -79,6 +103,16 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     const needle = fold(q);
     return messages.filter((m) => fold(m.text + "\n" + (m.transcript ?? "")).includes(needle)).map((m) => m.id);
   }, [finding, messages]);
+
+  // Searching shows every message, so each match can be scrolled to.
+  const rows: ChatRow[] = useMemo(
+    () => (foldResponses && finding === null ? foldingResponses(messages) : messages.map((message) => ({ id: message.id, message }))),
+    [foldResponses, finding, messages],
+  );
+  // The running turn's run: nothing the owner or a final reply said follows it.
+  const turn = rows.findLastIndex((row) => rowMessages(row).some((m) => m.from === "owner" || isFinal(m)));
+  const working = running ? rows.findLastIndex((row, index) => index > turn && "responses" in row) : -1;
+  useEffect(() => setUnfolded(new Set()), [foldResponses, topic]);
 
   useEffect(() => {
     setReplyTo(undefined);
@@ -139,6 +173,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) },
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: "/" },
     { label: "Photos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
+    { label: "Collapse in-between responses", icon: <FoldVertical size={15} />, checked: foldResponses, onSelect: () => store.setFoldResponses(!foldResponses) },
     ...(topic
       ? [
           { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic) },
@@ -282,30 +317,54 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
               {topic ? "Send a prompt to start." : "Muxscope commands go here."}
             </Empty>
           )}
-          {messages.map((message, index) => {
-            const previous = messages[index - 1];
-            const next = messages[index + 1];
-            const newDay = !previous || new Date(previous.ts).toDateString() !== new Date(message.ts).toDateString();
+          {rows.map((row, index) => {
+            const first = rowMessages(row)[0];
+            const before = rows[index - 1] && rowMessages(rows[index - 1]);
+            const newDay = !before || new Date(before[before.length - 1].ts).toDateString() !== new Date(first.ts).toDateString();
+            // A folded run stands alone.
+            const previous = single(rows[index - 1]);
+            const following = single(rows[index + 1]);
+            const render = (message: Message, firstInRun: boolean, lastInRun: boolean) => (
+              <MessageRow
+                key={message.id}
+                message={message}
+                target={message.replyTo ? byId.get(message.replyTo) : undefined}
+                latest={message.id === lastId}
+                running={running}
+                firstInRun={firstInRun}
+                lastInRun={lastInRun}
+                gallery={gallery}
+                highlighted={found[match] === message.id}
+                onReply={onReply}
+                onRead={onRead}
+                onJump={jumpTo}
+              />
+            );
+            const toggle = () =>
+              setUnfolded((set) => {
+                const next = new Set(set);
+                if (!next.delete(row.id)) next.add(row.id);
+                return next;
+              });
             return (
-              <div key={message.id} className="chat__item">
+              <div key={row.id} className="chat__item">
                 {newDay && (
                   <div className="day">
-                    <span>{dayLabel(message.ts)}</span>
+                    <span>{dayLabel(first.ts)}</span>
                   </div>
                 )}
-                <MessageRow
-                  message={message}
-                  target={message.replyTo ? byId.get(message.replyTo) : undefined}
-                  latest={index === messages.length - 1}
-                  running={running}
-                  firstInRun={!previous || newDay || !sameRun(previous, message)}
-                  lastInRun={!next || !sameRun(message, next)}
-                  gallery={gallery}
-                  highlighted={found[match] === message.id}
-                  onReply={onReply}
-                  onRead={onRead}
-                  onJump={jumpTo}
-                />
+                {"message" in row ? (
+                  render(row.message, !previous || newDay || !sameRun(previous, row.message), !following || !sameRun(row.message, following))
+                ) : (
+                  <>
+                    <FoldedResponses run={row.responses} active={index === working} open={unfolded.has(row.id)} onToggle={toggle} />
+                    {unfolded.has(row.id) &&
+                      row.responses.map((message, offset) => {
+                        const next = row.responses[offset + 1];
+                        return render(message, offset === 0 || !sameRun(row.responses[offset - 1], message), !next || !sameRun(message, next));
+                      })}
+                  </>
+                )}
               </div>
             );
           })}

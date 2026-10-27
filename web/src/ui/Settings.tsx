@@ -1,5 +1,5 @@
 // Settings and pairing.
-import { Bell, BellOff, Check, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
+import { Bell, BellOff, Check, FoldVertical, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { store, useApp } from "../model/store";
@@ -141,6 +141,7 @@ export function Settings() {
   const link = useApp((s) => s.link);
   const device = useApp((s) => s.state.device);
   const appearance = useApp((s) => s.appearance);
+  const foldResponses = useApp((s) => s.foldResponses);
   const notifications = useApp((s) => s.notificationsEnabled);
   const narration = useApp((s) => s.state.narration);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -200,6 +201,17 @@ export function Settings() {
           <section className="panel">
             <h2>color</h2>
             <AccentPicker />
+          </section>
+          <section className="panel">
+            <h2>chats</h2>
+            <div className="setting">
+              <FoldVertical size={18} aria-hidden />
+              <div className="setting__text">
+                <strong>Collapse in-between responses</strong>
+                <span className="small muted">What agents write between your prompt and their final reply folds into one row that still shows what they are working on. Final replies are outlined.</span>
+              </div>
+              <Switch checked={foldResponses} label="Collapse in-between responses" onChange={(on) => store.setFoldResponses(on)} />
+            </div>
           </section>
           <section className="panel">
             <h2>notifications</h2>
