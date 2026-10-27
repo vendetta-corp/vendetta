@@ -148,6 +148,31 @@ public enum Delivery: String, Codable, Sendable {
     case sending, queued, delivered, accepted, rejected, failed
 }
 
+/// A chat row: one message, or a run of in-between responses shown folded.
+public enum ChatRow: Equatable, Sendable, Identifiable {
+    case message(Message)
+    case responses([Message])
+
+    public var id: String {
+        switch self {
+        case .message(let message): message.id
+        case .responses(let run): "responses-\(run[0].id)"
+        }
+    }
+
+    public var isFolded: Bool {
+        if case .responses = self { true } else { false }
+    }
+
+    /// The messages it shows, oldest first.
+    public var messages: [Message] {
+        switch self {
+        case .message(let message): [message]
+        case .responses(let run): run
+        }
+    }
+}
+
 public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var topic: String?
@@ -182,8 +207,16 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var same: [String]?
     /// What it reads aloud: the prose of its text, or of each response.
     public var spoken: [String]?
+    /// One response of a running turn, as `displayed` shows it.
+    public var step: Bool?
 
     public var isHistory: Bool { history == true }
+
+    /// Shown between a prompt and its final reply: a turn's response or live progress.
+    public var isInBetween: Bool { step == true || (format == .progress && !text.isEmpty) }
+
+    /// The agent's final reply, the one that notifies; only finals are Markdown.
+    public var isFinal: Bool { from == .agent && format == .markdown && step != true }
 
     /// The prose this message reads aloud, if any.
     public var spokenText: String {
@@ -191,6 +224,18 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var webLinks: [URL] { (links ?? []).compactMap(URL.init(string:)) }
+
+    /// The newest line it says, as plain text: what a working agent is on.
+    public var latestLine: String {
+        // Quoted reasoning counts too, without its quote marks.
+        let lines = (responses?.last ?? text).split(whereSeparator: \.isNewline).map {
+            $0.drop { $0 == ">" || $0 == " " }
+        }
+        let line = lines.last { !$0.isEmpty } ?? ""
+        return String(line).replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .trimmingCharacters(in: .whitespaces)
+    }
 
     /// How the chat shows this message. Each response of a running turn
     /// becomes its own agent message, like the agent's own interface,
@@ -208,6 +253,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             response.footer = nil
             response.buttons = []
             response.spoken = spoken.flatMap { index < $0.count ? [$0[index]] : nil }
+            response.step = true
             shown.append(response)
         }
         var status = self
@@ -245,6 +291,19 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             }
         }
         return grouped
+    }
+
+    /// Runs of in-between responses fold into one row; everything else stays a message.
+    public static func foldingResponses(_ messages: [Message]) -> [ChatRow] {
+        var rows: [ChatRow] = []
+        for message in messages {
+            if message.isInBetween, case .responses(let run) = rows.last {
+                rows[rows.count - 1] = .responses(run + [message])
+            } else {
+                rows.append(message.isInBetween ? .responses([message]) : .message(message))
+            }
+        }
+        return rows
     }
 
     /// The status and plan that remain of progress once its responses are shown.

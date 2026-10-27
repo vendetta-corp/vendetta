@@ -19,6 +19,11 @@ struct ChatView: View {
     @State private var match = 0
     /// Sends go to the queue; shared by the composer and the working line.
     @State private var queueMode = false
+    /// What agents write between a prompt and the final reply folds into one row, in every chat.
+    @AppStorage(ChatView.foldKey) private var foldResponses = false
+    /// Folded runs opened in this chat.
+    @State private var unfolded: Set<String> = []
+    static let foldKey = "foldResponses"
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
@@ -39,6 +44,12 @@ struct ChatView: View {
         let status = running ? expanded.last(where: \.isStatus) : nil
         let messages = Message.groupingImages(expanded.filter { !$0.isStatus })
         let found = matches(in: messages)
+        // Searching shows every message, so each match can be scrolled to.
+        let rows = foldResponses && finding == nil
+            ? Message.foldingResponses(messages) : messages.map(ChatRow.message)
+        // The running turn's run: nothing the owner or a final reply said follows it.
+        let turn = rows.lastIndex { row in row.messages.contains { $0.from == .owner || $0.isFinal } } ?? -1
+        let working = running ? rows.indices.last { $0 > turn && rows[$0].isFolded } : nil
         ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
@@ -64,28 +75,40 @@ struct ChatView: View {
                             .padding(.top, 80)
                     }
                     let byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                        if index == 0 || !Calendar.current.isDate(messages[index - 1].date, inSameDayAs: message.date) {
-                            DayHeader(date: message.date)
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        let start = row.messages[0]
+                        if index == 0 || !Calendar.current.isDate(rows[index - 1].messages.last!.date, inSameDayAs: start.date) {
+                            DayHeader(date: start.date)
                         }
-                        let first = index == 0 || !Self.sameRun(messages[index - 1], message)
-                        let last = index == messages.count - 1 || !Self.sameRun(message, messages[index + 1])
-                        MessageRow(
-                            message: message, target: message.replyTo.flatMap { byId[$0] },
-                            latest: index == messages.count - 1, running: info?.state == .running,
-                            lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
-                            toggle: { toggleCollapsed(message.id, proxy) }
-                        )
-                        .padding(.top, first ? 8 : 0)
-                        .overlay {
-                            if found.indices.contains(match), found[match] == message.id {
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .strokeBorder(Color.app, lineWidth: 2)
-                                    .padding(.top, first ? 8 : 0)
-                                    .allowsHitTesting(false)
+                        switch row {
+                        case .message(let message):
+                            let first = index == 0 || !Self.sameRun(rows[index - 1], row)
+                            let last = index == rows.count - 1 || !Self.sameRun(row, rows[index + 1])
+                            messageRow(
+                                message, first: first, last: last, latest: message.id == messages.last?.id,
+                                byId: byId, found: found, proxy: proxy)
+                        case .responses(let run):
+                            let active = index == working
+                            if unfolded.contains(row.id) {
+                                FoldedResponses(run: run, active: active, open: true) {
+                                    withAnimation(.snappy) { _ = unfolded.remove(row.id) }
+                                }
+                                .padding(.top, 8)
+                                .id(row.id)
+                                ForEach(Array(run.enumerated()), id: \.element.id) { offset, message in
+                                    let last = offset == run.count - 1 || !Self.sameRun(message, run[offset + 1])
+                                    messageRow(
+                                        message, first: false, last: last, latest: message.id == messages.last?.id,
+                                        byId: byId, found: found, proxy: proxy)
+                                }
+                            } else {
+                                FoldedResponses(run: run, active: active, open: false) {
+                                    withAnimation(.snappy) { _ = unfolded.insert(row.id) }
+                                }
+                                .padding(.top, 8)
+                                .id(row.id)
                             }
                         }
-                        .id(message.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -214,6 +237,9 @@ struct ChatView: View {
                     QuickActions(topic: topic, state: info?.state ?? .unknown)
                     Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
                     Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
+                    Toggle(isOn: $foldResponses) {
+                        Label("Collapse In-Between Responses", systemImage: "rectangle.compress.vertical")
+                    }
                     if topic == nil {
                         Button { model.send(text: "/agents", topic: nil) } label: { Label("Agents", systemImage: "person.3") }
                     }
@@ -247,7 +273,30 @@ struct ChatView: View {
             model.sendPresence()
         }
         .onDisappear { model.sendPresence() }
+        .onChange(of: foldResponses) { _, _ in unfolded = [] }
         .sensoryFeedback(.impact(weight: .light), trigger: messages.last?.id)
+    }
+
+    func messageRow(
+        _ message: Message, first: Bool, last: Bool, latest: Bool, byId: [String: Message], found: [String],
+        proxy: ScrollViewProxy
+    ) -> some View {
+        MessageRow(
+            message: message, target: message.replyTo.flatMap { byId[$0] },
+            latest: latest, running: info?.state == .running,
+            lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
+            toggle: { toggleCollapsed(message.id, proxy) }
+        )
+        .padding(.top, first ? 8 : 0)
+        .overlay {
+            if found.indices.contains(match), found[match] == message.id {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.app, lineWidth: 2)
+                    .padding(.top, first ? 8 : 0)
+                    .allowsHitTesting(false)
+            }
+        }
+        .id(message.id)
     }
 }
 
@@ -297,11 +346,74 @@ extension ChatView {
         }
     }
 
+    /// A folded run stands alone.
+    static func sameRun(_ a: ChatRow, _ b: ChatRow) -> Bool {
+        guard case .message(let a) = a, case .message(let b) = b else { return false }
+        return sameRun(a, b)
+    }
+
     /// Consecutive messages from one sender, a few minutes apart, on one day.
     static func sameRun(_ a: Message, _ b: Message) -> Bool {
         a.from == b.from && abs(b.ts - a.ts) < 5 * 60 * 1000
             && Calendar.current.isDate(a.date, inSameDayAs: b.date)
             && a.format != .progress && b.format != .progress
+    }
+}
+
+/// A run of in-between responses as one row. While the turn works, it shows
+/// the newest line; tapping opens or folds the run.
+struct FoldedResponses: View {
+    var run: [Message]
+    var active: Bool
+    var open: Bool
+    var toggle: () -> Void
+
+    var body: some View {
+        let line = active ? run.last?.latestLine ?? "" : ""
+        Button {
+            Haptics.select()
+            toggle()
+        } label: {
+            HStack(spacing: 8) {
+                if active {
+                    WorkingDots().foregroundStyle(.tint)
+                } else {
+                    Image(systemName: "text.bubble").foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(run.count == 1 ? "1 in-between response" : "\(run.count) in-between responses")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    if !open, !line.isEmpty {
+                        Text(line)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .contentTransition(.opacity)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.app.opacity(active ? 0.45 : 0), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: 340, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel(
+            "\(run.count) in-between \(run.count == 1 ? "response" : "responses")\(line.isEmpty ? "" : ", working: \(line)")")
+        .accessibilityHint(open ? "Folds them" : "Shows them")
+        .accessibilityIdentifier("folded-responses")
     }
 }
 
