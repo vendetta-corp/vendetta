@@ -258,13 +258,18 @@ if provider == 'claude':
         close_fixture = temp / 'close-agent.py'
         close_fixture.write_text('''import ctypes, json, os, pathlib, select, signal, subprocess, sys, time, tty
 mode, hooks, ready, signals, socket, binary = sys.argv[1:]
+if mode == "ambiguous":
+    # A plain launcher starts both agents, so neither belongs to the other's turn.
+    peer = [hooks, ready + ".child", signals + ".child", socket, binary]
+    subprocess.Popen([sys.executable, __file__, "idle", *peer])
+    sys.exit(subprocess.call([sys.executable, __file__, "ambiguous-agent", *sys.argv[2:]]))
 ctypes.CDLL(None).prctl(15, b"bash" if mode == "shell" else b"omp", 0, 0, 0)
 if mode == "background":
     os.setpgid(0, 0)
 pid = os.getpid()
 start = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
 hook = dict(provider="omp", pid=pid, process_start=start, session_id=pathlib.Path(ready).name,
-            state=mode if mode in ("running", "approval") else "input" if mode in ("question", "ambiguous") else "idle",
+            state=mode if mode in ("running", "approval") else "input" if mode in ("question", "ambiguous-agent") else "idle",
             question_pending=mode == "question", detail="Owned close fixture", updated_ms=int(time.time()*1000))
 path = pathlib.Path(hooks) / (str(pid) + ".json")
 path.write_text(json.dumps(hook))
@@ -277,11 +282,9 @@ def terminated(signum, frame):
     else:
         raise SystemExit(0)
 signal.signal(signal.SIGTERM, terminated)
-if mode == "ambiguous":
+if mode == "ambiguous-agent":
     tty.setraw(0)
     pathlib.Path(ready + ".input").write_bytes(b"")
-    subprocess.Popen([sys.executable, __file__, "idle", hooks, ready + ".child",
-                      signals + ".child", socket, binary])
 if mode == "ancestor":
     child = subprocess.Popen([binary, "--socket", socket, "mcp"],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -304,7 +307,7 @@ if mode == "ancestor":
     child.wait(timeout=5)
 pathlib.Path(ready).write_text(str(pid))
 while True:
-    if mode == "ambiguous" and select.select([0], [], [], .05)[0]:
+    if mode == "ambiguous-agent" and select.select([0], [], [], .05)[0]:
         with open(ready + ".input", "ab", buffering=0) as log:
             log.write(os.read(0, 4096))
     else:
