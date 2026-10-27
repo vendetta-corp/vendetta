@@ -51,22 +51,22 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     .unwrap();
     let loaded = crate::config::load(None).unwrap();
     let backend = owned_backend();
-    // Voice notes go to the owned worker's loopback transcription service.
+    // Voice notes go to the owned worker's loopback transcription service,
+    // when the smoke configures one.
     let control = PathBuf::from(get(muxscope_protocol::SOCKET_ENV));
     let transcription = muxscope_transcription::Worker::offered(
         &muxscope_protocol::Client::connect(&control, "messaging").unwrap(),
         control,
         "messaging",
     )
-    .unwrap()
-    .expect("the owned worker offers transcription");
+    .unwrap();
     let mut router = Router::open(
         state_path,
         backend,
         Box::new(transport),
         master_project.to_owned(),
         stop,
-        Some(Box::new(transcription)),
+        transcription.map(|worker| Box::new(worker) as _),
     )
     .unwrap();
     router.configure_sessions(loaded.master.sessions.clone());
