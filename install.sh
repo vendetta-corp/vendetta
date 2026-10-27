@@ -92,10 +92,13 @@ main() {
     install_binary target/release/muxscope-hud "$HOME/.local/bin/muxscope-hud"
     install_binary target/release/muxscope-tabs "$HOME/.local/bin/muxscope-tabs"
     install_binary target/release/muxscope-dictation "$HOME/.local/bin/muxscope-dictation"
-    # The Hyprland dictation frontend needs GTK 4 and gtk4-layer-shell.
+    # The Hyprland dictation frontend and panels need GTK 4 and gtk4-layer-shell.
     if pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null; then
-        cargo build --release --locked -p muxscope-dictation-hyprland
-        install_binary target/release/muxscope-dictation-hyprland "$HOME/.local/bin/muxscope-dictation-hyprland"
+        local hyprland
+        for hyprland in dictation-hyprland hud-hyprland todo-hyprland; do
+            cargo build --release --locked -p "muxscope-$hyprland"
+            install_binary "target/release/muxscope-$hyprland" "$HOME/.local/bin/muxscope-$hyprland"
+        done
     fi
     install -m 755 integrations/muxscope-aider "$HOME/.local/bin/muxscope-aider"
     install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"

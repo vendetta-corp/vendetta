@@ -391,7 +391,7 @@ directory to clear history.
 
 ## Floating panel and tab labels
 
-Both are plugins of the notification worker (`muxscope notify start`). They follow
+These are plugins of the notification worker (`muxscope notify start`). They follow
 the tmux server in `[master] socket`, or tmux's default server.
 
 ### Floating panel (Kitty on Hyprland)
@@ -426,6 +426,37 @@ set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope" --s
 The panel needs `kitten panel` on a local Hyprland desktop. If you run several
 desktops, set `HYPRLAND_INSTANCE_SIGNATURE` to pick one. Settings reload while it
 runs.
+
+### Desktop panels (Hyprland)
+
+Two cards stay in the top-right corner of the focused monitor, over every window,
+in Noctalia's colors: your agents, running first, and your
+[Personal Hub](#personal-hub) tasks below them. They never take the keyboard, and
+clicks outside the cards reach the windows beneath. Click an agent to open it in
+the most recently focused terminal showing Muxscope's tmux. **−** minimizes a card
+to its header, and the to-do card moves up.
+
+```toml
+[plugins.hud-hyprland]
+# max_agents = 8     # 1–30
+# width_px = 380     # 200–1200
+# monitor = "DP-2"   # default: the focused monitor
+# layer = "top"      # "overlay" also covers fullscreen windows
+
+[plugins.todo-hyprland]  # needs [personal_hub]
+# max_tasks = 10     # 1–50
+# width_px = 380
+# monitor and layer as above
+```
+
+`./install.sh` builds both when GTK 4 and gtk4-layer-shell are installed; restart
+the worker after enabling them. The to-do card lists unfinished tasks that are not
+snoozed, overdue first, and refreshes when the hub changes. To minimize from a key:
+
+```ini
+bind = SUPER, A, exec, muxscope-hud-hyprland toggle    # also: minimize, restore
+bind = SUPER SHIFT, A, exec, muxscope-todo-hyprland toggle
+```
 
 ### Agent titles in tmux tabs
 
@@ -1112,6 +1143,7 @@ How it works:
 - Every Master message on Telegram lists your active tasks under **To-dos**.
 - In the chooser, **`p`** opens your tasks and **`C`** their calendar; project headers show how many are
   open. See [Tasks in the chooser](#tasks-in-the-chooser).
+- On Hyprland, the [to-do card](#desktop-panels-hyprland) keeps them on screen.
 - Only the Master can use the hub's task tools (`hub_snapshot`, `hub_mutate`,
   `hub_resolve`, …).
 - A task's text never authorizes calls, messages, or doing the task.

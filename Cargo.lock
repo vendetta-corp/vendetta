@@ -2108,6 +2108,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-todo-hyprland"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "gtk4",
+ "muxscope-hyprland-ui",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "muxscope-transcription"
 version = "0.1.0"
 dependencies = [
