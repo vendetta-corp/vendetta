@@ -2037,6 +2037,7 @@ dependencies = [
  "anyhow",
  "gtk4",
  "gtk4-layer-shell",
+ "muxscope-protocol",
  "serde",
  "serde_json",
  "tempfile",

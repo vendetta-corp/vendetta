@@ -429,13 +429,15 @@ runs.
 
 ### Desktop HUD (Hyprland)
 
-A column of cards stays in the top-right corner of the focused monitor, over every
-window, in Noctalia's colors. Each card is a section: **agents**, running first,
+Cards stack in the top-right corner of the focused monitor, over every window, in
+Noctalia's colors. Each card is a section: **agents**, running first,
 your [Personal Hub](#personal-hub) **to-dos**, overdue first, and anything a
 program of yours prints. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
 an agent to open it in the most recently focused terminal showing Muxscope's tmux.
-**−** minimizes a card to its header.
+**−** minimizes a card to its header. Drag a card by its header to put it anywhere;
+it stays there across restarts, and a double click on the header returns it to the
+stack.
 
 ```toml
 [plugins.hud-hyprland]
@@ -472,7 +474,8 @@ bind = SUPER, A, exec, muxscope-hud-hyprland toggle          # every section
 bind = SUPER SHIFT, A, exec, muxscope-hud-hyprland toggle todo
 ```
 
-`minimize` and `restore` take a section too.
+`minimize` and `restore` take a section too, and `reset [SECTION]` returns
+dragged cards to the stack.
 
 ### Agent titles in tmux tabs
 

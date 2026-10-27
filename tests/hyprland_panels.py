@@ -6,8 +6,9 @@ command section, on an owned state and runtime directory, tmux server, harmless
 fixture agents, a scripted Personal Hub, and a scripted section program. The HUD appears on the current
 Hyprland desktop without taking the keyboard; the test reads its layer geometry
 from Hyprland and never changes focus. A HUD already on the desktop, such as
-the user's, is told apart by address. The HUD also saves a picture of its
-cards, kept with --snapshots.
+the user's, is told apart by address. A card's dragged place is checked
+through the file a drop saves, without moving the pointer. The HUD also saves
+a picture of each card, kept with --snapshots.
 
 Run: python3 tests/hyprland_panels.py [--binary target/release/muxscope] [--snapshots DIR]
 """
@@ -99,19 +100,22 @@ def layers(namespace):
             for layer in level if layer['namespace'] == namespace and layer['pid'] > 0}
 
 
-def mine(namespace, before):
-    """The one new layer named `namespace`; a remap briefly shows two."""
-    found = {address: layer for address, layer in layers(namespace).items() if address not in before}
-    return next(iter(found.values())) if len(found) == 1 else None
+NAMES = ('agents', 'todo', 'builds')
 
 
-def settled(namespace, before):
-    """The layer once its place and size held still for half a second."""
-    first = mine(namespace, before)
+def settled(before):
+    """The HUD's cards by layer address, once all three held their place and
+    size for half a second; a remap briefly shows more."""
+    def now():
+        return {address: layer for address, layer in layers(HUD).items() if address not in before}
+    first = now()
     time.sleep(0.5)
-    second = mine(namespace, before)
+    second = now()
     keys = ('monitor', 'x', 'y', 'w', 'h')
-    return second if first and second and all(first[k] == second[k] for k in keys) else None
+    if len(second) == len(NAMES) and first.keys() == second.keys() and all(
+            first[address][key] == second[address][key] for address in second for key in keys):
+        return second
+    return None
 
 
 class Owned:
@@ -197,73 +201,110 @@ def smoke(owned, binary):
         'Every monitor is asleep, so the HUD cannot redraw; wake one and run this again'
     before = set(layers(HUD))
     hud_cli = binary.with_name('muxscope-hud-hyprland')
+    run = lambda *arguments: subprocess.run([str(hud_cli), *arguments], env=owned.env, check=True)
     owned.agent('first')
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
         report = lambda message: lambda: f'{message}\n{(owned.root / "worker.log").read_text()[-3000:]}'
-        hud = wait_for(lambda: settled(HUD, before), report('The HUD did not map a layer'))
-        monitor = next(m for m in hyprctl('monitors') if m['name'] == hud['monitor'])
+        found = wait_for(lambda: settled(before), report('The HUD did not map a layer per section'))
+        # Stacked in the configured order, so each layer's address names its card.
+        address = dict(zip(NAMES, sorted(found, key=lambda address: found[address]['y'])))
+
+        def cards(check=lambda cards: True):
+            """Each card's layer by name, once settled and `check` holds."""
+            now = settled(before)
+            named = now and {name: now[address[name]] for name in NAMES}
+            return named and check(named) and named
+
+        stacked = cards()
+        monitor = next(m for m in hyprctl('monitors') if m['name'] == stacked['agents']['monitor'])
         right = monitor['x'] + monitor['width'] / monitor['scale']
-        assert 0 <= right - (hud['x'] + hud['w']) <= 24, (hud, monitor)
         usable = monitor['y'] + monitor['reserved'][1]
-        assert 0 <= hud['y'] - usable <= 24, (hud, monitor)
-        print('PASS the HUD maps a top-right layer below any bar')
+        for card in stacked.values():
+            assert 0 <= right - (card['x'] + card['w']) <= 24, (card, monitor)
+        assert 0 <= stacked['agents']['y'] - usable <= 24, (stacked, monitor)
+        for upper, lower in zip(NAMES, NAMES[1:]):
+            # Each layer's transparent room for its shadow overlaps the next.
+            bottom = stacked[upper]['y'] + stacked[upper]['h']
+            assert bottom - 48 <= stacked[lower]['y'] <= bottom, stacked
+        print('PASS the HUD maps a top-right stack of cards below any bar')
 
         wait_for(lambda: owned.agents(binary) == {'first'}, 'The worker did not list the fixture agent')
-        one = wait_for(lambda: settled(HUD, before), report('The HUD did not settle'))
+        one = wait_for(cards, report('The HUD did not settle'))
         owned.agent('second')
         wait_for(lambda: owned.agents(binary) == {'first', 'second'}, 'The worker did not list the second agent')
-        two = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] > one['h'] and layer,
-                       report(f'The HUD did not grow for a second agent from {one}'))
-        # Two cards: three rows of agents and to-dos at the least.
-        assert two['h'] > 200, two
-        print('PASS the agents and to-do sections fill one column and follow the worker')
+        two = wait_for(lambda: cards(lambda now: now['agents']['h'] > one['agents']['h']
+                                     and now['todo']['y'] > one['todo']['y']),
+                       report(f'The agents card did not grow, and push the others down, from {one}'))
+        assert two['todo']['h'] > 80, two
+        print('PASS the agents and to-do cards follow the worker and keep stacked')
 
-        # A long title ellipsizes instead of widening the HUD.
+        # A long title ellipsizes instead of widening the card.
         subprocess.run(owned.tmux + ['select-pane', '-t', 'first', '-T', 'A very long agent title ' * 8],
                        env=owned.env, check=True)
         time.sleep(1.5)
-        wide = wait_for(lambda: settled(HUD, before), 'The HUD did not settle after the title changed')
-        assert (wide['w'], wide['h']) == (two['w'], two['h']), (wide, two)
+        wide = wait_for(cards, 'The HUD did not settle after the title changed')
+        assert (wide['agents']['w'], wide['agents']['h']) == (two['agents']['w'], two['agents']['h']), (wide, two)
         print('PASS long titles keep the configured width')
 
         name = owned.root / 'section/name'
         wait_for(lambda: name.exists() and name.read_text() == 'builds',
                  report('The command section did not run with its name'))
         (owned.root / 'section/rows').write_text('4')
-        more = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] > wide['h'] and layer,
+        full = wait_for(lambda: cards(lambda now: now['builds']['h'] > wide['builds']['h']),
                         report('The command section did not show what its program printed next'))
-        assert more['w'] == wide['w'], (more, wide)
-        two = more
+        assert full['builds']['w'] == wide['builds']['w'], (full, wide)
         print('PASS a command section shows what its program prints and runs it again')
 
-        subprocess.run([str(hud_cli), 'minimize', 'agents'], env=owned.env, check=True)
-        agents_small = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] < two['h'] and layer,
-                                'Minimizing the agents did not shrink their card')
-        assert agents_small['w'] == two['w'], 'The to-do card lost its width'
-        subprocess.run([str(hud_cli), 'toggle'], env=owned.env, check=True)
-        small = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] < agents_small['h'] and layer,
-                         'Toggling did not minimize every section')
-        assert small['w'] < two['w'], 'Minimized cards kept their full width'
-        subprocess.run([str(hud_cli), 'toggle'], env=owned.env, check=True)
-        wait_for(lambda: (layer := settled(HUD, before)) and (layer['w'], layer['h']) == (two['w'], two['h']),
+        run('minimize', 'agents')
+        agents_small = wait_for(lambda: cards(lambda now: now['agents']['h'] < full['agents']['h']
+                                              and now['todo']['y'] < full['todo']['y']),
+                                'Minimizing the agents did not shrink their card and lift the rest')
+        assert agents_small['todo']['w'] == full['todo']['w'], 'The to-do card lost its width'
+        run('toggle')
+        wait_for(lambda: cards(lambda now: all(now[name]['w'] < full[name]['w'] for name in NAMES)),
+                 'Toggling did not minimize every section')
+        run('toggle')
+        wait_for(lambda: cards(lambda now: all((now[name]['w'], now[name]['h']) == (full[name]['w'], full[name]['h'])
+                                               for name in NAMES)),
                  'Toggling again did not restore every section')
         refused = subprocess.run([str(hud_cli), 'minimize', 'weather'], env=owned.env,
                                  capture_output=True, text=True)
         assert refused.returncode != 0 and 'agents, todo, builds' in refused.stderr, refused.stderr
         print('PASS each section minimizes, and toggle flips them all')
 
-        picture = owned.root / 'snapshots' / f'{HUD}.png'
-        wait_for(lambda: picture.exists() and picture.stat().st_size > 1000,
-                 'The HUD did not save a picture of its cards')
+        # A drop saves the card's place; a saved place is what a drag leaves.
+        places = owned.root / 'state/muxscope/panels'
+        places.mkdir(mode=0o700, exist_ok=True)
+        place = places / f'{HUD}.todo.position.json'
+        place.write_text(json.dumps({'right': 300, 'top': 400}))
+        moved = wait_for(lambda: cards(lambda now: abs(right - (now['todo']['x'] + now['todo']['w']) - 300) <= 1
+                                       and abs(now['todo']['y'] - usable - 400) <= 1),
+                         'The to-do card did not move to its saved place')
+        assert moved['builds']['y'] < full['builds']['y'], 'The stack kept room for the moved card'
+        place.write_text(json.dumps({'right': 100000, 'top': 100000}))
+        wait_for(lambda: cards(lambda now: now['todo']['x'] >= monitor['x'] - 1
+                               and now['todo']['y'] + now['todo']['h'] <= monitor['y'] + monitor['height'] / monitor['scale'] + 1),
+                 'A saved place off the screen did not keep the card on it')
+        run('reset', 'todo')
+        assert not place.exists()
+        wait_for(lambda: cards(lambda now: (now['todo']['x'], now['todo']['y']) == (full['todo']['x'], full['todo']['y'])),
+                 'Reset did not return the card to the stack')
+        print('PASS a card keeps its saved place on screen, and reset stacks it again')
+
+        for card in NAMES:
+            picture = owned.root / 'snapshots' / f'{HUD}.{card}.png'
+            wait_for(lambda: picture.exists() and picture.stat().st_size > 1000,
+                     f'The HUD did not save a picture of its {card} card')
         time.sleep(1)
-    wait_for(lambda: mine(HUD, before) is None, 'The HUD stayed after the worker stopped')
+    wait_for(lambda: not {address for address in layers(HUD) if address not in before},
+             'The HUD stayed after the worker stopped')
     print('PASS the HUD closes with the worker')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
-    parser.add_argument('--snapshots', type=Path, help='Keep the HUD\'s picture here')
+    parser.add_argument('--snapshots', type=Path, help='Keep the pictures of the HUD\'s cards here')
     args = parser.parse_args()
     binary = args.binary.resolve()
     assert binary.with_name('muxscope-hud-hyprland').exists(), 'Build muxscope-hud-hyprland first'
