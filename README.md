@@ -450,6 +450,11 @@ an agent to open it in the most recently focused terminal showing Muxscope's tmu
 it stays there across restarts, and a double click on the header returns it to the
 stack.
 
+On macOS, [the Muxscope app](plugins/dictation-macos/README.md) draws the cards
+from the same settings: `muxscope-hud` serves them on a private socket, and the
+app's dictation is the first card while it records. An agent click opens it in
+the tmux client used most recently and brings its terminal forward.
+
 ```toml
 [plugins.hud]
 # platform = "auto"  # "hyprland" or "macos" when auto picks wrong

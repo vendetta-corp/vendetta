@@ -33,7 +33,7 @@ pub struct Hud {
 
 /// Where the cards sit among windows: `top` stays under fullscreen windows,
 /// `overlay` above everything.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Layer {
     #[default]

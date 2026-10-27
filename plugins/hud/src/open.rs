@@ -1,9 +1,10 @@
 //! What a click does, off the drawing thread. A command row's argv runs on
 //! its own; an agent row opens the way the desktop does it.
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use muxscope_ui_common::tmux::Tmux;
 use std::{
     os::unix::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -71,4 +72,47 @@ pub fn muxscope() -> PathBuf {
         .map(|exe| exe.with_file_name("muxscope"))
         .filter(|core| core.is_file())
         .unwrap_or_else(|| PathBuf::from("muxscope"))
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// Open an agent in the tmux client used most recently: that client switches
+/// to the agent's pane, through `muxscope agent-focus`. The client's process
+/// and its ancestors come back, so the desktop can bring its terminal forward.
+pub fn agent_in_latest_client(socket: &Path, pane: &str) -> Result<Vec<u32>> {
+    let listed = Tmux::new(socket).call(&[
+        "list-clients",
+        "-F",
+        "#{client_activity}\x1f#{client_pid}\x1f#{client_name}",
+    ])?;
+    let (_, pid, client) = listed
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\x1f');
+            let activity: u64 = fields.next()?.parse().ok()?;
+            let pid: u32 = fields.next()?.parse().ok()?;
+            Some((activity, pid, fields.next()?))
+        })
+        .max_by_key(|(activity, _, _)| *activity)
+        .context("No terminal shows Muxscope's tmux")?;
+    let output = Command::new(muxscope())
+        .arg("--socket")
+        .arg(socket)
+        .args(["--client", client, "agent-focus", pane])
+        .output()
+        .context("Could not run muxscope")?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .trim_start_matches("Error: ")
+    );
+    let mut pids = vec![pid];
+    while let Some((parent, _)) = muxscope_protocol::process::info(*pids.last().unwrap_or(&1))
+        && parent > 1
+        && pids.len() < 64
+    {
+        pids.push(parent);
+    }
+    Ok(pids)
 }

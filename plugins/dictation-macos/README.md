@@ -3,8 +3,13 @@
 A menu-bar app for macOS 13+. Press a shortcut and talk; press it again and the
 transcript is pasted into the window you were in. Each dictation runs the bundled
 `muxscope-dictation session`, which records the microphone and transcribes with the
-[`[transcription]`](../../README.md#transcription) you configure. The Mac needs no
+[`[transcription]`](../../README.md#transcription) you configure. Dictation needs no
 Muxscope worker or tmux.
+
+When Muxscope's worker runs on the Mac with `[plugins.hud]`, the app also draws
+the [HUD](../../README.md#desktop-hud): one card per section, over every window,
+from `muxscope-hud`'s socket. A dictation then shows as the HUD's first card, as
+wide and as opaque as the others, with the rest below it.
 
 ## Build and install
 

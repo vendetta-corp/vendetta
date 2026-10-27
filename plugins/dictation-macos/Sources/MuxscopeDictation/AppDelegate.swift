@@ -107,6 +107,8 @@
     private var cancelMenuItem: NSMenuItem?
     private var activeSession: ActiveSession?
     private var transientOverlays: [UUID: MacOverlayController] = [:]
+    /// The worker's HUD, while it runs; dictations show as its first card.
+    private var hud: HUDController?
     private var lastExternalApplication: NSRunningApplication?
     private var lastError: String?
     private var quitting = false
@@ -119,6 +121,7 @@
         helpers = try HelperLocations.locate()
         installApplicationTracking()
         installStatusItem()
+        hud = HUDController()
         hotKey = try GlobalHotKeyController(config: config.hotkey) {
           [weak self] event in
           self?.handleHotKey(event)
@@ -364,10 +367,7 @@
         return
       }
 
-      let overlay = MacOverlayController(
-        screen: target.screen,
-        scale: config.appearance.scale
-      )
+      let overlay = makeOverlay(screen: target.screen)
       let session = ActiveSession(
         target: target,
         overlay: overlay,
@@ -385,6 +385,7 @@
       }
       overlay.onClose = { [weak self, weak session] in
         guard let self, let session else { return }
+        self.hud?.release()
         session.overlayClosed = true
         self.releaseSessionIfFinished(session)
       }
@@ -402,17 +403,31 @@
         showAlert(title: "Couldn’t start dictation", message: message)
         return
       }
-      let overlay = MacOverlayController(
-        screen: screen,
-        scale: config.appearance.scale
-      )
+      let overlay = makeOverlay(screen: screen)
       let identifier = UUID()
       transientOverlays[identifier] = overlay
       overlay.onClose = { [weak self] in
+        self?.hud?.release()
         self?.transientOverlays.removeValue(forKey: identifier)
       }
       overlay.show()
       overlay.showError(message)
+    }
+
+    /// While the HUD runs, the dictation is its first card: as wide as its
+    /// cards, as opaque, and with the others below it.
+    private func makeOverlay(screen: NSScreen) -> MacOverlayController {
+      guard let settings = hud?.settings else {
+        return MacOverlayController(screen: screen, scale: config.appearance.scale)
+      }
+      let overlay = MacOverlayController(
+        screen: screen,
+        scale: min(max(Double(settings.widthPx) / 468, 0.25), 3)
+      )
+      if let corner = hud?.reserve(height: overlay.cardHeight) {
+        overlay.place(cardTopRight: corner, opacity: settings.opacity)
+      }
+      return overlay
     }
 
     private func bootstrap(_ session: ActiveSession) async {
