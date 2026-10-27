@@ -201,7 +201,16 @@ def smoke(owned, binary):
         bottom = two['y'] + two['h']
         assert bottom - 40 <= todo['y'] <= bottom + 24 or not alone, (todo, two)
         assert todo['h'] > 100, 'The to-do panel shows no tasks'
+        assert two['w'] == todo['w'], (two, todo)
         print('PASS the to-do panel lists the hub\'s tasks under the HUD, right-aligned')
+
+        # A long title ellipsizes instead of widening the panel.
+        subprocess.run(owned.tmux + ['select-pane', '-t', 'first', '-T', 'A very long agent title ' * 8],
+                       env=owned.env, check=True)
+        time.sleep(1.5)
+        wide = wait_for(lambda: settled(HUD, before[HUD]), 'The HUD did not settle after the title changed')
+        assert wide['w'] == two['w'], (wide, two)
+        print('PASS long titles keep the configured width')
 
         subprocess.run([str(hud_cli), 'minimize'], env=owned.env, check=True)
         small = wait_for(lambda: (layer := settled(HUD, before[HUD])) and layer['h'] < one['h'] and layer,

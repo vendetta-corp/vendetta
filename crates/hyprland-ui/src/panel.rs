@@ -419,6 +419,9 @@ impl Header {
         summary.set_hexpand(true);
         summary.set_xalign(1.0);
         summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        // A layer surface takes its content's natural width; a long notice
+        // must not widen the panel.
+        summary.set_max_width_chars(40);
         let toggle = gtk::Button::with_label("−");
         toggle.add_css_class("panel-button");
         toggle.set_focusable(false);
@@ -439,6 +442,15 @@ impl Header {
         self.toggle
             .set_tooltip_text(Some(if minimized { "Restore" } else { "Minimize" }));
     }
+}
+
+/// A label that takes a row's spare width and ellipsizes there. Its natural
+/// width stays small, so a long text never widens the panel past its width.
+pub fn fill(label: &gtk::Label) {
+    label.set_hexpand(true);
+    label.set_xalign(0.0);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_max_width_chars(1);
 }
 
 /// The look every panel shares; each adds its own rules after it.
