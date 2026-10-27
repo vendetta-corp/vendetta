@@ -70,6 +70,11 @@ pub struct Options {
     pub monitor: Option<String>,
     /// The cards' width, in Noctalia-scaled pixels, while not minimized.
     pub width: u32,
+    /// How opaque the cards are, from 0.1 to 1.
+    pub opacity: f64,
+    /// The rows' text size, in Noctalia-scaled pixels; titles and notes keep
+    /// their proportion to it.
+    pub font_size: f64,
 }
 
 /// Where a card's layer sits: its distance from the top-right corner of the
@@ -187,6 +192,8 @@ pub struct Panel {
     namespace: &'static str,
     level: Level,
     width: u32,
+    opacity: f64,
+    font_size: f64,
     screens: Receiver<Screen>,
     screen: Option<Screen>,
     snapshots: Option<(PathBuf, Instant)>,
@@ -199,6 +206,8 @@ impl Panel {
             level,
             monitor,
             width,
+            opacity,
+            font_size,
         } = options;
         // Known before the first card appears, so starting never remaps.
         let screen = locate(monitor.as_deref()).ok();
@@ -215,6 +224,8 @@ impl Panel {
             namespace,
             level,
             width,
+            opacity,
+            font_size,
             screens,
             screen,
             snapshots: std::env::var_os(SNAPSHOTS)
@@ -248,6 +259,7 @@ impl Panel {
         });
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("panel-card");
+        frame.set_opacity(self.opacity);
         // A minimized card shrinks toward the right edge.
         frame.set_halign(gtk::Align::End);
         let header = Header::new(icon, title);
@@ -505,8 +517,9 @@ pub fn run(
         &provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
+    let font_size = panel.font_size;
     let mut current = Theme::default();
-    provider.load_from_string(&(self::css(&current) + css));
+    provider.load_from_string(&(self::css(&current, font_size) + css));
     let main_loop = glib::MainLoop::new(None, false);
     let failure = Rc::new(RefCell::new(None));
     let windows: Vec<gtk::Window> = panel.cards.iter().map(|card| card.window.clone()).collect();
@@ -514,7 +527,7 @@ pub fn run(
         let (main_loop, failure) = (main_loop.clone(), failure.clone());
         glib::timeout_add_local(TICK, move || {
             while let Ok(theme) = themes.try_recv() {
-                provider.load_from_string(&(self::css(&theme) + css));
+                provider.load_from_string(&(self::css(&theme, font_size) + css));
                 current = theme;
             }
             match tick(&mut panel, &current) {
@@ -710,8 +723,10 @@ pub fn fill(label: &gtk::Label) {
     label.set_max_width_chars(1);
 }
 
-/// The look every panel shares; each adds its own rules after it.
-pub fn css(theme: &Theme) -> String {
+/// The look every panel shares, with rows' text `font_size` pixels before
+/// Noctalia's scale; each panel adds its own rules after it.
+pub fn css(theme: &Theme, font_size: f64) -> String {
+    let font = |size: f64| theme.px(font_size * size / 13.0);
     format!(
         "
         window.muxscope-panel {{
@@ -790,9 +805,9 @@ pub fn css(theme: &Theme) -> String {
         body = theme.px(8.0),
         row_vertical = theme.px(4.0),
         row_horizontal = theme.px(6.0),
-        title = theme.px(13.5),
-        text = theme.px(13.0),
-        small = theme.px(12.0),
+        title = font(13.5),
+        text = font(13.0),
+        small = font(12.0),
     )
 }
 
@@ -846,8 +861,11 @@ mod tests {
             shadows: false,
             ..Theme::default()
         };
-        let css = css(&theme);
+        let css = css(&theme, 13.0);
         assert!(css.contains("font-size: 27px"));
         assert!(!css.contains("alpha("));
+        // Every size follows the rows' text.
+        let larger = super::css(&theme, 26.0);
+        assert!(larger.contains("font-size: 54px") && larger.contains("font-size: 52px"));
     }
 }
