@@ -97,6 +97,8 @@ pub struct Panel {
     width: u32,
     monitors: Receiver<String>,
     monitor: Option<String>,
+    /// The monitor the window was put on. Moving remaps the surface.
+    placed: Option<String>,
     applied: Option<(Option<String>, u64, Vec<bool>)>,
     input: Vec<[i32; 4]>,
     snapshots: Option<(PathBuf, Instant)>,
@@ -128,11 +130,24 @@ impl Panel {
         window.set_anchor(Edge::Right, true);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         window.set_child(Some(&column));
+        // On its monitor before it first appears, so starting never remaps.
+        let placed = locate(monitor.as_deref())
+            .ok()
+            .filter(|name| match self::monitor(name) {
+                Some(found) => {
+                    window.set_monitor(Some(&found));
+                    true
+                }
+                None => false,
+            });
         let (sender, monitors) = mpsc::channel();
-        thread::Builder::new()
-            .name("panel-placement".into())
-            .spawn(move || follow(monitor, sender))
-            .context("could not start following the monitors")?;
+        {
+            let placed = placed.clone();
+            thread::Builder::new()
+                .name("panel-placement".into())
+                .spawn(move || follow(monitor, placed, sender))
+                .context("could not start following the monitors")?;
+        }
         Ok(Self {
             window,
             cards: Vec::new(),
@@ -140,7 +155,8 @@ impl Panel {
             namespace,
             width,
             monitors,
-            monitor: None,
+            monitor: placed.clone(),
+            placed,
             applied: None,
             input: Vec::new(),
             snapshots: std::env::var_os(SNAPSHOTS)
@@ -187,7 +203,6 @@ impl Panel {
         let minimized: Vec<bool> = self.cards.iter().map(Card::minimized).collect();
         let applied = (self.monitor.clone(), theme.scale.to_bits(), minimized);
         if self.applied.as_ref() != Some(&applied) {
-            let previous = self.applied.take().and_then(|(monitor, _, _)| monitor);
             let width = (f64::from(self.width) * theme.scale).round() as i32;
             for (card, minimized) in self.cards.iter().zip(&applied.2) {
                 card.body.set_visible(!minimized);
@@ -209,10 +224,11 @@ impl Panel {
             self.window.set_margin(Edge::Top, edge);
             self.window.set_margin(Edge::Right, edge);
             if let Some(name) = &self.monitor
-                && previous.as_ref() != Some(name)
+                && self.placed.as_ref() != Some(name)
                 && let Some(monitor) = monitor(name)
             {
                 self.window.set_monitor(Some(&monitor));
+                self.placed = Some(name.clone());
             }
             self.applied = Some(applied);
         }
@@ -336,8 +352,8 @@ fn monitor(name: &str) -> Option<gdk::Monitor> {
         .find(|monitor| monitor.connector().as_deref() == Some(name))
 }
 
-fn follow(configured: Option<String>, monitors: Sender<String>) {
-    let mut last = None;
+fn follow(configured: Option<String>, placed: Option<String>, monitors: Sender<String>) {
+    let mut last = placed;
     loop {
         if let Ok(monitor) = locate(configured.as_deref())
             && last.as_ref() != Some(&monitor)

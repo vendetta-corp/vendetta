@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Hyprland HUD smoke: the real plugin under an owned worker.
 
-The worker supervises `muxscope-hud-hyprland`, with the agents and to-do
-sections, on an owned state and runtime directory, tmux server, harmless
-fixture agents, and a scripted Personal Hub. The HUD appears on the current
+The worker supervises `muxscope-hud-hyprland`, with the agents, to-do, and a
+command section, on an owned state and runtime directory, tmux server, harmless
+fixture agents, a scripted Personal Hub, and a scripted section program. The HUD appears on the current
 Hyprland desktop without taking the keyboard; the test reads its layer geometry
 from Hyprland and never changes focus. A HUD already on the desktop, such as
 the user's, is told apart by address. The HUD also saves a picture of its
@@ -54,6 +54,17 @@ print(json.dumps({'complete': True, 'timezone': 'UTC', 'pending': [],
                   'project_names': {'muxscope': 'Muxscope'}, 'tasks': tasks}))
 '''
 
+# A command section: as many rows as its state file says.
+SECTION = r'''
+import json, os, pathlib, sys
+state = pathlib.Path(sys.argv[1])
+(state / 'name').write_text(os.environ['MUXSCOPE_HUD_SECTION'])
+rows = int((state / 'rows').read_text())
+print(json.dumps({'icon': '◆', 'summary': [{'text': f'{rows} jobs', 'color': 'primary'}],
+                  'rows': [{'icons': [{'text': '●', 'color': '#a6e3a1'}], 'text': f'job {n}',
+                            'detail': 'passed', 'command': ['true']} for n in range(rows)]}), flush=True)
+'''
+
 TASKS = [
     {'id': '1', 'hash': 'a', 'title': 'Send the invoice', 'status': 'open', 'priority': 'urgent',
      'deadline': {'date': '2020-01-02', 'zone': 'UTC'}, 'project_ids': []},
@@ -79,11 +90,13 @@ def hyprctl(*arguments):
 
 
 def layers(namespace):
-    """Every layer named `namespace`, by address, with its monitor."""
+    """Every live layer named `namespace`, by address, with its monitor. A
+    closed layer stays listed, without a client, until its fade-out ends,
+    which never happens while the monitors sleep."""
     return {layer['address']: {**layer, 'monitor': monitor}
             for monitor, value in hyprctl('layers').items()
             for level in value['levels'].values()
-            for layer in level if layer['namespace'] == namespace}
+            for layer in level if layer['namespace'] == namespace and layer['pid'] > 0}
 
 
 def mine(namespace, before):
@@ -107,7 +120,7 @@ class Owned:
         runtime = os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')
         display = os.environ.get('WAYLAND_DISPLAY', '')
         assert display and Path(runtime, display).exists(), 'Run inside a Hyprland session'
-        for name in ('state/muxscope', 'config/muxscope', 'cache', 'vault', 'snapshots'):
+        for name in ('state/muxscope', 'config/muxscope', 'cache', 'vault', 'snapshots', 'section'):
             (root / name).mkdir(parents=True, mode=0o700)
         # The desktop's sockets, reached from an owned runtime directory that
         # keeps the worker's control socket and the panels' state apart. Its
@@ -118,6 +131,8 @@ class Owned:
         hub.write_text(HUB)
         hub.chmod(0o700)
         Path(f'{hub}.tasks.json').write_text(json.dumps(TASKS))
+        (root / 'section.py').write_text(SECTION)
+        (root / 'section/rows').write_text('1')
         self.config = root / 'config/muxscope/config.toml'
         self.config.write_text(f'''
 icons = "text"
@@ -134,6 +149,11 @@ vault = {json.dumps(str(root / 'vault'))}
 type = "agents"
 [[plugins.hud-hyprland.sections]]
 type = "todo"
+[[plugins.hud-hyprland.sections]]
+type = "command"
+name = "builds"
+command = ["python3", {json.dumps(str(root / 'section.py'))}, {json.dumps(str(root / 'section'))}]
+interval_seconds = 1
 ''')
         (root / 'agent.py').write_text(AGENT)
         self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
@@ -171,6 +191,10 @@ type = "todo"
 
 
 def smoke(owned, binary):
+    # Without a lit monitor Hyprland sends no frame callbacks, so GTK shows its
+    # first frame and never another.
+    assert any(monitor['dpmsStatus'] for monitor in hyprctl('monitors')), \
+        'Every monitor is asleep, so the HUD cannot redraw; wake one and run this again'
     before = set(layers(HUD))
     hud_cli = binary.with_name('muxscope-hud-hyprland')
     owned.agent('first')
@@ -202,6 +226,16 @@ def smoke(owned, binary):
         assert (wide['w'], wide['h']) == (two['w'], two['h']), (wide, two)
         print('PASS long titles keep the configured width')
 
+        name = owned.root / 'section/name'
+        wait_for(lambda: name.exists() and name.read_text() == 'builds',
+                 report('The command section did not run with its name'))
+        (owned.root / 'section/rows').write_text('4')
+        more = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] > wide['h'] and layer,
+                        report('The command section did not show what its program printed next'))
+        assert more['w'] == wide['w'], (more, wide)
+        two = more
+        print('PASS a command section shows what its program prints and runs it again')
+
         subprocess.run([str(hud_cli), 'minimize', 'agents'], env=owned.env, check=True)
         agents_small = wait_for(lambda: (layer := settled(HUD, before)) and layer['h'] < two['h'] and layer,
                                 'Minimizing the agents did not shrink their card')
@@ -215,7 +249,7 @@ def smoke(owned, binary):
                  'Toggling again did not restore every section')
         refused = subprocess.run([str(hud_cli), 'minimize', 'weather'], env=owned.env,
                                  capture_output=True, text=True)
-        assert refused.returncode != 0 and 'agents, todo' in refused.stderr, refused.stderr
+        assert refused.returncode != 0 and 'agents, todo, builds' in refused.stderr, refused.stderr
         print('PASS each section minimizes, and toggle flips them all')
 
         picture = owned.root / 'snapshots' / f'{HUD}.png'

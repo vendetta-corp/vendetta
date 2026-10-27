@@ -343,6 +343,11 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # [[plugins.hud-hyprland.sections]]
 # type = "todo" # Personal Hub tasks; needs [personal_hub].
 # max = 10
+# [[plugins.hud-hyprland.sections]]
+# type = "command" # A program's own section, as JSON lines (docs/hud-sections.md).
+# name = "disk"
+# command = ["/home/you/bin/disk-hud"]
+# interval_seconds = 60 # Run again this long after it exits.
 
 [compact]
 # auto: compact below either threshold; always or never overrides size detection.
