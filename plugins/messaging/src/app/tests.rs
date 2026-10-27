@@ -496,15 +496,20 @@ fn history_arrives_as_one_frame() {
         let state = hub.lock();
         (state.epoch.clone(), state.seq)
     };
-    let entry = |owner: bool, text: &str, key: u64| crate::HistoryEntry {
+    let entry = |owner: bool, response: bool, text: &str, key: u64| crate::HistoryEntry {
         owner,
         text: text.into(),
         ts_ms: 1_700_000_000_000 + key as i64,
         key,
+        response,
     };
     app.show_history(
         &destination,
-        &[entry(true, "Fix it", 1), entry(false, "Fixed", 2)],
+        &[
+            entry(true, false, "Fix it", 1),
+            entry(false, true, "Looking", 2),
+            entry(false, false, "Fixed", 3),
+        ],
     )
     .unwrap();
     let state = hub.lock();
@@ -513,11 +518,16 @@ fn history_arrives_as_one_frame() {
     let frame: Value = serde_json::from_str(&events[0]).unwrap();
     assert_eq!(frame["type"], "messages");
     let messages = frame["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 2);
+    assert_eq!(messages.len(), 3);
     assert!(messages.iter().all(|message| message["history"] == true));
-    assert_eq!(messages[1]["text"], "Fixed");
+    // Text between steps is a turn's response; only the final reply is Markdown.
+    assert_eq!(messages[1]["format"], "progress");
+    assert_eq!(messages[1]["responses"], json!(["Looking"]));
+    assert_eq!(messages[1]["text"], "");
+    assert_eq!(messages[2]["format"], "markdown");
+    assert_eq!(messages[2]["text"], "Fixed");
     let topic = App::topic_key(&destination).unwrap();
-    assert_eq!(state.messages[&topic].len(), 2);
+    assert_eq!(state.messages[&topic].len(), 3);
 }
 
 #[test]

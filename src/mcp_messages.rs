@@ -223,6 +223,9 @@ pub(crate) struct HistoryEntry {
     pub ts_ms: i64,
     /// Stable for the same record, so repeated reads identify it.
     pub key: u64,
+    /// The agent's text between steps, not a final reply.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub response: bool,
 }
 
 /// The newest user prompts and exact final replies, oldest first. Records that do
@@ -322,6 +325,7 @@ fn scan_history(
                 text,
                 ts_ms,
                 key,
+                response: false,
             })
         } else if providers::is_final_record(provider, &value)
             && !(providers::is_transient_error(provider, &value)
@@ -341,6 +345,7 @@ fn scan_history(
                     text,
                     ts_ms,
                     key,
+                    response: false,
                 })
         } else if responses {
             history_response(provider, &value).map(|text| HistoryEntry {
@@ -348,6 +353,7 @@ fn scan_history(
                 text,
                 ts_ms,
                 key,
+                response: true,
             })
         } else {
             None
@@ -1754,15 +1760,15 @@ mod tests {
             .unwrap();
         let shown: Vec<_> = full
             .iter()
-            .map(|entry| (entry.owner, entry.text.as_str()))
+            .map(|entry| (entry.owner, entry.response, entry.text.as_str()))
             .collect();
         assert_eq!(
             shown,
             [
-                (true, "PRIVATE_INPUT"),
-                (false, "Checking first"),
-                (false, "Done **here**"),
-                (true, "Ship it")
+                (true, false, "PRIVATE_INPUT"),
+                (false, true, "Checking first"),
+                (false, false, "Done **here**"),
+                (true, false, "Ship it")
             ],
             "responses between steps, never reasoning or tools"
         );

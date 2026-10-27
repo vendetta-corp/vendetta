@@ -65,7 +65,7 @@ The server prepares what clients show:
 - A running turn (`progress`) carries each separate agent response in
   `responses`, shown as its own message, then the agent's todo list as `plan`
   `{title,done,total,phases:[{name,items:[{text,status}]}]}` or a `footer`
-  `{text,bold}`.
+  `{text,bold}`. Final replies are `markdown`; nothing else is.
 - A question menu carries `question`: `step`/`steps` (absent on the review
   page), `review`, `prompt`, `multi`, `freeform`, `options`
   `[{number,label,detail?,recommended,selected,data}]`, `actions` (custom, note,
@@ -74,7 +74,8 @@ The server prepares what clients show:
 
 When the plugin first sees a conversation, it adds that conversation's recent
 prompts, in-between responses, and final replies from the agent transcript as one `messages`
-event of messages with `history: true`. Their IDs follow their transcript time and stay the same across
+event of messages with `history: true`; an in-between response is a `progress`
+message with that one response. Their IDs follow their transcript time and stay the same across
 restarts. They never count as unread and never trigger a push. Each message
 carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live

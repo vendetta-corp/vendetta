@@ -444,6 +444,9 @@ pub(crate) struct HistoryEntry {
     pub text: String,
     pub ts_ms: i64,
     pub key: u64,
+    /// The agent's text between steps, not a final reply.
+    #[serde(default)]
+    pub response: bool,
 }
 
 pub(crate) trait Transport: Send {

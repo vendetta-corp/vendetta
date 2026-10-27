@@ -171,34 +171,40 @@
           "ts": 1700000000151
         },
         {
-          "format": "markdown",
+          "format": "progress",
           "from": "agent",
           "history": true,
           "id": "152",
           "kind": "text",
+          "responses": [
+            "First look"
+          ],
           "same": [
             "02df2871ce30ae96"
           ],
           "spoken": [
             "First look."
           ],
-          "text": "First look",
+          "text": "",
           "topic": "t1",
           "ts": 1700000000152
         },
         {
-          "format": "markdown",
+          "format": "progress",
           "from": "agent",
           "history": true,
           "id": "153",
           "kind": "text",
+          "responses": [
+            "Then a fix"
+          ],
           "same": [
             "92f0f00c964071f5"
           ],
           "spoken": [
             "Then a fix."
           ],
-          "text": "Then a fix",
+          "text": "",
           "topic": "t1",
           "ts": 1700000000153
         },
