@@ -1,9 +1,9 @@
 # HUD sections
 
-A `command` section of the Hyprland HUD shows what a program of yours prints.
+A `command` section of the HUD shows what a program of yours prints.
 
 ```toml
-[[plugins.hud-hyprland.sections]]
+[[plugins.hud.sections]]
 type = "command"
 name = "ci"                       # lowercase letters, digits, hyphens
 command = ["/home/you/bin/ci-hud", "--branch", "main"]   # argv, not a shell line

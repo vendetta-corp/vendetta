@@ -1,8 +1,7 @@
 //! The plugin reads the shared `config.toml`: the chooser's `icons`, the
-//! shared `[master]` socket, and its own `[plugins.hud-hyprland]` table with
-//! its sections, top to bottom.
+//! shared `[master]` socket, and its own `[plugins.hud]` table with its
+//! sections, top to bottom. The same table serves every desktop.
 use anyhow::{Result, ensure};
-use muxscope_hyprland_ui::panel::Level;
 use muxscope_protocol::Master;
 use muxscope_ui_common::{icons::Icons, plugin::load_config};
 use serde::Deserialize;
@@ -26,8 +25,29 @@ pub struct Hud {
     pub font_size: f64,
     /// A connector name such as "DP-2"; the focused monitor otherwise.
     pub monitor: Option<String>,
-    pub layer: Level,
+    pub layer: Layer,
+    /// Which desktop's HUD runs; `auto` picks the one it finds.
+    pub platform: Platform,
     pub sections: Vec<Section>,
+}
+
+/// Where the cards sit among windows: `top` stays under fullscreen windows,
+/// `overlay` above everything.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Layer {
+    #[default]
+    Top,
+    Overlay,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Platform {
+    #[default]
+    Auto,
+    Hyprland,
+    Macos,
 }
 
 impl Default for Hud {
@@ -39,7 +59,8 @@ impl Default for Hud {
             opacity: 0.75,
             font_size: 15.0,
             monitor: None,
-            layer: Level::Top,
+            layer: Layer::Top,
+            platform: Platform::Auto,
             sections: vec![Section::Agents(Agents::default())],
         }
     }
@@ -117,7 +138,7 @@ struct File {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Plugins {
-    #[serde(rename = "hud-hyprland")]
+    #[serde(rename = "hud")]
     hud: Hud,
     #[serde(flatten)]
     _others: toml::Table,
@@ -134,31 +155,31 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
     let hud = file.plugins.hud;
     ensure!(
         (200..=1200).contains(&hud.width_px),
-        "plugins.hud-hyprland.width_px must be 200..1200"
+        "plugins.hud.width_px must be 200..1200"
     );
     ensure!(
         (0.0..=1.0).contains(&hud.opacity),
-        "plugins.hud-hyprland.opacity must be 0..1"
+        "plugins.hud.opacity must be 0..1"
     );
     ensure!(
         (6.0..=36.0).contains(&hud.font_size),
-        "plugins.hud-hyprland.font_size must be 6..36"
+        "plugins.hud.font_size must be 6..36"
     );
     ensure!(
         hud.monitor
             .as_deref()
             .is_none_or(|monitor| !monitor.trim().is_empty()),
-        "plugins.hud-hyprland.monitor must name a monitor"
+        "plugins.hud.monitor must name a monitor"
     );
     ensure!(
         (1..=20).contains(&hud.sections.len()),
-        "plugins.hud-hyprland needs 1 to 20 sections"
+        "plugins.hud needs 1 to 20 sections"
     );
     let mut ids = HashSet::new();
     for section in &hud.sections {
         ensure!(
             ids.insert(section.id()),
-            "plugins.hud-hyprland has two sections named {}",
+            "plugins.hud has two sections named {}",
             section.id()
         );
         let max = match section {
@@ -171,7 +192,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
                         && command.name.bytes().all(|byte| {
                             byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
                         }),
-                    "plugins.hud-hyprland command section names are lowercase letters, digits, and hyphens"
+                    "plugins.hud command section names are lowercase letters, digits, and hyphens"
                 );
                 ensure!(
                     command
@@ -182,12 +203,12 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
                             .command
                             .iter()
                             .all(|argument| !argument.contains('\0')),
-                    "plugins.hud-hyprland section {} needs a command argv",
+                    "plugins.hud section {} needs a command argv",
                     command.name
                 );
                 ensure!(
                     (1..=86_400).contains(&command.interval_seconds),
-                    "plugins.hud-hyprland section {} must run every 1 to 86400 seconds",
+                    "plugins.hud section {} must run every 1 to 86400 seconds",
                     command.name
                 );
                 continue;
@@ -195,7 +216,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         };
         ensure!(
             (1..=50).contains(&max),
-            "plugins.hud-hyprland section {} must show 1 to 50 rows",
+            "plugins.hud section {} must show 1 to 50 rows",
             section.id()
         );
     }
@@ -222,10 +243,10 @@ mod tests {
         std::fs::write(
             &path,
             "icons = 'text'\n[master]\nsocket = '/tmp/tmux.sock'\n\
-             [plugins.hud-hyprland]\nmonitor = 'DP-2'\nlayer = 'overlay'\nopacity = 0.8\nfont_size = 15\n\
-             [[plugins.hud-hyprland.sections]]\ntype = 'todo'\nmax = 4\n\
-             [[plugins.hud-hyprland.sections]]\ntype = 'agents'\n\
-             [[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\n\
+             [plugins.hud]\nmonitor = 'DP-2'\nlayer = 'overlay'\nplatform = 'hyprland'\nopacity = 0.8\nfont_size = 15\n\
+             [[plugins.hud.sections]]\ntype = 'todo'\nmax = 4\n\
+             [[plugins.hud.sections]]\ntype = 'agents'\n\
+             [[plugins.hud.sections]]\ntype = 'command'\nname = 'ci'\n\
              command = ['/bin/ci-hud', '--short']\n\
              [plugins.hud-kitty]\nmax_agents = 3\n",
         )
@@ -244,31 +265,35 @@ mod tests {
             ]
         );
         assert_eq!(loaded.hud.monitor.as_deref(), Some("DP-2"));
-        assert_eq!(loaded.hud.layer, Level::Overlay);
+        assert_eq!(
+            (loaded.hud.layer, loaded.hud.platform),
+            (Layer::Overlay, Platform::Hyprland)
+        );
         assert_eq!((loaded.hud.opacity, loaded.hud.font_size), (0.8, 15.0));
         assert_eq!(loaded.icons, Icons::Text);
-        std::fs::write(&path, "[plugins.hud-hyprland]\n").unwrap();
+        std::fs::write(&path, "[plugins.hud]\n").unwrap();
         assert_eq!(
             load(Some(&path)).unwrap().hud.sections,
             [Section::Agents(Agents::default())]
         );
         for bad in [
-            "[plugins.hud-hyprland]\nwidth_px = 50\n",
-            "[plugins.hud-hyprland]\nmonitor = ' '\n",
-            "[plugins.hud-hyprland]\nlayer = 'bottom'\n",
-            "[plugins.hud-hyprland]\nopacity = 1.5\n",
-            "[plugins.hud-hyprland]\nfont_size = 80\n",
-            "[plugins.hud-hyprland]\nsections = []\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\n[[plugins.hud-hyprland.sections]]\ntype = 'agents'\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\nmax = 0\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'agents'\nlimit = 3\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'weather'\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'CI'\ncommand = ['x']\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'agents'\ncommand = ['x']\n\
-             [[plugins.hud-hyprland.sections]]\ntype = 'agents'\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\ncommand = []\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\ncommand = ['x']\ninterval_seconds = 0\n",
-            "[[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\ncommand = ['x']\nmax = 3\n",
+            "[plugins.hud]\nwidth_px = 50\n",
+            "[plugins.hud]\nmonitor = ' '\n",
+            "[plugins.hud]\nlayer = 'bottom'\n",
+            "[plugins.hud]\nplatform = 'windows'\n",
+            "[plugins.hud]\nopacity = 1.5\n",
+            "[plugins.hud]\nfont_size = 80\n",
+            "[plugins.hud]\nsections = []\n",
+            "[[plugins.hud.sections]]\ntype = 'agents'\n[[plugins.hud.sections]]\ntype = 'agents'\n",
+            "[[plugins.hud.sections]]\ntype = 'agents'\nmax = 0\n",
+            "[[plugins.hud.sections]]\ntype = 'agents'\nlimit = 3\n",
+            "[[plugins.hud.sections]]\ntype = 'weather'\n",
+            "[[plugins.hud.sections]]\ntype = 'command'\nname = 'CI'\ncommand = ['x']\n",
+            "[[plugins.hud.sections]]\ntype = 'command'\nname = 'agents'\ncommand = ['x']\n\
+             [[plugins.hud.sections]]\ntype = 'agents'\n",
+            "[[plugins.hud.sections]]\ntype = 'command'\nname = 'ci'\ncommand = []\n",
+            "[[plugins.hud.sections]]\ntype = 'command'\nname = 'ci'\ncommand = ['x']\ninterval_seconds = 0\n",
+            "[[plugins.hud.sections]]\ntype = 'command'\nname = 'ci'\ncommand = ['x']\nmax = 3\n",
         ] {
             std::fs::write(&path, bad).unwrap();
             assert!(load(Some(&path)).is_err(), "{bad}");

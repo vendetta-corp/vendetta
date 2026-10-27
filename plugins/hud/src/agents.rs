@@ -34,7 +34,7 @@ pub type Agents = Result<Vec<AgentInfo>, String>;
 /// The worker's agents, reread on each change on a thread of their own. A
 /// lost worker connection ends the feed, and with it the plugin.
 pub fn feed() -> Result<Receiver<Agents>> {
-    let mut feed = Feed::connect("hud-hyprland")?;
+    let mut feed = Feed::connect("hud")?;
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new()
         .name("hud-agents".into())
@@ -52,7 +52,7 @@ pub fn feed() -> Result<Receiver<Agents>> {
                                     return Ok(());
                                 }
                             }
-                            Err(error) => eprintln!("muxscope-hud-hyprland: {error:#}"),
+                            Err(error) => eprintln!("muxscope-hud: {error:#}"),
                         }
                     }
                 }

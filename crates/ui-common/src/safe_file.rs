@@ -3,8 +3,13 @@
 use anyhow::{Context, Result, bail};
 use std::{fs::File, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
-// Linux open flags.
+#[cfg(target_os = "macos")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(not(target_os = "macos"))]
 const O_NONBLOCK: i32 = 0o4000;
+#[cfg(not(target_os = "macos"))]
 const O_NOFOLLOW: i32 = 0o400000;
 
 pub fn read_regular_text(path: &Path, max_bytes: u64) -> Result<String> {

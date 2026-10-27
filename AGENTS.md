@@ -44,7 +44,7 @@ messaging is explicitly configured.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the cancel key it binds in Hyprland's Lua while the session records or transcribes (`cancel.rs`), and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
 - `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, stacked top-right until dragged by their header; each card minimizes to its header.
-- `plugins/hud-hyprland`: the `muxscope-hud-hyprland` plugin: a column of sections over every window. `section.rs` is the desktop-neutral model every section builds and `card.rs` draws; `agents.rs` and `todo.rs` (with `tasks.rs`) are the built-ins, `dictation.rs` the card a running dictation shows above them, and `command.rs` runs a program that prints its own sections as JSON lines (`docs/hud-sections.md`). An agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux.
+- `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs` and `todo.rs` (with `tasks.rs`) and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and places are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`).
 - `plugins/dictation-macos`: the macOS menu-bar frontend (Swift): hotkeys, overlay, Accessibility paste; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -271,8 +271,10 @@ messaging is explicitly configured.
   Resolve stale Hyprland instance/display variables on startup and pass the live
   connection to HUD subprocesses. Preserve shell/tmux environments; do not guess
   between multiple desktops without a matching signature or display.
-- The Hyprland HUD never takes the keyboard and takes the pointer only over its
-  cards. Started without a live Wayland display, as by a worker that started
+- The HUD never takes the keyboard and takes the pointer only over its
+  cards. One `[plugins.hud]` serves every desktop; keep its settings and their
+  meaning the same on each, and `platform` an override, never required. On
+  Hyprland, started without a live Wayland display, as by a worker that started
   before the desktop, it connects to the live Hyprland desktop's. It is a view: an agent click opens it through the exact-pane
   `agent-focus` path and never sends it input; the to-do section never edits
   tasks and shows nothing from an incomplete hub snapshot. Command sections are

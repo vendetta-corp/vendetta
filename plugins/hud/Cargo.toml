@@ -1,12 +1,12 @@
 [package]
-name = "muxscope-hud-hyprland"
+name = "muxscope-hud"
 version = "0.1.0"
 edition = "2024"
-description = "Hyprland HUD plugin for Muxscope: a column of sections over every window"
+description = "Muxscope HUD plugin: a column of sections over every window, on each desktop"
 license = "AGPL-3.0-only"
 
 [[bin]]
-name = "muxscope-hud-hyprland"
+name = "muxscope-hud"
 path = "src/main.rs"
 
 [dependencies]
@@ -14,14 +14,16 @@ anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 clap.workspace = true
-gtk4.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ratatui.workspace = true
 toml.workspace = true
-muxscope-hyprland-ui = { path = "../../crates/hyprland-ui" }
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-ui-common = { path = "../../crates/ui-common" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4.workspace = true
+muxscope-hyprland-ui = { path = "../../crates/hyprland-ui" }
 
 [dev-dependencies]
 tempfile.workspace = true

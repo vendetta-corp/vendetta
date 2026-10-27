@@ -331,20 +331,21 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # min_width = 100
 # min_height = 24
 #
-# [plugins.hud-hyprland]
-# Optional column of cards over every window on Hyprland; clicking an agent opens it.
+# [plugins.hud]
+# Optional column of cards over every window; clicking an agent opens it.
+# platform = "auto" # "hyprland" or "macos" when auto picks the wrong desktop.
 # width_px = 380
 # font_size = 15.0 # Rows' text, 6–36; titles and notes follow it.
 # opacity = 0.75 # The cards' background, 0–1; text stays solid.
 # monitor = "DP-2" # The focused monitor when unset.
 # layer = "top" # "overlay" also covers fullscreen windows.
-# [[plugins.hud-hyprland.sections]] # Top to bottom; agents alone by default.
+# [[plugins.hud.sections]] # Top to bottom; agents alone by default.
 # type = "agents"
 # max = 8
-# [[plugins.hud-hyprland.sections]]
+# [[plugins.hud.sections]]
 # type = "todo" # Personal Hub tasks; needs [personal_hub].
 # max = 10
-# [[plugins.hud-hyprland.sections]]
+# [[plugins.hud.sections]]
 # type = "command" # A program's own section, as JSON lines (docs/hud-sections.md).
 # name = "disk"
 # command = ["/home/you/bin/disk-hud"]
