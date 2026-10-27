@@ -9,7 +9,7 @@ mod session;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 
-pub use session::{Ended, Message, Phase, Session, Status};
+pub use session::{Ended, Message, Paste, Phase, Recipient, Session, Status};
 
 /// The longest recording the transcription services accept.
 pub const MAX_SECONDS: u64 = muxscope_transcription::MAX_AUDIO_SECONDS as u64;

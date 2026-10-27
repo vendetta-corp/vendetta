@@ -29,6 +29,7 @@ pub fn read(reader: impl BufRead + Send + 'static, messages: Sender<Message>) ->
             while let Ok(Some(input)) = receive::<Input>(&mut reader) {
                 let message = match input {
                     Input::Control { control } => Message::Control(control),
+                    Input::Focus { pid } => Message::Focus(pid),
                     Input::Response {
                         id,
                         ok,

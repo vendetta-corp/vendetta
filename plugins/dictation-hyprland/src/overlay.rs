@@ -24,9 +24,9 @@ use std::sync::mpsc::Sender;
 use crate::theme::Theme;
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
-/// Below the top edge and any bar: input fields, where dictation goes, are
-/// usually at the bottom.
-const TOP_MARGIN: f64 = 16.0;
+/// In the top-right corner, below any bar, clear of the input fields and
+/// prompts dictation goes to.
+const EDGE_MARGIN: f64 = 16.0;
 const WAVEFORM_VALUES: usize = 18;
 const THEME_RELOAD_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -47,7 +47,7 @@ impl OverlayPhase {
             Self::Listening => "Listening",
             Self::Transcribing => "Transcribing",
             Self::Completed => "Pasted",
-            Self::Error => "Couldn’t transcribe",
+            Self::Error => "Dictation failed",
             Self::Canceled => "Canceled",
         }
     }
@@ -343,11 +343,10 @@ pub fn run(
     window.set_layer(Layer::Overlay);
     window.set_keyboard_mode(KeyboardMode::None);
     window.set_exclusive_zone(0);
-    window.set_anchor(Edge::Top, true);
-    window.set_margin(
-        Edge::Top,
-        scaled(TOP_MARGIN, state.borrow().theme.scale),
-    );
+    for edge in [Edge::Top, Edge::Right] {
+        window.set_anchor(edge, true);
+        window.set_margin(edge, scaled(EDGE_MARGIN, state.borrow().theme.scale));
+    }
     // An empty input region: the pointer goes to whatever is beneath.
     window.connect_map(|window| {
         if let Some(surface) = window.surface() {
@@ -480,7 +479,9 @@ pub fn run(
                     state.theme = theme;
                     apply_css(&provider, &state.theme);
                     scaled_widgets.apply(&state.theme);
-                    window.set_margin(Edge::Top, scaled(TOP_MARGIN, state.theme.scale));
+                    for edge in [Edge::Top, Edge::Right] {
+                        window.set_margin(edge, scaled(EDGE_MARGIN, state.theme.scale));
+                    }
                 }
             }
             let phase = state.phase;
@@ -716,7 +717,7 @@ mod tests {
         assert_eq!(OverlayPhase::Listening.title(), "Listening");
         assert_eq!(OverlayPhase::Transcribing.title(), "Transcribing");
         assert_eq!(OverlayPhase::Completed.title(), "Pasted");
-        assert_eq!(OverlayPhase::Error.title(), "Couldn’t transcribe");
+        assert_eq!(OverlayPhase::Error.title(), "Dictation failed");
         assert_eq!(format_elapsed(0), "00:00");
         assert_eq!(format_elapsed(65_432), "01:05");
     }

@@ -1017,11 +1017,19 @@ never stored.
 
 ## Dictation
 
-Press a shortcut and talk; press it again and the transcript is pasted into the
-window you were in. The `dictation` plugin records the microphone and transcribes
-through the worker's [transcription](#transcription); a desktop frontend shows the
-recording and delivers the text. Muxscope ships a Hyprland frontend, and
-[a macOS app](plugins/dictation-macos/README.md) that transcribes on the Mac.
+Press a shortcut and talk; press it again and the transcript goes to the agent
+in the window you were in, submitted as a prompt. A window without an agent gets
+it pasted. Either way it is also on the clipboard. The `dictation` plugin records
+the microphone, transcribes through the worker's [transcription](#transcription),
+and submits through the worker with the same input checks as messaging; a desktop
+frontend shows the recording, copies, and pastes. Muxscope ships a Hyprland
+frontend, and [a macOS app](plugins/dictation-macos/README.md) that transcribes
+on the Mac and always pastes.
+
+The agent is the one in the active pane of the terminal's tmux client, or running
+in the terminal directly, as recording starts. When several panes or agents could
+be it, the transcript is pasted. `muxscope-dictation toggle --master` sends to
+Master instead, whatever has focus.
 
 ### Hyprland
 
@@ -1030,6 +1038,9 @@ The frontend needs GTK 4, gtk4-layer-shell, `hyprctl`, and `wl-copy`;
 installed. Enable the plugin, then restart the worker:
 
 ```toml
+[plugins.dictation]
+# delivery = "paste"               # always paste; default "agent"
+
 [plugins.dictation.frontend]
 command = ["muxscope-dictation-hyprland"]
 # paste_modifiers = "CTRL SHIFT"   # for terminals; default "CTRL"
@@ -1045,6 +1056,7 @@ Bind a key in Hyprland, for toggling:
 
 ```ini
 bind = SUPER, D, exec, muxscope-dictation toggle
+bind = SUPER SHIFT, D, exec, muxscope-dictation toggle --master
 ```
 
 or for holding to talk:
@@ -1054,13 +1066,13 @@ bind = SUPER, D, exec, muxscope-dictation start
 bindr = SUPER, D, exec, muxscope-dictation stop
 ```
 
-The overlay at the top of the screen never takes the keyboard or the pointer:
-typing stays where it was and clicks pass through it. Press the shortcut again to
-paste; bind `muxscope-dictation cancel` to a key to discard a recording. A failed
-session shows why and closes on its own. The transcript always lands on the
-clipboard. It is pasted only into the window that had focus when recording began,
-and not when focus changed, for multiline text, or into a blocked class. The overlay
-follows Noctalia's colors, scale, and motion. `muxscope-dictation status` shows the
+The overlay in the top-right corner never takes the keyboard or the pointer:
+typing stays where it was and clicks pass through it. It says where the transcript
+will go. Press the shortcut again to finish; bind `muxscope-dictation cancel` to a
+key to discard a recording. A failed session shows why and closes on its own. A
+paste goes only into the window that had focus when recording began, and not when
+focus changed, for multiline text, or into a blocked class. The overlay follows
+Noctalia's colors, scale, and motion. `muxscope-dictation status` shows the
 plugin's state; `muxscope-dictation-hyprland doctor` checks the desktop.
 
 ### Other desktops

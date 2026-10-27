@@ -1,7 +1,7 @@
 //! One dictation: record until stopped, take back the frontend's keyboard,
-//! transcribe, and have the frontend deliver the text. Controls arrive from
-//! the trigger and the frontend alike, at any point, including while the
-//! microphone is still opening.
+//! transcribe, and submit the text to the picked agent or have the frontend
+//! paste it. Controls arrive from the trigger and the frontend alike, at any
+//! point, including while the microphone is still opening.
 use crate::{
     Recording,
     frontend::{Control, Event, Intent, Outcome, Output, Request},
@@ -37,8 +37,43 @@ pub enum Message {
         outcome: Option<Outcome>,
         error: Option<String>,
     },
+    /// The process of the window that had focus as recording began.
+    Focus(u32),
     /// The frontend's side of the conversation ended.
     Closed,
+}
+
+/// Where a transcript goes instead of being pasted: an agent, picked as the
+/// recording starts and given the transcript as a prompt.
+pub trait Recipient {
+    /// The process of the window that had focus as recording began.
+    fn focused(&mut self, pid: u32);
+    /// The agent picked so far, or why the wanted one cannot have the
+    /// transcript, without waiting.
+    fn picked(&mut self) -> Option<Result<String, String>>;
+    /// The agent to submit to, once a pick in progress ends: `None` pastes
+    /// instead, and an error means the wanted agent cannot have it.
+    fn pick(&mut self) -> Result<Option<String>, String>;
+    fn submit(&mut self, text: &str) -> Result<()>;
+}
+
+/// Always paste.
+pub struct Paste;
+
+impl Recipient for Paste {
+    fn focused(&mut self, _pid: u32) {}
+
+    fn picked(&mut self) -> Option<Result<String, String>> {
+        None
+    }
+
+    fn pick(&mut self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    fn submit(&mut self, _text: &str) -> Result<()> {
+        bail!("This dictation pastes; it has no agent")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -61,6 +96,8 @@ pub struct Status {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ended {
     Delivered(Outcome),
+    /// The picked agent accepted the transcript as a prompt.
+    Submitted,
     Canceled,
     Failed(String),
 }
@@ -69,6 +106,7 @@ pub struct Session<'a> {
     pub recording: &'a Recording,
     pub recorder: &'a mut dyn Recorder,
     pub transcriber: Arc<dyn Transcriber>,
+    pub recipient: &'a mut dyn Recipient,
     /// Writes one line to the frontend.
     pub output: &'a mut dyn FnMut(Output) -> Result<()>,
     pub inputs: &'a Receiver<Message>,
@@ -107,10 +145,14 @@ impl Session<'_> {
                 recording_ms: millis(elapsed),
                 input_level: self.recorder.level(),
             };
+            let message = self.recipient.picked().map(|picked| match picked {
+                Ok(agent) => format!("Press the shortcut again to send to {agent}"),
+                Err(error) => format!("{error}; the transcript will stay on the clipboard"),
+            });
             self.emit(Event::Listening {
                 recording_ms: status.recording_ms,
                 input_level: status.input_level,
-                message: None,
+                message,
             })?;
             *self.status.lock().unwrap() = status;
             if elapsed >= limit {
@@ -119,6 +161,7 @@ impl Session<'_> {
             match self.inputs.recv_timeout(TICK.min(limit - elapsed)) {
                 Ok(Message::Control(Control::Stop | Control::Toggle)) => break,
                 Ok(Message::Control(Control::Cancel)) => return self.canceled(),
+                Ok(Message::Focus(pid)) => self.recipient.focused(pid),
                 Ok(Message::Control(Control::Start) | Message::Response { .. })
                 | Err(RecvTimeoutError::Timeout) => {}
                 Ok(Message::Closed) | Err(RecvTimeoutError::Disconnected) => {
@@ -172,6 +215,7 @@ impl Session<'_> {
                         stop.store(true, Ordering::Release);
                         bail!("The dictation frontend closed while transcribing");
                     }
+                    Ok(Message::Focus(pid)) => self.recipient.focused(pid),
                     _ => {}
                 },
                 Err(RecvTimeoutError::Disconnected) => {
@@ -184,6 +228,11 @@ impl Session<'_> {
             Err(error) => return self.fail(format!("Transcription failed: {error:#}")),
         };
         // The text exists now; a late cancel cannot take it back from the clipboard.
+        match self.recipient.pick() {
+            Ok(None) => {}
+            Ok(Some(agent)) => return self.submit(Ok(agent), text),
+            Err(error) => return self.submit(Err(error), text),
+        }
         let request = Request::Deliver {
             transcript: text,
             intent,
@@ -211,6 +260,37 @@ impl Session<'_> {
         }
     }
 
+    /// Copy the transcript, then submit it to `agent`.
+    fn submit(&mut self, agent: Result<String, String>, text: String) -> Result<Ended> {
+        let copy = Request::Deliver {
+            transcript: text.clone(),
+            intent: Intent::ClipboardOnly,
+        };
+        let copied = matches!(
+            self.request(copy, DELIVER, false)?,
+            Reply::Answer { ok: true, .. }
+        );
+        let sent = agent.and_then(|agent| {
+            self.recipient
+                .submit(&text)
+                .map(|()| agent.clone())
+                .map_err(|error| format!("{agent} did not get the transcript: {error:#}"))
+        });
+        match sent {
+            Ok(agent) => {
+                let copied = if copied { " and copied it" } else { "" };
+                self.emit(Event::Completed {
+                    title: "Sent".into(),
+                    message: format!("Sent the transcript to {agent}{copied}"),
+                })?;
+                self.finish(true)?;
+                Ok(Ended::Submitted)
+            }
+            Err(error) if copied => self.fail(format!("{error}; it is on the clipboard")),
+            Err(error) => self.fail(error),
+        }
+    }
+
     /// Send `request` and wait for its answer, a cancel when `cancellable`,
     /// or the deadline.
     fn request(&mut self, request: Request, timeout: Duration, cancellable: bool) -> Result<Reply> {
@@ -228,6 +308,7 @@ impl Session<'_> {
                     error,
                 }) if answered == id => return Ok(Reply::Answer { ok, outcome, error }),
                 Ok(Message::Control(Control::Cancel)) if cancellable => return Ok(Reply::Canceled),
+                Ok(Message::Focus(pid)) => self.recipient.focused(pid),
                 Ok(Message::Control(_) | Message::Response { .. }) => {}
                 Err(RecvTimeoutError::Timeout) => return Ok(Reply::TimedOut),
                 Ok(Message::Closed) | Err(RecvTimeoutError::Disconnected) => {
@@ -355,7 +436,19 @@ mod tests {
         fail_stop: Option<&'static str>,
         controls: Vec<(Duration, Control)>,
     ) -> (Result<Ended>, Vec<serde_json::Value>) {
+        run_to(&mut Paste, respond, transcriber, fail_stop, controls)
+    }
+
+    fn run_to(
+        recipient: &mut dyn Recipient,
+        respond: fn(&Request) -> Option<Message>,
+        transcriber: FakeTranscriber,
+        fail_stop: Option<&'static str>,
+        controls: Vec<(Duration, Control)>,
+    ) -> (Result<Ended>, Vec<serde_json::Value>) {
         let (messages, inputs) = mpsc::channel();
+        // A frontend reports focus as it starts.
+        messages.send(Message::Focus(4242)).unwrap();
         for (after, control) in controls {
             let messages = messages.clone();
             thread::spawn(move || {
@@ -390,6 +483,7 @@ mod tests {
             recording: &recording,
             recorder: &mut recorder,
             transcriber: Arc::new(transcriber),
+            recipient,
             output: &mut output,
             inputs: &inputs,
             status: &status,
@@ -532,6 +626,98 @@ mod tests {
         assert_eq!(
             ended.unwrap(),
             Ended::Failed("Transcription failed: HTTP 401".into())
+        );
+    }
+
+    /// Picks the agent in the window of process 4242.
+    #[derive(Default)]
+    struct FakeRecipient {
+        focus: Option<u32>,
+        refuse: bool,
+        submitted: Vec<String>,
+    }
+
+    impl Recipient for FakeRecipient {
+        fn focused(&mut self, pid: u32) {
+            self.focus = Some(pid);
+        }
+
+        fn picked(&mut self) -> Option<Result<String, String>> {
+            self.pick().transpose()
+        }
+
+        fn pick(&mut self) -> Result<Option<String>, String> {
+            match self.focus {
+                Some(4242) if self.refuse => Err("Master is not running".into()),
+                Some(4242) => Ok(Some("Master".into())),
+                _ => Ok(None),
+            }
+        }
+
+        fn submit(&mut self, text: &str) -> Result<()> {
+            self.submitted.push(text.into());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_picked_agent_gets_the_transcript_as_a_prompt_and_the_clipboard_a_copy() {
+        let mut recipient = FakeRecipient::default();
+        let (ended, lines) = run_to(
+            &mut recipient,
+            answer,
+            QUICK,
+            None,
+            vec![(Duration::from_millis(100), Control::Toggle)],
+        );
+        assert_eq!(ended.unwrap(), Ended::Submitted);
+        assert_eq!(recipient.submitted, ["hello there"]);
+        assert!(
+            lines.iter().any(
+                |line| line["event"]["message"] == "Press the shortcut again to send to Master"
+            )
+        );
+        let deliver = lines
+            .iter()
+            .find(|line| line["request"]["kind"] == "deliver")
+            .unwrap();
+        assert_eq!(deliver["request"]["intent"], "clipboard_only");
+        let completed = lines
+            .iter()
+            .find(|line| line["event"]["phase"] == "completed")
+            .unwrap();
+        assert_eq!(completed["event"]["title"], "Sent");
+        assert_eq!(
+            completed["event"]["message"],
+            "Sent the transcript to Master and copied it"
+        );
+
+        let mut refusing = FakeRecipient {
+            refuse: true,
+            ..FakeRecipient::default()
+        };
+        let (ended, lines) = run_to(
+            &mut refusing,
+            answer,
+            QUICK,
+            None,
+            vec![(Duration::from_millis(100), Control::Toggle)],
+        );
+        assert_eq!(
+            ended.unwrap(),
+            Ended::Failed("Master is not running; it is on the clipboard".into())
+        );
+        assert!(refusing.submitted.is_empty());
+        assert_eq!(
+            phases(&lines),
+            [
+                "listening",
+                "transcribing",
+                "release_keyboard",
+                "deliver",
+                "error",
+                "finished"
+            ]
         );
     }
 

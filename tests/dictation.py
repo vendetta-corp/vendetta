@@ -1,24 +1,31 @@
 #!/usr/bin/env python3
-"""Dictation plugin smoke on an owned worker, microphone, and frontend.
+"""Dictation plugin smoke on an owned worker, microphone, frontend, and agents.
 
 The worker supervises the real `muxscope-dictation` plugin with a `command`
 transcription backend. The microphone is a PipeWire loopback source this test
 creates and plays a tone into; the frontend is a script that speaks the line
-protocol and logs it. The user's audio defaults, clipboard, and windows are
-untouched, and the loopback is removed afterwards.
+protocol, reports the focus it is told, and logs it. The agents are harmless
+fixtures in panes of an owned tmux server, one shown by an attached client in
+an owned pseudo-terminal. The user's audio defaults, clipboard, windows, and
+agents are untouched, and the loopback is removed afterwards.
 
 Run: python3 tests/dictation.py [--binary target/release/muxscope]
 """
 import argparse
 import contextlib
+import fcntl
 import json
 import math
 import os
 from pathlib import Path
+import pty
+import shlex
 import struct
 import subprocess
 import sys
 import tempfile
+import termios
+import threading
 import time
 import wave
 
@@ -30,6 +37,9 @@ FRONTEND = r'''
 import json, os, sys, time
 log = open(sys.argv[1], 'a', buffering=1)
 log.write(json.dumps({'settings': json.loads(os.environ['MUXSCOPE_DICTATION_SETTINGS'])}) + '\n')
+# The shortcut's environment says which window had focus.
+if 'DICTATION_TEST_FOCUS' in os.environ:
+    print(json.dumps({'type': 'focus', 'pid': int(os.environ['DICTATION_TEST_FOCUS'])}), flush=True)
 for line in sys.stdin:
     message = json.loads(line)
     log.write(json.dumps(message) + '\n')
@@ -42,6 +52,28 @@ for line in sys.stdin:
         time.sleep(0.2)
         break
 '''
+
+# A harmless idle "codex": its status record says idle, and it logs what its
+# terminal receives.
+AGENT = r'''
+import ctypes, json, os, pathlib, sys, time, tty
+received, hooks = sys.argv[1:]
+ctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)
+pid = os.getpid()
+start = pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+record = dict(provider='codex', pid=pid, process_start=start, session_id=f'dictation-{pid}',
+              state='idle', detail='Fixture ready', updated_ms=int(time.time() * 1000))
+path = pathlib.Path(hooks) / f'{pid}.json'
+path.with_suffix('.tmp').write_text(json.dumps(record))
+path.with_suffix('.tmp').replace(path)
+tty.setraw(0)
+with open(received, 'ab', buffering=0) as log:
+    os.write(1, b'\x1b[2J\x1b[?2004h\x1b[HDICTATION FIXTURE READY')
+    while data := os.read(0, 4096):
+        log.write(data)
+'''
+
+MASTER = 'dictation-master'
 
 TRANSCRIBE = r'''
 import sys
@@ -93,21 +125,39 @@ class Owned:
     def __init__(self, root, dictation, source):
         self.root = root
         self.dictation = dictation
-        for name in ('state', 'config/muxscope', 'cache'):
+        self.source = source
+        for name in ('state/muxscope', 'config/muxscope', 'cache'):
             (root / name).mkdir(parents=True)
+        (root / 'state/muxscope').chmod(0o700)
         self.socket = str(root / 'tmux.sock')
         self.log = root / 'frontend.jsonl'
         (root / 'frontend.py').write_text(FRONTEND)
         (root / 'transcribe.py').write_text(TRANSCRIBE)
+        (root / 'agent.py').write_text(AGENT)
         tone(root / 'tone.wav')
         self.config = root / 'config/muxscope/config.toml'
+        self.configure('agent')
+        # PipeWire lives in the real runtime directory; the state directory
+        # alone gives this worker its own control and trigger sockets.
+        self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
+                    'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_CACHE_HOME': str(root / 'cache')}
+        for key in ('MUXSCOPE_CONFIG', 'MUXSCOPE_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE'):
+            self.env.pop(key, None)
+        self.tmux = ['tmux', '-S', self.socket]
+
+    def configure(self, delivery):
+        root, source = self.root, self.source
         self.config.write_text(f'''
 [master]
 socket = {json.dumps(self.socket)}
+project = "{MASTER}"
 
 [transcription]
 provider = "command"
 command = ["python3", {json.dumps(str(root / 'transcribe.py'))}]
+
+[plugins.dictation]
+delivery = "{delivery}"
 
 [plugins.dictation.recording]
 device = "pipewire:{source}"
@@ -117,16 +167,61 @@ max_seconds = 30
 command = ["python3", {json.dumps(str(root / 'frontend.py'))}, {json.dumps(str(self.log))}]
 marker = "owned"
 ''')
-        # PipeWire lives in the real runtime directory; the state directory
-        # alone gives this worker its own control and trigger sockets.
-        self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
-                    'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_CACHE_HOME': str(root / 'cache')}
-        for key in ('MUXSCOPE_CONFIG', 'MUXSCOPE_CONTROL_SOCKET'):
-            self.env.pop(key, None)
-        self.tmux = ['tmux', '-S', self.socket]
 
-    def cli(self, *arguments, check=True):
-        result = subprocess.run([str(self.dictation), *arguments], env=self.env,
+    def agent(self, session):
+        """An idle fixture agent alone in a new session; its terminal's log."""
+        received = self.root / f'received-{session}'
+        received.touch()
+        subprocess.run(self.tmux + ['new-session', '-d', '-s', session, '-x', '120', '-y', '40',
+                                    sys.executable, str(self.root / 'agent.py'), str(received),
+                                    str(self.root / 'state/muxscope')], env=self.env, check=True)
+        return received
+
+    def terminal(self, session):
+        """An owned terminal: a shell whose tmux client shows `session`."""
+        main, child = pty.openpty()
+        fcntl.ioctl(child, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
+
+        def controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(child, termios.TIOCSCTTY, 0)
+
+        shell = subprocess.Popen(['sh', '-c', f'{shlex.join(self.tmux)} attach-session -t {session}; true'],
+                                 env=self.env, stdin=child, stdout=child, stderr=child,
+                                 preexec_fn=controlling_terminal)
+        os.close(child)
+
+        def drain():
+            with contextlib.suppress(OSError):
+                while os.read(main, 65536):
+                    pass
+        threading.Thread(target=drain, daemon=True).start()
+        wait_for(lambda: subprocess.run(self.tmux + ['list-clients', '-F', '#{session_name}'], env=self.env,
+                                        capture_output=True, text=True).stdout.split() == [session],
+                 f'The owned tmux client did not attach to {session}')
+        return shell
+
+    def agents(self, binary):
+        """The agents the owned worker's tools list."""
+        requests = [
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+                'protocolVersion': '2025-11-25', 'capabilities': {},
+                'clientInfo': {'name': 'muxscope-dictation-test', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
+             'params': {'name': 'list_agents', 'arguments': {}}},
+        ]
+        result = subprocess.run([str(binary), '--socket', self.socket, '--config', str(self.config), 'mcp'],
+                                input=''.join(json.dumps(request) + '\n' for request in requests),
+                                env=self.env, capture_output=True, text=True, timeout=20)
+        for line in result.stdout.splitlines():
+            message = json.loads(line)
+            if message.get('id') == 2:
+                return message['result']['structuredContent']['agents']
+        raise AssertionError(f'list_agents did not answer: {result.stderr[-2000:]}')
+
+    def cli(self, *arguments, check=True, env=None):
+        result = subprocess.run([str(self.dictation), *arguments], env={**self.env, **(env or {})},
                                 capture_output=True, text=True, timeout=10)
         if check:
             assert result.returncode == 0, result.stderr
@@ -148,7 +243,28 @@ marker = "owned"
                         f'{worker.read_text()[-2000:] if worker.exists() else ""}')
 
 
-def smoke(owned, binary, sink):
+def dictate(owned, sink, *arguments, env=None):
+    """One recording of the tone, started with `arguments`; its frontend lines."""
+    start = len(owned.lines())
+    owned.cli('toggle', *arguments, env=env)
+    wait_for(lambda: 'listening' in owned.phases(start), owned.report('The session did not listen'))
+    subprocess.run(['pw-play', '--target', sink, str(owned.root / 'tone.wav')], check=True, timeout=20)
+    owned.cli('toggle')
+    wait_for(lambda: 'finished' in owned.phases(start), owned.report('The session did not finish'))
+    wait_for(lambda: json.loads(owned.cli('status').stdout)['status']['phase'] == 'idle',
+             'The plugin did not return to idle')
+    return owned.lines(start)
+
+
+def event(lines, phase):
+    return next(line['event'] for line in lines if line.get('event', {}).get('phase') == phase)
+
+
+def delivered(lines):
+    return next(line['request'] for line in lines if line.get('request', {}).get('kind') == 'deliver')
+
+
+def smoke(owned, binary, sink, work, master, focus):
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
         status = wait_for(lambda: (r := owned.cli('status', check=False)).returncode == 0 and r.stdout,
                           owned.report('The dictation plugin did not start'))
@@ -158,13 +274,14 @@ def smoke(owned, binary, sink):
         assert refused.returncode == 1 and 'No dictation is running' in refused.stderr, refused.stderr
         print('PASS the worker supervises the plugin; status and refusals need no session')
 
+        start = len(owned.lines())
         owned.cli('toggle')
-        wait_for(lambda: 'listening' in owned.phases(), owned.report('The session did not listen'))
+        wait_for(lambda: 'listening' in owned.phases(start), owned.report('The session did not listen'))
         subprocess.run(['pw-play', '--target', sink, str(owned.root / 'tone.wav')], check=True, timeout=20)
         listening = json.loads(owned.cli('status').stdout)['status']
         assert listening['phase'] == 'listening' and listening['recording_ms'] > 0, listening
         owned.cli('toggle')
-        wait_for(lambda: 'finished' in owned.phases(), owned.report('The session did not finish'))
+        wait_for(lambda: 'finished' in owned.phases(start), owned.report('The session did not finish'))
         lines = owned.lines()
         assert lines[0] == {'settings': {'marker': 'owned'}}
         assert any(line.get('event', {}).get('input_level', 0) > 0 for line in lines), \
@@ -172,23 +289,63 @@ def smoke(owned, binary, sink):
         ordered = [phase for phase in owned.phases() if phase != 'listening']
         assert ordered == ['transcribing', 'release_keyboard', 'deliver', 'completed', 'finished'], \
             owned.report(f'Unexpected session {ordered}')()
-        deliver = next(line for line in lines if line.get('request', {}).get('kind') == 'deliver')
-        assert deliver['request']['intent'] == 'captured_target'
-        transcript = deliver['request']['transcript']
+        deliver = delivered(lines)
+        assert deliver['intent'] == 'captured_target'
+        transcript = deliver['transcript']
         assert transcript.startswith('synthetic transcript of ') and int(transcript.split()[3]) > 48_000
-        completed = next(line['event'] for line in lines if line.get('event', {}).get('phase') == 'completed')
-        assert completed['title'] == 'Pasted', completed
+        assert event(lines, 'completed')['title'] == 'Pasted'
         wait_for(lambda: json.loads(owned.cli('status').stdout)['status']['phase'] == 'idle',
                  'The plugin did not return to idle')
-        print('PASS toggle records the owned microphone, transcribes through the worker, and delivers once')
+        assert work.read_bytes() == master.read_bytes() == b''
+        print('PASS toggle records the owned microphone, transcribes through the worker, and '
+              'pastes when no agent has focus')
+
+        wait_for(lambda: {agent['project'] for agent in owned.agents(binary)} >= {'work', MASTER},
+                 'The worker did not list the fixture agents')
+        lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(focus)})
+        deliver = delivered(lines)
+        assert deliver['intent'] == 'clipboard_only', deliver
+        completed = event(lines, 'completed')
+        assert completed['title'] == 'Sent', owned.report(f'Not sent: {completed}')()
+        wait_for(lambda: deliver['transcript'].encode() in work.read_bytes(),
+                 lambda: f'The focused agent did not get the prompt: {work.read_bytes()!r}')
+        assert work.read_bytes().endswith(b'\r'), work.read_bytes()
+        assert any((line.get('event', {}).get('message') or '').startswith('Press the shortcut again to send to ')
+                   for line in lines)
+        assert master.read_bytes() == b''
+        print('PASS the agent the focused terminal shows gets the transcript as a submitted prompt and '
+              'the clipboard a copy')
+
+        before = work.read_bytes()
+        lines = dictate(owned, sink, '--master', env={'DICTATION_TEST_FOCUS': str(focus)})
+        deliver = delivered(lines)
+        assert deliver['intent'] == 'clipboard_only', deliver
+        assert event(lines, 'completed')['message'] == 'Sent the transcript to Master and copied it'
+        assert any(line.get('event', {}).get('message') == 'Press the shortcut again to send to Master'
+                   for line in lines)
+        wait_for(lambda: deliver['transcript'].encode() in master.read_bytes(),
+                 lambda: f'Master did not get the prompt: {master.read_bytes()!r}')
+        assert work.read_bytes() == before, 'The focused agent got a Master prompt'
+        print('PASS --master sends to Master whatever has focus')
 
         start = len(owned.lines())
         owned.cli('start')
-        wait_for(lambda: 'listening' in owned.phases(start), owned.report('The second session did not listen'))
+        wait_for(lambda: 'listening' in owned.phases(start), owned.report('The canceling session did not listen'))
         owned.cli('cancel')
         wait_for(lambda: 'finished' in owned.phases(start), owned.report('The canceled session did not finish'))
         assert [p for p in owned.phases(start) if p != 'listening'] == ['canceled', 'finished']
         print('PASS cancel discards the recording without transcribing or delivering')
+
+    owned.configure('paste')
+    before = (work.read_bytes(), master.read_bytes())
+    with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
+        wait_for(lambda: owned.cli('status', check=False).returncode == 0,
+                 owned.report('The dictation plugin did not restart'))
+        lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(focus)})
+        assert delivered(lines)['intent'] == 'captured_target'
+        assert event(lines, 'completed')['title'] == 'Pasted'
+        assert (work.read_bytes(), master.read_bytes()) == before, 'delivery = "paste" sent a prompt'
+        print('PASS delivery = "paste" pastes even when the focused terminal shows an agent')
 
 
 def main():
@@ -201,13 +358,17 @@ def main():
     with microphone() as (source, sink), \
             tempfile.TemporaryDirectory(prefix='muxscope-dictation-') as directory:
         owned = Owned(Path(directory), dictation, source)
-        subprocess.run(owned.tmux + ['new-session', '-d', '-s', 'dictation', 'sleep', '600'],
-                       env=owned.env, check=True)
+        terminal = None
         try:
-            smoke(owned, binary, sink)
+            work = owned.agent('work')
+            master = owned.agent(MASTER)
+            terminal = owned.terminal('work')
+            smoke(owned, binary, sink, work, master, terminal.pid)
         finally:
             # Before the directory, and the server's socket, are removed.
             subprocess.run(owned.tmux + ['kill-server'], capture_output=True)
+            if terminal:
+                terminal.wait(timeout=10)
     print('dictation smoke passed')
 
 

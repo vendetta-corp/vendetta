@@ -40,9 +40,9 @@ messaging is explicitly configured.
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
-- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture, the passive GTK layer-shell overlay (never takes keyboard or pointer) with Noctalia's theme, and `hyprctl`/`wl-copy` delivery. The only code that knows Hyprland.
+- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the passive top-right GTK layer-shell overlay (never takes keyboard or pointer) with Noctalia's theme, and `hyprctl`/`wl-copy` delivery. The only code that knows Hyprland.
 - `plugins/dictation-macos`: the macOS menu-bar frontend (Swift): hotkeys, overlay, Accessibility paste; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner.
-- `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, transcription through the worker, and `session` (stdio, own transcription) for frontends that start it.
+- `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
@@ -295,6 +295,11 @@ messaging is explicitly configured.
   approval decisions. Integration errors must not break the local provider UI;
   never persist prompts, answers, messages, or tool arguments in Muxscope state.
 - Preserve other hooks, extensions, and existing config when installing.
+- Dictation submits only to the one agent the focused terminal shows as recording
+  starts (the active pane of its tmux client, or one running in it directly), or the unique
+  Master with `--master`, through `send_message` and its input guards. Ambiguity
+  or no agent pastes; a rejected or missing agent leaves the text on the clipboard.
+  Never retry an uncertain submission or paste after one.
 - The worker, scheduler, and plugins exit on any panic, including in background
   threads, and when a main loop's heartbeat stays quiet past its limit, so their
   supervisor restarts them; never leave a half-dead or hung process running.
@@ -330,8 +335,9 @@ supervises the real `muxscope-messaging` binary on owned state without credentia
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
 Dictation or transcription changes also run `python3 tests/dictation.py`, which has an
-owned worker supervise the real plugin, records an owned PipeWire loopback source, and
-logs a scripted frontend; it never uses the user's microphone, clipboard, or windows.
+owned worker supervise the real plugin, records an owned PipeWire loopback source,
+logs a scripted frontend, and prompts fixture agents on an owned tmux server through an
+owned terminal; it never uses the user's microphone, clipboard, windows, or agents.
 macOS dictation changes run `swift test --package-path plugins/dictation-macos`; its
 Core tests also run on Linux, while the AppKit app builds only on a Mac.
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
