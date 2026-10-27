@@ -18,6 +18,7 @@ gtk4 = { version = "0.11.4", features = ["v4_20"] }
 gtk4-layer-shell = { version = "0.8.0", features = ["v1_3"] }
 image-webp = "0.2"
 imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "webp"] }
+libc = "0.2.189"
 percent-encoding = "2"
 png = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -53,6 +54,12 @@ clap.workspace = true
 crossterm.workspace = true
 flate2.workspace = true
 futures-core.workspace = true
+libc.workspace = true
+muxscope-media = { path = "crates/media" }
+muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
+muxscope-tmux = { path = "crates/tmux" }
+muxscope-transcription = { path = "crates/transcription" }
+muxscope-ui-common = { path = "crates/ui-common" }
 png.workspace = true
 ratatui.workspace = true
 serde.workspace = true
@@ -60,11 +67,6 @@ serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
 tui-term.workspace = true
-muxscope-media = { path = "crates/media" }
-muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
-muxscope-tmux = { path = "crates/tmux" }
-muxscope-transcription = { path = "crates/transcription" }
-muxscope-ui-common = { path = "crates/ui-common" }
 
 [dev-dependencies]
 tempfile.workspace = true

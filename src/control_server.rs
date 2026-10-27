@@ -273,53 +273,13 @@ fn private_directory(path: &Path) -> Result<()> {
 }
 
 fn current_uid() -> u32 {
-    unsafe extern "C" {
-        fn geteuid() -> u32;
-    }
-    // geteuid has no failure mode and reads no memory.
-    unsafe { geteuid() }
+    muxscope_protocol::process::uid()
 }
 
 /// The connected peer's pid and uid, as recorded by the kernel.
 fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
-    use std::os::fd::AsRawFd;
-    #[repr(C)]
-    struct Credentials {
-        pid: i32,
-        uid: u32,
-        gid: u32,
-    }
-    unsafe extern "C" {
-        fn getsockopt(
-            fd: i32,
-            level: i32,
-            option: i32,
-            value: *mut std::ffi::c_void,
-            length: *mut u32,
-        ) -> i32;
-    }
-    let mut credentials = Credentials {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut length = std::mem::size_of::<Credentials>() as u32;
-    // SO_PEERCRED on a connected AF_UNIX stream; the kernel writes at most
-    // the supplied length into our own buffer.
-    let result = unsafe {
-        getsockopt(
-            stream.as_raw_fd(),
-            1,
-            17,
-            (&mut credentials as *mut Credentials).cast(),
-            &mut length,
-        )
-    };
-    ensure!(
-        result == 0 && length as usize == std::mem::size_of::<Credentials>() && credentials.pid > 0,
-        "Control socket peer credentials are unavailable"
-    );
-    Ok((credentials.pid as u32, credentials.uid))
+    muxscope_protocol::process::peer(stream)
+        .context("Control socket peer credentials are unavailable")
 }
 
 type Connections = Arc<Mutex<HashMap<u64, UnixStream>>>;
@@ -523,7 +483,7 @@ fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
         let Some((parent, name)) = processes.get(&current) else {
             break;
         };
-        let command_line = fs::read(format!("/proc/{current}/cmdline")).unwrap_or_default();
+        let command_line = muxscope_protocol::process::command_line(current).unwrap_or_default();
         if crate::providers::detect::process_provider(name, &command_line).is_some() {
             return false;
         }

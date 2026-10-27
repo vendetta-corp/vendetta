@@ -39,8 +39,8 @@ const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 16 * 1024;
 const MAX_SEEN: usize = 16_384;
 const MAX_STATE_BYTES: u64 = 4096;
-// Linux O_NOFOLLOW: state files must never follow a symlink supplied by another process.
-const NOFOLLOW: i32 = 0x20000;
+// State files must never follow a symlink supplied by another process.
+const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1094,6 +1094,44 @@ fn chat_link(key: &str) -> String {
         .collect()
 }
 
+/// The desktop's notifier: `notify-send` on Linux, AppleScript on macOS.
+#[cfg(not(target_os = "macos"))]
+const DESKTOP: &str = "notify-send";
+#[cfg(target_os = "macos")]
+const DESKTOP: &str = "osascript";
+
+#[cfg(not(target_os = "macos"))]
+fn desktop_arguments(process: &mut Process, message: &Message) {
+    let body = message
+        .body
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    process.args([
+        "--app-name=muxscope",
+        "--expire-time=10000",
+        "--",
+        &message.title,
+        &body,
+    ]);
+}
+
+/// The title and body reach the script as its arguments, never as its text.
+#[cfg(target_os = "macos")]
+fn desktop_arguments(process: &mut Process, message: &Message) {
+    process.args([
+        "-e",
+        "on run arguments",
+        "-e",
+        "display notification (item 2 of arguments) with title (item 1 of arguments)",
+        "-e",
+        "end run",
+        "--",
+        &message.title,
+        &message.body,
+    ]);
+}
+
 fn curl_quote(value: &str) -> String {
     value
         .replace('\\', "\\\\")
@@ -1106,7 +1144,7 @@ impl Backend {
         let mut backends = Vec::new();
         if settings.desktop {
             backends.push(Self::Desktop {
-                executable: executable("notify-send")?,
+                executable: executable(DESKTOP)?,
             });
         }
         if let Some(ntfy) = &settings.ntfy {
@@ -1136,18 +1174,7 @@ impl Backend {
         let (mut process, input, timeout) = match self {
             Self::Desktop { executable } => {
                 let mut process = Process::new(executable);
-                let body = message
-                    .body
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;");
-                process.args([
-                    "--app-name=muxscope",
-                    "--expire-time=10000",
-                    "--",
-                    &message.title,
-                    &body,
-                ]);
+                desktop_arguments(&mut process, message);
                 (process, None, Duration::from_secs(3))
             }
             Self::Ntfy {
@@ -1237,19 +1264,17 @@ fn run_child(
         })
         .stdout(if http { Stdio::piped() } else { Stdio::null() })
         .stderr(Stdio::null());
-    // Kill only this delivery child if its worker disappears, including SIGTERM from a
-    // service manager. The parent check closes the fork/prctl race. Linux-only by design.
+    // On Linux, kill only this delivery child if its worker disappears, including
+    // SIGTERM from a service manager; macOS has no such signal. The parent check
+    // closes the fork/prctl race.
     let parent = std::process::id() as i32;
     unsafe {
         process.pre_exec(move || {
-            unsafe extern "C" {
-                fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
-                fn getppid() -> i32;
-            }
-            if prctl(1, 9, 0, 0, 0) != 0 {
+            #[cfg(target_os = "linux")]
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if getppid() != parent {
+            if libc::getppid() != parent {
                 return Err(std::io::Error::other("Notification worker exited"));
             }
             Ok(())

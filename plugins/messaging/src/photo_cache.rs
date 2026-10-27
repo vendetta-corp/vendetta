@@ -2,10 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    },
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::PathBuf,
     time::{Duration, SystemTime},
 };
@@ -15,10 +12,10 @@ use muxscope_media::Image;
 const RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_FILES: usize = 256;
-// Linux flags, matching the worker's other private-file handling.
-const NOFOLLOW: i32 = 0x20000;
-const NONBLOCK: i32 = 0x800;
-const DIRECTORY: i32 = 0x10000;
+// Matching the worker's other private-file handling.
+const NOFOLLOW: i32 = libc::O_NOFOLLOW;
+const NONBLOCK: i32 = libc::O_NONBLOCK;
+const DIRECTORY: i32 = libc::O_DIRECTORY;
 
 /// Private attachments outlive worker restarts, but never enter its checkpoint.
 /// File modification times are the only persisted retention metadata.
@@ -50,9 +47,7 @@ impl Cache {
         };
         let mut cache = Self {
             path,
-            owner: fs::metadata("/proc/self")
-                .context("Cannot determine photo cache owner")?
-                .uid(),
+            owner: muxscope_protocol::process::uid(),
         };
         cache.cleanup()?;
         Ok(cache)
@@ -173,7 +168,8 @@ impl Cache {
             Err(error) => return Err(error).context("Cannot safely open photo cache directory"),
         };
         let directory = Directory {
-            anchored: PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())),
+            anchored: muxscope_protocol::process::anchored(&file)
+                .context("Cannot anchor photo cache directory")?,
             file,
         };
         self.validate_directory(&directory)?;
@@ -376,7 +372,7 @@ mod tests {
         let stored = cache.put(&image).unwrap();
         let metadata = fs::metadata(&stored).unwrap();
         assert_eq!(metadata.mode() & 0o7777, 0o600);
-        assert_eq!(metadata.uid(), fs::metadata("/proc/self").unwrap().uid());
+        assert_eq!(metadata.uid(), muxscope_protocol::process::uid());
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o700);
         assert!(recognized_name(
             stored.file_name().unwrap().to_str().unwrap()
@@ -531,7 +527,7 @@ mod tests {
         let future = fixture(&path, 3, 10, now + RETENTION);
         let cache = Cache {
             path,
-            owner: fs::metadata("/proc/self").unwrap().uid(),
+            owner: muxscope_protocol::process::uid(),
         };
         let directory = cache.directory(false).unwrap().unwrap();
         assert_eq!(cache.clean(&directory, now).unwrap(), (2, 20));

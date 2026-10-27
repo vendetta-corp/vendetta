@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SCHEDULES: usize = 1024;
-const NOFOLLOW: i32 = 0x20000;
-const NONBLOCK: i32 = 0x800;
+const NOFOLLOW: i32 = libc::O_NOFOLLOW;
+const NONBLOCK: i32 = libc::O_NONBLOCK;
 
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -394,7 +394,7 @@ fn private_directory(dir: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(dir)?;
     ensure!(
         meta.is_dir()
-            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.uid() == muxscope_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "Schedule directory must be private, owned, and not a symlink"
     );
@@ -402,9 +402,7 @@ fn private_directory(dir: &Path) -> Result<()> {
 }
 
 fn nonce() -> Result<String> {
-    Ok(fs::read_to_string("/proc/sys/kernel/random/uuid")?
-        .trim()
-        .to_owned())
+    muxscope_protocol::process::uuid()
 }
 
 // Canonicalize existing ancestors as well as sockets; a not-yet-created server
@@ -1452,18 +1450,15 @@ fn redact(error: &str, prompt: &str) -> String {
 }
 
 fn process_start(pid: u32) -> Result<String> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
-    let fields = stat.rsplit_once(')').context("Invalid process stat")?.1;
+    let start = muxscope_protocol::process::process_start(pid);
+    ensure!(!start.is_empty(), "Missing process start");
     ensure!(
-        !matches!(fields.split_whitespace().next(), Some("Z" | "X" | "x")),
+        !muxscope_protocol::process::zombie(pid),
         "Schedule worker has exited"
     );
-    let start = fields
-        .split_whitespace()
-        .nth(19)
-        .context("Missing process start")?;
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    Ok(format!("{}:{start}", boot.trim()))
+    let boot = muxscope_protocol::process::boot_id();
+    anyhow::ensure!(!boot.is_empty(), "This boot is unknown");
+    Ok(format!("{boot}:{start}"))
 }
 
 fn worker_alive(worker: &Worker) -> bool {

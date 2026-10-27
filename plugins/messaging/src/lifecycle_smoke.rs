@@ -24,7 +24,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     );
     let metadata = fs::symlink_metadata(&owned).unwrap();
     assert_eq!(metadata.mode() & 0o777, 0o700);
-    assert_eq!(metadata.uid(), fs::metadata("/proc/self").unwrap().uid());
+    assert_eq!(metadata.uid(), muxscope_protocol::process::uid());
     let socket_metadata = fs::symlink_metadata(&socket).unwrap();
     assert!(!socket_metadata.file_type().is_symlink());
     assert_eq!(socket_metadata.uid(), metadata.uid());

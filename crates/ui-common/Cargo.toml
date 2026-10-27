@@ -6,6 +6,7 @@ description = "Presentation code the Muxscope chooser shares with its HUD and ta
 license = "AGPL-3.0-only"
 
 [dependencies]
+libc.workspace = true
 anyhow.workspace = true
 ratatui.workspace = true
 serde.workspace = true

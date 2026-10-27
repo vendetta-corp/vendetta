@@ -96,9 +96,7 @@ fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
         };
         // Only absence proves death: permissions and transient read failures
         // must never remove the last known status of a live agent.
-        if fs::metadata(format!("/proc/{}", hook.pid))
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        {
+        if !muxscope_protocol::process::alive(hook.pid) {
             let _ = fs::remove_file(path);
             continue;
         }
@@ -259,7 +257,7 @@ fn hook_ancestor(
         let command_line = if matches!(name.as_str(), "node" | "nodejs" | "bun" | "MainThread")
             || name.starts_with("python")
         {
-            fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()
+            muxscope_protocol::process::command_line(pid).unwrap_or_default()
         } else {
             Vec::new()
         };

@@ -44,7 +44,7 @@ fn private_directory(path: &Path) -> Result<File> {
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
         metadata.is_dir()
-            && metadata.uid() == fs::metadata("/proc/self")?.uid()
+            && metadata.uid() == muxscope_protocol::process::uid()
             && metadata.mode() & 0o077 == 0,
         "Lifecycle directory must be private and owned by you"
     );
@@ -59,12 +59,12 @@ fn private_directory(path: &Path) -> Result<File> {
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(0x20000 | 0x800)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let metadata = file.metadata()?;
     ensure!(
         metadata.is_file()
-            && metadata.uid() == fs::metadata("/proc/self")?.uid()
+            && metadata.uid() == muxscope_protocol::process::uid()
             && metadata.mode() & 0o077 == 0
             && metadata.len() <= 8 * 1024 * 1024,
         "Unsafe lifecycle state file"

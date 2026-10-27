@@ -29,9 +29,9 @@ pub(crate) const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4
 pub(crate) const MAX_IMAGES: usize = 10;
 // A full ten-image record must fit, but 64 records must not accumulate 5 GiB.
 const MAX_BATCH_IMAGE_BYTES: usize = MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
-pub(crate) const NOFOLLOW: i32 = 0x20000;
-pub(crate) const NONBLOCK: i32 = 0x800;
-pub(crate) const DIRECTORY: i32 = 0x10000;
+pub(crate) const NOFOLLOW: i32 = libc::O_NOFOLLOW;
+pub(crate) const NONBLOCK: i32 = libc::O_NONBLOCK;
+pub(crate) const DIRECTORY: i32 = libc::O_DIRECTORY;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Message {

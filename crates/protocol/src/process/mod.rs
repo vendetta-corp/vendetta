@@ -1,0 +1,283 @@
+//! What Muxscope learns about processes from the kernel: Linux's `/proc`,
+//! or macOS's `proc_pidinfo` and `sysctl`. A process is identified by its
+//! pid and start time together, within one boot; a pid alone is never
+//! trusted.
+use anyhow::Result;
+use std::{collections::HashMap, fs::File, io::Read, os::unix::net::UnixStream, path::PathBuf};
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod imp;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
+
+/// The most of a process's environment ever read.
+pub const MAX_ENVIRONMENT: usize = 256 * 1024;
+
+/// When a process started, as the kernel records it: one integer, empty when
+/// it is gone. Equal only for the same process within one boot.
+pub fn process_start(pid: u32) -> String {
+    imp::start(pid).unwrap_or_default()
+}
+
+/// Whether a process has ended and waits for its parent to reap it.
+pub fn zombie(pid: u32) -> bool {
+    imp::zombie(pid)
+}
+
+/// Whether a process has a controlling terminal.
+pub fn terminal(pid: u32) -> bool {
+    imp::terminal(pid)
+}
+
+/// Whether a process is in its terminal's foreground process group; `None`
+/// when it is gone.
+pub fn foreground(pid: u32) -> Option<bool> {
+    imp::foreground(pid)
+}
+
+/// This boot's identity, empty when the kernel does not say.
+pub fn boot_id() -> &'static str {
+    static BOOT: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| imp::boot_id().unwrap_or_default());
+    &BOOT
+}
+
+/// Every process: its parent and its name, the start of its program's name
+/// as the kernel keeps it.
+pub fn table() -> HashMap<u32, (u32, String)> {
+    imp::table()
+}
+
+/// One process's parent and name.
+pub fn info(pid: u32) -> Option<(u32, String)> {
+    imp::info(pid)
+}
+
+/// This process's effective user.
+pub fn uid() -> u32 {
+    // SAFETY: geteuid has no failure mode and reads no memory.
+    unsafe { libc::geteuid() }
+}
+
+/// The user a process runs as.
+pub fn owner(pid: u32) -> Option<u32> {
+    imp::owner(pid)
+}
+
+/// Whether a process with this pid exists, whoever runs it. Only its absence
+/// proves it gone.
+pub fn alive(pid: u32) -> bool {
+    imp::alive(pid)
+}
+
+/// A process's arguments, each ending in NUL, as Linux's `cmdline` has them.
+pub fn command_line(pid: u32) -> Option<Vec<u8>> {
+    imp::command_line(pid)
+}
+
+/// A process's environment, `NAME=value` entries each ending in NUL, at most
+/// [`MAX_ENVIRONMENT`] bytes.
+pub fn environment(pid: u32) -> Option<Vec<u8>> {
+    imp::environment(pid)
+}
+
+/// A process's working directory.
+pub fn cwd(pid: u32) -> Option<PathBuf> {
+    imp::cwd(pid)
+}
+
+/// The program a process runs.
+pub fn executable(pid: u32) -> Option<PathBuf> {
+    imp::executable(pid)
+}
+
+/// The program file a process runs, where the kernel can still name it after
+/// a reinstall replaced it.
+pub fn program(pid: u32) -> Option<std::fs::Metadata> {
+    imp::program(pid)
+}
+
+/// The files a process has open.
+pub fn open_files(pid: u32) -> Vec<PathBuf> {
+    imp::open_files(pid)
+}
+
+/// What a process's descriptor `fd` names, such as its terminal for 0.
+pub fn descriptor(pid: u32, fd: u32) -> Option<PathBuf> {
+    imp::descriptor(pid, fd)
+}
+
+/// The pid and user of a connected Unix socket's peer, as the kernel
+/// recorded them.
+pub fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
+    imp::peer(stream)
+}
+
+/// A path naming the directory open as `directory`, through which names
+/// inside it resolve. On Linux it goes through the descriptor itself, so a
+/// directory renamed or replaced meanwhile cannot redirect them; macOS can
+/// only give the directory's current path.
+pub fn anchored(directory: &impl std::os::fd::AsRawFd) -> std::io::Result<PathBuf> {
+    imp::anchored(directory.as_raw_fd())
+}
+
+/// One exact process, held so that a signal never reaches another process
+/// that later takes its pid, and so that its exit can be awaited.
+pub struct Pinned(imp::Pinned);
+
+impl Pinned {
+    /// Pin the process now running as `pid`.
+    pub fn pin(pid: u32) -> std::io::Result<Self> {
+        imp::Pinned::pin(pid).map(Self)
+    }
+
+    /// Send SIGTERM to the pinned process alone, never its process group.
+    pub fn terminate(&self) -> std::io::Result<()> {
+        self.0.terminate()
+    }
+
+    /// Wait up to `timeout` for the pinned process to exit: `true` once it
+    /// has.
+    pub fn wait(&self, timeout: std::time::Duration) -> std::io::Result<bool> {
+        self.0.wait(timeout)
+    }
+}
+
+/// A random version 4 UUID, in lowercase.
+pub fn uuid() -> Result<String> {
+    let mut bytes = [0_u8; 16];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    ))
+}
+
+/// `socket,pid` of a tmux server extended with its process start time and the
+/// boot, or empty when either is unknown.
+pub fn server_identity(server: &str) -> String {
+    let Some(pid) = server
+        .rsplit_once(',')
+        .and_then(|(_, pid)| pid.parse::<u32>().ok())
+    else {
+        return String::new();
+    };
+    let start = process_start(pid);
+    if start.is_empty() || boot_id().is_empty() {
+        String::new()
+    } else {
+        format!("{server},{start},{}", boot_id())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::net::UnixListener, process::Command};
+
+    #[test]
+    fn this_process_is_seen_as_the_kernel_records_it() {
+        let pid = std::process::id();
+        assert!(!process_start(pid).is_empty());
+        assert_eq!(process_start(pid), process_start(pid));
+        assert!(!boot_id().is_empty());
+        assert_eq!(owner(pid), Some(uid()));
+        assert!(alive(pid));
+        let (parent, _) = info(pid).unwrap();
+        assert_eq!(table().get(&pid).map(|(parent, _)| *parent), Some(parent));
+        assert_eq!(cwd(pid), std::env::current_dir().ok());
+        assert_eq!(
+            executable(pid).and_then(|path| path.canonicalize().ok()),
+            std::env::current_exe()
+                .ok()
+                .and_then(|path| path.canonicalize().ok())
+        );
+        let arguments = command_line(pid).unwrap();
+        assert!(arguments.ends_with(b"\0"));
+        let first = arguments.split(|byte| *byte == 0).next().unwrap();
+        assert!(!first.is_empty());
+        let environment = environment(pid).unwrap();
+        assert!(
+            environment
+                .split(|byte| *byte == 0)
+                .any(|entry| entry.starts_with(b"PATH="))
+        );
+    }
+
+    #[test]
+    fn a_child_is_named_and_its_files_and_end_are_seen() {
+        let directory = tempfile::tempdir().unwrap();
+        let held = directory.path().join("held");
+        std::fs::write(&held, "").unwrap();
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg("exec 3<\"$1\"; exec sleep 30")
+            .arg("sh")
+            .arg(&held)
+            .current_dir(directory.path())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while info(pid).is_none_or(|(_, name)| name != "sleep") {
+            assert!(std::time::Instant::now() < deadline, "{:?}", info(pid));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(info(pid).unwrap().0, std::process::id());
+        let held = held.canonicalize().unwrap();
+        assert!(
+            open_files(pid)
+                .iter()
+                .any(|path| path.canonicalize().ok().as_ref() == Some(&held)),
+            "{:?}",
+            open_files(pid)
+        );
+        assert_eq!(
+            cwd(pid).and_then(|path| path.canonicalize().ok()),
+            directory.path().canonicalize().ok()
+        );
+        let arguments = command_line(pid).unwrap();
+        assert!(
+            arguments
+                .split(|byte| *byte == 0)
+                .any(|argument| argument == b"30")
+        );
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!alive(pid));
+        assert!(process_start(pid).is_empty());
+    }
+
+    #[test]
+    fn a_socket_peer_is_this_process() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("socket");
+        let listener = UnixListener::bind(&path).unwrap();
+        let _client = UnixStream::connect(&path).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        assert_eq!(peer(&server).unwrap(), (std::process::id(), uid()));
+    }
+
+    #[test]
+    fn uuids_are_random_version_four() {
+        let (first, second) = (uuid().unwrap(), uuid().unwrap());
+        assert_ne!(first, second);
+        assert_eq!(first.len(), 36);
+        assert_eq!(&first[14..15], "4");
+        assert!("89ab".contains(&first[19..20]));
+        assert!(
+            first
+                .chars()
+                .all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+    }
+}

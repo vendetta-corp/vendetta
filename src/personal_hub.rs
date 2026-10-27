@@ -278,13 +278,10 @@ impl Drop for Process {
     }
 }
 fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
-    unsafe extern "C" {
-        fn fcntl(fd: i32, command: i32, ...) -> i32;
-    }
     let fd = pipe.as_raw_fd();
-    let flags = unsafe { fcntl(fd, 3) };
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     ensure!(
-        flags >= 0 && unsafe { fcntl(fd, 4, flags | 0x800) } >= 0,
+        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
         "Could not bound personal hub pipe"
     );
     Ok(())

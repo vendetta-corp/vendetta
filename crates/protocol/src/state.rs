@@ -8,8 +8,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Linux O_NOFOLLOW: state files must never follow a symlink supplied by another process.
-const NOFOLLOW: i32 = 0x20000;
+// State files must never follow a symlink supplied by another process.
+const NOFOLLOW: i32 = libc::O_NOFOLLOW;
+
+/// The user's private directory for sockets and other files that end with the
+/// session: `$XDG_RUNTIME_DIR`, or on macOS, which has none, the user's own
+/// temporary directory.
+pub fn runtime_directory() -> Option<PathBuf> {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| cfg!(target_os = "macos").then(env::temp_dir))
+}
 
 /// Muxscope's per-user state root: `$XDG_STATE_HOME/muxscope`, else
 /// `$HOME/.local/state/muxscope`.
@@ -38,9 +48,7 @@ pub fn private_state_directory(dir: &Path) -> Result<()> {
         .context("Create notification state directory")?;
     let meta = fs::symlink_metadata(dir)?;
     ensure!(
-        meta.is_dir()
-            && meta.uid() == fs::metadata("/proc/self")?.uid()
-            && meta.mode() & 0o077 == 0,
+        meta.is_dir() && meta.uid() == crate::process::uid() && meta.mode() & 0o077 == 0,
         "Notification state directory must be owned by you, not a symlink, and private (mode 0700)"
     );
     Ok(())

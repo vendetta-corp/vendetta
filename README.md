@@ -46,8 +46,8 @@ The chooser itself needs no service, network, or credentials.
 
 ## Install
 
-Requires Linux, tmux 3.3+ (tested with 3.7c), GNU coreutils, and a stable Rust
-toolchain. Nerd Fonts and fontconfig are optional; every glyph has a text fallback.
+Requires Linux or [macOS](#macos), tmux 3.3+ (tested with 3.7c), and a stable
+Rust toolchain. Nerd Fonts and fontconfig are optional; every glyph has a text fallback.
 
 ```sh
 git clone https://git.example.com/gngeorgiev/muxscope.git
@@ -117,6 +117,14 @@ Rerun `install.sh`. Running processes keep their old code until restarted:
 - Restart omp and OpenCode agents, which need it to load updated integrations.
 
 Codex and Claude hooks use the new binary on their next event.
+
+### macOS
+
+`install.sh` works the same on macOS 13 or newer, with tmux from Homebrew. There,
+launchd runs the notification worker and the scheduler from login, as
+`dev.muxscope.notify` and `dev.muxscope.schedule` in `~/Library/LaunchAgents`,
+with the `PATH` you install from. Desktop notifications go to Notification
+Center. The Kitty and Hyprland pieces are Linux-only.
 
 ## tmux setup
 

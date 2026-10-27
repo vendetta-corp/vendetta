@@ -137,9 +137,10 @@ impl Receipt {
         {
             return false;
         }
-        let Ok(current) = fs::read_to_string("/proc/sys/kernel/random/boot_id") else {
+        let current = muxscope_protocol::process::boot_id();
+        if current.is_empty() {
             return false;
-        };
+        }
         boot != current.trim() || crate::history::process_exited(self.pane_pid, &self.pane_start)
     }
 }
@@ -164,12 +165,12 @@ impl Guard {
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .custom_flags(0x20000 | 0x800)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(dir.join("launch.lock"))?;
         let meta = lock.metadata()?;
         ensure!(
             meta.is_file()
-                && meta.uid() == fs::metadata("/proc/self")?.uid()
+                && meta.uid() == muxscope_protocol::process::uid()
                 && meta.mode() & 0o077 == 0,
             "Master lock must be a private owned regular file"
         );
@@ -196,7 +197,7 @@ impl Guard {
             "Unsettled Master launch receipt; manual recovery required"
         );
         let mut file = OpenOptions::new().write(true).create_new(true)
-            .mode(0o600).custom_flags(0x20000 | 0x800)
+            .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(self.dir.join("intent.json"))
             .context("Master startup was already attempted; inspect the Master and recover its launch intent manually")?;
         let result = (|| -> Result<()> {
@@ -219,7 +220,7 @@ impl Guard {
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .custom_flags(0x20000 | 0x800)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(self.dir.join("receipt.json"))?;
         serde_json::to_writer(&mut file, receipt)?;
         file.sync_all()?;
@@ -230,7 +231,7 @@ impl Guard {
     fn receipt(&self) -> Result<Option<Receipt>> {
         let file = match OpenOptions::new()
             .read(true)
-            .custom_flags(0x20000 | 0x800)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(self.dir.join("receipt.json"))
         {
             Ok(file) => file,
@@ -240,7 +241,7 @@ impl Guard {
         let meta = file.metadata()?;
         ensure!(
             meta.is_file()
-                && meta.uid() == fs::metadata("/proc/self")?.uid()
+                && meta.uid() == muxscope_protocol::process::uid()
                 && meta.mode() & 0o077 == 0
                 && meta.len() <= 64 * 1024,
             "Invalid Master launch receipt"
@@ -282,7 +283,7 @@ fn private_directory(dir: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(dir)?;
     ensure!(
         meta.is_dir()
-            && meta.uid() == fs::metadata("/proc/self")?.uid()
+            && meta.uid() == muxscope_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "Master journal directory must be private, owned, and not a symlink"
     );
@@ -323,8 +324,8 @@ mod tests {
     use crate::host::Host;
 
     fn directory() -> PathBuf {
-        let nonce = fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap();
-        let path = std::env::temp_dir().join(format!("muxscope-master-start-{}", nonce.trim()));
+        let nonce = muxscope_protocol::process::uuid().unwrap();
+        let path = std::env::temp_dir().join(format!("muxscope-master-start-{nonce}"));
         private_directory(&path).unwrap();
         path
     }
@@ -333,7 +334,7 @@ mod tests {
         let pid = std::process::id();
         let start = crate::codex::process_start(pid);
         assert!(!start.is_empty());
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let boot = muxscope_protocol::process::boot_id();
         Receipt {
             target: "$1:@2.%3".into(),
             server: format!("/tmp/master-test.sock,{pid},{start},{}", boot.trim()),
@@ -351,7 +352,7 @@ mod tests {
                 guard.claim("Master").unwrap();
             }
             let mut receipt = live_receipt();
-            let previous = fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap();
+            let previous = muxscope_protocol::process::uuid().unwrap();
             let (server, current) = receipt.server.rsplit_once(',').unwrap();
             assert_ne!(previous.trim(), current);
             receipt.server = format!("{server},{}", previous.trim());

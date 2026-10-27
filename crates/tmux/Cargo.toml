@@ -6,6 +6,7 @@ description = "The tmux host Muxscope shows agents in"
 license = "AGPL-3.0-only"
 
 [dependencies]
+libc.workspace = true
 anyhow.workspace = true
 crossterm.workspace = true
 serde.workspace = true

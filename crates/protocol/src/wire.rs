@@ -2,7 +2,6 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    env,
     io::{BufRead, Read, Write},
     path::PathBuf,
 };
@@ -136,10 +135,8 @@ pub fn read_frame<R: BufRead>(reader: &mut R) -> Result<Option<Frame>> {
 /// The worker's control socket, private to the current user. One worker
 /// serves each state directory.
 pub fn socket_path() -> Result<PathBuf> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .context("XDG_RUNTIME_DIR is required for the control socket")?;
+    let runtime =
+        crate::runtime_directory().context("XDG_RUNTIME_DIR is required for the control socket")?;
     // FNV-1a keeps the path short enough for sockaddr_un.
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in crate::state_directory().as_os_str().as_encoded_bytes() {

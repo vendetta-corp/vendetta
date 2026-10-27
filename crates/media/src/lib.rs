@@ -4,20 +4,17 @@ use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Parser, Tag};
 use std::{
     collections::HashSet,
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{self, Cursor, Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
 
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: usize = 64_000_000;
-// Linux flags, matching the messaging worker's safe-file handling.
-const NOFOLLOW: i32 = 0x20000;
-const NONBLOCK: i32 = 0x800;
+// Matching the messaging worker's safe-file handling.
+const NOFOLLOW: i32 = libc::O_NOFOLLOW;
+const NONBLOCK: i32 = libc::O_NONBLOCK;
 
 /// Extract attachments from the complete accepted final reply, never a text fragment.
 /// Markdown code and ordinary paths are not references; remote URLs are never fetched.
@@ -172,11 +169,8 @@ impl Image {
                 Component::Normal(name) => {
                     directory = OpenOptions::new()
                         .read(true)
-                        .custom_flags(NOFOLLOW | NONBLOCK | 0x10000)
-                        .open(
-                            Path::new(&format!("/proc/self/fd/{}", directory.as_raw_fd()))
-                                .join(name),
-                        )
+                        .custom_flags(NOFOLLOW | NONBLOCK | libc::O_DIRECTORY)
+                        .open(muxscope_protocol::process::anchored(&directory)?.join(name))
                         .context("Cannot safely open image artifact directory")?;
                 }
                 _ => anyhow::bail!("Image artifact root contains traversal"),
@@ -187,7 +181,7 @@ impl Image {
             let Component::Normal(name) = component else {
                 anyhow::bail!("Scoped image path contains traversal");
             };
-            let path = Path::new(&format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
+            let path = muxscope_protocol::process::anchored(&directory)?.join(name);
             if components.peek().is_none() {
                 let file = OpenOptions::new()
                     .read(true)
@@ -198,7 +192,7 @@ impl Image {
             }
             directory = OpenOptions::new()
                 .read(true)
-                .custom_flags(NOFOLLOW | NONBLOCK | 0x10000)
+                .custom_flags(NOFOLLOW | NONBLOCK | libc::O_DIRECTORY)
                 .open(path)
                 .context("Cannot safely open image artifact directory")?;
         }
@@ -207,9 +201,7 @@ impl Image {
 
     fn read_file(mut file: File) -> Result<Self> {
         let before = file.metadata().context("Cannot inspect image file")?;
-        let owner = fs::metadata("/proc/self")
-            .context("Cannot determine image file owner")?
-            .uid();
+        let owner = muxscope_protocol::process::uid();
         ensure!(
             before.is_file() && before.uid() == owner && before.nlink() == 1,
             "Image must be an owned regular file with one hard link"
@@ -330,7 +322,10 @@ impl Image {
 mod tests {
     use super::*;
     use base64::Engine;
-    use std::os::unix::{ffi::OsStrExt, fs::symlink, net::UnixListener};
+    use std::{
+        fs,
+        os::unix::{ffi::OsStrExt, fs::symlink, net::UnixListener},
+    };
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         // A real one-pixel PNG; altered dimensions are synthetic probe fixtures, not decoded.

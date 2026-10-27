@@ -27,7 +27,8 @@ impl Chooser {
         let record = Record {
             pid,
             start: process_start(pid),
-            tty: fs::read_link("/proc/self/fd/0")?,
+            tty: crate::process::descriptor(pid, 0)
+                .ok_or_else(|| std::io::Error::other("This process has no terminal"))?,
             client: client.map(str::to_owned),
         };
         let path = directory.join(format!("{pid}.json"));

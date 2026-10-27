@@ -764,15 +764,13 @@ pub(crate) struct Screen {
 }
 
 fn mutation_id() -> String {
-    let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
-        .map(|id| id.trim().to_owned())
-        .unwrap_or_else(|_| {
-            format!(
-                "{}-{}",
-                std::process::id(),
-                Utc::now().timestamp_nanos_opt().unwrap_or_default()
-            )
-        });
+    let id = muxscope_protocol::process::uuid().unwrap_or_else(|_| {
+        format!(
+            "{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        )
+    });
     format!("tui-{id}")
 }
 

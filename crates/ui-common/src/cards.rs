@@ -44,8 +44,7 @@ pub fn key(namespace: &str, id: &str) -> String {
 }
 
 fn minimized_file(key: &str) -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
+    muxscope_protocol::runtime_directory()
         .unwrap_or_else(std::env::temp_dir)
         .join("muxscope/panels")
         .join(format!("{key}.minimized"))

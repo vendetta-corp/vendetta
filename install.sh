@@ -11,7 +11,12 @@ install_binary() (
         chmod 755 -- "$destination" || return $?
         return 0
     fi
-    mv -fT -- "$temporary" "$destination"
+    # BSD mv has no -T: a directory there would take the binary inside it.
+    if [[ -d "$destination" ]]; then
+        printf '%s is a directory\n' "$destination" >&2
+        return 1
+    fi
+    mv -f -- "$temporary" "$destination"
 )
 
 # Keep the always-on schedule worker on the newly installed binary. An existing
@@ -36,6 +41,41 @@ install_schedule_service() (
     "$HOME/.local/bin/muxscope" schedule stop >/dev/null || true
     systemctl --user restart muxscope-schedule.service
     printf 'Restarted muxscope-schedule.service on the installed binary.\n'
+)
+
+# On macOS, launchd keeps a worker running from login on the installed binary,
+# with the installer's PATH for provider executables. The running worker stops
+# through its own command first, as systemd's ExecStop does.
+install_launch_agent() (
+    set -euo pipefail
+    local name="$1" agents="$HOME/Library/LaunchAgents" domain
+    local label="dev.muxscope.$name"
+    local plist="$agents/$label.plist" binary="$HOME/.local/bin/muxscope"
+    domain="gui/$(id -u)"
+    xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
+    mkdir -p -- "$agents"
+    cat >"$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$label</string>
+    <key>ProgramArguments</key>
+    <array><string>$(xml "$binary")</string><string>$name</string><string>run</string></array>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>$(xml "$PATH")</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>5</integer>
+    <!-- Agents and tmux servers the worker started outlive it. -->
+    <key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>
+PLIST
+    "$binary" "$name" stop >/dev/null 2>&1 || true
+    launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+    launchctl bootstrap "$domain" "$plist"
+    printf 'Started %s on the installed binary.\n' "$label"
 )
 
 # Install a Muxscope skill into the shared skills folder and link it for agents
@@ -71,12 +111,14 @@ install_web() (
     trap 'rm -rf -- "$staging"' EXIT
     cp -R -- "$source/dist/." "$staging/"
     chmod -R u=rwX,go=rX -- "$staging"
+    # Each rename's target is gone first, so mv never moves into a directory.
+    rm -rf -- "${destination}.old"
     if [[ -d "$destination" ]]; then
-        mv -T -- "$destination" "${destination}.old"
-        mv -T -- "$staging" "$destination"
+        mv -- "$destination" "${destination}.old"
+        mv -- "$staging" "$destination"
         rm -rf -- "${destination}.old"
     else
-        mv -T -- "$staging" "$destination"
+        mv -- "$staging" "$destination"
     fi
 )
 
@@ -92,8 +134,12 @@ main() {
     install_binary target/release/muxscope-hud-kitty "$HOME/.local/bin/muxscope-hud-kitty"
     install_binary target/release/muxscope-tabs "$HOME/.local/bin/muxscope-tabs"
     install_binary target/release/muxscope-dictation "$HOME/.local/bin/muxscope-dictation"
+    if [[ "$(uname -s)" == Darwin ]]; then
+        # The macOS HUD draws through the Muxscope app; this is its core.
+        cargo build --release --locked -p muxscope-hud
+        install_binary target/release/muxscope-hud "$HOME/.local/bin/muxscope-hud"
     # The Hyprland dictation frontend and HUD need GTK 4 and gtk4-layer-shell.
-    if pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null; then
+    elif pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null; then
         local desktop
         for desktop in dictation-hyprland hud; do
             cargo build --release --locked -p "muxscope-$desktop"
@@ -102,7 +148,12 @@ main() {
     fi
     install -m 755 integrations/muxscope-aider "$HOME/.local/bin/muxscope-aider"
     install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"
-    install_schedule_service integrations/muxscope-schedule.service
+    if [[ "$(uname -s)" == Darwin ]]; then
+        install_launch_agent notify
+        install_launch_agent schedule
+    else
+        install_schedule_service integrations/muxscope-schedule.service
+    fi
     install_skill integrations/skills/muxscope-pages
     install_web web
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/config.toml"

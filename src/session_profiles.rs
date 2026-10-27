@@ -69,7 +69,7 @@ pub(crate) fn process_marker(pid: u32, start: &str) -> Option<String> {
     if start.is_empty() || crate::codex::process_start(pid) != start {
         return None;
     }
-    let raw = fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let raw = muxscope_protocol::process::environment(pid)?;
     if crate::codex::process_start(pid) != start {
         return None;
     }
@@ -93,7 +93,7 @@ impl Store {
             .mode(0o700)
             .create(dir)?;
         let metadata = fs::symlink_metadata(dir)?;
-        let uid = fs::metadata("/proc/self")?.uid();
+        let uid = muxscope_protocol::process::uid();
         ensure!(
             metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0,
             "Session profile metadata directory is not private"
@@ -104,13 +104,13 @@ impl Store {
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .custom_flags(0x20000 | 0x800)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(dir.join("lock"))?;
         private_file(&lock, uid)?;
         lock.lock()?;
         let snapshots: Vec<Snapshot> = match OpenOptions::new()
             .read(true)
-            .custom_flags(0x20000 | 0x800)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(dir.join("snapshots.json"))
         {
             Ok(file) => {
@@ -167,13 +167,13 @@ impl Store {
             raw.len() as u64 <= MAX_BYTES,
             "Session profile metadata capacity reached"
         );
-        let nonce = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
-        let temporary = self.dir.join(format!("{}.tmp", nonce.trim()));
+        let nonce = muxscope_protocol::process::uuid()?;
+        let temporary = self.dir.join(format!("{nonce}.tmp"));
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .custom_flags(0x20000)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(&temporary)?;
         let result = (|| -> Result<()> {
             file.write_all(&raw)?;
@@ -194,9 +194,7 @@ impl Store {
             self.snapshots.len() < LIMIT,
             "Session profile snapshot capacity reached; refusing an untracked launch"
         );
-        let token = fs::read_to_string("/proc/sys/kernel/random/uuid")?
-            .trim()
-            .to_owned();
+        let token = muxscope_protocol::process::uuid()?;
         ensure!(token_valid(&token), "Invalid snapshot token");
         self.snapshots.push(Snapshot {
             token: token.clone(),

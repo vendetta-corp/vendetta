@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(supervisor.states()["fake"], "running");
         drop(supervisor);
         assert_eq!(supervision.plugin(pid), None);
-        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        assert!(!muxscope_protocol::process::alive(pid));
     }
 
     #[test]

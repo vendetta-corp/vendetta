@@ -1,0 +1,238 @@
+//! Processes as Linux's `/proc` shows them.
+use anyhow::{Result, ensure};
+use std::{
+    collections::HashMap,
+    fs, io,
+    io::Read,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::fs::MetadataExt,
+        unix::net::UnixStream,
+    },
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+/// A pidfd: it names one process for as long as it is open.
+pub struct Pinned(OwnedFd);
+
+impl Pinned {
+    pub fn pin(pid: u32) -> io::Result<Self> {
+        let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+        // pidfd_open atomically sets CLOEXEC and never signals the target.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // This newly opened descriptor has one owner on every return path.
+        Ok(Self(unsafe { OwnedFd::from_raw_fd(fd as i32) }))
+    }
+
+    pub fn terminate(&self) -> io::Result<()> {
+        // Never retried, even when the call reports an interruption.
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                self.0.as_raw_fd(),
+                libc::SIGTERM,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        };
+        if result < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// The pidfd reads as ready once the process has exited, and hangs up
+    /// once it has been reaped.
+    pub fn wait(&self, timeout: Duration) -> io::Result<bool> {
+        let deadline = Instant::now() + timeout;
+        let mut fd = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let milliseconds = remaining.as_millis().min(i32::MAX as u128) as i32;
+            let result = unsafe { libc::poll(&mut fd, 1, milliseconds) };
+            if result < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            if result == 0 {
+                return Ok(false);
+            }
+            if fd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                return Err(io::Error::other("The process's exit could not be observed"));
+            }
+            return Ok(fd.revents & (libc::POLLIN | libc::POLLHUP) != 0);
+        }
+    }
+}
+
+/// The start time, in clock ticks after boot: the 22nd field of `stat`.
+pub fn start(pid: u32) -> Option<String> {
+    stat(pid)?.into_iter().nth(19)
+}
+
+/// The fields after the command name in `stat`.
+fn stat(pid: u32) -> Option<Vec<String>> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, tail) = stat.rsplit_once(')')?;
+    Some(tail.split_whitespace().map(str::to_owned).collect())
+}
+
+pub fn zombie(pid: u32) -> bool {
+    stat(pid)
+        .is_some_and(|fields| matches!(fields.first().map(String::as_str), Some("Z" | "X" | "x")))
+}
+
+/// `tty_nr` names the controlling terminal, 0 for none.
+pub fn terminal(pid: u32) -> bool {
+    stat(pid).is_some_and(|fields| fields.get(4).is_some_and(|tty| tty != "0"))
+}
+
+/// In its terminal's foreground process group: `pgrp` equals `tpgid`, with a
+/// terminal (`tty_nr`).
+pub fn foreground(pid: u32) -> Option<bool> {
+    let fields = stat(pid)?;
+    Some(fields.len() > 5 && fields[2] == fields[5] && fields[4] != "0")
+}
+
+pub fn boot_id() -> Option<String> {
+    Some(
+        fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .ok()?
+            .trim()
+            .to_owned(),
+    )
+}
+
+pub fn table() -> HashMap<u32, (u32, String)> {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return HashMap::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse().ok()?;
+            Some((pid, info(pid)?))
+        })
+        .collect()
+}
+
+/// `pid (comm) state ppid ...`. Processes may retitle comm with spaces (such
+/// as `omp daemon broker`); the first word names the program.
+pub fn info(pid: u32) -> Option<(u32, String)> {
+    parse_info(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+fn parse_info(stat: &str) -> Option<(u32, String)> {
+    let (head, tail) = stat.rsplit_once(')')?;
+    let (_, comm) = head.split_once('(')?;
+    let parent = tail.split_whitespace().nth(1)?.parse().ok()?;
+    Some((parent, comm.split_whitespace().next()?.to_owned()))
+}
+
+pub fn owner(pid: u32) -> Option<u32> {
+    fs::metadata(format!("/proc/{pid}"))
+        .ok()
+        .map(|meta| meta.uid())
+}
+
+/// Only absence proves death; a failed read for any other reason does not.
+pub fn alive(pid: u32) -> bool {
+    !matches!(
+        fs::metadata(format!("/proc/{pid}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
+pub fn command_line(pid: u32) -> Option<Vec<u8>> {
+    fs::read(format!("/proc/{pid}/cmdline")).ok()
+}
+
+pub fn environment(pid: u32) -> Option<Vec<u8>> {
+    let mut environment = Vec::new();
+    fs::File::open(format!("/proc/{pid}/environ"))
+        .ok()?
+        .take(super::MAX_ENVIRONMENT as u64)
+        .read_to_end(&mut environment)
+        .ok()?;
+    Some(environment)
+}
+
+pub fn cwd(pid: u32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+pub fn executable(pid: u32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+/// The running file itself, even after a new one replaced it at its path.
+pub fn program(pid: u32) -> Option<fs::Metadata> {
+    fs::metadata(format!("/proc/{pid}/exe")).ok()
+}
+
+pub fn open_files(pid: u32) -> Vec<PathBuf> {
+    fs::read_dir(format!("/proc/{pid}/fd"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|fd| fs::read_link(fd.path()).ok())
+        .collect()
+}
+
+pub fn anchored(fd: i32) -> io::Result<PathBuf> {
+    Ok(PathBuf::from(format!("/proc/self/fd/{fd}")))
+}
+
+pub fn descriptor(pid: u32, fd: u32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/fd/{fd}")).ok()
+}
+
+pub fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SO_PEERCRED on a connected AF_UNIX stream; the kernel writes at most
+    // the supplied length into our own buffer.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut credentials as *mut libc::ucred).cast(),
+            &mut length,
+        )
+    };
+    ensure!(
+        result == 0 && length as usize == std::mem::size_of::<libc::ucred>() && credentials.pid > 0,
+        "The socket's peer is unknown"
+    );
+    Ok((credentials.pid as u32, credentials.uid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_names_are_their_first_word() {
+        assert_eq!(
+            parse_info("42 (omp daemon (x)) S 7 42 42 0 -1"),
+            Some((7, "omp".into()))
+        );
+        assert_eq!(parse_info("42 (codex) S"), None);
+    }
+}
