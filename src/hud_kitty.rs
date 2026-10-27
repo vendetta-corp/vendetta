@@ -1,11 +1,11 @@
-//! `muxscope hud`: toggles the panel that the `muxscope-hud` plugin shows.
+//! `muxscope hud-kitty`: toggles the panel that the `muxscope-hud-kitty` plugin shows.
 //! The plugin runs under the notification worker and watches this option.
 use crate::{config::Config, plugins, tmux::Tmux};
 use anyhow::Result;
 use muxscope_ui_common::{desktop, runtime::runtime_file, tmux::Tmux as Server};
 use std::{fs::File, path::PathBuf};
 
-const ENABLED: &str = "@muxscope-hud-enabled";
+const ENABLED: &str = "@muxscope-hud-kitty-enabled";
 
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -30,7 +30,7 @@ pub fn command(tmux: Tmux, path: Option<PathBuf>, command: Command) -> Result<()
 
 fn start(tmux: &Tmux, path: Option<PathBuf>) -> Result<()> {
     let config = Config::load(path)?;
-    plugins::require(&config, plugins::HUD, &tmux.socket)?;
+    plugins::require(&config, plugins::HUD_KITTY, &tmux.socket)?;
     let server = Server::new(tmux.socket.clone());
     // A live panel already owns its desktop connection. In particular, an SSH
     // client must not need desktop credentials to start it again.

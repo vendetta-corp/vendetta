@@ -125,7 +125,7 @@ mod tests {
             "[master]\nproject = 'muxscope-master'\nsocket = '/tmp/x'\n\
              [plugins.dictation]\n[plugins.dictation.recording]\nmax_seconds = 60\n\
              [plugins.dictation.frontend]\ncommand = ['muxscope-dictation-hyprland']\n\
-             paste_delay_ms = 20\n[plugins.hud]\nmax_agents = 3\n",
+             paste_delay_ms = 20\n[plugins.hud-kitty]\nmax_agents = 3\n",
         )
         .unwrap();
         let loaded = Dictation::load(Some(&path)).unwrap();

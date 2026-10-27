@@ -19,8 +19,8 @@ messaging is explicitly configured.
 - `src/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `mod.rs` dispatches by `Provider` and exposes capabilities.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
-- `src/hud.rs` and `src/tabs.rs`: the `hud`/`tabs` start, stop, and toggle commands; they set the tmux option the plugins watch.
-- `plugins/hud`: the `muxscope-hud` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, and the `view` renderer.
+- `src/hud_kitty.rs` and `src/tabs.rs`: the `hud-kitty`/`tabs` start, stop, and toggle commands; they set the tmux option the plugins watch.
+- `plugins/hud-kitty`: the `muxscope-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, and the `view` renderer.
 - `plugins/tabs`: the `muxscope-tabs` plugin: optional tmux tab labels from the core's agent list.
 - `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser visibility records, Hyprland access, runtime files, and the plugin feed shared by the chooser and presentation plugins.
 - `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, plugin lifetime and status.
@@ -255,14 +255,14 @@ messaging is explicitly configured.
   separate from ordinary commands.
 - Nerd Font glyphs and Kitty graphics are optional. Preserve per-icon fallbacks
   and release graphics when the chooser closes.
-- The optional HUD is a non-focusable Kitty layer panel inside the active local
+- The optional Kitty HUD is a non-focusable Kitty layer panel inside the active local
   terminal's top-right corner on Hyprland. Never change tmux status options, pane
   layout, or zoom. Hide on other apps, undersized terminals, and while the full
   chooser is visible on that client. Inactive chooser tabs and other clients must
   not hide the panel. Ignore stale chooser records after crashes. Running agents sort
   first, then recency. Control only the owned panel through its private socket and
   close it on shutdown. Test desktop panels without changing the user's focus.
-  Inherit Kitty's configured font and size unless overridden in `[plugins.hud]`. Keep
+  Inherit Kitty's configured font and size unless overridden in `[plugins.hud-kitty]`. Keep
   the panel's own tab bar hidden and its remote-control socket private.
   Keep status colors in the owned panel; do not inherit the launcher's `NO_COLOR`.
   Panel relaunches must survive replacing the installed binary while the HUD
@@ -361,7 +361,7 @@ Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.
 uses Kitty's configured mappings and key encoder in an owned background tab,
 including Num Lock/Caps Lock arrows and Alt+Shift+S. Load `integrations/kitty.conf`
 first. Injecting encoded bytes alone does not verify the terminal's key handling.
-HUD changes also run `python3 tests/tmux_hud.py`.
+Kitty HUD changes also run `python3 tests/tmux_hud_kitty.py`.
 Hyprland HUD changes also run `python3 tests/hyprland_panels.py` in a Hyprland
 session: an owned worker supervises the HUD with fixture agents and a scripted
 hub, and the test reads its layer without changing focus. `--snapshots DIR`

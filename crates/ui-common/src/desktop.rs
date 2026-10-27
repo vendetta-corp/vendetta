@@ -53,7 +53,7 @@ fn connection(
     Ok(instances[0].clone())
 }
 
-/// Where `muxscope hud start` leaves the desktop it resolved for the panel.
+/// Where `muxscope hud-kitty start` leaves the desktop it resolved for the panel.
 pub fn record_path(tmux: &Tmux) -> Result<PathBuf> {
     runtime_file(tmux, "desktop.json")
 }

@@ -1,12 +1,12 @@
 [package]
-name = "muxscope-hud"
+name = "muxscope-hud-kitty"
 version = "0.1.0"
 edition = "2024"
-description = "Desktop agent panel plugin for Muxscope"
+description = "Kitty agent panel plugin for Muxscope"
 license = "AGPL-3.0-only"
 
 [[bin]]
-name = "muxscope-hud"
+name = "muxscope-hud-kitty"
 path = "src/main.rs"
 
 [dependencies]

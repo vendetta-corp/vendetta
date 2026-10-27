@@ -213,7 +213,7 @@ mod tests {
              [[plugins.hud-hyprland.sections]]\ntype = 'agents'\n\
              [[plugins.hud-hyprland.sections]]\ntype = 'command'\nname = 'ci'\n\
              command = ['/bin/ci-hud', '--short']\n\
-             [plugins.hud]\nmax_agents = 3\n",
+             [plugins.hud-kitty]\nmax_agents = 3\n",
         )
         .unwrap();
         let loaded = load(Some(&path)).unwrap();

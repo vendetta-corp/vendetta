@@ -1,5 +1,5 @@
 //! The plugin reads the shared `config.toml`: the chooser's `icons`, the
-//! shared `[master]` socket, and its own `[plugins.hud]` table.
+//! shared `[master]` socket, and its own `[plugins.hud-kitty]` table.
 use anyhow::{Result, ensure};
 use muxscope_protocol::Master;
 use muxscope_ui_common::{icons::Icons, plugin::load_config};
@@ -49,6 +49,7 @@ struct File {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Plugins {
+    #[serde(rename = "hud-kitty")]
     hud: Hud,
     #[serde(flatten)]
     _others: toml::Table,
@@ -65,27 +66,30 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
     let hud = file.plugins.hud;
     ensure!(
         (1..=20).contains(&hud.max_agents),
-        "plugins.hud.max_agents must be 1..20"
+        "plugins.hud-kitty.max_agents must be 1..20"
     );
     ensure!(
         (160..=1600).contains(&hud.width_px),
-        "plugins.hud.width_px must be 160..1600"
+        "plugins.hud-kitty.width_px must be 160..1600"
     );
     ensure!(
         hud.font_size
             .is_none_or(|size| (6.0..=36.0).contains(&size)),
-        "plugins.hud.font_size must be 6..36"
+        "plugins.hud-kitty.font_size must be 6..36"
     );
     ensure!(
         hud.font_family
             .as_deref()
             .is_none_or(|family| !family.trim().is_empty()),
-        "plugins.hud.font_family must not be empty"
+        "plugins.hud-kitty.font_family must not be empty"
     );
-    ensure!(hud.margin_px <= 200, "plugins.hud.margin_px must be 0..200");
+    ensure!(
+        hud.margin_px <= 200,
+        "plugins.hud-kitty.margin_px must be 0..200"
+    );
     ensure!(
         hud.min_width >= 24 && hud.min_height >= 8,
-        "plugins.hud.min_width must be at least 24 and plugins.hud.min_height at least 8"
+        "plugins.hud-kitty.min_width must be at least 24 and plugins.hud-kitty.min_height at least 8"
     );
     let socket = file.master.tmux_socket();
     anyhow::ensure!(

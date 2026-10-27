@@ -31,11 +31,11 @@ const SHUTDOWN: Duration = Duration::from_secs(20);
 /// The plugins that ship with Muxscope, found beside the core executable
 /// without a configured command.
 pub(crate) const MESSAGING: &str = "messaging";
-pub(crate) const HUD: &str = "hud";
+pub(crate) const HUD_KITTY: &str = "hud-kitty";
 pub(crate) const TABS: &str = "tabs";
 const DICTATION: &str = "dictation";
 const HUD_HYPRLAND: &str = "hud-hyprland";
-const BUILTIN: [&str; 5] = [MESSAGING, HUD, TABS, DICTATION, HUD_HYPRLAND];
+const BUILTIN: [&str; 5] = [MESSAGING, HUD_KITTY, TABS, DICTATION, HUD_HYPRLAND];
 
 #[derive(Clone, Deserialize)]
 pub struct Plugin {

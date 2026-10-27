@@ -89,7 +89,7 @@ main() {
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/muxscope"
     install_binary target/release/muxscope "$HOME/.local/bin/muxscope"
     install_binary target/release/muxscope-messaging "$HOME/.local/bin/muxscope-messaging"
-    install_binary target/release/muxscope-hud "$HOME/.local/bin/muxscope-hud"
+    install_binary target/release/muxscope-hud-kitty "$HOME/.local/bin/muxscope-hud-kitty"
     install_binary target/release/muxscope-tabs "$HOME/.local/bin/muxscope-tabs"
     install_binary target/release/muxscope-dictation "$HOME/.local/bin/muxscope-dictation"
     # The Hyprland dictation frontend and panels need GTK 4 and gtk4-layer-shell.
