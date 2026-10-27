@@ -51,8 +51,17 @@ pub enum Level {
     Overlay,
 }
 
-/// Connect GTK to the desktop, which must support layer-shell panels.
+/// Connect GTK to the desktop, which must support layer-shell panels. Call
+/// it before starting any thread: a process started before the desktop, such
+/// as a plugin of a worker that started with the session, has no Wayland
+/// display or a stale one, and takes the live Hyprland desktop's.
 pub fn init() -> Result<()> {
+    if !display_live()
+        && let Ok(display) = hyprland::display()
+    {
+        // SAFETY: no other thread exists yet to read the environment.
+        unsafe { std::env::set_var("WAYLAND_DISPLAY", display) };
+    }
     gtk::init().context("GTK could not connect to the Wayland display")?;
     anyhow::ensure!(
         gtk4_layer_shell::is_supported(),
@@ -551,6 +560,22 @@ pub fn run(
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+/// Whether `WAYLAND_DISPLAY` names a socket a compositor answers on.
+fn display_live() -> bool {
+    let Some(display) = std::env::var_os("WAYLAND_DISPLAY").map(PathBuf::from) else {
+        return false;
+    };
+    let path = if display.is_absolute() {
+        display
+    } else {
+        let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else {
+            return false;
+        };
+        PathBuf::from(runtime).join(display)
+    };
+    std::os::unix::net::UnixStream::connect(path).is_ok()
 }
 
 fn monitor(name: &str) -> Option<gdk::Monitor> {

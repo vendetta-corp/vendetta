@@ -258,9 +258,10 @@ impl Source {
 
 fn serve(explicit: Option<&Path>) -> Result<()> {
     muxscope_protocol::exit_on_panic();
+    // Before any thread starts.
+    panel::init()?;
     watch_termination()?;
     let loaded = config::load(explicit)?;
-    panel::init()?;
     let icons = IconSet::detect(loaded.icons);
     let mut panel = Panel::new(Options {
         namespace: NAMESPACE,

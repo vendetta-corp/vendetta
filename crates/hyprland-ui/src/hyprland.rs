@@ -5,7 +5,7 @@ use std::{
     fs,
     io::{Read, Write},
     os::unix::net::UnixStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::Duration,
 };
@@ -52,6 +52,29 @@ fn resolve() -> Result<PathBuf> {
         [] => bail!("No running Hyprland desktop found"),
         _ => bail!("Several Hyprland desktops are running; set HYPRLAND_INSTANCE_SIGNATURE"),
     }
+}
+
+/// The live desktop's Wayland socket, from the display its lock file names,
+/// as an absolute path beside its instance directory.
+pub fn display() -> Result<PathBuf> {
+    let socket = resolve()?;
+    let instance = socket
+        .parent()
+        .context("Hyprland's socket has no instance")?;
+    let lock = fs::read_to_string(instance.join("hyprland.lock"))
+        .context("Hyprland's lock file is unreadable")?;
+    let display = lock
+        .lines()
+        .nth(1)
+        .filter(|display| !display.is_empty() && !display.contains('/'))
+        .context("Hyprland's lock file names no Wayland display")?;
+    // The runtime directory holding `hypr`, wherever this one links it from.
+    let runtime = fs::canonicalize(instance)?
+        .parent()
+        .and_then(Path::parent)
+        .context("Hyprland's instance is outside a runtime directory")?
+        .to_owned();
+    Ok(runtime.join(display))
 }
 
 fn connect() -> Result<UnixStream> {

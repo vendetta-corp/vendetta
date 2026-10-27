@@ -272,7 +272,8 @@ messaging is explicitly configured.
   connection to HUD subprocesses. Preserve shell/tmux environments; do not guess
   between multiple desktops without a matching signature or display.
 - The Hyprland HUD never takes the keyboard and takes the pointer only over its
-  cards. It is a view: an agent click opens it through the exact-pane
+  cards. Started without a live Wayland display, as by a worker that started
+  before the desktop, it connects to the live Hyprland desktop's. It is a view: an agent click opens it through the exact-pane
   `agent-focus` path and never sends it input; the to-do section never edits
   tasks and shows nothing from an incomplete hub snapshot. Command sections are
   drawn as literal text, never markup; a row's click runs its argv without a
