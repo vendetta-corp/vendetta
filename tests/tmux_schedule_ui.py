@@ -106,8 +106,8 @@ def main():
             text('missing-job')
             key('Enter')
             wait(lambda: 'cron missing-job' in screen() and 'cron alpha-job' not in screen(), 'cron search did not filter IDs')
-            key('Escape')  # Clear search and switch to All; keep ESC separate from text keys.
-            key('c', 'c')  # Agents, then Codex.
+            key('Escape')  # Clear search, back to the configured agents view; keep ESC separate from text keys.
+            key('c')  # Codex.
             wait(lambda: 'cron alpha-job' in screen(), 'provider filter lost matching cron')
             key('c')  # OMP: both schedules are Codex.
             wait(lambda: 'cron alpha-job' not in screen() and 'cron missing-job' not in screen(), 'provider filter leaked other schedules')
