@@ -182,29 +182,33 @@ impl Entry {
             }
         }
     }
+    /// Fill the title, cwd, and transcript from the exact transcript. `false`
+    /// for a Claude session with no transcript: Claude names a session before
+    /// its first message but writes nothing until then, so a Claude opened
+    /// and closed without one leaves nothing to restore.
     fn recover_title(
         &mut self,
         indexes: &mut std::collections::HashMap<PathBuf, Option<crate::titles::Titles>>,
-    ) {
+    ) -> bool {
         let Some(provider) =
             Provider::parse(&self.provider).filter(|p| crate::providers::supports_transcripts(*p))
         else {
-            return;
+            return true;
         };
         if !crate::providers::safe_session_id(&self.session_id) {
-            return;
+            return true;
         }
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
-        let Ok(Some(path)) =
-            crate::providers::resolve_session_file(provider, &self.session_id, hint)
-        else {
-            return;
+        let path = match crate::providers::resolve_session_file(provider, &self.session_id, hint) {
+            Ok(Some(path)) => path,
+            Ok(None) => return provider != Provider::Claude,
+            Err(_) => return true,
         };
         if provider == Provider::Claude {
             let Some((_, cwd)) = fs::File::open(&path).ok().and_then(|mut file| {
                 crate::providers::session_metadata_file(&mut file, provider, &self.session_id)
             }) else {
-                return;
+                return true;
             };
             self.cwd = cwd;
         }
@@ -213,6 +217,7 @@ impl Entry {
             self.title = title;
         }
         self.session_file = path.to_string_lossy().into_owned();
+        true
     }
     // A filtered or temporarily unreadable process is not an exited session.
     pub fn process_exited(&self) -> bool {
@@ -850,9 +855,8 @@ fn refresh_from(
         });
     }
     live.truncate(limit);
-    for entry in live.iter_mut().filter(|entry| entry.exited) {
-        entry.recover_title(&mut title_indexes);
-    }
+    // An exited Claude session that never wrote a transcript is no conversation.
+    live.retain_mut(|entry| !entry.exited || entry.recover_title(&mut title_indexes));
     live
 }
 
@@ -1639,6 +1643,29 @@ mod tests {
         current.exited = true;
         assert!(delete_from(dir.path(), &current).is_err());
         assert!(!current.process_exited());
+    }
+
+    #[test]
+    fn an_exited_claude_session_without_a_transcript_is_not_archived() {
+        use crate::providers::sessions::tests::{CLAUDE_ID, claude_record};
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
+        fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
+        let mut written = entry();
+        written.provider = "claude".into();
+        written.session_id = CLAUDE_ID.into();
+        written.session_file = transcript.to_string_lossy().into_owned();
+        append(dir.path(), "hook", &written).unwrap();
+        // Opened and closed before a first message: named, never written.
+        let mut empty = written.clone();
+        empty.pid = u32::MAX - 1;
+        empty.session_id = "2f0c7a4e-8b1d-4c3e-9a5f-6d7e8f9a0b1c".into();
+        empty.session_file = String::new();
+        append(dir.path(), "hook", &empty).unwrap();
+        let entries = refresh_from(dir.path(), &[], &[], 10, written.updated_ms);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert!(entries[0].exited);
+        assert_eq!(entries[0].session_id, CLAUDE_ID);
     }
 
     #[test]
