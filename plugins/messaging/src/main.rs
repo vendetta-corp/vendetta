@@ -56,12 +56,16 @@ enum RecoveryCommand {
     List,
     /// Retire one supported fence, accepting lost input or an untracked topic.
     Retire {
+        /// The checkpoint's basename, as `recovery list` names it.
         #[arg(long)]
         checkpoint: String,
+        /// The checkpoint's revision from `recovery list`; a stale one is refused.
         #[arg(long)]
         revision: String,
+        /// The operation handle from `recovery list`.
         #[arg(long)]
         operation: String,
+        /// Required: the operation is never replayed.
         #[arg(long, required = true)]
         without_replay: bool,
     },
