@@ -1214,10 +1214,15 @@ impl App {
                 (entry.project.as_str(), &entry.tab)
             };
             let recorded = entry.shown_title();
-            let title = if recorded.is_empty() {
+            let title = if !recorded.is_empty() {
+                &recorded
+            } else if !title.is_empty() {
                 title
             } else {
-                &recorded
+                // Outside tmux there is no tab to name it by.
+                Provider::parse(&entry.provider)
+                    .map(crate::dialog::provider_name)
+                    .unwrap_or(&entry.provider)
             };
             // A narrow row keeps the name ahead of the marker that would push it off.
             if compact {
@@ -5036,6 +5041,17 @@ mod tests {
         entry.tab = format!("{}: {}", pane.window_index, pane.window_name);
         entry.exited = true;
         entry
+    }
+
+    #[test]
+    fn an_exited_agent_without_a_tab_or_title_is_named_by_its_provider() {
+        let app = App::new(Config::default());
+        let mut entry = archived(&panes()[0]);
+        entry.server.clear();
+        entry.tab.clear();
+        entry.title.clear();
+        assert_eq!(app.history_label(&entry, false), "project (exited) / Codex");
+        assert_eq!(app.history_label(&entry, true), "project Codex (exited)");
     }
 
     #[test]
