@@ -1366,6 +1366,36 @@ impl Control {
                 )?;
                 Ok(json!({}))
             }
+            // The owner's dashboard: agents by what they need, recent ends,
+            // the next scheduled runs, and today's personal tasks.
+            "overview" => {
+                self.require_owner(name)?;
+                empty(&arguments)?;
+                let agents = self.call("list_agents", json!({}))?;
+                let history = self.call("list_history", json!({}))?;
+                let schedules = crate::scheduling::snapshot().ok();
+                let now = chrono::Utc::now();
+                let tasks = match crate::personal_hub::load_config() {
+                    Ok(config) if crate::personal_hub::configured(&config) => {
+                        crate::personal_hub::ensure_socket(&config, self.host.socket())
+                            .and_then(|()| crate::personal_hub::snapshot(&config))
+                            .map_err(|error| error.to_string())
+                            .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot))
+                            .map_or_else(
+                                |error| crate::overview::no_tasks(Some(error)),
+                                |list| list.today(now),
+                            )
+                    }
+                    _ => crate::overview::no_tasks(None),
+                };
+                Ok(crate::overview::build(
+                    &agents,
+                    &history,
+                    schedules.as_ref(),
+                    tasks,
+                    now,
+                ))
+            }
             // The owner's view: every schedule, including personal hub
             // reminders, whether the worker runs, and the newest runs.
             "schedule_snapshot" => {
