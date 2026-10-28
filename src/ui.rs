@@ -183,18 +183,22 @@ struct StopTarget {
 fn deletion_title(deletion: &Deletion) -> String {
     let count =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    // Terminals close; only conversations are deleted.
     let mut parts = Vec::new();
     if !deletion.targets.is_empty() {
-        parts.push(count(deletion.targets.len(), "terminal", "terminals"));
-    }
-    if !deletion.entries.is_empty() {
-        parts.push(count(
-            deletion.entries.len(),
-            "conversation",
-            "conversations",
+        parts.push(format!(
+            "Close {}",
+            count(deletion.targets.len(), "terminal", "terminals")
         ));
     }
-    format!("Delete {}?", parts.join(" and "))
+    if !deletion.entries.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            if parts.is_empty() { "Delete" } else { "delete" },
+            count(deletion.entries.len(), "conversation", "conversations")
+        ));
+    }
+    format!("{}?", parts.join(" and "))
 }
 
 /// Everything the deletion affects: each terminal, conversation, process,
@@ -325,7 +329,9 @@ fn deletion_lines(
     if !deletion.targets.is_empty() {
         kept.push("Processes in these terminals stop.");
     }
-    kept.push("Conversation files stay on disk.");
+    if !deletion.entries.is_empty() {
+        kept.push("Conversation files stay on disk.");
+    }
     if deletion
         .entries
         .iter()
@@ -3151,7 +3157,14 @@ impl App {
         frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
         let keys = &self.config.keys;
         let mut hints = vec![
-            (keys.label(Action::Confirm), "delete"),
+            (
+                keys.label(Action::Confirm),
+                if deletion.entries.is_empty() {
+                    "close"
+                } else {
+                    "delete"
+                },
+            ),
             (keys.label(Action::Cancel), "cancel"),
         ];
         if self.help_max_scroll > 0 {

@@ -495,7 +495,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("g")
         key("x")
         assert current() == live_before and pane_ids() == panes_before
-        wait_for(lambda: "Enter delete" in screen(), "tree x lost its close confirmation")
+        # Closing terminals alone says close; with conversations, delete.
+        wait_for(lambda: "Enter close" in screen() or "Enter delete" in screen(),
+                 "tree x lost its close confirmation")
         key("Escape")
         key("q")
         print("PASS configurable x, live history guards, and preserved tree close confirmation")
