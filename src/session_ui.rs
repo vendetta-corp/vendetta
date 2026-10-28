@@ -142,6 +142,17 @@ impl Dialog {
                 self.error.clear();
             }
             Some(Action::Confirm) => match validate_session(&self.name, &self.cwd) {
+                // tmux refuses a name in use; say so before anything is sent.
+                Ok(())
+                    if tmux
+                        .call(&["has-session", "-t", &format!("={}", self.name)])
+                        .is_ok() =>
+                {
+                    self.error = format!(
+                        "A session named {} already exists; choose another name.",
+                        self.name
+                    );
+                }
                 Ok(()) => {
                     self.confirming = true;
                     self.error.clear();
