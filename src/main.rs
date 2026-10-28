@@ -22,6 +22,7 @@ mod master_start;
 mod mcp;
 mod mcp_control;
 mod mcp_messages;
+mod names;
 mod navigation;
 use muxscope_media as media;
 mod notifications;

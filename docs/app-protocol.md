@@ -182,8 +182,11 @@ clients send the reply whole, Markdown included.
 replied as `sessions:[{name,cwd}]` once each by name), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key}]`,
 live agents first with running ones leading, then by recent activity; an entry
-with an app chat carries it as `topic`), `create` (`create_agent`), and `resume`
-(`resume_agent` with a history `id` from this server's latest `history`).
+with an app chat carries it as `topic`), `create` (`create_agent`), `resume`
+(`resume_agent` with a history `id` from this server's latest `history`), and
+`rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
+`{conversation_key, name}` one `history` lists, and an empty `name` removes it.
+The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
 
 `overview` (the core's `overview`) replies with the dashboard every client
 shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents

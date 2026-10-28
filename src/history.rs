@@ -679,7 +679,16 @@ fn session_file_from(
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
-    refresh_from(&dir, panes, unplaced, limit, now)
+    let mut entries = refresh_from(&dir, panes, unplaced, limit, now);
+    let names = crate::names::current();
+    if !names.is_empty() {
+        for entry in &mut entries {
+            if let Some(name) = names.get(&crate::lifecycle::conversation(entry)) {
+                entry.title.clone_from(name);
+            }
+        }
+    }
+    entries
 }
 
 /// Unlike refresh's best-effort journal, an idle shutdown requires a durable,
