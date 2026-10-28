@@ -13,6 +13,8 @@ struct ChatView: View {
     @State private var confirmStop = false
     @State private var confirmDelete = false
     @State private var renaming = false
+    /// The menu's Refresh, shown like a pull.
+    @State private var refreshes = 0
     @State private var reading: Message?
     @State private var photos = false
     /// Searching inside this chat: the query and which match is shown.
@@ -121,7 +123,7 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .onAppear { settle(proxy) }
             .scrollDismissesKeyboard(.interactively)
-            .modifier(PullUpToRefresh { await model.refreshAll() })
+            .modifier(PullUpToRefresh(trigger: refreshes) { await model.refreshAll() })
             .onChange(of: found) { _, found in
                 // A new search starts at the newest match.
                 match = max(0, found.count - 1)
@@ -238,16 +240,7 @@ struct ChatView: View {
                     }
                     QuickActions(topic: topic, state: info?.state ?? .unknown)
                     Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
-                    Button {
-                        Task {
-                            let ok = await model.refreshAll()
-                            model.toast = ok
-                                ? AppModel.Toast(text: "Up to date")
-                                : AppModel.Toast(text: "Couldn't reach Muxscope", isError: true)
-                        }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
+                    Button { refreshes += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
                     Toggle(isOn: $foldResponses) {
                         Label("Collapse In-Between Responses", systemImage: "rectangle.compress.vertical")
@@ -451,6 +444,8 @@ struct DayHeader: View {
 /// a reply the app may have missed: a ring fills as it is pulled, a tick says
 /// letting go refreshes, and the arrow spins until the server answered.
 struct PullUpToRefresh: ViewModifier {
+    /// Changed by the chat's menu: refresh as if pulled.
+    var trigger: Int
     var action: () async -> Bool
     @State private var pull: CGFloat = 0
     @State private var interacting = false
@@ -462,6 +457,12 @@ struct PullUpToRefresh: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        pulling(content).onChange(of: trigger) { _, _ in
+            if phase == .idle { refresh() }
+        }
+    }
+
+    @ViewBuilder private func pulling(_ content: Content) -> some View {
         if #available(iOS 18, *) {
             content
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -527,25 +528,30 @@ struct PullUpToRefresh: ViewModifier {
             .padding(.bottom, max(6, (pull - 30) / 2))
             .accessibilityHidden(true)
         case .refreshing:
-            pill(Label("Refreshing", systemImage: "arrow.clockwise")
-                .symbolEffect(.rotate, options: .repeat(.continuous)))
+            pill(Image(systemName: "arrow.clockwise").symbolEffect(.rotate, options: .repeating), "Refreshing")
         case .done(let ok):
-            pill(Label(ok ? "Up to date" : "Couldn't reach Muxscope",
-                       systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .symbolEffect(.bounce, value: phase))
+            pill(
+                Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(ok ? Color.green : Color.orange)
+                    .symbolEffect(.bounce, value: phase),
+                ok ? "Up to date" : "Couldn't reach Muxscope")
         default:
             EmptyView()
         }
     }
 
-    private func pill(_ label: some View) -> some View {
-        label
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.regularMaterial, in: Capsule())
-            .padding(.bottom, 10)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+    /// Only the icon moves; the words stay put.
+    private func pill(_ icon: some View, _ text: String) -> some View {
+        HStack(spacing: 6) {
+            icon
+            Text(text)
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.bottom, 10)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 

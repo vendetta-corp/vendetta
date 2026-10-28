@@ -273,13 +273,25 @@ struct ToastView: View {
 /// Live connection state, shown only when it matters.
 struct ConnectionBanner: View {
     @Environment(AppModel.self) private var model
+    /// Connecting for a while; a quick reconnect, as after a refresh or coming
+    /// back to the app, shows nothing.
+    @State private var slow = false
 
     var body: some View {
+        content.task(id: model.link == .connecting) {
+            slow = false
+            guard model.link == .connecting else { return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            slow = !Task.isCancelled
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         switch model.link {
         case .online, .idle:
             EmptyView()
         case .connecting:
-            banner("Connecting…", icon: nil)
+            if slow { banner("Connecting…", icon: nil) }
         case .waiting(let seconds):
             Button {
                 model.reconnectNow()

@@ -47,6 +47,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ]
     ]
     nonisolated(unsafe) static var queueId = 2
+    /// Names given with the agents rename action, by chat.
+    nonisolated(unsafe) static var names: [String: String] = [:]
 
     func send(_ text: String) async throws {
         guard let frame = try? JSON.parse(text) else { return }
@@ -150,7 +152,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "schedule":
             push(MockPlanner.shared.schedule(frame))
         case "agents":
-            let now = Date().timeIntervalSince1970 * 1000
+            // Whole milliseconds, as the server sends them.
+            let now = (Date().timeIntervalSince1970 * 1000).rounded()
             let value: JSON
             switch frame["action"].string {
             case "history":
@@ -172,6 +175,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     ["name": "peak-coach", "cwd": "/home/me/projects/peak-coach"],
                     ["name": "shop", "cwd": "/home/me/projects/shop"],
                 ]]
+            case "rename":
+                // As the server: the chat's new title follows, here with the full state.
+                let topic = frame["args"]["topic"].string ?? ""
+                let name = frame["args"]["name"].string ?? ""
+                Self.names[topic] = name.isEmpty ? nil : name
+                value = ["conversation_key": .string("conv-\(topic)"), "name": .string(name)]
+                push(snapshot())
             default:
                 value = ["ok": true]
             }
@@ -265,13 +275,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     static func topic(_ id: String, _ title: String, _ state: String, group: String, master: Bool = false) -> JSON {
         [
-            "id": .string(id), "title": .string(title), "state": .string(state), "group": .string(group),
+            "id": .string(id), "title": .string(names[id] ?? title), "state": .string(state), "group": .string(group),
             "master": .bool(master), "read": "0", "created_ms": 0,
         ]
     }
 
+    /// Fixed for the app's run, so every snapshot names the same messages.
+    static let base = (Date().timeIntervalSince1970 * 1000).rounded() - 600_000
+
     private func snapshot() -> JSON {
-        let base = (Date().timeIntervalSince1970 * 1000).rounded() - 600_000
+        let base = Self.base
         func message(_ id: Int, _ topic: String?, _ from: String, _ minutes: Double, _ text: String, _ extra: [String: JSON] = [:]) -> JSON {
             var value: [String: JSON] = [
                 "id": .string(String(UInt64(base + minutes * 60_000) * 1000 + UInt64(id))),
