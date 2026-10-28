@@ -383,6 +383,22 @@ pub struct OverviewAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     pub conversation_key: String,
+    /// A live agent's newest prompts, replies, and in-between text, oldest
+    /// first, when it has a transcript.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peek: Vec<OverviewMessage>,
+}
+
+/// One message of an overview peek, as one plain paragraph.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewMessage {
+    /// The owner's prompt, not the agent's text.
+    pub owner: bool,
+    /// The agent's text between steps, not a final reply.
+    pub response: bool,
+    pub text: String,
+    pub ts_ms: Millis,
 }
 
 #[typeshare]

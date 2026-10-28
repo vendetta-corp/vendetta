@@ -1109,6 +1109,15 @@ fn overview(value: &Value) -> wire::Overview {
                     updated_ms: agent["updated_ms"].as_i64().unwrap_or_default(),
                     topic: agent["topic"].as_str().map(str::to_owned),
                     conversation_key: text(&agent["conversation_key"]),
+                    peek: items(&agent["peek"])
+                        .iter()
+                        .map(|message| wire::OverviewMessage {
+                            owner: message["owner"] == true,
+                            response: message["response"] == true,
+                            text: text(&message["text"]),
+                            ts_ms: message["ts_ms"].as_i64().unwrap_or_default(),
+                        })
+                        .collect(),
                 }
             })
             .collect()

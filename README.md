@@ -430,7 +430,9 @@ schedule, a task, or a project. Esc goes back, or closes the popup. The overview
 refreshes as agents change.
 
 The apps show the same overview from a grid button: the web client also shows it
-with no chat open. There, an ended conversation resumes after a confirmation.
+with no chat open. There, each live agent shows its newest messages beneath it,
+a ready one only its last reply, and an ended conversation resumes after a
+confirmation.
 
 ## Floating panel and tab labels
 

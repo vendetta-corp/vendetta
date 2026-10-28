@@ -213,6 +213,16 @@ export interface Project {
 	cwd: string;
 }
 
+/** One message of an overview peek, as one plain paragraph. */
+export interface OverviewMessage {
+	/** The owner's prompt, not the agent's text. */
+	owner: boolean;
+	/** The agent's text between steps, not a final reply. */
+	response: boolean;
+	text: string;
+	ts_ms: number;
+}
+
 export interface OverviewAgent {
 	/** An ended conversation's history handle, which `resume` takes. */
 	id: string;
@@ -226,6 +236,11 @@ export interface OverviewAgent {
 	/** Its app chat, when it has one. */
 	topic?: string;
 	conversation_key: string;
+	/**
+	 * A live agent's newest prompts, replies, and in-between text, oldest
+	 * first, when it has a transcript.
+	 */
+	peek?: OverviewMessage[];
 }
 
 export interface OverviewProject {

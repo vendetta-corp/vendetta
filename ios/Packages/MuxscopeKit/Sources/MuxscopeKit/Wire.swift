@@ -404,6 +404,23 @@ public struct WireProject: Codable, Equatable, Sendable {
 	}
 }
 
+/// One message of an overview peek, as one plain paragraph.
+public struct WireOverviewMessage: Codable, Equatable, Sendable {
+	/// The owner's prompt, not the agent's text.
+	public let owner: Bool
+	/// The agent's text between steps, not a final reply.
+	public let response: Bool
+	public let text: String
+	public let ts_ms: Int64
+
+	public init(owner: Bool, response: Bool, text: String, ts_ms: Int64) {
+		self.owner = owner
+		self.response = response
+		self.text = text
+		self.ts_ms = ts_ms
+	}
+}
+
 public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	/// An ended conversation's history handle, which `resume` takes.
 	public let id: String
@@ -417,8 +434,11 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	/// Its app chat, when it has one.
 	public let topic: String?
 	public let conversation_key: String
+	/// A live agent's newest prompts, replies, and in-between text, oldest
+	/// first, when it has a transcript.
+	public let peek: [WireOverviewMessage]?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, peek: [WireOverviewMessage]?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -428,6 +448,7 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 		self.updated_ms = updated_ms
 		self.topic = topic
 		self.conversation_key = conversation_key
+		self.peek = peek
 	}
 }
 

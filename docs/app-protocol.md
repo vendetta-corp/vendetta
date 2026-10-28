@@ -187,7 +187,9 @@ with an app chat carries it as `topic`), `create` (`create_agent`), and `resume`
 
 `overview` (the core's `overview`) replies with the dashboard every client
 shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
-`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key}`
+`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,peek?}`,
+`peek` a live agent's newest prompts, replies, and in-between text, oldest first,
+as `{owner,response,text,ts_ms}` with `text` one plain paragraph
 (questions and approvals the longest waiting first, the rest the newest first,
 `ended` those that exited in the last day, whose `id` `resume` takes);
 `projects` `{name,attention,running,ready}`; `schedules`
