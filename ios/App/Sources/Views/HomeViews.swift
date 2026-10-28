@@ -254,6 +254,7 @@ struct PinsSheet: View {
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
     @State private var resuming: HistoryEntry?
+    @State private var stopping: Topic?
 
     /// Changes whenever an agent appears, leaves, or changes state.
     private var agentStates: String {
@@ -294,6 +295,16 @@ struct OverviewView: View {
             }
         } message: {
             Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
+        }
+        .confirmationDialog(
+            "Stop \(stopping.map { model.state.displayName($0.id) } ?? "")?",
+            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
+        ) {
+            if let topic = stopping {
+                Button("Stop Agent", role: .destructive) { model.send(text: "/stop", topic: topic.id) }
+            }
+        } message: {
+            Text("The agent process exits; its conversation is kept and can be resumed from History.")
         }
     }
 
@@ -405,7 +416,13 @@ struct OverviewView: View {
                 nothing(empty)
             }
             ForEach(Array(agents.enumerated()), id: \.offset) { _, agent in
-                agentRow(agent, latest: latest)
+                // A live agent with a chat has its chat row's own actions.
+                if agent.state != .exited, let topic = agent.topic.flatMap({ model.state.topics[$0] }) {
+                    agentRow(agent, latest: latest)
+                        .modifier(ChatActions(topic: topic, title: agent.title, stop: { stopping = $0 }))
+                } else {
+                    agentRow(agent, latest: latest)
+                }
             }
         }
     }
