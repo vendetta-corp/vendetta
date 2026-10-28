@@ -489,7 +489,7 @@ describe("overview", () => {
     ready: [],
     ended: [],
     projects: [],
-    schedules: { available: true, worker_running: true, next: [], problems: [] },
+    schedules: { available: true, worker_running: true, paused: 0, next: [], problems: [] },
     tasks: { available: false, timezone: "UTC", pending: 0, items: [] },
   });
 

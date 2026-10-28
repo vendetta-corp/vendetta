@@ -13,7 +13,7 @@ final class OverviewTests: XCTestCase {
     func overview(attention: [JSON], running: [JSON]) -> JSON {
         [
             "as_of_ms": 0, "attention": .array(attention), "running": .array(running), "ready": [], "ended": [],
-            "projects": [], "schedules": ["available": true, "worker_running": true, "next": [], "problems": []],
+            "projects": [], "schedules": ["available": true, "worker_running": true, "paused": 0, "next": [], "problems": []],
             "tasks": ["available": false, "timezone": "UTC", "pending": 0, "items": []],
         ]
     }

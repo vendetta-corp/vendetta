@@ -671,8 +671,13 @@ fn plan_sections(
             Style::default().fg(YELLOW),
         ));
     }
-    if schedules["available"] == true && next.is_empty() {
-        lines.push(empty("Nothing scheduled"));
+    // Paused schedules never run, so they are counted, not listed.
+    let paused = schedules["paused"].as_u64().unwrap_or_default();
+    if schedules["available"] == true && next.is_empty() && problems.is_empty() {
+        lines.push(empty(&match paused {
+            0 => "Nothing scheduled".to_owned(),
+            _ => format!("Nothing scheduled to run; {paused} paused"),
+        }));
     }
     for schedule in next {
         mark(lines, index);
@@ -713,6 +718,9 @@ fn plan_sections(
             )],
             width,
         ));
+    }
+    if paused > 0 && !(next.is_empty() && problems.is_empty()) {
+        lines.push(empty(&format!("{paused} paused")));
     }
     let tasks = &overview["tasks"];
     lines.push(Line::default());

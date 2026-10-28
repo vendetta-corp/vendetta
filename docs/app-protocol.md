@@ -191,7 +191,7 @@ shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
 (questions and approvals the longest waiting first, the rest the newest first,
 `ended` those that exited in the last day, whose `id` `resume` takes);
 `projects` `{name,attention,running,ready}`; `schedules`
-`{available,worker_running,next,problems}` of `{id,provider,project,prompt,reminder,next_ms?,problem?,at_ms?}`,
+`{available,worker_running,paused,next,problems}` of `{id,provider,project,prompt,reminder,next_ms?,problem?,at_ms?}`,
 `problem` `failed`, `uncertain`, or `recovery`; and `tasks`
 `{available,timezone,pending,items}` of `{id,title,project?,due_ms?,all_day,deadline,overdue}`,
 the unfinished tasks overdue, due, or starting today. Clients reread it on

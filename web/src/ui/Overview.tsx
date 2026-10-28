@@ -148,7 +148,9 @@ export function Overview() {
                 ) : (
                   <>
                     {!schedules.worker_running && <p className="overview__warn small">The schedule worker is stopped.</p>}
-                    {schedules.next.length === 0 && schedules.problems.length === 0 && <Nothing>Nothing scheduled.</Nothing>}
+                    {schedules.next.length === 0 && schedules.problems.length === 0 && (
+                      <Nothing>{schedules.paused ? `Nothing scheduled to run; ${schedules.paused} paused.` : "Nothing scheduled."}</Nothing>
+                    )}
                     <ul className="overview__list">
                       {[...schedules.next, ...schedules.problems].map((schedule) => (
                         <li key={`${schedule.id}-${schedule.problem ?? "next"}`}>
@@ -164,6 +166,7 @@ export function Overview() {
                         </li>
                       ))}
                     </ul>
+                    {schedules.paused > 0 && (schedules.next.length > 0 || schedules.problems.length > 0) && <Nothing>{schedules.paused} paused.</Nothing>}
                   </>
                 )}
               </Section>

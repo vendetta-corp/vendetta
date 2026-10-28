@@ -1148,6 +1148,7 @@ fn overview(value: &Value) -> wire::Overview {
         schedules: wire::OverviewSchedules {
             available: schedules["available"] == true,
             worker_running: schedules["worker_running"] == true,
+            paused: count(&schedules["paused"]),
             next: items(&schedules["next"]).iter().map(schedule).collect(),
             problems: items(&schedules["problems"]).iter().map(schedule).collect(),
         },

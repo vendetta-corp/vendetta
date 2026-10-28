@@ -479,13 +479,16 @@ public struct WireOverviewSchedule: Codable, Equatable, Sendable {
 public struct WireOverviewSchedules: Codable, Equatable, Sendable {
 	public let available: Bool
 	public let worker_running: Bool
+	/// Paused schedules, which never appear among the next runs.
+	public let paused: UInt32
 	/// The soonest first.
 	public let next: [WireOverviewSchedule]
 	public let problems: [WireOverviewSchedule]
 
-	public init(available: Bool, worker_running: Bool, next: [WireOverviewSchedule], problems: [WireOverviewSchedule]) {
+	public init(available: Bool, worker_running: Bool, paused: UInt32, next: [WireOverviewSchedule], problems: [WireOverviewSchedule]) {
 		self.available = available
 		self.worker_running = worker_running
+		self.paused = paused
 		self.next = next
 		self.problems = problems
 	}

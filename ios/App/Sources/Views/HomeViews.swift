@@ -327,10 +327,15 @@ struct OverviewView: View {
                         .font(.subheadline).foregroundStyle(.orange)
                 }
                 if wire.schedules.next.isEmpty && wire.schedules.problems.isEmpty {
-                    nothing("Nothing scheduled.")
+                    nothing(
+                        wire.schedules.paused == 0
+                            ? "Nothing scheduled." : "Nothing scheduled to run; \(wire.schedules.paused) paused.")
                 }
                 ForEach(Array((wire.schedules.next + wire.schedules.problems).enumerated()), id: \.offset) { _, schedule in
                     scheduleRow(schedule, zone: .current)
+                }
+                if wire.schedules.paused > 0 && !(wire.schedules.next.isEmpty && wire.schedules.problems.isEmpty) {
+                    nothing("\(wire.schedules.paused) paused.")
                 }
             }
         }

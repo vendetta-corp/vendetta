@@ -273,6 +273,7 @@ function overview(): J {
     schedules: {
       available: true,
       worker_running: schedulerRunning,
+      paused: schedules.filter((r) => !r.schedule.enabled).length,
       next: schedules.filter((r) => timing(r).next_run).map((r) => ({ ...schedule(r), next_ms: Date.parse(timing(r).next_run) })),
       problems: schedules
         .filter((r) => r.recovery_needed || ["failed", "uncertain"].includes(r.last_outcome?.status))

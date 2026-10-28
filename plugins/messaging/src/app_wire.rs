@@ -399,6 +399,8 @@ pub struct OverviewProject {
 pub struct OverviewSchedules {
     pub available: bool,
     pub worker_running: bool,
+    /// Paused schedules, which never appear among the next runs.
+    pub paused: u32,
     /// The soonest first.
     pub next: Vec<OverviewSchedule>,
     pub problems: Vec<OverviewSchedule>,
