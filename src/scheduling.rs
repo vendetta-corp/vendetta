@@ -28,8 +28,10 @@ pub enum Command {
     /// and /steps; names, macros, seconds, L, W, # and ? are unsupported.
     /// Restricted day-of-month/day-of-week fields use standard OR semantics.
     Add {
+        /// The schedule's name, up to 256 bytes.
         #[arg(long)]
         id: String,
+        /// Five-field cron: minute, hour, day, month, weekday.
         #[arg(long, required_unless_present = "at", conflicts_with = "at")]
         cron: Option<String>,
         /// One-time RFC3339 timestamp with explicit offset and whole seconds.
@@ -42,6 +44,7 @@ pub enum Command {
         #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"],
               required_unless_present = "new")]
         provider: Option<String>,
+        /// Resume this exact conversation each time.
         #[arg(long, required_unless_present = "new", conflicts_with = "new")]
         session_id: Option<String>,
         #[arg(
@@ -49,21 +52,28 @@ pub enum Command {
             required_unless_present = "session_id",
             conflicts_with = "session_id"
         )]
+        /// Start a new agent each time.
         new: bool,
+        /// The conversation's session file, for providers that resume by file.
         #[arg(long, requires = "session_id")]
         session_file: Option<String>,
+        /// The folder the agent works in.
         #[arg(long)]
         cwd: PathBuf,
+        /// The project (tmux session) whose Agents tab it opens in.
         #[arg(long)]
         tmux_session: String,
+        /// What the agent is told, sent literally.
         #[arg(long)]
         prompt: String,
     },
     /// Replace configuration without changing enabled/recovery state or history.
     /// While recovery is needed, only timing/prompt may change until acknowledged.
     Update {
+        /// The schedule's name, up to 256 bytes.
         #[arg(long)]
         id: String,
+        /// Five-field cron: minute, hour, day, month, weekday.
         #[arg(long, required_unless_present = "at", conflicts_with = "at")]
         cron: Option<String>,
         /// One-time RFC3339 timestamp with explicit offset and whole seconds.
@@ -76,6 +86,7 @@ pub enum Command {
         #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"],
               required_unless_present = "new")]
         provider: Option<String>,
+        /// Resume this exact conversation each time.
         #[arg(long, required_unless_present = "new", conflicts_with = "new")]
         session_id: Option<String>,
         #[arg(
@@ -83,13 +94,18 @@ pub enum Command {
             required_unless_present = "session_id",
             conflicts_with = "session_id"
         )]
+        /// Start a new agent each time.
         new: bool,
+        /// The conversation's session file, for providers that resume by file.
         #[arg(long, requires = "session_id")]
         session_file: Option<String>,
+        /// The folder the agent works in.
         #[arg(long)]
         cwd: PathBuf,
+        /// The project (tmux session) whose Agents tab it opens in.
         #[arg(long)]
         tmux_session: String,
+        /// What the agent is told, sent literally.
         #[arg(long)]
         prompt: String,
     },
