@@ -358,6 +358,22 @@ impl Keys {
             .join("/")
     }
 
+    /// The keys for `action` that still act while text is typed: every one
+    /// but a plain character, which types itself.
+    pub fn typing_label(&self, action: Action) -> String {
+        self.bindings[&action]
+            .iter()
+            .filter(|(_, key)| {
+                !matches!(key.code, KeyCode::Char(_))
+                    || key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            })
+            .map(|(label, _)| label.as_str())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
     /// Help grouped by purpose: each section's title and its keys with descriptions.
     pub fn sections(&self) -> Vec<(&'static str, Vec<(String, &'static str)>)> {
         use Action::*;
