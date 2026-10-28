@@ -21,7 +21,7 @@ const READS = new Set(["pair", "hello", "ping", "fetch", "tasks"]);
 function allowed(frame: { type?: string; action?: string }): boolean {
   if (READS.has(frame.type ?? "")) return true;
   if (frame.type === "schedule") return frame.action === "list" || frame.action === "history";
-  if (frame.type === "agents") return frame.action === "projects" || frame.action === "history";
+  if (frame.type === "agents") return frame.action === "projects" || frame.action === "history" || frame.action === "overview";
   return false;
 }
 
