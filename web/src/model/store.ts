@@ -206,6 +206,13 @@ export class AppStore {
     });
     const focus = () => this.setForeground(document.visibilityState === "visible" && document.hasFocus());
     document.addEventListener("visibilitychange", focus);
+    let hiddenAt = 0;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      // Hidden long enough to be suspended, as on a phone, the socket may be
+      // dead without knowing it: replace it at once rather than wait for it to fail.
+      else if (hiddenAt && Date.now() - hiddenAt > 30_000) this.session?.reconnect();
+    });
     window.addEventListener("focus", focus);
     window.addEventListener("blur", focus);
     window.addEventListener("online", () => this.reconnectNow());

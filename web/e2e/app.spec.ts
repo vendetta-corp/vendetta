@@ -328,6 +328,41 @@ test("renames an agent from its menus, and an empty name restores its title", as
   await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
 });
 
+test("replaces the connection when the page returns after a while hidden", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    const counted = window as unknown as { sockets: number };
+    counted.sockets = 0;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        counted.sockets++;
+      }
+    };
+    let state: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    (window as unknown as { show: (shown: boolean) => void }).show = (shown) => {
+      state = shown ? "visible" : "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+  });
+  await page.clock.install();
+  await open(page);
+  const sockets = () => page.evaluate(() => (window as unknown as { sockets: number }).sockets);
+  const show = (shown: boolean) => page.evaluate((shown) => (window as unknown as { show: (s: boolean) => void }).show(shown), shown);
+  const before = await sockets();
+  // A short look elsewhere keeps the connection.
+  await show(false);
+  await page.clock.fastForward(2_000);
+  await show(true);
+  expect(await sockets()).toBe(before);
+  await show(false);
+  await page.clock.fastForward(31_000);
+  await show(true);
+  await expect.poll(sockets).toBe(before + 1);
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+});
+
 test("previews a chat's end beside its menu", async ({ page }) => {
   await open(page);
   await row(page, "Checkout copy").click({ button: "right" });

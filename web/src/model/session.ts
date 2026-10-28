@@ -62,6 +62,22 @@ export class Session {
     }
   }
 
+  /** Replace the connection at once, as when the page returns from being
+   *  hidden: a socket the browser suspended can look open long after it died. */
+  reconnect() {
+    if (this.stopped || this.state.kind === "refused") return;
+    this.backoff.reset();
+    const old = this.socket;
+    if (!old) return this.nudge();
+    // The old socket's close must not schedule a retry of its own.
+    old.onclose = old.onmessage = old.onerror = null;
+    clearInterval(this.pinger);
+    old.close();
+    this.socket = undefined;
+    clearTimeout(this.timer);
+    this.connect();
+  }
+
   /** Send a request on the live connection; false when offline. */
   send(frame: unknown): boolean {
     if (this.state.kind !== "online" || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;

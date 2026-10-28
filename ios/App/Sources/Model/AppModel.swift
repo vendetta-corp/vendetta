@@ -142,6 +142,8 @@ final class AppModel {
     @ObservationIgnored private var localUploads: [String: [OutgoingAttachment]] = [:]
     @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
     @ObservationIgnored private(set) var foreground = true
+    /// When the app last left the foreground.
+    @ObservationIgnored private var backgrounded: Date?
     @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
 
     struct Toast: Equatable, Identifiable {
@@ -605,7 +607,20 @@ final class AppModel {
     func setForeground(_ value: Bool) {
         foreground = value
         sendPresence()
-        if value { reconnectNow() } else { flush() }
+        if value {
+            // Away long enough to be suspended, the link is likely dead without
+            // knowing it: replace it at once instead of waiting for it to fail.
+            let away = backgrounded.map { Date().timeIntervalSince($0) } ?? 0
+            backgrounded = nil
+            if away > 5, let session {
+                Task { await session.reconnect() }
+            } else {
+                reconnectNow()
+            }
+        } else {
+            backgrounded = Date()
+            flush()
+        }
     }
 
     func sendPresence() {
