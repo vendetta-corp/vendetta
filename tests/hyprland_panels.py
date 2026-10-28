@@ -99,7 +99,8 @@ while not select.select([sys.stdin], [], [], 0.1)[0] or sys.stdin.read(1):
                                             'input_level': (recording // 100 * 137) % 900,
                                             'message': None}})
     elif phase and phase != reported:
-        call('report_dictation', {'state': {'phase': phase}})
+        # A phase alone, or a whole state as JSON.
+        call('report_dictation', {'state': json.loads(phase) if phase.startswith('{') else {'phase': phase}})
     reported = phase
 '''
 
@@ -356,7 +357,18 @@ def smoke(owned, binary):
                  'The HUD did not save a picture of the dictation card')
         phase.write_text('transcribing')
         time.sleep(1)
-        assert settled(before, len(NAMES) + 1), 'The dictation card left while transcribing'
+        transcribing = settled(before, len(NAMES) + 1)
+        assert transcribing, 'The dictation card left while transcribing'
+        phase.write_text(json.dumps({'phase': 'sending', 'agent': 'Fix the build'}))
+        time.sleep(1)
+        assert settled(before, len(NAMES) + 1), 'The dictation card left while sending'
+        # A long ending wraps to be read whole.
+        phase.write_text(json.dumps({'phase': 'completed', 'title': 'Queued',
+                                     'message': 'Queued the transcript for Fix the build and copied it; '
+                                                'it reads it once its current step ends'}))
+        wait_for(lambda: (now := settled(before, len(NAMES) + 1)) and now[top['address']]['h']
+                 > transcribing[top['address']]['h'],
+                 report('A long dictation ending did not wrap'))
         phase.write_text('canceled')
         back = wait_for(lambda: cards(lambda now: now['agents']['y'] == full['agents']['y']),
                         report('The dictation card stayed after the dictation ended'))

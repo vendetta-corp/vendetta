@@ -47,6 +47,10 @@ impl Display {
         let detail = gtk::Label::new(None);
         detail.add_css_class("panel-muted");
         panel::fill(&detail);
+        // Where the transcript went, or why it did not, is read whole.
+        detail.set_wrap(true);
+        detail.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        detail.set_lines(3);
         card.body.append(&waveform);
         card.body.append(&detail);
         card.set_hidden(true);
