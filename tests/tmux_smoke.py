@@ -325,7 +325,7 @@ jump_digits = '1234567890'
         key("Right")
         assert "editor" in screen()
         key("x")
-        assert "Enter delete" in screen()
+        assert "Enter close" in screen()  # A plain tab closes; no conversation is deleted.
         key("Escape")
         assert tmux("has-session", "-t", "alpha") == ""
         key("q")
