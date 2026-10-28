@@ -1213,7 +1213,10 @@ The HUD's dictation card, first in its column unless placed, shows the recording
 transcript will go; typing stays where it was. Press the shortcut again to finish,
 or Escape to discard the recording: while it records or transcribes, Hyprland
 binds `cancel_key` to `muxscope-dictation cancel`, and the key does nothing else
-meanwhile. A failed session shows why, and the card leaves on its own. A paste
+meanwhile. The card stays until an agent has the transcript: **Sent**, or
+**Queued** when the agent is working and reads it once its current step ends.
+A failed session shows why, and the card leaves on its own. Each session's
+timings go to the worker's log. A paste
 goes only into the window that had focus when recording began, and not when focus
 changed, for multiline text, or into a blocked class. `muxscope-dictation status`
 shows the plugin's state; `muxscope-dictation-hyprland doctor` checks the desktop.

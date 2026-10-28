@@ -3,8 +3,8 @@
 //! Master. They are found through the worker, which also submits the prompt
 //! with its usual input guards.
 use anyhow::{Result, anyhow, bail};
-use muxscope_dictation::Recipient;
-use muxscope_protocol::{Client, InputBlockReason, uncertain};
+use muxscope_dictation::{Recipient, Taken};
+use muxscope_protocol::{Client, InputBlockReason, State, uncertain};
 use muxscope_ui_common::{desktop::descendant, tmux::Tmux};
 use serde::Deserialize;
 use serde_json::json;
@@ -35,6 +35,8 @@ struct Agent {
     title: String,
     #[serde(default)]
     provider: String,
+    #[serde(default)]
+    state: State,
 }
 
 type Pick = Result<Option<(Agent, String)>, String>;
@@ -135,10 +137,17 @@ impl Recipient for Target {
         }
     }
 
-    fn submit(&mut self, text: &str) -> Result<()> {
+    fn submit(&mut self, text: &str) -> Result<Taken> {
         let Choice::Picked(Ok(Some((agent, _)))) = &self.choice else {
             bail!("No agent was picked");
         };
+        // A working agent reads the prompt once its current step ends; only
+        // what the dictation says depends on it.
+        let working = list(&self.client).is_ok_and(|agents| {
+            agents
+                .iter()
+                .any(|now| now.pid == agent.pid && now.state == State::Running)
+        });
         let reply = self
             .client
             .call_timeout(
@@ -154,7 +163,7 @@ impl Recipient for Target {
                 }
             })?;
         if reply["submitted"] == true {
-            return Ok(());
+            return Ok(if working { Taken::Queued } else { Taken::Now });
         }
         let reason = serde_json::from_value::<InputBlockReason>(reply["reason"].clone())
             .unwrap_or(InputBlockReason::Unavailable);
@@ -282,6 +291,7 @@ mod tests {
             project: "p".into(),
             title: String::new(),
             provider: "codex".into(),
+            state: State::Idle,
         };
         let agents = [agent("a1", "%1"), agent("a2", "%2")];
         let clients = [(10, "%1", 100), (11, "%2", 300), (12, "%3", 200)];
@@ -304,6 +314,7 @@ mod tests {
             project: "muxscope".into(),
             title: " ".into(),
             provider: "codex".into(),
+            state: State::Running,
         };
         assert_eq!(name(&agent), "muxscope");
         agent.title = "Fix the overlay".into();

@@ -31,7 +31,7 @@ use std::{
         mpsc::{self, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const TICK: Duration = Duration::from_millis(50);
@@ -257,6 +257,7 @@ fn session(
         }
     };
     let mut recorder = Microphone::new(shared.recording.device.clone());
+    let mut timing = Timing::default();
     let ended = Session {
         recording: &shared.recording,
         recorder: &mut recorder,
@@ -265,6 +266,9 @@ fn session(
         output: &mut |line| {
             if let Output::Event { event } = &line {
                 report(&shared.client, event);
+                if let Some(line) = timing.event(event) {
+                    eprintln!("{line}");
+                }
             }
             process.send(line)
         },
@@ -276,6 +280,45 @@ fn session(
     release();
     process.finish();
     ended
+}
+
+/// When a session stopped recording and began sending, for one line in the
+/// log as it ends, so a slow dictation shows where its time went.
+#[derive(Default)]
+struct Timing {
+    stopped: Option<Instant>,
+    sending: Option<Instant>,
+}
+
+impl Timing {
+    fn event(&mut self, event: &Event) -> Option<String> {
+        match event {
+            Event::Transcribing => self.stopped = Some(Instant::now()),
+            Event::Sending { .. } => self.sending = Some(Instant::now()),
+            Event::Completed { title, .. } => return self.line(title),
+            Event::Error { .. } => return self.line("failed"),
+            Event::Canceled => return self.line("canceled"),
+            Event::Listening { .. } => {}
+        }
+        None
+    }
+
+    fn line(&self, outcome: &str) -> Option<String> {
+        let stopped = self.stopped?;
+        let seconds = |from: Instant, to: Instant| to.duration_since(from).as_secs_f64();
+        let now = Instant::now();
+        Some(match self.sending {
+            Some(sending) => format!(
+                "Dictation {outcome}: transcribed in {:.1} s, then handed over in {:.1} s",
+                seconds(stopped, sending),
+                seconds(sending, now)
+            ),
+            None => format!(
+                "Dictation {outcome}: {:.1} s after the recording stopped",
+                seconds(stopped, now)
+            ),
+        })
+    }
 }
 
 /// Tell the worker what the session shows, for displays such as the HUD; the
