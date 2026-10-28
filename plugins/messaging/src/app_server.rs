@@ -713,6 +713,8 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 let action = value["action"].as_str().unwrap_or_default();
                 let (method, arguments) = if kind == "schedule" {
                     schedule_call(action, &value["args"])?
+                } else if kind == "agents" && action == "rename" {
+                    ("rename_agent", rename_args(shared, &value["args"])?)
                 } else if kind == "agents" {
                     agents_call(action, &value["args"])?
                 } else {
@@ -799,6 +801,24 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         _ => bail!("Agent arguments must be an object"),
     };
     Ok((method, arguments))
+}
+
+/// A rename names the conversation behind an app chat, or one `history` lists.
+fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let name = args["name"].as_str().context("Missing name")?;
+    let conversation = match args["topic"].as_str() {
+        Some(topic) => bindings(shared)
+            .get(topic)
+            .and_then(|binding| binding["conversation_key"].as_str())
+            .map(str::to_owned)
+            .context("That chat has no conversation to name")?,
+        None => args["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .context("Missing chat")?
+            .to_owned(),
+    };
+    Ok(json!({"conversation_key": conversation, "name": name}))
 }
 
 /// Runs one scheduler or hub call off the connection thread and answers that

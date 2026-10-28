@@ -475,6 +475,7 @@ impl Protocol {
                         | "list_history"
                         | "resume_agent"
                         | "wait_for_agent"
+                        | "rename_agent"
                         | "list_schedules"
                         | "create_schedule"
                         | "update_schedule"
@@ -702,6 +703,17 @@ fn tools() -> Vec<Value> {
             false,
             false,
             true,
+        ),
+        tool(
+            "rename_agent",
+            "Give a live or exited conversation a name, shown instead of its own title wherever Muxscope shows it: the chooser, HUD, tab labels, apps and messaging topics. It stays with the conversation across restarts and resumes. An empty name removes it. Pass a list_agents or list_history id, or a conversation_key either reports. Changes no provider state.",
+            json!({"id": {"type": "string", "minLength": 1, "description": "A list_agents or list_history handle"},
+                "conversation_key": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "maxLength": 400, "description": "At most 80 characters on one line; empty removes the name"}}),
+            &["name"],
+            false,
+            false,
+            false,
         ),
         tool(
             "wait_for_agent",

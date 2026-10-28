@@ -342,9 +342,21 @@ pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered>
 }
 
 impl Monitor {
-    /// Place discovered agents in `panes` and return those no pane holds.
+    /// Place discovered agents in `panes` and return those no pane holds,
+    /// each titled with the name the owner gave its conversation, if any.
     pub fn refresh(&mut self, panes: &mut [Pane]) -> Vec<Discovered> {
-        place(self.discover(), panes)
+        let mut unplaced = place(self.discover(), panes);
+        let names = crate::names::current();
+        if !names.is_empty() {
+            let placed = panes.iter_mut().flat_map(|pane| pane.agents.iter_mut());
+            for agent in placed.chain(unplaced.iter_mut().map(|found| &mut found.agent)) {
+                let key = crate::names::key(agent.provider, agent.pid, &agent.session_id);
+                if let Some(name) = names.get(&key) {
+                    agent.title.clone_from(name);
+                }
+            }
+        }
+        unplaced
     }
 
     /// Every agent process of this user, wherever it runs.

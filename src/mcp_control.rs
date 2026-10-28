@@ -115,6 +115,14 @@ struct Id {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Rename {
+    id: Option<String>,
+    conversation_key: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Close {
     id: String,
     #[serde(default)]
@@ -547,6 +555,22 @@ impl Control {
             ));
         }
         bail!("Unknown agent handle; call list_agents or list_history first")
+    }
+
+    /// Whether a conversation key names a live agent or a recorded conversation.
+    fn known_conversation(&mut self, key: &str) -> Result<bool> {
+        let (_, panes) = self.snapshot()?;
+        let mut live = panes
+            .iter()
+            .flat_map(|pane| &pane.agents)
+            .chain(self.unplaced.iter().map(|found| &found.agent));
+        if live.any(|agent| crate::names::key(agent.provider, agent.pid, &agent.session_id) == key)
+        {
+            return Ok(true);
+        }
+        Ok(history::refresh(&panes, &self.unplaced, 2000)
+            .iter()
+            .any(|entry| crate::lifecycle::conversation(entry) == key))
     }
 
     /// The agent and the pane that shows it, if any.
@@ -1891,6 +1915,19 @@ impl Control {
                     .pin(&pane)?
                     .key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))?;
                 Ok(json!({"id":args.id,"interrupt_sent":true}))
+            }
+            "rename_agent" => {
+                let args: Rename = serde_json::from_value(arguments)?;
+                let conversation = match (args.id, args.conversation_key) {
+                    (Some(id), None) => self.message_target(&id)?.2,
+                    (None, Some(key)) => {
+                        ensure!(self.known_conversation(&key)?, "Unknown conversation");
+                        key
+                    }
+                    _ => bail!("Give either id or conversation_key"),
+                };
+                let name = crate::names::set(&conversation, &args.name)?;
+                Ok(json!({"conversation_key":conversation,"name":name}))
             }
             "idle_agent_status" => {
                 let args: Id = serde_json::from_value(arguments)?;

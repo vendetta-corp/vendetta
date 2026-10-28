@@ -159,6 +159,21 @@ def main():
             assert agent['session_id'] == f'hostless-{pid}' and agent['process_key'], agent
             print('PASS agents outside every tmux server are listed under their git project')
 
+            key = agent['conversation_key']
+            renamed = rpc.call('rename_agent', {'id': agent['id'], 'name': '  Plain\n agent '})
+            assert renamed == {'conversation_key': key, 'name': 'Plain agent'}, renamed
+            named = lambda title: next((agent for agent in rpc.call('list_agents')['agents']
+                                        if agent['pid'] == pid and agent['title'] == title), None)
+            wait_for(lambda: named('Plain agent'), 'the name did not retitle the agent')
+            entries = rpc.call('list_history')['entries']
+            assert any(entry['conversation_key'] == key and entry['title'] == 'Plain agent'
+                       for entry in entries), entries
+            rpc.call('rename_agent', {'conversation_key': 'muxscope:conversation:v1/5:codex/7:missing',
+                                      'name': 'Nobody'}, error=True)
+            rpc.call('rename_agent', {'conversation_key': key, 'name': ''})
+            wait_for(lambda: named(agent['title']), 'an empty name did not restore the title')
+            print('PASS rename_agent names a conversation in listings and history; empty removes it')
+
             sent = rpc.call('send_message', {'id': agent['id'], 'text': 'must not be typed'})
             assert sent['submitted'] is False and sent['reason'] == 'no_terminal', sent
             rpc.call('read_agent', {'id': agent['id']}, error=True)
