@@ -100,6 +100,7 @@ pub enum Command {
         #[arg(long)]
         id: Option<String>,
     },
+    /// Remove a schedule; its occurrence history stays.
     Remove {
         #[arg(long)]
         id: String,
@@ -111,6 +112,7 @@ pub enum Command {
         #[arg(long)]
         acknowledge_uncertain: bool,
     },
+    /// Pause a schedule without changing its configuration.
     Disable {
         #[arg(long)]
         id: String,
@@ -124,6 +126,7 @@ pub enum Command {
     Start,
     /// Request the owned worker to stop without signalling another process.
     Stop,
+    /// Whether the worker runs, the time in UTC and locally, and every schedule.
     Status,
     /// Evaluate due one-offs and only the current UTC cron minute.
     Tick,
