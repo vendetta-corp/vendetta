@@ -519,17 +519,53 @@ mod tests {
     use serde_json::json;
     use std::fs;
 
+    /// Not a test: what [`idler`] runs on macOS, idling until killed.
+    #[test]
+    #[ignore]
+    fn idle_until_killed() {
+        if std::env::var_os("MUXSCOPE_TEST_IDLE").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
+
+    /// A harmless child that idles: `sleep`, or on macOS, which kills copies
+    /// of its own programs and hides their environment, this test binary in
+    /// [`idle_until_killed`]. With a `name`, a copy by that name in `dir` runs.
+    fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
+        let program = if cfg!(target_os = "macos") {
+            std::env::current_exe().unwrap()
+        } else {
+            PathBuf::from("/bin/sleep")
+        };
+        let program = match name {
+            Some(name) => {
+                let copy = dir.join(name);
+                fs::copy(&program, &copy).unwrap();
+                copy
+            }
+            None => program,
+        };
+        let mut command = std::process::Command::new(program);
+        if cfg!(target_os = "macos") {
+            command
+                .args(["--exact", "codex::tests::idle_until_killed", "--ignored"])
+                .env("MUXSCOPE_TEST_IDLE", "1")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+        } else {
+            command.arg("30");
+        }
+        command
+    }
+
     #[test]
     fn processes_marked_internal_are_recognized_by_their_environment() {
-        let mut child = std::process::Command::new("sleep")
-            .arg("5")
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut child = idler(dir.path(), None)
             .env(INTERNAL_ENV, "1")
             .spawn()
             .unwrap();
-        let mut plain = std::process::Command::new("sleep")
-            .arg("5")
-            .spawn()
-            .unwrap();
+        let mut plain = idler(dir.path(), None).spawn().unwrap();
         assert!(internal(child.id()));
         assert!(!internal(plain.id()));
         let _ = child.kill();
@@ -559,11 +595,9 @@ mod tests {
     #[test]
     fn agents_are_discovered_before_any_pane_places_them() {
         let dir = crate::test_support::tempdir().unwrap();
-        let program = dir.path().join("claude");
-        fs::copy("/bin/sleep", &program).unwrap();
         // A new session has no controlling terminal, like a headless agent.
-        let mut command = std::process::Command::new(&program);
-        command.arg("30").current_dir(dir.path());
+        let mut command = idler(dir.path(), Some("claude"));
+        command.current_dir(dir.path());
         // SAFETY: setsid takes no arguments and allocates nothing.
         unsafe {
             std::os::unix::process::CommandExt::pre_exec(&mut command, || {
