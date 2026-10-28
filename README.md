@@ -487,7 +487,7 @@ every window, in Noctalia's colors. Each card is a section: **agents**, running
 first, your [Personal Hub](#personal-hub) **to-dos**, overdue first, the worker's
 **notifications**, and anything a program of yours prints. A notification names the
 project and the agent in bold, says what happened, and shows what the agent said or
-asks, up to a few lines; click it to open that agent. It shows in its card for a few
+asks, its Markdown formatted, up to a few lines; click it to open that agent. It shows in its card for a few
 seconds, over a bar that runs out with it, so several at once stay readable as each
 times out; hover the card, or keep it open with **+**, to scroll back through the
 newest ones. While you [dictate](#dictation), the recording shows in a

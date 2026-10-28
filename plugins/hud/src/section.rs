@@ -6,8 +6,10 @@ const MAX_ROWS: usize = 50;
 const MAX_ICONS: usize = 4;
 const MAX_SPANS: usize = 16;
 const MAX_TEXT: usize = 300;
-/// A row's note keeps its lines and may be long, such as all an agent said.
+/// A row's note keeps its lines and may be long, such as all an agent said,
+/// in as many styles as its Markdown had.
 const MAX_NOTE: usize = 4096;
+const MAX_NOTE_SPANS: usize = 512;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT: usize = 4096;
 
@@ -135,24 +137,29 @@ impl Text {
         }
     }
 
-    /// Bounded and printable, keeping its lines.
+    /// Bounded and printable, keeping its lines; the bound is the whole note's.
     fn clean_lines(self) -> Self {
-        let lines = |text: &str| -> String {
-            text.chars()
+        let mut left = MAX_NOTE;
+        let mut lines = |text: &str| -> String {
+            let kept: String = text
+                .chars()
                 .filter(|ch| *ch == '\n' || !ch.is_control())
-                .take(MAX_NOTE)
-                .collect()
+                .take(left)
+                .collect();
+            left -= kept.chars().count();
+            kept
         };
         match self {
             Self::Plain(text) => Self::Plain(lines(&text)),
             Self::Spans(spans) => Self::Spans(
                 spans
                     .into_iter()
-                    .take(MAX_SPANS)
+                    .take(MAX_NOTE_SPANS)
                     .map(|span| Span {
                         text: lines(&span.text),
                         ..span
                     })
+                    .filter(|span| !span.text.is_empty())
                     .collect(),
             ),
         }
@@ -167,6 +174,11 @@ pub struct Span {
     pub color: Option<Color>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bold: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    /// In a monospaced font.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code: bool,
 }
 
 impl Span {
@@ -176,19 +188,32 @@ impl Span {
             text: text.into(),
             color: None,
             bold: false,
+            italic: false,
+            code: false,
         }
     }
 
     pub fn new(text: impl Into<String>, color: Color) -> Self {
         Self {
-            text: text.into(),
             color: Some(color),
-            bold: false,
+            ..Self::plain(text)
         }
     }
 
     pub fn bold(self) -> Self {
         Self { bold: true, ..self }
+    }
+
+    #[cfg(test)]
+    pub fn italic(self) -> Self {
+        Self {
+            italic: true,
+            ..self
+        }
+    }
+
+    pub fn code(self) -> Self {
+        Self { code: true, ..self }
     }
 
     fn clean(self) -> Self {
@@ -372,5 +397,26 @@ mod tests {
             ..Section::default()
         };
         assert_eq!(long.clean().rows.len(), MAX_ROWS);
+        // A note's bounds are the whole note's, however many styles it has.
+        let styled = Section {
+            rows: vec![Row {
+                note: Text::Spans(
+                    (0..1000)
+                        .map(|index| Span::plain(format!("{index:>9}\n")).bold())
+                        .collect(),
+                ),
+                ..Row::default()
+            }],
+            ..Section::default()
+        }
+        .clean();
+        let note = styled.rows[0].note.spans();
+        assert_eq!(note.len(), 410);
+        assert_eq!(
+            note.iter()
+                .map(|span| span.text.chars().count())
+                .sum::<usize>(),
+            MAX_NOTE
+        );
     }
 }

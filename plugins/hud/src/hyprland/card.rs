@@ -36,14 +36,23 @@ pub fn markup(text: &Text, theme: &Theme) -> String {
         .iter()
         .map(|span| {
             let escaped = glib::markup_escape_text(&span.text);
-            let weight = if span.bold { " weight=\"bold\"" } else { "" };
-            match span.color {
-                Some(value) => format!(
-                    "<span foreground=\"{}\"{weight}>{escaped}</span>",
-                    color(value, theme)
-                ),
-                None if span.bold => format!("<span{weight}>{escaped}</span>"),
-                None => escaped.to_string(),
+            let mut attributes = String::new();
+            if let Some(value) = span.color {
+                attributes += &format!(" foreground=\"{}\"", color(value, theme));
+            }
+            for (on, attribute) in [
+                (span.bold, " weight=\"bold\""),
+                (span.italic, " style=\"italic\""),
+                (span.code, " font_family=\"monospace\""),
+            ] {
+                if on {
+                    attributes += attribute;
+                }
+            }
+            if attributes.is_empty() {
+                escaped.to_string()
+            } else {
+                format!("<span{attributes}>{escaped}</span>")
             }
         })
         .collect()
@@ -239,12 +248,16 @@ mod tests {
             Span::new("<b>1</b> & ", Color::Error),
             Span::plain("plain"),
             Span::new("x", Color::hex(0xa6e3a1)),
+            Span::plain("y").bold().italic(),
+            Span::plain("z").code(),
         ]);
         assert_eq!(
             markup(&text, &theme),
             format!(
                 "<span foreground=\"{}\">&lt;b&gt;1&lt;/b&gt; &amp; </span>plain\
-                 <span foreground=\"#a6e3a1\">x</span>",
+                 <span foreground=\"#a6e3a1\">x</span>\
+                 <span weight=\"bold\" style=\"italic\">y</span>\
+                 <span font_family=\"monospace\">z</span>",
                 theme.error.css()
             )
         );

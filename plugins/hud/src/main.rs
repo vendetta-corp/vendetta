@@ -17,6 +17,7 @@ mod dictation;
 mod hyprland;
 #[cfg(target_os = "macos")]
 mod macos;
+mod markdown;
 mod notifications;
 mod open;
 // Serves the macOS app; tested everywhere.

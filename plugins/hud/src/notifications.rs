@@ -1,9 +1,10 @@
 //! The built-in notifications section: the worker's alerts, newest first,
-//! each with its agent, project, what happened, and all it said. While the
+//! each with its agent, project, what happened, and all it said, its Markdown
+//! shown as it would be in its chat. While the
 //! card is folded, each shows for a few seconds after it came, over a bar
 //! that runs out with it; hovering shows them all, scrolling past a few.
 use crate::{
-    config,
+    config, markdown,
     section::{Color, Row, Section, Span, Text, Timer},
 };
 use anyhow::{Result, ensure};
@@ -127,7 +128,7 @@ pub fn section(
                     Span::new(&notice.event, event_color(&notice.event)),
                     Span::new(format!(" · {}", ago(now_ms - notice.at_ms)), Color::Muted),
                 ]),
-                note: notice.text.clone().into(),
+                note: markdown::text(&notice.text),
                 agent: Some(notice.pane.clone()).filter(|pane| !pane.is_empty()),
                 timer: (index < fresh).then_some(Timer {
                     start_ms: notice.at_ms,
@@ -183,7 +184,7 @@ mod tests {
             at_ms: now - ago,
         };
         let notices = [
-            notice(4, 1_000, "The tests pass.\nAll of them."),
+            notice(4, 1_000, "The tests pass.\nAll of them.\n"),
             notice(3, 9_000, ""),
             notice(2, 61_000, "Which branch?"),
             notice(1, 7_200_000, ""),
@@ -217,7 +218,7 @@ mod tests {
         // All it said, in its lines, under the row; a bar runs out with it.
         assert_eq!(
             section.rows[0].note,
-            Text::from("The tests pass.\nAll of them.")
+            Text::Spans(vec![Span::plain("The tests pass.\nAll of them.")])
         );
         assert_eq!(
             section.rows[0].timer,
