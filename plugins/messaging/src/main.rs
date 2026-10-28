@@ -44,7 +44,10 @@ enum AppCommand {
     /// List paired devices as JSON.
     Devices,
     /// Revoke one paired device; its connections close within seconds.
-    Revoke { id: String },
+    Revoke {
+        /// The device's ID, as `app devices` lists it.
+        id: String,
+    },
 }
 
 #[derive(Subcommand)]
