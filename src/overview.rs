@@ -137,8 +137,13 @@ fn agent(entry: &Value) -> Value {
         _ if entry["question_pending"] == true => "question",
         _ => "unknown",
     };
+    // The Claude bridge's detail marks its own records; it says nothing about the work.
+    let detail = entry["detail"]
+        .as_str()
+        .filter(|detail| !detail.starts_with("claude-native-"))
+        .unwrap_or_default();
     json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
-        "project":entry["project"],"state":state,"detail":entry["detail"],
+        "project":entry["project"],"state":state,"detail":detail,
         "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
         "process_key":entry["process_key"],"conversation_key":entry["conversation_key"]})
 }
@@ -248,9 +253,11 @@ mod tests {
     #[test]
     fn agents_are_grouped_by_what_they_need_and_ordered_by_urgency() {
         let now = DateTime::from_timestamp_millis(10_000_000_000).unwrap();
+        let mut working = live("running", "running", "alpha", 3);
+        working["detail"] = json!("claude-native-running");
         let agents = json!({"agents":[
             live("ready-old","idle","beta",1), live("ready-new","idle","beta",5),
-            live("running","running","alpha",3), live("asked-late","input","alpha",9),
+            working, live("asked-late","input","alpha",9),
             live("approval-early","approval","gamma",2),
         ]});
         let ended = |id: &str, ago_ms: i64| {
@@ -278,6 +285,7 @@ mod tests {
         assert_eq!(overview["attention"][1]["title"], "asked-late");
         assert_eq!(overview["attention"][1]["state"], "question");
         assert_eq!(ids("running"), ["running"]);
+        assert_eq!(overview["running"][0]["detail"], "");
         assert_eq!(ids("ready"), ["ready-old", "ready-new"]);
         assert_eq!(overview["ready"][0]["updated_ms"], 7);
         assert_eq!(ids("ended"), ["recent", "claude"]);
