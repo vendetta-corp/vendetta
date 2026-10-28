@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Images, Info, MessageSquareText, MoreHorizontal, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, displayed, foldingResponses, groupingImages, images, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
@@ -10,6 +10,7 @@ import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPhotos } from "./Media";
 import { MessageRow } from "./MessageRow";
+import { renameConfirmation } from "./Sidebar";
 import { VoicePanel, VoicePill } from "./Voice";
 
 const PAGE = 60;
@@ -178,6 +179,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       ? [
           { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic) },
           { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic) },
+          ...(info?.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
           separator,
           {
             label: "Stop agent",

@@ -12,6 +12,7 @@ struct ChatView: View {
     static let page = 60
     @State private var confirmStop = false
     @State private var confirmDelete = false
+    @State private var renaming = false
     @State private var reading: Message?
     @State private var photos = false
     /// Searching inside this chat: the query and which match is shown.
@@ -245,6 +246,9 @@ struct ChatView: View {
                     }
                     if topic != nil {
                         Divider()
+                        if info?.master != true {
+                            Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
+                        }
                         Button(role: .destructive) { confirmStop = true } label: {
                             Label("Stop agent", systemImage: "stop.circle")
                         }
@@ -258,6 +262,7 @@ struct ChatView: View {
                 .accessibilityIdentifier("chat-actions")
             }
         }
+        .modifier(RenameAlert(topic: topic ?? "", title: model.state.displayName(topic), isPresented: $renaming))
         .confirmationDialog("Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop agent", role: .destructive) { model.send(text: "/stop", topic: topic) }
         } message: {

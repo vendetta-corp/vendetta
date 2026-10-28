@@ -199,10 +199,17 @@ export interface Confirmation {
   message?: ReactNode;
   confirm: string;
   danger?: boolean;
-  onConfirm: () => void;
+  /** A text field whose value the confirmation passes on, such as a new name. */
+  field?: { label: string; value: string };
+  onConfirm: (value: string) => void;
 }
 
 export function ConfirmDialog({ confirmation, onClose }: { confirmation: Confirmation; onClose: () => void }) {
+  const [value, setValue] = useState(confirmation.field?.value ?? "");
+  const confirm = () => {
+    onClose();
+    confirmation.onConfirm(value);
+  };
   return (
     <Dialog
       title={confirmation.title}
@@ -211,18 +218,18 @@ export function ConfirmDialog({ confirmation, onClose }: { confirmation: Confirm
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button
-            variant={confirmation.danger ? "danger" : "primary"}
-            onClick={() => {
-              onClose();
-              confirmation.onConfirm();
-            }}
-          >
+          <Button variant={confirmation.danger ? "danger" : "primary"} onClick={confirm}>
             {confirmation.confirm}
           </Button>
         </>
       }
     >
+      {confirmation.field && (
+        <label className="field">
+          <span className="field__label">{confirmation.field.label}</span>
+          <input value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && confirm()} autoFocus spellCheck={false} autoComplete="off" />
+        </label>
+      )}
       {confirmation.message && <p className="muted">{confirmation.message}</p>}
     </Dialog>
   );

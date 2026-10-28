@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
@@ -76,6 +76,14 @@ export const deleteConfirmation = (topic: Topic): Confirmation => ({
   },
 });
 
+export const renameConfirmation = (topic: string): Confirmation => ({
+  title: "Rename agent",
+  message: "Every app shows this name. Leave it empty for the agent's own title.",
+  confirm: "Save",
+  field: { label: "Name", value: chat.displayName(store.state, topic) },
+  onConfirm: (name) => store.renameAgent(topic, name),
+});
+
 export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   title: `Resume ${entry.title}?`,
   message: `Restores the conversation in a new pane of ${entry.project || "its project"}'s Agents window.`,
@@ -103,7 +111,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) },
     { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
-    ...(topic.master ? [] : [separator]),
+    ...(topic.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) }, separator]),
     ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
     ...(topic.master ? [] : [{ label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) }]),
   ];

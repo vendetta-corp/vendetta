@@ -307,6 +307,27 @@ test("collapses a project and remembers it", async ({ page }) => {
   await expect(row(page, "Checkout copy")).toHaveCount(0);
 });
 
+test("renames an agent from its menus, and an empty name restores its title", async ({ page }) => {
+  await open(page);
+  await row(page, "Checkout copy").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const field = page.getByRole("textbox", { name: "Name" });
+  await expect(field).toHaveValue("Checkout copy");
+  await field.fill("Shop checkout");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Shop checkout")).toBeVisible();
+  await row(page, "Shop checkout").click();
+  await page.getByRole("main", { name: "Shop checkout" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await expect(field).toHaveValue("Shop checkout");
+  await field.fill("");
+  await field.press("Enter");
+  await expect(row(page, "Checkout copy")).toBeVisible();
+  // Master keeps its name.
+  await row(page, "Master").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
+});
+
 test("previews a chat's end beside its menu", async ({ page }) => {
   await open(page);
   await row(page, "Checkout copy").click({ button: "right" });

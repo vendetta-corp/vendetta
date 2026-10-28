@@ -589,6 +589,15 @@ function handle(ws: any, frame: J) {
           });
         case "history":
           return ok({ entries: historyEntries() });
+        case "rename": {
+          const topic = topics[frame.args?.topic];
+          if (!topic) return ws.send(JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, message: "That chat has no conversation to name" }));
+          const name = String(frame.args?.name ?? "").trim();
+          topic.original ??= topic.title;
+          topic.title = name || topic.original;
+          emit({ type: "topic", topic });
+          return ok({ conversation_key: `conv-${topic.id}`, name });
+        }
         case "overview":
           return ok(overview());
         case "create": {
