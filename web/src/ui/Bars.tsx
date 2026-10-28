@@ -14,13 +14,22 @@ import { PlanView } from "./MessageRow";
 
 export function ConnectionBanner() {
   const link = useApp((s) => s.link);
+  // A quick reconnect, as after a refresh or coming back to the page, shows nothing.
+  const connecting = link.kind === "connecting";
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!connecting) return;
+    const timer = setTimeout(() => setSlow(true), 1500);
+    return () => clearTimeout(timer);
+  }, [connecting]);
   if (link.kind === "online" || link.kind === "idle") return null;
   if (link.kind === "connecting")
-    return (
+    return slow ? (
       <div className="banner" role="status">
         <Spinner size={14} /> Connecting
       </div>
-    );
+    ) : null;
   if (link.kind === "waiting")
     return (
       <button type="button" className="banner banner--button" onClick={() => store.reconnectNow()}>
