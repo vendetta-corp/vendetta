@@ -143,10 +143,11 @@ impl Dialog {
             }
             Some(Action::Confirm) => match validate_session(&self.name, &self.cwd) {
                 // tmux refuses a name in use; say so before anything is sent.
+                // Names are compared, not targeted: a dot in a target names a pane.
                 Ok(())
                     if tmux
-                        .call(&["has-session", "-t", &format!("={}", self.name)])
-                        .is_ok() =>
+                        .call(&["list-sessions", "-F", "#{session_name}"])
+                        .is_ok_and(|names| names.lines().any(|name| name == self.name)) =>
                 {
                     self.error = format!(
                         "A session named {} already exists; choose another name.",
@@ -295,6 +296,35 @@ mod tests {
         assert_eq!(dialog.cwd, "/");
         assert!(dialog.key(key(KeyCode::Esc), &keys, &tmux));
         assert!(!dialog.dispatched && dialog.receiver.is_none());
+    }
+
+    #[test]
+    fn a_name_in_use_is_caught_before_creating_even_with_a_dot() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("owned.sock"),
+        };
+        let created = tmux
+            .command()
+            .args(["-f", "/dev/null", "new-session", "-d", "-s", "my.proj"])
+            .status()
+            .unwrap();
+        assert!(created.success());
+        let mut dialog = Dialog::new("/".into());
+        dialog.paste("my.proj");
+        dialog.key(key(KeyCode::Enter), &Keys::default(), &tmux);
+        let in_use = (dialog.confirming, dialog.error.clone());
+        dialog.name = "my".into();
+        dialog.key(key(KeyCode::Enter), &Keys::default(), &tmux);
+        let _ = tmux.command().arg("kill-server").status();
+        assert_eq!(
+            in_use,
+            (
+                false,
+                "A session named my.proj already exists; choose another name.".into()
+            )
+        );
+        assert!(dialog.confirming, "a name only part of one is free");
     }
 
     #[test]
