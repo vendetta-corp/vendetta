@@ -419,9 +419,10 @@ or **Alt+w** in tmux to open it in a popup. It shows:
 - **Today**: personal tasks that are overdue, due, or starting today.
 - **Projects**: each project's agents by state.
 
-Enter opens the selection: an agent's pane, an ended conversation in the history
-(Enter there restores it), a schedule, a task, or a project. Esc goes back, or
-closes the popup. The overview refreshes as agents change.
+Tab and Shift+Tab move between sections. Enter opens the selection: an agent's
+pane, an ended conversation in the history (Enter there restores it), a
+schedule, a task, or a project. Esc goes back, or closes the popup. The overview
+refreshes as agents change.
 
 The apps show the same overview from a grid button: the web client also shows it
 with no chat open. There, an ended conversation resumes after a confirmation.

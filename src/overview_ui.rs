@@ -170,11 +170,53 @@ impl Screen {
         entries
     }
 
+    /// Each entry's section, in drawing order: the agent groups, schedules,
+    /// tasks, then projects.
+    fn sections(&self) -> Vec<usize> {
+        let Some(overview) = &self.overview else {
+            return Vec::new();
+        };
+        let schedules = &overview["schedules"];
+        let sizes = LEFT.iter().map(|key| list(&overview[*key]).len()).chain([
+            list(&schedules["next"]).len() + list(&schedules["problems"]).len(),
+            list(&overview["tasks"]["items"]).len(),
+            list(&overview["projects"]).len(),
+        ]);
+        sizes
+            .enumerate()
+            .flat_map(|(section, size)| std::iter::repeat_n(section, size))
+            .collect()
+    }
+
+    /// The first entry of the next section, or with `back` of the previous
+    /// one, wrapping around.
+    fn jump(&mut self, back: bool) {
+        let sections = self.sections();
+        let Some(&current) = sections.get(self.selected) else {
+            return;
+        };
+        let starts: Vec<usize> = (0..sections.len())
+            .filter(|&index| index == 0 || sections[index] != sections[index - 1])
+            .collect();
+        let here = starts
+            .iter()
+            .rposition(|&start| sections[start] == current)
+            .unwrap_or(0);
+        let next = if back {
+            (here + starts.len() - 1) % starts.len()
+        } else {
+            (here + 1) % starts.len()
+        };
+        self.selected = starts[next];
+    }
+
     pub(crate) fn key(&mut self, key: KeyEvent, keys: &Keys) -> Outcome {
         let count = self.entries().len();
         match keys.action(key) {
             Some(Action::Down) if count > 0 => self.selected = (self.selected + 1) % count,
             Some(Action::Up) if count > 0 => self.selected = (self.selected + count - 1) % count,
+            Some(Action::NextProject) => self.jump(false),
+            Some(Action::PreviousProject) => self.jump(true),
             Some(Action::First) => self.selected = 0,
             Some(Action::Last) => self.selected = count.saturating_sub(1),
             Some(Action::PageDown) => {
@@ -208,6 +250,7 @@ impl Screen {
                 &[
                     (Action::Confirm, "open"),
                     (Action::Down, "move"),
+                    (Action::NextProject, "section"),
                     (Action::Cancel, close),
                 ],
             )),
@@ -843,6 +886,25 @@ mod tests {
         let enter = KeyEvent::from(crossterm::event::KeyCode::Enter);
         assert!(
             matches!(screen.key(enter, &keys), Outcome::Open(Entry::Schedule(id)) if id == "daily")
+        );
+        // Tab goes to the next section's first entry, Shift+Tab back.
+        screen.selected = 0;
+        screen.key(KeyEvent::from(crossterm::event::KeyCode::Tab), &keys);
+        assert_eq!(
+            screen.entries()[screen.selected],
+            Entry::Agent {
+                pid: 4,
+                provider: "claude".into(),
+                pane: "%4".into(),
+                exited: false
+            }
+        );
+        screen.key(KeyEvent::from(crossterm::event::KeyCode::BackTab), &keys);
+        assert_eq!(screen.selected, 0);
+        screen.key(KeyEvent::from(crossterm::event::KeyCode::BackTab), &keys);
+        assert_eq!(
+            screen.entries()[screen.selected],
+            Entry::Project("a".into())
         );
         let escape = KeyEvent::from(crossterm::event::KeyCode::Esc);
         assert!(matches!(screen.key(escape, &keys), Outcome::Close));
