@@ -532,16 +532,18 @@ impl Manager {
         self.saving = false;
     }
 
-    fn validate(&self) -> Result<(), String> {
+    /// What keeps the form from saving, and the field to fix it in.
+    fn validate(&self) -> Result<(), (usize, String)> {
         let f = &self.fields;
         if !matches!(f[3].as_str(), "existing" | "new") {
-            return Err("Choose a new agent or one conversation to resume".into());
+            return Err((3, "Choose a new agent or one conversation to resume".into()));
         }
         if f[3] == "existing" && f[4].trim().is_empty() {
-            return Err("Resuming needs the exact conversation ID".into());
+            return Err((4, "Resuming needs the exact conversation ID".into()));
         }
+        // A new agent's form hides the session fields.
         if f[3] == "new" && (!f[4].is_empty() || !f[5].is_empty()) {
-            return Err("A new agent each time has no session ID or file".into());
+            return Err((3, "A new agent each time has no session ID or file".into()));
         }
         for (index, what) in [
             (0, "a name"),
@@ -552,14 +554,15 @@ impl Manager {
             (8, "a prompt"),
         ] {
             if f[index].trim().is_empty() {
-                return Err(format!("Enter {what}"));
+                return Err((index, format!("Enter {what}")));
             }
         }
         Ok(())
     }
 
     fn save(&mut self) {
-        if let Err(message) = self.validate() {
+        if let Err((field, message)) = self.validate() {
+            self.selected = field;
             self.message = message;
             self.failed = true;
             return;
@@ -1679,6 +1682,33 @@ mod tests {
             last_outcome: None,
             recovery_needed: false,
         }
+    }
+
+    #[test]
+    fn saving_an_incomplete_form_moves_to_the_field_to_fix() {
+        let mut manager = Manager::new(record("review").schedule, true, Path::new("/unused"));
+        manager.fields[3] = "new".into();
+        manager.fields[0].clear();
+        manager.fields[8].clear();
+        manager.selected = 3;
+        manager.save();
+        assert_eq!(
+            (manager.selected, manager.message.as_str()),
+            (0, "Enter a name")
+        );
+        manager.fields[0] = "review".into();
+        manager.save();
+        assert_eq!(
+            (manager.selected, manager.message.as_str()),
+            (8, "Enter a prompt")
+        );
+        manager.fields[3] = "existing".into();
+        manager.save();
+        assert_eq!(
+            (manager.selected, manager.message.as_str()),
+            (4, "Resuming needs the exact conversation ID")
+        );
+        assert!(manager.pending.is_none(), "nothing was sent");
     }
 
     #[test]
