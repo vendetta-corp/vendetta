@@ -227,6 +227,10 @@ impl Session<'_> {
             Ok(text) => text,
             Err(error) => return self.fail(format!("Transcription failed: {error:#}")),
         };
+        // Too quiet to make out: nothing to send, paste, or copy.
+        if text.trim().is_empty() {
+            return self.fail("Nothing was heard; speak closer to the microphone".into());
+        }
         // The text exists now; a late cancel cannot take it back from the clipboard.
         match self.recipient.pick() {
             Ok(None) => {}
@@ -892,6 +896,32 @@ mod tests {
                 "error",
                 "finished"
             ]
+        );
+    }
+
+    #[test]
+    fn nothing_heard_is_said_and_neither_sent_nor_copied() {
+        let mut recipient = FakeRecipient::default();
+        let quiet = FakeTranscriber {
+            text: Ok("  "),
+            delay: Duration::ZERO,
+        };
+        let (ended, lines) = run_to(
+            &mut recipient,
+            answer,
+            quiet,
+            None,
+            vec![(Duration::from_millis(100), Control::Toggle)],
+        );
+        assert_eq!(
+            ended.unwrap(),
+            Ended::Failed("Nothing was heard; speak closer to the microphone".into())
+        );
+        assert!(recipient.submitted.is_empty());
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line["request"]["kind"] == "deliver")
         );
     }
 
