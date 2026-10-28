@@ -3509,6 +3509,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             .is_none_or(chooser_ancestor);
         Some((name, (!own).then(|| (session.to_owned(), pane.to_owned()))))
     });
+    // Register before any worker call: the worker serves schedules, tasks,
+    // and the overview only to choosers it knows.
+    let chooser = crate::visibility::advertise(&tmux, client.as_deref()).ok();
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -3684,8 +3687,6 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             }
         });
     }
-    let chooser = crate::visibility::advertise(&tmux, client.as_deref()).ok();
-    // After registering: the worker serves the overview to choosers it knows.
     if overview {
         app.overview = Some(crate::overview_ui::Screen::new(&tmux.socket, true));
     }
