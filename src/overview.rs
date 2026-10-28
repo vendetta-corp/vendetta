@@ -82,12 +82,18 @@ pub(crate) fn build(
                 .filter(|project| !project.is_empty())
                 .or(entry["tmux_session"].as_str())
                 .unwrap_or_default();
-            // Untitled, as history names it: by its tab.
+            // Untitled, as history names it: by its tab. A Claude title
+            // recorded with Claude's status glyph reads without it.
             let title = entry["title"]
                 .as_str()
                 .filter(|title| !title.is_empty())
                 .or(entry["tab"].as_str())
                 .unwrap_or_default();
+            let title = if entry["provider"] == "claude" {
+                crate::titles::claude(title)
+            } else {
+                title.to_owned()
+            };
             json!({"id":entry["id"],"title":title,"provider":entry["provider"],
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
                 "pane":"","pid":entry["pid"],"process_key":entry["process_key"],
@@ -251,8 +257,10 @@ mod tests {
             json!({"id":id,"title":"","tab":"1: agent","provider":"omp","project":"",
                 "tmux_session":"delta","exited":true,"updated_ms":10_000_000_000 - ago_ms})
         };
+        let claude = json!({"id":"claude","title":"✳ Old task","provider":"claude",
+            "project":"delta","exited":true,"updated_ms":10_000_000_000_i64 - 120_000});
         let history = json!({"entries":[
-            ended("recent", 60_000), ended("yesterday", 2 * ENDED_WINDOW_MS),
+            ended("recent", 60_000), ended("yesterday", 2 * ENDED_WINDOW_MS), claude,
             {"id":"live","exited":false,"updated_ms":10_000_000_000_i64},
             {"id":"ready-old","exited":false,"updated_ms":7,"process_key":"key-ready-old"},
         ]});
@@ -272,7 +280,8 @@ mod tests {
         assert_eq!(ids("running"), ["running"]);
         assert_eq!(ids("ready"), ["ready-old", "ready-new"]);
         assert_eq!(overview["ready"][0]["updated_ms"], 7);
-        assert_eq!(ids("ended"), ["recent"]);
+        assert_eq!(ids("ended"), ["recent", "claude"]);
+        assert_eq!(overview["ended"][1]["title"], "Old task");
         assert_eq!(overview["ended"][0]["project"], "delta");
         assert_eq!(overview["ended"][0]["title"], "1: agent");
         let projects: Vec<_> = overview["projects"]
