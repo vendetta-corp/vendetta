@@ -614,20 +614,32 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         json!({"type":"agents","request":"x","action":"close"}),
     );
     assert_eq!(next_of(&mut socket, "error")["id"], "x");
-    let methods: Vec<String> = calls
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(method, _)| method.clone())
-        .collect();
+    // A chat's rename names the conversation behind it; an unknown chat has none.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"n","action":"rename","args":{"topic":thread,"name":"Coach"}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"u","action":"rename","args":{"topic":"t-unknown","name":"Coach"}}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["id"], "u");
+    let calls = calls.lock().unwrap();
+    let methods: Vec<&str> = calls.iter().map(|(method, _)| method.as_str()).collect();
     assert_eq!(
         methods,
         [
             "list_history",
             "list_tmux_sessions",
             "create_agent",
-            "resume_agent"
+            "resume_agent",
+            "rename_agent"
         ]
+    );
+    assert_eq!(
+        calls[4].1,
+        json!({"conversation_key":"conv-coach","name":"Coach"})
     );
 }
 
