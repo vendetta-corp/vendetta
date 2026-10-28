@@ -140,6 +140,8 @@ pub struct Card {
     applied: Option<(u64, bool, bool, bool)>,
     input: Option<[i32; 4]>,
     hidden: bool,
+    /// Its own text size instead of the panel's.
+    font_size: Option<f64>,
 }
 
 impl Card {
@@ -269,8 +271,15 @@ impl Panel {
 
     /// Add a card below the others; `id` keeps its minimized state. With
     /// `hover`, it shows only its header until the pointer is over it or its
-    /// button keeps it open.
-    pub fn add(&mut self, id: &str, icon: &str, title: &str, hover: bool) -> &Card {
+    /// button keeps it open. `font_size` replaces the panel's for its text.
+    pub fn add(
+        &mut self,
+        id: &str,
+        icon: &str,
+        title: &str,
+        hover: bool,
+        font_size: Option<f64>,
+    ) -> &Card {
         let window = gtk::Window::builder()
             .decorated(false)
             .resizable(false)
@@ -294,6 +303,9 @@ impl Panel {
         });
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("panel-card");
+        if font_size.is_some() {
+            frame.add_css_class(&sized(self.cards.len()));
+        }
         // A minimized card shrinks toward the right edge.
         frame.set_halign(gtk::Align::End);
         let header = Header::new(icon, title);
@@ -334,6 +346,7 @@ impl Panel {
             applied: None,
             input: None,
             hidden: false,
+            font_size,
         });
         self.cards.last().expect("a card was just added")
     }
@@ -640,8 +653,22 @@ pub fn run(
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
     let (font_size, opacity) = (panel.font_size, panel.opacity);
+    let sizes: Vec<(usize, f64)> = panel
+        .cards
+        .iter()
+        .enumerate()
+        .filter_map(|(index, card)| Some((index, card.font_size?)))
+        .collect();
+    // The shared rules, each sized card's text, then the panel's own rules.
+    let styles = move |theme: &Theme| {
+        let mut styles = self::css(theme, font_size, opacity);
+        for &(index, size) in &sizes {
+            styles += &fonts(theme, size, &format!(".{} ", sized(index)));
+        }
+        styles + css
+    };
     let mut current = Theme::default();
-    provider.load_from_string(&(self::css(&current, font_size, opacity) + css));
+    provider.load_from_string(&styles(&current));
     let main_loop = glib::MainLoop::new(None, false);
     let failure = Rc::new(RefCell::new(None));
     let windows: Vec<gtk::Window> = panel
@@ -654,7 +681,7 @@ pub fn run(
         let (main_loop, failure) = (main_loop.clone(), failure.clone());
         glib::timeout_add_local(TICK, move || {
             while let Ok(theme) = themes.try_recv() {
-                provider.load_from_string(&(self::css(&theme, font_size, opacity) + css));
+                provider.load_from_string(&styles(&theme));
                 current = theme;
             }
             match tick(&mut panel, &current) {
@@ -801,12 +828,30 @@ pub fn fill(label: &gtk::Label) {
     label.set_max_width_chars(1);
 }
 
+/// The class of the card at `index` with a text size of its own.
+fn sized(index: usize) -> String {
+    format!("panel-card-{index}")
+}
+
+/// Text sizes from rows' `font_size` before Noctalia's scale, for what is
+/// under `scope`, or everything.
+fn fonts(theme: &Theme, font_size: f64, scope: &str) -> String {
+    let font = |offset: f64| theme.px(font_size + offset);
+    let (title, text, small) = (font(0.5), font(0.0), font(-1.0));
+    format!(
+        "
+        {scope}.panel-icon, {scope}.panel-title, {scope}.panel-button {{ font-size: {title}px; }}
+        {scope}.panel-row, {scope}.panel-text {{ font-size: {text}px; }}
+        {scope}.panel-summary, {scope}.panel-muted, {scope}.panel-error {{ font-size: {small}px; }}
+        "
+    )
+}
+
 /// The look every panel shares, with rows' text `font_size` pixels before
 /// Noctalia's scale over a background `opacity` opaque; each panel adds its
-/// own rules after it.
+/// own rules after it. `panel-text` is text at the rows' size.
 pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
-    let font = |offset: f64| theme.px(font_size + offset);
-    format!(
+    let rules = format!(
         "
         window.muxscope-panel {{
             background: transparent;
@@ -821,16 +866,13 @@ pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
         }}
         .panel-icon {{
             color: {primary};
-            font-size: {title}px;
         }}
         .panel-title {{
             color: {on_surface};
-            font-size: {title}px;
             font-weight: 600;
         }}
         .panel-summary {{
             color: {on_surface_variant};
-            font-size: {small}px;
         }}
         .panel-button {{
             background: none;
@@ -841,7 +883,6 @@ pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
             padding: 0 {button}px;
             border-radius: {button}px;
             color: {on_surface_variant};
-            font-size: {title}px;
             font-weight: 600;
         }}
         .panel-button:hover {{
@@ -854,18 +895,15 @@ pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
         .panel-row {{
             padding: {row_vertical}px {row_horizontal}px;
             border-radius: {button}px;
-            font-size: {text}px;
         }}
         .panel-link:hover {{
             background-color: {surface_variant};
         }}
         .panel-muted {{
             color: {on_surface_variant};
-            font-size: {small}px;
         }}
         .panel-error {{
             color: {error};
-            font-size: {small}px;
         }}
         ",
         on_surface = theme.on_surface.css(),
@@ -884,10 +922,8 @@ pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
         body = theme.px(8.0),
         row_vertical = theme.px(4.0),
         row_horizontal = theme.px(6.0),
-        title = font(0.5),
-        text = font(0.0),
-        small = font(-1.0),
-    )
+    );
+    rules + &fonts(theme, font_size, "")
 }
 
 #[cfg(test)]
@@ -911,6 +947,13 @@ mod tests {
         // Every size follows the rows' text.
         let larger = super::css(&theme, 26.0, 1.0);
         assert!(larger.contains("font-size: 53px") && larger.contains("font-size: 50px"));
+        // A card with a size of its own sizes only what is in it.
+        let card = fonts(&theme, 17.0, ".panel-card-2 ");
+        assert!(
+            card.contains(
+                ".panel-card-2 .panel-row, .panel-card-2 .panel-text { font-size: 34px; }"
+            )
+        );
     }
 
     #[test]

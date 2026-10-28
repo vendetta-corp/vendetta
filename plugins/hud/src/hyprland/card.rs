@@ -150,6 +150,7 @@ fn row(row: &Row, lines: usize, index: usize, theme: &Theme, clicks: &Clicks) ->
     cell.append(&line);
     if !row.note.is_empty() {
         let note = label(&row.note, theme);
+        note.add_css_class("panel-text");
         note.add_css_class("section-note");
         note.set_xalign(0.0);
         note.set_hexpand(true);

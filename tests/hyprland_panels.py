@@ -398,7 +398,8 @@ def smoke(owned, binary):
     config = owned.config.read_text()
     head = config[:config.index('[plugins.hud]')]
     owned.config.write_text(head + '[[plugins.hud.sections]]\ntype = "agents"\n'
-                            '[[plugins.hud.sections]]\ntype = "notifications"\nseconds = 3\n')
+                            '[[plugins.hud.sections]]\ntype = "notifications"\nseconds = 3\n'
+                            'font_size = 20\n')
     before = set(layers(HUD))
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
         found = wait_for(lambda: settled(before, 2), 'The HUD did not map the agents and notifications cards')

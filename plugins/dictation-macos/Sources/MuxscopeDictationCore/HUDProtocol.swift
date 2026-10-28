@@ -247,11 +247,14 @@ public struct HUDSection: Equatable, Sendable {
   /// How many lines of a row's note show, ending with an ellipsis; all
   /// when 0.
   public var lines: Int
+  /// The card's text size instead of the HUD's.
+  public var fontSize: Double? = nil
 }
 
 extension HUDSection: Decodable {
   private enum CodingKeys: String, CodingKey {
     case title, icon, summary, rows, empty, footer, error, peek, visible, lines
+    case fontSize = "font_size"
   }
 
   public init(from decoder: Decoder) throws {
@@ -266,6 +269,7 @@ extension HUDSection: Decodable {
     peek = try container.decodeIfPresent(Int.self, forKey: .peek) ?? 0
     visible = try container.decodeIfPresent(Int.self, forKey: .visible) ?? 0
     lines = try container.decodeIfPresent(Int.self, forKey: .lines) ?? 0
+    fontSize = try container.decodeIfPresent(Double.self, forKey: .fontSize)
   }
 }
 
