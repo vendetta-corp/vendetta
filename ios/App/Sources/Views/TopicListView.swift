@@ -788,7 +788,7 @@ struct SearchHitRow: View {
     }
 
     var highlighted: AttributedString {
-        let text = hit.message.text
+        let text = hit.snippet(query)
         var value = AttributedString(text)
         if let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]),
             let start = AttributedString.Index(range.lowerBound, within: value),

@@ -49,6 +49,28 @@ public struct SearchHit: Equatable, Sendable, Identifiable {
     public var topic: String?
     public var message: Message
     public var id: String { message.id }
+
+    /// The message as one plain line, as the chat list previews it: without
+    /// bold, code, or heading marks, and from just before the match when it
+    /// comes later, so the match shows.
+    public func snippet(_ query: String) -> String {
+        let plain = message.text
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .split(whereSeparator: \.isNewline)
+            .map { $0.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces) }
+            .joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty,
+            let range = plain.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive])
+        else { return String(plain.prefix(140)) }
+        let at = plain.distance(from: plain.startIndex, to: range.lowerBound)
+        if at < 40 { return String(plain.prefix(140)) }
+        let start = plain.index(range.lowerBound, offsetBy: -30)
+        return "…" + plain[start...].prefix(140)
+    }
 }
 
 /// The app's synchronized view of the server, merged into local history.
