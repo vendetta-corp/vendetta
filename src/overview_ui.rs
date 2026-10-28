@@ -8,7 +8,7 @@ use crate::{
     keys::{Action, Keys},
 };
 use chrono::{DateTime, Datelike, Local, Utc};
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use muxscope_protocol::Provider;
 use ratatui::{
     prelude::*,
@@ -54,6 +54,8 @@ pub(crate) struct Screen {
     selected: usize,
     /// Opened on its own, as by Alt+w: leaving it closes the chooser.
     pub(crate) standalone: bool,
+    /// The columns as last drawn, for the mouse.
+    drawn: std::cell::RefCell<Vec<Drawn>>,
 }
 
 impl Drop for Screen {
@@ -81,6 +83,39 @@ impl Screen {
             error: None,
             selected: 0,
             standalone,
+            drawn: Default::default(),
+        }
+    }
+
+    /// A click selects the entry under it; the wheel moves the selection.
+    pub(crate) fn mouse(&mut self, mouse: MouseEvent) {
+        let count = self.entries().len();
+        match mouse.kind {
+            MouseEventKind::ScrollDown if count > 0 => {
+                self.selected = (self.selected + 1).min(count - 1)
+            }
+            MouseEventKind::ScrollUp => self.selected = self.selected.saturating_sub(1),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let position = Position::new(mouse.column, mouse.row);
+                let drawn = self.drawn.borrow();
+                let entry = drawn
+                    .iter()
+                    .filter(|column| column.area.contains(position))
+                    .find_map(|column| {
+                        // Below the top border, counting the lines scrolled away.
+                        let line =
+                            column.scroll + usize::from(mouse.row.checked_sub(column.area.y + 1)?);
+                        column
+                            .places
+                            .iter()
+                            .find(|place| (place.line..place.line + place.lines).contains(&line))
+                            .map(|place| place.entry)
+                    });
+                if let Some(entry) = entry {
+                    self.selected = entry;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -200,41 +235,50 @@ impl Screen {
         } else {
             vec![body]
         };
-        let mut selectable = 0;
+        let mut index = 0;
         let width = |rect: Rect| usize::from(rect.width.saturating_sub(4));
-        let (mut left, mut left_selected) = (Vec::new(), None);
+        let (mut left, mut left_places) = (Vec::new(), Vec::new());
         agent_sections(
             overview,
             icons,
             width(columns[0]),
             now,
-            self.selected,
-            &mut selectable,
+            &mut index,
             &mut left,
-            &mut left_selected,
+            &mut left_places,
         );
-        let (mut right, mut right_selected) = (Vec::new(), None);
+        let (mut right, mut right_places) = (Vec::new(), Vec::new());
         let right_width = width(*columns.last().unwrap());
         plan_sections(
             overview,
             icons,
             right_width,
             now,
-            self.selected,
-            &mut selectable,
+            &mut index,
             &mut right,
-            &mut right_selected,
+            &mut right_places,
         );
+        let mut drawn = Vec::new();
         if columns.len() == 1 {
             left.push(Line::default());
             let offset = left.len();
             left.extend(right);
-            left_selected = left_selected.or(right_selected.map(|line| line + offset));
-            column(frame, columns[0], left, left_selected);
+            left_places.extend(right_places.into_iter().map(|place| Place {
+                line: place.line + offset,
+                ..place
+            }));
+            drawn.push(column(frame, columns[0], left, left_places, self.selected));
         } else {
-            column(frame, columns[0], left, left_selected);
-            column(frame, columns[1], right, right_selected);
+            drawn.push(column(frame, columns[0], left, left_places, self.selected));
+            drawn.push(column(
+                frame,
+                columns[1],
+                right,
+                right_places,
+                self.selected,
+            ));
         }
+        *self.drawn.borrow_mut() = drawn;
         if let Some(error) = &self.error {
             let line = Rect {
                 height: 1,
@@ -465,17 +509,23 @@ fn entry(
     Line::from(spans)
 }
 
-/// Lines and the first line of the selected entry, if it is in this column.
-#[allow(clippy::too_many_arguments)]
+/// Where an entry is drawn in its column: its first line and how many.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    line: usize,
+    lines: usize,
+    entry: usize,
+}
+
+/// The agent sections' lines, with each entry's place.
 fn agent_sections(
     overview: &Value,
     icons: &IconSet,
     width: usize,
     now: DateTime<Utc>,
-    selected: usize,
     index: &mut usize,
     lines: &mut Vec<Line<'static>>,
-    at: &mut Option<usize>,
+    places: &mut Vec<Place>,
 ) {
     for (key, title, nothing) in [
         ("attention", "Needs you", "Nothing needs you"),
@@ -492,10 +542,7 @@ fn agent_sections(
             lines.push(empty(nothing));
         }
         for agent in agents {
-            if *index == selected {
-                *at = Some(lines.len());
-            }
-            *index += 1;
+            let start = lines.len();
             let state = state(text(&agent["state"]));
             let icon = match state {
                 Some(state) => icons.state(state),
@@ -537,25 +584,32 @@ fn agent_sections(
                     Style::default().fg(MUTED),
                 ));
             }
+            places.push(Place {
+                line: start,
+                lines: lines.len() - start,
+                entry: *index,
+            });
+            *index += 1;
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The schedule, task, and project sections' lines, one line per entry.
 fn plan_sections(
     overview: &Value,
     icons: &IconSet,
     width: usize,
     now: DateTime<Utc>,
-    selected: usize,
     index: &mut usize,
     lines: &mut Vec<Line<'static>>,
-    at: &mut Option<usize>,
+    places: &mut Vec<Place>,
 ) {
     let mut mark = |lines: &Vec<Line<'static>>, index: &mut usize| {
-        if *index == selected {
-            *at = Some(lines.len());
-        }
+        places.push(Place {
+            line: lines.len(),
+            lines: 1,
+            entry: *index,
+        });
         *index += 1;
     };
     let schedules = &overview["schedules"];
@@ -687,8 +741,25 @@ fn plan_sections(
     }
 }
 
+/// A drawn column: where its lines start, its scroll, and its entries.
+struct Drawn {
+    area: Rect,
+    scroll: usize,
+    places: Vec<Place>,
+}
+
 /// A bordered column, scrolled to keep the selected entry in view.
-fn column(frame: &mut Frame, area: Rect, mut lines: Vec<Line<'static>>, selected: Option<usize>) {
+fn column(
+    frame: &mut Frame,
+    area: Rect,
+    mut lines: Vec<Line<'static>>,
+    places: Vec<Place>,
+    selected: usize,
+) -> Drawn {
+    let selected = places
+        .iter()
+        .find(|place| place.entry == selected)
+        .map(|place| place.line);
     if let Some(line) = selected.and_then(|line| lines.get_mut(line)) {
         *line = std::mem::take(line).style(Style::default().bg(SURFACE));
     }
@@ -704,6 +775,11 @@ fn column(frame: &mut Frame, area: Rect, mut lines: Vec<Line<'static>>, selected
         ),
         area,
     );
+    Drawn {
+        area,
+        scroll,
+        places,
+    }
 }
 
 #[cfg(test)]
@@ -733,6 +809,7 @@ mod tests {
             error: None,
             selected: 0,
             standalone: true,
+            drawn: Default::default(),
         };
         sender.send(Ok(overview())).unwrap();
         screen.poll();
@@ -769,6 +846,50 @@ mod tests {
         );
         let escape = KeyEvent::from(crossterm::event::KeyCode::Esc);
         assert!(matches!(screen.key(escape, &keys), Outcome::Close));
+    }
+
+    #[test]
+    fn a_click_selects_the_entry_under_it_and_the_wheel_moves() {
+        let (sender, results) = mpsc::sync_channel(1);
+        let mut screen = Screen {
+            results,
+            stop: Arc::new(AtomicBool::new(false)),
+            overview: None,
+            error: None,
+            selected: 0,
+            standalone: true,
+            drawn: Default::default(),
+        };
+        sender.send(Ok(overview())).unwrap();
+        screen.poll();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
+        let icons = IconSet::detect(crate::config::Icons::Text);
+        terminal
+            .draw(|frame| screen.draw(frame, &Keys::default(), &icons))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let (column, row) = (0..buffer.area.height)
+            .find_map(|row| {
+                let text: String = (0..buffer.area.width)
+                    .map(|column| buffer[(column, row)].symbol().to_owned())
+                    .collect();
+                text.find(" Pay ").map(|at| (at as u16 + 1, row))
+            })
+            .unwrap();
+        let mouse = |kind| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: crossterm::event::KeyModifiers::empty(),
+        };
+        screen.mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
+        assert_eq!(screen.entries()[screen.selected], Entry::Task("t1".into()));
+        screen.mouse(mouse(MouseEventKind::ScrollUp));
+        assert_eq!(
+            screen.entries()[screen.selected],
+            Entry::Schedule("daily".into())
+        );
     }
 
     #[test]
