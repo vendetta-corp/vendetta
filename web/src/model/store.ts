@@ -8,6 +8,7 @@ import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fro
 import { type SchedulerStatus, type TimingPreview, parsePreview, parseStatus } from "../kit/schedules";
 import { type HistoryEntry, type Pins, type ProjectSession, conversationHash, parseHistory, parseProjects } from "../kit/support";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
+import { type Overview, parseOverview } from "../kit/overview";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
@@ -138,6 +139,9 @@ export class AppStore {
   history?: HistoryEntry[];
   historyError?: string;
   historyLoading = false;
+  overview?: Overview;
+  overviewError?: string;
+  private overviewPending = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
   awaitingHistory = new Set<string>();
   pairingError?: string;
@@ -327,6 +331,7 @@ export class AppStore {
     this.tasks = undefined;
     this.schedules = undefined;
     this.history = undefined;
+    this.overview = undefined;
     this.projects = undefined;
     this.endVoiceMode();
     this.speaker.stop();
@@ -979,6 +984,22 @@ export class AppStore {
     const outcome = await this.call("agents", "projects");
     if (outcome.kind === "done") this.projects = parseProjects(outcome.value);
     else this.showToast(outcome.message, true);
+    this.changed();
+  }
+
+  /** Rereads the overview; a request still out is not repeated. */
+  async refreshOverview(): Promise<void> {
+    if (this.overviewPending) return;
+    this.overviewPending = true;
+    const outcome = await this.call("agents", "overview");
+    this.overviewPending = false;
+    if (outcome.kind === "done") {
+      const overview = parseOverview(outcome.value);
+      this.overview = overview ?? this.overview;
+      this.overviewError = overview ? undefined : "The server sent an overview this client cannot read";
+    } else {
+      this.overviewError = outcome.message;
+    }
     this.changed();
   }
 

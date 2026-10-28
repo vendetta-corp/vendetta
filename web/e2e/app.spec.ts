@@ -730,3 +730,24 @@ test("opens the chat a notification names by conversation hash", async ({ page }
   await page.evaluate(() => (location.hash = "#/conversation/" + "0".repeat(32)));
   await expect(page.locator(".toast")).toHaveText("That conversation is no longer in Muxscope’s history");
 });
+
+test("shows the overview at home and opens what it lists", async ({ page }) => {
+  await open(page);
+  const overview = page.getByRole("main", { name: "Overview" });
+  await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
+  const needs = overview.getByRole("region", { name: "Needs you" });
+  await expect(needs.getByText("Release notes")).toBeVisible();
+  await expect(needs.getByText("Which breakpoint should the HUD use?")).toBeVisible();
+  await expect(overview.getByRole("region", { name: "Working" }).getByText("Web client parity")).toBeVisible();
+  await expect(overview.getByRole("region", { name: "Coming up" }).getByText("Needs recovery")).toBeVisible();
+  const today = overview.getByRole("region", { name: "Today" });
+  await expect(today.getByText("Renew the domain")).toBeVisible();
+  await expect(today.getByText("overdue")).toBeVisible();
+  await expect(today.getByText("Call the accountant")).toHaveCount(0);
+  await expect(overview.getByRole("region", { name: "Ended today" }).getByText("Personal coach")).toBeVisible();
+  await needs.getByText("Fix the HUD resize").click();
+  await expect(page).toHaveURL(/#\/topic\/t2$/);
+  await page.goto("/#/");
+  await overview.getByRole("region", { name: "Coming up" }).getByText("Check the cluster and report anything unusual.").click();
+  await expect(page).toHaveURL(/#\/schedule\/daily-health-check$/);
+});

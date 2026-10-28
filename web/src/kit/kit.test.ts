@@ -3,6 +3,7 @@ import * as chat from "./chatState";
 import { blocks } from "./markdown";
 import { type Message, displayed, foldingResponses, fromWire, groupingImages, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken } from "./models";
 import { questionCard } from "./question";
+import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
 import { parseRuns, parseStatus } from "./schedules";
 import { Backoff, conversationHash, pairing, parseHistory, parsePairingLink } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention, typingMention } from "./mentions";
@@ -476,5 +477,41 @@ describe("projects and mentions", () => {
       { kind: "task", id: "task_1" },
     ]);
     expect(mentionRefs("ask nobody", [agent])).toEqual([]);
+  });
+});
+
+describe("overview", () => {
+  const agent = (state: Wire.TopicState): Wire.OverviewAgent => ({ id: "a", title: "A", provider: "codex", project: "p", state, detail: "", updated_ms: 1, conversation_key: "k" });
+  const overview = (attention: Wire.OverviewAgent[], running: Wire.OverviewAgent[]): Overview => ({
+    as_of_ms: 0,
+    attention,
+    running,
+    ready: [],
+    ended: [],
+    projects: [],
+    schedules: { available: true, worker_running: true, next: [], problems: [] },
+    tasks: { available: false, timezone: "UTC", pending: 0, items: [] },
+  });
+
+  it("parses only a complete overview and sums it up", () => {
+    expect(parseOverview({ attention: [] })).toBeUndefined();
+    const full = overview([agent("question"), agent("approval")], [agent("running")]);
+    expect(parseOverview(full)).toEqual(full);
+    expect(headline(full)).toBe("2 agents need you");
+    expect(headline(overview([], [agent("running")]))).toBe("agents at work");
+    expect(headline(overview([], []))).toBe("all quiet");
+  });
+
+  it("reads times briefly in the given zone", () => {
+    const now = Date.parse("2026-10-27T08:00:00Z");
+    expect(ago(0, now)).toBe("");
+    expect(ago(now - 5 * 60_000, now)).toBe("5m");
+    expect(ago(now - 3 * 3_600_000, now)).toBe("3h");
+    expect(when(Date.parse("2026-10-27T09:30:00Z"), now, "UTC")).toBe("09:30 · in 1h");
+    expect(when(Date.parse("2026-10-28T09:30:00Z"), now, "UTC")).toBe("tomorrow 09:30");
+    const task: Wire.OverviewTask = { id: "t", title: "T", all_day: false, deadline: true, overdue: false, due_ms: Date.parse("2026-10-27T14:00:00Z") };
+    expect(taskDue(task, "UTC")).toBe("14:00");
+    expect(taskDue({ ...task, overdue: true }, "UTC")).toBe("overdue");
+    expect(taskDue({ ...task, all_day: true }, "UTC")).toBe("today");
   });
 });

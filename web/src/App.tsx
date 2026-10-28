@@ -1,12 +1,12 @@
 // The shell: the chat list, the open screen, and the agent beside it on wide screens.
 import { ArrowLeft } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import * as chat from "./kit/chatState";
-import { needsAttention, stateLabel } from "./kit/models";
 import { store, useApp } from "./model/store";
 import { Chat } from "./ui/Chat";
-import { Avatar, Empty, Kbd, cx, mod } from "./ui/common";
+import { cx } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";
+import { Overview } from "./ui/Overview";
 import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { Pairing, Settings } from "./ui/Settings";
@@ -31,62 +31,6 @@ function Toast() {
     <div className={cx("toast", toast.error && "toast--error")} role={toast.error ? "alert" : "status"} onClick={() => store.dismissToast()}>
       {toast.text}
     </div>
-  );
-}
-
-/** With nothing open: who needs you, and what is running. */
-function Home() {
-  const state = useApp((s) => s.state);
-  const tree = useMemo(() => chat.tree(state), [state]);
-  const topics = tree.sections.flatMap((s) => s.topics.map((t) => ({ topic: t, title: t.title, project: s.title })));
-  const attention = topics.filter((t) => needsAttention(t.topic.state));
-  const running = topics.filter((t) => t.topic.state === "running");
-  return (
-    <main className="screen home" aria-label="Overview">
-      <div className="screen__body">
-        <div className="home__inner">
-          <h1>{attention.length ? "waiting on you" : running.length ? "agents at work" : "all quiet"}</h1>
-          {[...attention, ...running].length > 0 ? (
-            <ul className="home__list">
-              {[...attention, ...running].map(({ topic, title, project }) => (
-                <li key={topic.id}>
-                  <a href={`#/topic/${encodeURIComponent(topic.id)}`} className="home__item">
-                    <Avatar name={title} state={topic.state} size={36} />
-                    <span className="home__text">
-                      <strong>{title}</strong>
-                      <span className="muted small">{project}</span>
-                    </span>
-                    <span className={cx("chip", topic.state === "approval" ? "chip--alarm" : topic.state === "question" ? "chip--ask" : "chip--live")}>{stateLabel[topic.state]}</span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Empty title="Nothing needs you">Pick a chat on the left, or start a new agent.</Empty>
-          )}
-          <dl className="facts shortcuts home__keys">
-            <div>
-              <dt>Search</dt>
-              <dd>
-                <Kbd>{mod} K</Kbd>
-              </dd>
-            </div>
-            <div>
-              <dt>Next chat</dt>
-              <dd>
-                <Kbd>Alt ↓</Kbd>
-              </dd>
-            </div>
-            <div>
-              <dt>Talk to Master</dt>
-              <dd>
-                <Kbd>Alt M</Kbd>
-              </dd>
-            </div>
-          </dl>
-        </div>
-      </div>
-    </main>
   );
 }
 
@@ -149,7 +93,7 @@ export function App() {
       screen = <Settings />;
       break;
     default:
-      screen = <Home />;
+      screen = <Overview />;
   }
   const showingVoiceChat = voiceTopic !== null && route.kind === "topic";
   const inspectionHere = inspector && inspection?.topic === (route.kind === "topic" ? route.topic : undefined);
