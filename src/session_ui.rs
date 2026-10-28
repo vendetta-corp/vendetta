@@ -310,8 +310,14 @@ mod tests {
             .status()
             .unwrap();
         assert!(created.success());
+        // Older tmux makes the dot an underscore.
+        let name = tmux
+            .call(&["list-sessions", "-F", "#{session_name}"])
+            .unwrap()
+            .trim()
+            .to_owned();
         let mut dialog = Dialog::new("/".into());
-        dialog.paste("my.proj");
+        dialog.paste(&name);
         dialog.key(key(KeyCode::Enter), &Keys::default(), &tmux);
         let in_use = (dialog.confirming, dialog.error.clone());
         dialog.name = "my".into();
@@ -321,7 +327,7 @@ mod tests {
             in_use,
             (
                 false,
-                "A session named my.proj already exists; choose another name.".into()
+                format!("A session named {name} already exists; choose another name.")
             )
         );
         assert!(dialog.confirming, "a name only part of one is free");
