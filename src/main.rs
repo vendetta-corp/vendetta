@@ -76,10 +76,10 @@ struct Cli {
     #[arg(long)]
     config: Option<PathBuf>,
     /// Initially focus the tree or activity history (overrides TOML).
-    #[arg(long, value_enum, global = true)]
+    #[arg(long, value_enum)]
     focus: Option<config::Focus>,
     /// Open on the overview dashboard; leaving it closes the chooser.
-    #[arg(long, global = true)]
+    #[arg(long)]
     overview: bool,
     #[command(subcommand)]
     command: Option<Action>,
@@ -88,7 +88,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Action {
     /// Open a popup on the explicit originating tmux client.
-    Popup,
+    Popup {
+        /// Initially focus the tree or activity history (overrides TOML).
+        #[arg(long, value_enum)]
+        focus: Option<config::Focus>,
+        /// Open on the overview dashboard; leaving it closes the chooser.
+        #[arg(long)]
+        overview: bool,
+    },
     /// Print a live snapshot as JSON.
     Snapshot,
     /// Serve local agent-control tools over MCP stdio.
@@ -202,12 +209,13 @@ fn main() -> Result<()> {
     }
     let tmux = muxscope_tmux::Tmux::new(cli.socket)?;
     match cli.command {
-        Some(Action::Popup) => navigation::popup(
+        // Chooser options before `popup` count too.
+        Some(Action::Popup { focus, overview }) => navigation::popup(
             &tmux,
             cli.client.as_deref().context("popup requires --client")?,
             cli.config.as_deref(),
-            cli.focus,
-            cli.overview,
+            focus.or(cli.focus),
+            overview || cli.overview,
         ),
         Some(Action::Snapshot) => {
             let mut monitor = codex::Monitor::default();
