@@ -303,6 +303,13 @@ struct TopicListChrome: ViewModifier {
                 .accessibilityLabel("Settings")
             }
             ToolbarItem(placement: .topBarLeading) {
+                RouteLink(route: .overview) {
+                    Image(systemName: "square.grid.2x2")
+                }
+                .accessibilityLabel("Overview")
+                .accessibilityIdentifier("overview")
+            }
+            ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Button { model.show(.schedules) } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
                     Toggle(isOn: $showExited) { Label("Show Exited Agents", systemImage: "eye") }

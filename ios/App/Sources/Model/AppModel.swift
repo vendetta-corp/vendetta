@@ -17,6 +17,8 @@ enum Route: Hashable {
     case projectSchedules(String)
     case schedule(String)
     case settings
+    /// What needs you, works, ended, and comes up, across every project.
+    case overview
 
     /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
     var path: String {
@@ -30,6 +32,7 @@ enum Route: Hashable {
         case .projectSchedules(let project): return "schedules/\(project)"
         case .schedule(let id): return "schedule/\(id)"
         case .settings: return "settings"
+        case .overview: return "overview"
         }
     }
 
@@ -45,6 +48,7 @@ enum Route: Hashable {
         case "schedules": self = .schedules
         case "schedule" where parts.count == 2 && !parts[1].isEmpty: self = .schedule(parts[1])
         case "settings": self = .settings
+        case "overview": self = .overview
         default: return nil
         }
     }
@@ -103,6 +107,8 @@ final class AppModel {
     private(set) var tasksLoading = false
     private(set) var history: [HistoryEntry] = []
     private(set) var historyError: String?
+    private(set) var overview: Overview?
+    private(set) var overviewError: String?
     /// Chats of just-resumed conversations, empty until their history arrives.
     private(set) var awaitingHistory: Set<String> = []
     private(set) var projects: [ProjectSession] = []
@@ -647,6 +653,21 @@ final class AppModel {
         case .failed(let message), .uncertain(let message):
             historyError = message
             return false
+        }
+    }
+
+    /// The server's overview; a failure keeps the last one shown.
+    func refreshOverview() async {
+        switch await request("agents", "overview") {
+        case .done(let value):
+            if let parsed = Overview.parse(value) {
+                overview = parsed
+                overviewError = nil
+            } else {
+                overviewError = "The server sent an overview this app cannot read"
+            }
+        case .failed(let message), .uncertain(let message):
+            overviewError = message
         }
     }
 
