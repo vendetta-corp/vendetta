@@ -279,6 +279,17 @@ pub fn hints(items: &[(String, &str)]) -> Line<'static> {
 /// Wrapping never parts a key from its label.
 const NBSP: &str = "\u{a0}";
 
+/// Pasted text for a one-line field: its lines joined by spaces, as typing
+/// them would give, with no control characters left to hide in it.
+pub fn pasted_line(text: &str) -> String {
+    text.lines()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// Key hints as plain text, each key with its label, kept together when the
 /// line wraps.
 pub fn hint_text<'a>(items: impl IntoIterator<Item = (String, &'a str)>) -> String {
@@ -500,6 +511,13 @@ pub fn confirm(frame: &mut Frame, keys: &Keys, title: &str, text: &str, scroll: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_lines_join_into_one() {
+        assert_eq!(pasted_line("new\nname\n"), "new name");
+        assert_eq!(pasted_line("a\r\nb\tc"), "a b c");
+        assert_eq!(pasted_line("plain"), "plain");
+    }
 
     #[test]
     fn a_long_path_keeps_its_end() {

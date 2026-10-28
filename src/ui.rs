@@ -4279,10 +4279,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             }
             if let Event::Paste(text) = &event {
                 if matches!(app.mode, Mode::Search) {
-                    app.query.push_str(text);
+                    app.query.push_str(&crate::dialog::pasted_line(text));
                     app.rebuild();
                 } else if let Mode::Rename(name) = &mut app.mode {
-                    name.push_str(text);
+                    name.push_str(&crate::dialog::pasted_line(text));
                 }
                 continue;
             }
