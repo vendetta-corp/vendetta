@@ -165,12 +165,15 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
         } => (control, environment, master),
     };
     if let Some(running) = current.as_ref() {
-        let transcribing = running.status.lock().unwrap().phase == Phase::Transcribing;
-        match control {
-            Control::Start | Control::Toggle if transcribing => {
-                return refuse("Still transcribing the last recording");
-            }
-            Control::Stop if transcribing => return ok,
+        // Past recording, a session only finishes.
+        let busy = match running.status.lock().unwrap().phase {
+            Phase::Transcribing => Some("Still transcribing the last recording"),
+            Phase::Sending => Some("Still sending the last transcript"),
+            Phase::Idle | Phase::Listening => None,
+        };
+        match (control, busy) {
+            (Control::Start | Control::Toggle, Some(busy)) => return refuse(busy),
+            (Control::Stop, Some(_)) => return ok,
             // A session that just ended no longer receives; it is leaving.
             _ if running.messages.send(Message::Control(control)).is_ok() => return ok,
             _ => {}

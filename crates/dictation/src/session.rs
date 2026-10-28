@@ -95,6 +95,8 @@ pub enum Phase {
     Idle,
     Listening,
     Transcribing,
+    /// The transcript is on its way to an agent.
+    Sending,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -277,6 +279,10 @@ impl Session<'_> {
     /// until the agent has it.
     fn submit(&mut self, agent: Result<String, String>, text: String) -> Result<Ended> {
         if let Ok(agent) = &agent {
+            *self.status.lock().unwrap() = Status {
+                phase: Phase::Sending,
+                ..Status::default()
+            };
             self.emit(Event::Sending {
                 agent: agent.clone(),
             })?;
@@ -608,7 +614,15 @@ mod tests {
             messages,
             respond,
         };
+        let status = Mutex::new(Status::default());
         let mut output = |line: Output| -> Result<()> {
+            // While a transcript is on its way, the plugin's status says so.
+            if let Output::Event {
+                event: Event::Sending { .. },
+            } = &line
+            {
+                assert_eq!(status.lock().unwrap().phase, Phase::Sending);
+            }
             frontend.lines.push(serde_json::to_value(&line)?);
             if let Output::Request { id, request } = &line
                 && let Some(mut reply) = (frontend.respond)(request)
@@ -627,7 +641,6 @@ mod tests {
             segment_limit,
             segments: 0,
         };
-        let status = Mutex::new(Status::default());
         let ended = Session {
             recording: &recording,
             recorder: &mut recorder,
