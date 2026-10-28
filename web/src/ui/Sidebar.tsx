@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
@@ -522,6 +522,7 @@ export function Sidebar() {
         </a>
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
         <div className="sidebar__actions">
+          <Button variant="ghost" label="Overview" icon={<LayoutGrid size={18} />} onClick={() => store.show({ kind: "home" })} />
           <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
           {personalHub && (
             <Button
