@@ -53,7 +53,8 @@ A row has `icons` (up to four glyphs, each in a narrow column), `text`, `detail`
 (at the right), `tooltip`, and `command`: an argv that runs, detached and without a
 shell, when the row is clicked.
 
-Text is a string, or a list of spans `{"text": "…", "color": "…"}`. A color is
+Text is a string, or a list of spans `{"text": "…", "color": "…"}`, each also
+`"bold"`, `"italic"`, or `"code"` (monospaced) when `true`. A color is
 `#rrggbb`, or a role that follows Noctalia's theme: `primary`, `text`, `muted`, or
 `error`. Text is shown literally, never as markup; control characters are dropped,
 and long text is cut.

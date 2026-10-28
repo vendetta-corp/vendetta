@@ -1169,7 +1169,7 @@ fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option
 const HUD_CHARS: usize = 4000;
 
 /// What the HUD shows of an alert: which agent, in which project and pane,
-/// what happened, and all it said or asks, in its lines. The worker keeps it
+/// what happened, and all it said or asks, in its Markdown. The worker keeps it
 /// in memory only.
 fn hud_notice(
     provider: &str,
@@ -1187,7 +1187,6 @@ fn hud_notice(
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| provider.to_owned())
     };
-    let text = text.replace("**", "").replace('`', "");
     let mut shown: String = text
         .trim()
         .chars()
@@ -1930,7 +1929,7 @@ mod tests {
             notice,
             serde_json::json!({"agent": "Fix the build", "project": "muxscope",
                 "pane": "%12", "provider": "Claude Code", "event": "finished",
-                "text": "## Done\n\nFixed the alert path.\n- one"})
+                "text": "## Done\n\n**Fixed** the `alert` path.\n- one"})
         );
         let master = hud_notice(
             "codex",

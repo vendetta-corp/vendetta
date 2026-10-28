@@ -2008,6 +2008,7 @@ dependencies = [
  "muxscope-hyprland-ui",
  "muxscope-protocol",
  "muxscope-ui-common",
+ "pulldown-cmark",
  "ratatui",
  "serde",
  "serde_json",
