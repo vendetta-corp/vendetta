@@ -2461,10 +2461,12 @@ impl App {
         ])
         .split(area);
         let mut unique = HashSet::new();
+        // Agents outside tmux count too, as the overview counts them.
         let agents: Vec<_> = self
             .panes
             .iter()
             .flat_map(|p| &p.agents)
+            .chain(self.unplaced.iter().map(|found| &found.agent))
             .filter(|a| unique.insert(a.pid))
             .collect();
         let total_sessions = self
