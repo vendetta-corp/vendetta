@@ -319,7 +319,7 @@
     /// A card that opens on hover shows its rows while the pointer is over
     /// it, and a moment after it leaves.
     private func hover(_ id: String, inside: Bool) {
-      guard settings?.collapse == .hover, let entry = panels[id] else { return }
+      guard let entry = panels[id], entry.model.card.hover else { return }
       guard !inside else {
         leaving[id] = nil
         if !entry.model.hovering {
@@ -421,7 +421,7 @@
     private var font: Double { model.settings.fontSize }
     /// Whether the cards open on hover, and whether this one shows only its
     /// header now.
-    private var hovers: Bool { model.settings.collapse == .hover }
+    private var hovers: Bool { model.card.hover }
     private var folded: Bool { model.card.minimized && !(hovers && model.hovering) }
 
     var body: some View {
@@ -429,13 +429,20 @@
       VStack(alignment: .leading, spacing: 0) {
         header(section)
         if !folded {
-          rows(section)
+          rows(section, count: section.rows.count, scrolls: true)
+            .padding(.top, 8)
+        } else if section.peek > 0 {
+          // Its leading rows, such as fresh notifications, show while folded.
+          rows(section, count: section.peek, scrolls: false)
             .padding(.top, 8)
         }
       }
       .padding(.vertical, 10)
       .padding(.horizontal, 12)
-      .frame(width: folded ? nil : CGFloat(model.settings.widthPx), alignment: .leading)
+      .frame(
+        width: folded && model.card.section.peek == 0 ? nil : CGFloat(model.settings.widthPx),
+        alignment: .leading
+      )
       .background(
         RoundedRectangle(cornerRadius: 14)
           .fill(Color(nsColor: palette.surface).opacity(model.settings.opacity))
@@ -487,9 +494,14 @@
     }
 
     @ViewBuilder
-    private func rows(_ section: HUDSection) -> some View {
-      VStack(alignment: .leading, spacing: 2) {
-        if !section.error.isEmpty {
+    /// The first `count` rows; with `scrolls`, the error, empty note, and
+    /// footer too, and past `visible` rows the rest scroll.
+    @ViewBuilder
+    private func rows(_ section: HUDSection, count: Int, scrolls: Bool) -> some View {
+      let list = VStack(alignment: .leading, spacing: 2) {
+        if !scrolls {
+          EmptyView()
+        } else if !section.error.isEmpty {
           Text(verbatim: section.error)
             .font(.system(size: font - 1))
             .foregroundColor(Color(nsColor: palette.error))
@@ -498,7 +510,7 @@
             .font(.system(size: font - 1))
             .foregroundColor(Color(nsColor: palette.onSurfaceVariant))
         }
-        ForEach(Array(section.rows.enumerated()), id: \.offset) { index, row in
+        ForEach(Array(section.rows.prefix(count).enumerated()), id: \.offset) { index, row in
           HStack(spacing: 6) {
             ForEach(Array(row.icons.enumerated()), id: \.offset) { _, icon in
               spans(.spans([icon]))
@@ -526,10 +538,17 @@
             }
           }
         }
-        if !section.footer.isEmpty {
+        if scrolls && !section.footer.isEmpty {
           spans(section.footer)
             .font(.system(size: font - 1))
         }
+      }
+      if scrolls && section.visible > 0 && section.rows.count > section.visible {
+        // Each row is a line of text with its padding.
+        ScrollView(.vertical) { list }
+          .frame(height: CGFloat(section.visible) * (font * 1.3 + 10))
+      } else {
+        list
       }
     }
 

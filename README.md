@@ -484,8 +484,10 @@ runs.
 
 Cards stack in one column in the top-right corner of the focused monitor, over
 every window, in Noctalia's colors. Each card is a section: **agents**, running
-first, your [Personal Hub](#personal-hub) **to-dos**, overdue first, and anything a
-program of yours prints. While you [dictate](#dictation), the recording shows in a
+first, your [Personal Hub](#personal-hub) **to-dos**, overdue first, the worker's
+**notifications**, and anything a program of yours prints. A notification shows in
+its card for a few seconds, so several at once stay readable as each times out;
+hover the card, or keep it open with **+**, to scroll back through the newest ones. While you [dictate](#dictation), the recording shows in a
 card above them all, or where `sections` places it; a card that appears pushes the
 ones below it down. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
@@ -510,8 +512,8 @@ the tmux client used most recently and brings its terminal forward.
 # layer = "top"      # "overlay" also covers fullscreen windows
 # collapse = "manual" # "hover": headers only, rows while hovered; + keeps a card open
 
-# Sections, top to bottom; the default is agents alone. A running dictation's
-# card goes first unless a { type = "dictation" } entry places it.
+# Sections, top to bottom; the default is agents, then notifications. A running
+# dictation's card goes first unless a { type = "dictation" } entry places it.
 [[plugins.hud.sections]]
 type = "agents"
 # max = 8            # rows, 1–50
@@ -519,6 +521,12 @@ type = "agents"
 [[plugins.hud.sections]]
 type = "todo"        # needs [personal_hub]
 # max = 10
+
+[[plugins.hud.sections]]
+type = "notifications" # the worker's alerts; with agents, the default
+# seconds = 10       # how long each shows while the card is folded, 1–3600
+# max = 50           # how many the history keeps, 1–100
+# visible = 8        # history rows before the rest scroll, 1–50
 
 [[plugins.hud.sections]]
 type = "command"     # your own; see docs/hud-sections.md

@@ -75,7 +75,10 @@ impl Default for Hud {
             layer: Layer::Top,
             collapse: Collapse::Manual,
             platform: Platform::Auto,
-            sections: vec![Section::Agents(Agents::default())],
+            sections: vec![
+                Section::Agents(Agents::default()),
+                Section::Notifications(Notifications::default()),
+            ],
         }
     }
 }
@@ -88,6 +91,8 @@ pub enum Section {
     Command(Command),
     /// Where a running dictation's card goes; on top when not listed.
     Dictation(Dictation),
+    /// The worker's alerts, each shown for `seconds`, with their history.
+    Notifications(Notifications),
 }
 
 impl Section {
@@ -98,6 +103,7 @@ impl Section {
             Self::Todo(_) => "todo",
             Self::Command(command) => &command.name,
             Self::Dictation(_) => crate::dictation::ID,
+            Self::Notifications(_) => crate::notifications::ID,
         }
     }
 }
@@ -116,9 +122,11 @@ impl Hud {
             .collect()
     }
 
-    /// Whether the card `id` opens on hover; a running dictation always shows.
+    /// Whether the card `id` opens on hover; a running dictation always
+    /// shows, and notifications show only fresh ones until hovered.
     pub fn hovers(&self, id: &str) -> bool {
-        self.collapse == Collapse::Hover && id != crate::dictation::ID
+        id == crate::notifications::ID
+            || (self.collapse == Collapse::Hover && id != crate::dictation::ID)
     }
 
     /// The sections that show rows, without the dictation's place.
@@ -132,6 +140,26 @@ impl Hud {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Dictation {}
+
+/// `[notifications] hud` alerts: each shows for `seconds`; hovering shows the
+/// newest `max`, `visible` rows tall before they scroll.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notifications {
+    pub seconds: u64,
+    pub max: usize,
+    pub visible: usize,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            seconds: 10,
+            max: 50,
+            visible: 8,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -232,6 +260,16 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         );
         let max = match section {
             Section::Dictation(_) => continue,
+            Section::Notifications(notifications) => {
+                ensure!(
+                    (1..=3600).contains(&notifications.seconds)
+                        && (1..=100).contains(&notifications.max)
+                        && (1..=50).contains(&notifications.visible),
+                    "plugins.hud notifications show for 1 to 3600 seconds, keep 1 to 100, and \
+                     show 1 to 50 rows before scrolling"
+                );
+                continue;
+            }
             Section::Agents(agents) => agents.max,
             Section::Todo(todo) => todo.max,
             Section::Command(command) => {
@@ -324,9 +362,28 @@ mod tests {
         assert_eq!(loaded.hud.order(), ["dictation", "todo", "agents", "ci"]);
         assert!(loaded.hud.hovers("todo") && !loaded.hud.hovers("dictation"));
         std::fs::write(&path, "[plugins.hud]\n").unwrap();
+        let defaults = load(Some(&path)).unwrap().hud;
+        assert_eq!(
+            defaults.sections,
+            [
+                Section::Agents(Agents::default()),
+                Section::Notifications(Notifications::default())
+            ]
+        );
+        // Notifications show only fresh ones until hovered, whatever collapse says.
+        assert!(defaults.hovers("notifications") && !defaults.hovers("agents"));
+        std::fs::write(
+            &path,
+            "[[plugins.hud.sections]]\ntype = 'notifications'\nseconds = 5\nmax = 20\nvisible = 4\n",
+        )
+        .unwrap();
         assert_eq!(
             load(Some(&path)).unwrap().hud.sections,
-            [Section::Agents(Agents::default())]
+            [Section::Notifications(Notifications {
+                seconds: 5,
+                max: 20,
+                visible: 4
+            })]
         );
         // The dictation's card goes where it is listed.
         std::fs::write(
@@ -350,6 +407,8 @@ mod tests {
             "[plugins.hud]\nfont_size = 80\n",
             "[plugins.hud]\nsections = []\n",
             "[[plugins.hud.sections]]\ntype = 'dictation'\n",
+            "[[plugins.hud.sections]]\ntype = 'notifications'\nseconds = 0\n",
+            "[[plugins.hud.sections]]\ntype = 'notifications'\nvisible = 80\n",
             "[[plugins.hud.sections]]\ntype = 'dictation'\n[[plugins.hud.sections]]\ntype = 'dictation'\n\
              [[plugins.hud.sections]]\ntype = 'agents'\n",
             "[[plugins.hud.sections]]\ntype = 'dictation'\nmax = 3\n[[plugins.hud.sections]]\ntype = 'agents'\n",

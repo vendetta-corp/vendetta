@@ -114,11 +114,12 @@ struct Stack {
     layers: Vec<(gtk::Window, i32)>,
 }
 
-/// One card, on its own layer: a header that stays, and a body that
-/// minimizing hides.
+/// One card, on its own layer: a header that stays, a body that minimizing
+/// hides, and what shows instead while minimized, such as fresh notifications.
 pub struct Card {
     pub header: Header,
     pub body: gtk::Box,
+    pub peek: gtk::Box,
     window: gtk::Window,
     frame: gtk::Box,
     id: String,
@@ -129,7 +130,7 @@ pub struct Card {
     shown: Position,
     /// The monitor the layer was put on. Moving remaps the surface.
     placed: Option<String>,
-    applied: Option<(u64, bool, bool)>,
+    applied: Option<(u64, bool, bool, bool)>,
     input: Option<[i32; 4]>,
     hidden: bool,
 }
@@ -156,10 +157,12 @@ impl Card {
         })
     }
 
-    /// Empty the body for new content.
+    /// Empty the body, and what shows while minimized, for new content.
     pub fn clear(&self) {
-        while let Some(child) = self.body.first_child() {
-            self.body.remove(&child);
+        for part in [&self.body, &self.peek] {
+            while let Some(child) = part.first_child() {
+                part.remove(&child);
+            }
         }
     }
 
@@ -294,7 +297,10 @@ impl Panel {
         }
         let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
         body.add_css_class("panel-body");
+        let peek = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        peek.add_css_class("panel-body");
         frame.append(&header.row);
+        frame.append(&peek);
         frame.append(&body);
         window.set_child(Some(&frame));
         drag(&header, &self.stack_key, &self.stack);
@@ -315,6 +321,7 @@ impl Panel {
         self.cards.push(Card {
             header,
             body,
+            peek,
             window,
             frame,
             id: id.to_owned(),
@@ -356,12 +363,15 @@ impl Panel {
             let minimized = card.minimized();
             // A card that opens on hover shows its rows while hovered.
             let folded = minimized && !card.hovered();
-            let applied = (theme.scale.to_bits(), folded, minimized);
+            // Rows that show while folded keep the card's width.
+            let peeking = folded && card.peek.first_child().is_some();
+            let applied = (theme.scale.to_bits(), folded, minimized, peeking);
             if card.applied != Some(applied) {
                 card.body.set_visible(!folded);
+                card.peek.set_visible(peeking);
                 card.header.show_minimized(minimized, card.hover.is_some());
                 card.frame
-                    .set_size_request(if folded { -1 } else { width }, -1);
+                    .set_size_request(if folded && !peeking { -1 } else { width }, -1);
                 for set in [
                     gtk::Widget::set_margin_top,
                     gtk::Widget::set_margin_bottom,

@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,11 +36,15 @@ hooks = sys.argv[1]
 ctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)
 pid = os.getpid()
 start = pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
-record = dict(provider='codex', pid=pid, process_start=start, session_id=f'panels-{pid}',
-              state='idle', detail='Fixture ready', updated_ms=int(time.time() * 1000))
 path = pathlib.Path(hooks) / f'{pid}.json'
-path.with_suffix('.tmp').write_text(json.dumps(record))
-path.with_suffix('.tmp').replace(path)
+def report(state, detail):
+    record = dict(provider='codex', pid=pid, process_start=start, session_id=f'panels-{pid}',
+                  state=state, detail=detail, updated_ms=int(time.time() * 1000))
+    path.with_suffix('.tmp').write_text(json.dumps(record))
+    path.with_suffix('.tmp').replace(path)
+report('idle', 'Fixture ready')
+# SIGUSR1 asks for an approval, which the worker alerts about.
+signal.signal(signal.SIGUSR1, lambda *_: report('approval', 'Permission: exec_command'))
 while True:
     signal.pause()
 '''
@@ -387,6 +392,33 @@ def smoke(owned, binary):
     wait_for(lambda: not {address for address in layers(HUD) if address not in before},
              'The HUD stayed after the worker stopped')
     print('PASS with collapse = "hover", cards start as headers, and keep open shows their rows')
+
+    # The worker's alerts go to the notifications card at the bottom: each
+    # shows while folded until it times out, and keeping it open shows them all.
+    config = owned.config.read_text()
+    head = config[:config.index('[plugins.hud]')]
+    owned.config.write_text(head + '[[plugins.hud.sections]]\ntype = "agents"\n'
+                            '[[plugins.hud.sections]]\ntype = "notifications"\nseconds = 3\n')
+    before = set(layers(HUD))
+    with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
+        found = wait_for(lambda: settled(before, 2), 'The HUD did not map the agents and notifications cards')
+        top, bottom = sorted(found, key=lambda address: found[address]['y'])
+        quiet = found[bottom]
+        owned.agent('alerting')
+        pid = int(subprocess.run(owned.tmux + ['display-message', '-p', '-t', 'alerting', '#{pane_pid}'],
+                                 env=owned.env, capture_output=True, text=True, check=True).stdout)
+        time.sleep(3)  # The worker sees it idle first, so approval is a change.
+        os.kill(pid, signal.SIGUSR1)
+        card = lambda: (settled(before, 2) or {}).get(bottom)
+        fresh = wait_for(lambda: (now := card()) and now['h'] > quiet['h'] and now,
+                         'The alert did not show in the notifications card', timeout=30)
+        assert fresh['w'] >= quiet['w'], (fresh, quiet)
+        wait_for(lambda: (now := card()) and now['h'] == quiet['h'],
+                 'The alert did not time out of the folded card', timeout=30)
+        run('restore', 'notifications')
+        wait_for(lambda: (now := card()) and now['h'] > quiet['h'],
+                 'Keeping the notifications open did not show their history')
+    print('PASS an alert shows in the notifications card, times out, and stays in its history')
 
 
 def main():

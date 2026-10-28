@@ -17,6 +17,7 @@ mod dictation;
 mod hyprland;
 #[cfg(target_os = "macos")]
 mod macos;
+mod notifications;
 mod open;
 // Serves the macOS app; tested everywhere.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
