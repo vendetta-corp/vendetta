@@ -315,11 +315,14 @@ impl Screen {
         let mut index = 0;
         let width = |rect: Rect| usize::from(rect.width.saturating_sub(4));
         let (mut left, mut left_places) = (Vec::new(), Vec::new());
+        // Without room beside the list, the selected agent's row says more.
+        let expand = (columns.len() == 1).then_some(self.selected);
         agent_sections(
             overview,
             icons,
             width(columns[0]),
             now,
+            expand,
             &mut index,
             &mut left,
             &mut left_places,
@@ -665,12 +668,15 @@ struct Place {
     entry: usize,
 }
 
-/// The agent sections' lines, with each entry's place.
+/// The agent sections' lines, with each entry's place; the `expand` entry
+/// shows all its newest messages, the others their last.
+#[allow(clippy::too_many_arguments)]
 fn agent_sections(
     overview: &Value,
     icons: &IconSet,
     width: usize,
     now: DateTime<Utc>,
+    expand: Option<usize>,
     index: &mut usize,
     lines: &mut Vec<Line<'static>>,
     places: &mut Vec<Place>,
@@ -737,7 +743,13 @@ fn agent_sections(
                 ));
             }
             // What it last said, or the prompt it works on.
-            if let Some(message) = list(&agent["peek"]).last() {
+            let peek = list(&agent["peek"]);
+            let shown = if expand == Some(*index) {
+                peek
+            } else {
+                &peek[peek.len().saturating_sub(1)..]
+            };
+            for message in shown {
                 let mark = if message["owner"] == true { "› " } else { "" };
                 lines.push(Line::styled(
                     format!(
@@ -1148,11 +1160,15 @@ mod tests {
                 .peek_target()
                 .is_some_and(|(pane, pid)| pane == "%3" && pid == 3)
         );
-        // A narrow overview has no room beside the agents: the row alone.
+        // A narrow overview has no room beside the agents: the selected row
+        // shows the messages, the others their last.
         let narrow = draw(&screen, 100);
         assert_eq!(narrow.matches("It skipped the check.").count(), 1);
-        assert!(!narrow.contains("Why is it empty?"));
+        assert!(narrow.contains("› Why is it empty?"), "{narrow}");
         assert!(screen.peek_target().is_none());
+        screen.selected = 1;
+        let narrow = draw(&screen, 100);
+        assert!(!narrow.contains("Why is it empty?"));
     }
 
     #[test]
