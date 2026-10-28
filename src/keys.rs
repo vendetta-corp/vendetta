@@ -3,6 +3,20 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::{BTreeMap, HashSet};
 
+impl Action {
+    /// The action's name in `[keys]`, as `cycle_view`.
+    pub fn key(self) -> String {
+        let mut name = String::new();
+        for (index, character) in format!("{self:?}").chars().enumerate() {
+            if character.is_uppercase() && index > 0 {
+                name.push('_');
+            }
+            name.push(character.to_ascii_lowercase());
+        }
+        name
+    }
+}
+
 macro_rules! actions {
     ($($action:ident: $description:literal => [$($key:literal),*]),* $(,)?) => {
         #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -273,7 +287,9 @@ impl Keys {
             for (label, binding) in values {
                 if let Some(previous) = seen.insert(binding, action) {
                     bail!(
-                        "Shortcut {label:?} is bound to both {previous:?} and {action:?}; override one with [] or another key"
+                        "Shortcut {label:?} is bound to both keys.{} and keys.{}; override one with [] or another key",
+                        previous.key(),
+                        action.key()
                     );
                 }
             }
@@ -579,6 +595,15 @@ mod tests {
             assert!(!keys.hint(i, 1000).starts_with('n'));
         }
         assert!(toml::from_str::<Keys>("down = ['k']").is_err());
+        // The error names the actions as the config does.
+        let Err(error) = toml::from_str::<Keys>("overview = ['c']") else {
+            panic!("a shortcut bound twice was accepted");
+        };
+        let error = error.to_string();
+        assert!(
+            error.contains("keys.overview and keys.cycle_view"),
+            "{error}"
+        );
         assert!(toml::from_str::<Keys>("down = ['1']").is_err());
         assert!(toml::from_str::<Keys>("typo = ['n']").is_err());
         assert!(toml::from_str::<Keys>("down = ['Control+Nope']").is_err());
