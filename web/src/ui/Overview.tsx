@@ -1,11 +1,12 @@
 // The overview: what needs you, what works, what is ready or ended, what is
 // scheduled next, and today's tasks, as the server prepares them.
 import { RotateCcw } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { stateLabel } from "../kit/models";
 import { type OverviewAgent, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { store, useApp } from "../model/store";
-import { Avatar, Button, Empty, Kbd, Spinner, cx, mod } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Kbd, Spinner, cx, mod } from "./common";
+import { resumeConfirmation } from "./Sidebar";
 
 const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
 
@@ -25,7 +26,9 @@ function Nothing({ children }: { children: ReactNode }) {
   return <p className="overview__nothing muted small">{children}</p>;
 }
 
-function Agent({ agent, now }: { agent: OverviewAgent; now: number }) {
+type Resume = (agent: OverviewAgent) => void;
+
+function Agent({ agent, now, onResume }: { agent: OverviewAgent; now: number; onResume: Resume }) {
   const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
   const body = (
     <>
@@ -40,10 +43,12 @@ function Agent({ agent, now }: { agent: OverviewAgent; now: number }) {
       </span>
     </>
   );
-  if (agent.topic) {
+  const chat = agent.topic && `#/topic/${encodeURIComponent(agent.topic)}`;
+  const resume = agent.state === "exited" && agent.id;
+  if (chat && !resume) {
     return (
       <li>
-        <a className="overview__item" href={`#/topic/${encodeURIComponent(agent.topic)}`}>
+        <a className="overview__item" href={chat}>
           {body}
         </a>
       </li>
@@ -52,29 +57,25 @@ function Agent({ agent, now }: { agent: OverviewAgent; now: number }) {
   return (
     <li>
       <div className="overview__item">
-        {body}
-        {agent.state === "exited" && agent.id && (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<RotateCcw size={14} aria-hidden />}
-            label={`Resume ${agent.title}`}
-            onClick={() =>
-              store.resumeAgent({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key })
-            }
-          />
+        {chat ? (
+          <a className="overview__link" href={chat}>
+            {body}
+          </a>
+        ) : (
+          body
         )}
+        {resume && <Button size="sm" variant="ghost" icon={<RotateCcw size={14} aria-hidden />} label={`Resume ${agent.title}`} onClick={() => onResume(agent)} />}
       </div>
     </li>
   );
 }
 
-function Agents({ agents, now, empty }: { agents: OverviewAgent[]; now: number; empty: string }) {
+function Agents({ agents, now, empty, onResume }: { agents: OverviewAgent[]; now: number; empty: string; onResume: Resume }) {
   if (!agents.length) return <Nothing>{empty}</Nothing>;
   return (
     <ul className="overview__list">
       {agents.map((agent) => (
-        <Agent key={agent.conversation_key || agent.id} agent={agent} now={now} />
+        <Agent key={agent.conversation_key || agent.id} agent={agent} now={now} onResume={onResume} />
       ))}
     </ul>
   );
@@ -85,7 +86,13 @@ export function Overview() {
   const error = useApp((s) => s.overviewError);
   const linked = useApp((s) => s.link.kind === "online");
   const topics = useApp((s) => s.state.topics);
+  const [confirm, setConfirm] = useState<Confirmation>();
   const now = Date.now();
+  // Resuming launches an agent, so it asks first, as the history does.
+  const onResume: Resume = (agent) =>
+    setConfirm(
+      resumeConfirmation({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key, topic: agent.topic }),
+    );
 
   // Reread when any agent changes, and each minute for the clock-driven parts.
   useEffect(() => {
@@ -122,16 +129,16 @@ export function Overview() {
           <div className="overview__grid">
             <div className="overview__column">
               <Section title="Needs you" count={overview.attention.length}>
-                <Agents agents={overview.attention} now={now} empty="Nothing needs you." />
+                <Agents agents={overview.attention} now={now} onResume={onResume} empty="Nothing needs you." />
               </Section>
               <Section title="Working" count={overview.running.length}>
-                <Agents agents={overview.running} now={now} empty="No agent is working." />
+                <Agents agents={overview.running} now={now} onResume={onResume} empty="No agent is working." />
               </Section>
               <Section title="Ready" count={overview.ready.length}>
-                <Agents agents={overview.ready} now={now} empty="No agent is waiting for a prompt." />
+                <Agents agents={overview.ready} now={now} onResume={onResume} empty="No agent is waiting for a prompt." />
               </Section>
               <Section title="Ended today" count={overview.ended.length}>
-                <Agents agents={overview.ended} now={now} empty="No conversation ended today." />
+                <Agents agents={overview.ended} now={now} onResume={onResume} empty="No conversation ended today." />
               </Section>
             </div>
             <div className="overview__column">
@@ -225,6 +232,7 @@ export function Overview() {
           </dl>
         </div>
       </div>
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
   );
 }

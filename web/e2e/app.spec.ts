@@ -745,6 +745,12 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   await expect(today.getByText("overdue")).toBeVisible();
   await expect(today.getByText("Call the accountant")).toHaveCount(0);
   await expect(overview.getByRole("region", { name: "Ended today" }).getByText("Personal coach")).toBeVisible();
+  // Resuming launches an agent, so it asks first.
+  await overview.getByRole("button", { name: "Resume Personal coach" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Resume Personal coach?" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
   await needs.getByText("Fix the HUD resize").click();
   await expect(page).toHaveURL(/#\/topic\/t2$/);
   await page.getByRole("button", { name: "Overview" }).click();
