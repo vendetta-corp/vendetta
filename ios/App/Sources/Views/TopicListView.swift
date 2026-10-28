@@ -455,6 +455,7 @@ struct ChatActions: ViewModifier {
     var title: String
     var stop: (Topic) -> Void
     @State private var deleting = false
+    @State private var renaming = false
     /// Recording a voice note for this chat, without opening it.
     @State private var recording = false
 
@@ -499,6 +500,9 @@ struct ChatActions: ViewModifier {
                     pinned ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
                 }
                 QuickActions(topic: topic.id, state: topic.state)
+                if !topic.master {
+                    Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
+                }
                 if topic.state != .exited {
                     Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
                 }
@@ -520,6 +524,32 @@ struct ChatActions: ViewModifier {
                     .environment(model)
                     .presentationDetents([.height(250)])
                     .presentationDragIndicator(.visible)
+            }
+            .modifier(RenameAlert(topic: topic.id, title: title, isPresented: $renaming))
+    }
+}
+
+/// Asks for an agent's new name, starting from its title. Every app shows the
+/// name; saved empty, the agent's own title returns.
+struct RenameAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var topic: String
+    var title: String
+    @Binding var isPresented: Bool
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename Agent", isPresented: $isPresented) {
+                TextField("Name", text: $name)
+                    .accessibilityIdentifier("rename-field")
+                Button("Save") { Task { await model.rename(topic: topic, to: name) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every app shows this name. Leave it empty for the agent's own title.")
+            }
+            .onChange(of: isPresented) { _, shown in
+                if shown { name = title }
             }
     }
 }

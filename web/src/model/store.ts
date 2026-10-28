@@ -1052,6 +1052,13 @@ export class AppStore {
     return outcome;
   }
 
+  /** Names a chat's agent for every app; an empty name restores its own title.
+   *  The new title arrives with the chat's next topic event. */
+  async renameAgent(topic: string, name: string) {
+    const outcome = await this.call("agents", "rename", { topic, name });
+    if (outcome.kind !== "done") this.showToast(outcome.message, true);
+  }
+
   /** Resumes an exited conversation from history. Launches are never retried. */
   async resumeAgent(entry: HistoryEntry): Promise<RequestOutcome> {
     const outcome = await this.call("agents", "resume", { id: entry.id }, 60);

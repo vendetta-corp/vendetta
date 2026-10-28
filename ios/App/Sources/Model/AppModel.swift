@@ -779,6 +779,18 @@ final class AppModel {
         return false
     }
 
+    /// Names a chat's agent for every app; an empty name restores its own
+    /// title. The new title arrives with the chat's next topic event.
+    func rename(topic: String, to name: String) async {
+        switch await request("agents", "rename", ["topic": .string(topic), "name": .string(name)]) {
+        case .done:
+            Haptics.success()
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        }
+    }
+
     /// Resumes an exited conversation from history; nothing is retried.
     @discardableResult
     func resume(_ entry: HistoryEntry) async -> Bool {
