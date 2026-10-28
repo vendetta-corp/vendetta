@@ -281,13 +281,15 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
                     (1..=3600).contains(&notifications.seconds)
                         && (1..=100).contains(&notifications.max)
                         && (1..=50).contains(&notifications.visible)
-                        && (1..=50).contains(&notifications.lines)
-                        && notifications
-                            .font_size
-                            .is_none_or(|size| (6.0..=36.0).contains(&size)),
+                        && (1..=50).contains(&notifications.lines),
                     "plugins.hud notifications show for 1 to 3600 seconds, keep 1 to 100, \
-                     show 1 to 50 rows before scrolling and 1 to 50 lines of each, \
-                     at a font_size of 6..36"
+                     show 1 to 50 rows before scrolling, and 1 to 50 lines of each"
+                );
+                ensure!(
+                    notifications
+                        .font_size
+                        .is_none_or(|size| (6.0..=36.0).contains(&size)),
+                    "plugins.hud notifications font_size must be 6..36"
                 );
                 continue;
             }
@@ -450,5 +452,15 @@ mod tests {
             std::fs::write(&path, bad).unwrap();
             assert!(load(Some(&path)).is_err(), "{bad}");
         }
+        // The error names what is wrong.
+        std::fs::write(
+            &path,
+            "[[plugins.hud.sections]]\ntype = 'notifications'\nfont_size = 40\n",
+        )
+        .unwrap();
+        assert_eq!(
+            load(Some(&path)).err().unwrap().to_string(),
+            "plugins.hud notifications font_size must be 6..36"
+        );
     }
 }
