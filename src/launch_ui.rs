@@ -124,9 +124,10 @@ impl Dialog {
         if self.dispatched || self.confirming {
             return;
         }
+        let text = dialog::pasted_line(text);
         match self.field {
-            1 if !self.terminal => self.project.push_str(text),
-            2 => self.cwd.push_str(text),
+            1 if !self.terminal => self.project.push_str(&text),
+            2 => self.cwd.push_str(&text),
             _ => {}
         }
     }
