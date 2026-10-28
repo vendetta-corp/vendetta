@@ -22,11 +22,30 @@ pub(crate) fn build(
     now: DateTime<Utc>,
 ) -> Value {
     let now_ms = now.timestamp_millis();
+    // A live agent's own time moves with every status record; its history
+    // entry's is when it last started, finished, or asked for something.
+    let changed: std::collections::HashMap<&str, &Value> = history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["exited"] != true)
+        .filter_map(|entry| Some((entry["process_key"].as_str()?, &entry["updated_ms"])))
+        .collect();
     let live: Vec<Value> = agents["agents"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(agent)
+        .map(|entry| {
+            let mut agent = agent(entry);
+            if let Some(at) = entry["process_key"]
+                .as_str()
+                .and_then(|key| changed.get(key))
+                .filter(|at| at.is_i64())
+            {
+                agent["updated_ms"] = (*at).clone();
+            }
+            agent
+        })
         .collect();
     let section = |states: &[&str]| -> Vec<Value> {
         live.iter()
@@ -198,7 +217,7 @@ mod tests {
     fn live(id: &str, state: &str, project: &str, updated_ms: i64) -> Value {
         json!({"id":id,"title":id,"provider":"codex","project":project,"state":state,
             "detail":"","updated_ms":updated_ms,"pane":"%1","pid":1,"question_pending":false,
-            "process_key":"","conversation_key":""})
+            "process_key":format!("key-{id}"),"conversation_key":""})
     }
 
     #[test]
@@ -216,6 +235,7 @@ mod tests {
         let history = json!({"entries":[
             ended("recent", 60_000), ended("yesterday", 2 * ENDED_WINDOW_MS),
             {"id":"live","exited":false,"updated_ms":10_000_000_000_i64},
+            {"id":"ready-old","exited":false,"updated_ms":7,"process_key":"key-ready-old"},
         ]});
         let overview = build(&agents, &history, None, no_tasks(None), now);
         let ids = |key: &str| -> Vec<String> {
@@ -229,7 +249,8 @@ mod tests {
         assert_eq!(ids("attention"), ["approval-early", "asked-late"]);
         assert_eq!(overview["attention"][1]["state"], "question");
         assert_eq!(ids("running"), ["running"]);
-        assert_eq!(ids("ready"), ["ready-new", "ready-old"]);
+        assert_eq!(ids("ready"), ["ready-old", "ready-new"]);
+        assert_eq!(overview["ready"][0]["updated_ms"], 7);
         assert_eq!(ids("ended"), ["recent"]);
         assert_eq!(overview["ended"][0]["project"], "delta");
         let projects: Vec<_> = overview["projects"]
