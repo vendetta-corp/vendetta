@@ -27,32 +27,29 @@ pub enum Command {
     /// Add a schedule. Numeric five-field cron (UTC unless --timezone) supports *, lists, ranges,
     /// and /steps; names, macros, seconds, L, W, # and ? are unsupported.
     /// Restricted day-of-month/day-of-week fields use standard OR semantics.
+    #[command(group(clap::ArgGroup::new("when").args(["cron", "at"]).required(true)))]
+    #[command(group(clap::ArgGroup::new("conversation").args(["new", "session_id"]).required(true)))]
     Add {
         /// The schedule's name, up to 256 bytes.
         #[arg(long)]
         id: String,
         /// Five-field cron: minute, hour, day, month, weekday.
-        #[arg(long, required_unless_present = "at", conflicts_with = "at")]
+        #[arg(long)]
         cron: Option<String>,
         /// One-time RFC3339 timestamp with explicit offset and whole seconds.
-        #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
+        #[arg(long)]
         at: Option<String>,
         /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
         /// Defaults to [harnesses].default for --new; required for --session-id.
-        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"],
-              required_unless_present = "new")]
+        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
         provider: Option<String>,
         /// Resume this exact conversation each time.
-        #[arg(long, required_unless_present = "new", conflicts_with = "new")]
+        #[arg(long, requires = "provider")]
         session_id: Option<String>,
-        #[arg(
-            long,
-            required_unless_present = "session_id",
-            conflicts_with = "session_id"
-        )]
         /// Start a new agent each time.
+        #[arg(long)]
         new: bool,
         /// The conversation's session file, for providers that resume by file.
         #[arg(long, requires = "session_id")]
@@ -69,32 +66,29 @@ pub enum Command {
     },
     /// Replace configuration without changing enabled/recovery state or history.
     /// While recovery is needed, only timing/prompt may change until acknowledged.
+    #[command(group(clap::ArgGroup::new("when").args(["cron", "at"]).required(true)))]
+    #[command(group(clap::ArgGroup::new("conversation").args(["new", "session_id"]).required(true)))]
     Update {
         /// The schedule's name, up to 256 bytes.
         #[arg(long)]
         id: String,
         /// Five-field cron: minute, hour, day, month, weekday.
-        #[arg(long, required_unless_present = "at", conflicts_with = "at")]
+        #[arg(long)]
         cron: Option<String>,
         /// One-time RFC3339 timestamp with explicit offset and whole seconds.
-        #[arg(long, required_unless_present = "cron", conflicts_with = "cron")]
+        #[arg(long)]
         at: Option<String>,
         /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
         /// Defaults to [harnesses].default for --new; required for --session-id.
-        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"],
-              required_unless_present = "new")]
+        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
         provider: Option<String>,
         /// Resume this exact conversation each time.
-        #[arg(long, required_unless_present = "new", conflicts_with = "new")]
+        #[arg(long, requires = "provider")]
         session_id: Option<String>,
-        #[arg(
-            long,
-            required_unless_present = "session_id",
-            conflicts_with = "session_id"
-        )]
         /// Start a new agent each time.
+        #[arg(long)]
         new: bool,
         /// The conversation's session file, for providers that resume by file.
         #[arg(long, requires = "session_id")]
