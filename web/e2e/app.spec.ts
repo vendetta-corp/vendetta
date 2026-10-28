@@ -764,6 +764,18 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   await expect(page).toHaveURL(/#\/schedule\/daily-health-check$/);
 });
 
+test("opens the overview on a phone, where home is the chat list", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const overview = page.getByRole("main", { name: "Overview" });
+  await expect(overview).toBeHidden();
+  await page.getByRole("button", { name: "Overview" }).click();
+  await expect(page).toHaveURL(/#\/overview$/);
+  await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
+  await page.getByRole("link", { name: "Chats" }).click();
+  await expect(overview).toBeHidden();
+});
+
 test("fills a new schedule's folder from its project, until one is typed", async ({ page }) => {
   await open(page, "#/schedules/muxscope");
   await page.getByRole("button", { name: "New schedule" }).click();

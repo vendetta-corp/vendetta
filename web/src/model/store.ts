@@ -24,6 +24,7 @@ export type Route =
   | { kind: "tasks"; project?: string; task?: string }
   | { kind: "schedules"; project?: string }
   | { kind: "schedule"; id: string; project?: string }
+  | { kind: "overview" }
   | { kind: "history" }
   | { kind: "settings" };
 
@@ -77,6 +78,7 @@ export function parseRoute(hash: string): Route {
     case "task":
       // One task's editor over the whole list, as the overview opens it.
       return tail ? { kind: "tasks", task: tail } : { kind: "tasks" };
+    case "overview":
     case "history":
     case "settings":
       return { kind: head };
