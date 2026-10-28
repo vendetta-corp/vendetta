@@ -1083,13 +1083,41 @@ fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option
 
 /// Markdown reduced to one plain, visible paragraph of at most REPLY_CHARS.
 pub(crate) fn excerpt(text: &str) -> String {
-    let plain = text
-        .replace("**", "")
-        .replace('`', "")
-        .split_whitespace()
-        .filter(|word| !word.chars().all(|character| character == '#'))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let text = text.replace("**", "").replace('`', "");
+    let mut parts: Vec<String> = Vec::new();
+    let mut row = false;
+    for line in text.lines().map(str::trim) {
+        // A table row reads as its cells, apart; rules and heading marks say nothing.
+        if let Some(cells) = line.strip_prefix('|') {
+            let cells: Vec<&str> = cells
+                .trim_end_matches('|')
+                .split('|')
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            if !cells
+                .iter()
+                .all(|cell| cell.chars().all(|character| matches!(character, '-' | ':')))
+            {
+                if row {
+                    parts.push("·".into());
+                }
+                parts.push(cells.join(" · "));
+                row = true;
+            }
+            continue;
+        }
+        row = false;
+        if line.len() >= 3 && line.chars().all(|character| character == '-') {
+            continue;
+        }
+        parts.extend(
+            line.split_whitespace()
+                .filter(|word| !word.chars().all(|character| character == '#'))
+                .map(str::to_owned),
+        );
+    }
+    let plain = parts.join(" ");
     let mut excerpt: String = plain
         .chars()
         .filter(|character| visible(*character))
@@ -1762,6 +1790,10 @@ mod tests {
         assert_eq!(
             excerpt("## Done\n\n**Fixed** the `alert` path.\u{202e}\n- one\n- two"),
             "Done Fixed the alert path. - one - two"
+        );
+        assert_eq!(
+            excerpt("Clips:\n\n| Clip | Length |\n|---|:---:|\n| 1 | 0:04 |\n\n---\nDone"),
+            "Clips: Clip · Length · 1 · 0:04 Done"
         );
         let long = excerpt(&"word ".repeat(200));
         assert_eq!(long.chars().count(), REPLY_CHARS + 1);
