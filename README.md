@@ -600,7 +600,7 @@ app_links = false     # tapping opens the chat in the Muxscope app
 ```
 
 ```sh
-muxscope notify test    # send a test to every destination
+muxscope notify test    # send a test to every destination, the HUD included
 muxscope notify start   # detached; repeated starts are harmless
 muxscope notify status
 muxscope notify stop

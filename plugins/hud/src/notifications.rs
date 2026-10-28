@@ -49,6 +49,7 @@ fn event_color(event: &str) -> Color {
         "finished" => Color::hex(0xa6e3a1),
         "needs input" => Color::hex(0xf9e2af),
         "needs approval" => Color::hex(0xf38ba8),
+        "test" => Color::Primary,
         _ => Color::Error,
     }
 }
