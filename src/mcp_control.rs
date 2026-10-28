@@ -1375,8 +1375,13 @@ impl Control {
                 let history = self.call("list_history", json!({}))?;
                 let schedules = crate::scheduling::snapshot().ok();
                 let now = chrono::Utc::now();
-                let tasks = match crate::personal_hub::load_config() {
-                    Ok(config) if crate::personal_hub::configured(&config) => {
+                let config = crate::personal_hub::load_config().ok();
+                let master = config
+                    .as_ref()
+                    .map(|config| config.master.project.clone())
+                    .unwrap_or_default();
+                let tasks = match config {
+                    Some(config) if crate::personal_hub::configured(&config) => {
                         crate::personal_hub::ensure_socket(&config, self.host.socket())
                             .and_then(|()| crate::personal_hub::snapshot(&config))
                             .map_err(|error| error.to_string())
@@ -1391,6 +1396,7 @@ impl Control {
                 Ok(crate::overview::build(
                     &agents,
                     &history,
+                    &master,
                     schedules.as_ref(),
                     tasks,
                     now,

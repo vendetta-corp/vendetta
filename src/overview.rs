@@ -13,10 +13,13 @@ const ENDED_LIMIT: usize = 10;
 const SCHEDULE_LIMIT: usize = 6;
 
 /// The overview from `list_agents`, `list_history`, the schedule snapshot,
-/// and the hub's tasks, each as their callers return them.
+/// and the hub's tasks, each as their callers return them. Agents in the
+/// `master` project are named Master, as notifications name them: its
+/// terminal title is often a stale task name.
 pub(crate) fn build(
     agents: &Value,
     history: &Value,
+    master: &str,
     schedules: Option<&scheduling::Snapshot>,
     tasks: Value,
     now: DateTime<Utc>,
@@ -93,6 +96,16 @@ pub(crate) fn build(
         .collect();
     ended.sort_by_key(|entry| std::cmp::Reverse(entry["updated_ms"].as_i64().unwrap_or_default()));
     ended.truncate(ENDED_LIMIT);
+    let named = |list: &mut Vec<Value>| {
+        for agent in list.iter_mut() {
+            if !master.is_empty() && agent["project"] == master {
+                agent["title"] = json!("Master");
+            }
+        }
+    };
+    for list in [&mut attention, &mut running, &mut ready, &mut ended] {
+        named(list);
+    }
     json!({
         "as_of_ms": now_ms,
         "attention": attention,
@@ -243,7 +256,7 @@ mod tests {
             {"id":"live","exited":false,"updated_ms":10_000_000_000_i64},
             {"id":"ready-old","exited":false,"updated_ms":7,"process_key":"key-ready-old"},
         ]});
-        let overview = build(&agents, &history, None, no_tasks(None), now);
+        let overview = build(&agents, &history, "gamma", None, no_tasks(None), now);
         let ids = |key: &str| -> Vec<String> {
             overview[key]
                 .as_array()
@@ -253,6 +266,8 @@ mod tests {
                 .collect()
         };
         assert_eq!(ids("attention"), ["approval-early", "asked-late"]);
+        assert_eq!(overview["attention"][0]["title"], "Master");
+        assert_eq!(overview["attention"][1]["title"], "asked-late");
         assert_eq!(overview["attention"][1]["state"], "question");
         assert_eq!(ids("running"), ["running"]);
         assert_eq!(ids("ready"), ["ready-old", "ready-new"]);
@@ -303,7 +318,14 @@ mod tests {
             running: true,
             runs: Vec::new(),
         };
-        let overview = build(&json!({}), &json!({}), Some(&snapshot), no_tasks(None), now);
+        let overview = build(
+            &json!({}),
+            &json!({}),
+            "",
+            Some(&snapshot),
+            no_tasks(None),
+            now,
+        );
         let schedules = &overview["schedules"];
         assert_eq!(schedules["worker_running"], true);
         assert_eq!(schedules["next"][0]["id"], "sooner");
