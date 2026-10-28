@@ -236,6 +236,11 @@ test("searches titles, messages, and exited conversations", async ({ page }) => 
   await search.fill("checkout");
   await expect(row(page, "Checkout copy")).toBeVisible();
   await expect(row(page, "Release notes")).toHaveCount(0);
+  // Down moves into the results; Enter opens the top one.
+  await search.press("ArrowDown");
+  await expect(row(page, "Checkout copy").locator(".row__link")).toBeFocused();
+  await search.press("Enter");
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
 });
 
 test("searches inside a chat and steps between matches", async ({ page }) => {
