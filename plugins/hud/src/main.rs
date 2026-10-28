@@ -54,12 +54,21 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Minimize a section to its header, or every section.
-    Minimize { section: Option<String> },
+    Minimize {
+        /// A section, such as agents, notifications, or a command section's name.
+        section: Option<String>,
+    },
     /// Show a section's rows again, or every section's.
-    Restore { section: Option<String> },
+    Restore {
+        /// A section, such as agents, notifications, or a command section's name.
+        section: Option<String>,
+    },
     /// Minimize or restore a section; with none, minimize every section
     /// unless all are minimized already.
-    Toggle { section: Option<String> },
+    Toggle {
+        /// A section, such as agents, notifications, or a command section's name.
+        section: Option<String>,
+    },
     /// Return the dragged column to the top-right corner.
     Reset,
 }
