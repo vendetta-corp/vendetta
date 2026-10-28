@@ -343,7 +343,9 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     prompt,
   };
   const preview = useTimingPreview(isOnce ? undefined : built, timezone.trim() || undefined);
-  const timingProblem = isOnce ? undefined : preview && "problem" in preview ? preview.problem : undefined;
+  // The server takes a new or changed one-time run only in the future.
+  const passed = isOnce && draft.at !== original?.at && new Date(at).getTime() <= Date.now();
+  const timingProblem = isOnce ? (passed ? `${when(new Date(at))} has passed` : undefined) : preview && "problem" in preview ? preview.problem : undefined;
   const problem =
     (!original && !id.trim() && "id") ||
     timingProblem ||

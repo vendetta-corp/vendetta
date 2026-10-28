@@ -809,6 +809,23 @@ test("opens the overview on a phone, where home is the chat list", async ({ page
   await expect(overview).toBeHidden();
 });
 
+test("says a one-time run has passed instead of adding it", async ({ page }) => {
+  await open(page, "#/schedules/muxscope");
+  await page.getByRole("button", { name: "New schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("past-once");
+  await dialog.getByRole("radio", { name: "Once" }).click();
+  await dialog.getByLabel("Prompt").fill("Say hello");
+  await dialog.getByLabel("At", { exact: true }).fill("2020-01-02T09:00");
+  await expect(dialog.getByText(/has passed$/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Add" })).toBeDisabled();
+  const later = new Date(Date.now() + 2 * 86_400_000);
+  const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  await dialog.getByLabel("At", { exact: true }).fill(local);
+  await expect(dialog.getByText(/has passed$/)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Add" })).toBeEnabled();
+});
+
 test("fills a new schedule's folder from its project, until one is typed", async ({ page }) => {
   await open(page, "#/schedules/muxscope");
   await page.getByRole("button", { name: "New schedule" }).click();
