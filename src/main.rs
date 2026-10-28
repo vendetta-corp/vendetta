@@ -25,6 +25,7 @@ mod mcp_messages;
 mod navigation;
 use muxscope_media as media;
 mod notifications;
+mod overview;
 mod personal_hub;
 mod plugins;
 mod preview;

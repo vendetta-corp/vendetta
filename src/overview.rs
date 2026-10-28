@@ -1,0 +1,299 @@
+//! The overview: what needs the owner, what runs, what just finished or
+//! ended, what is scheduled next, and today's tasks, in one snapshot that the
+//! chooser and the apps render alike.
+
+use crate::scheduling::{self, Record};
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// How far back ended conversations are shown.
+const ENDED_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+const ENDED_LIMIT: usize = 10;
+const SCHEDULE_LIMIT: usize = 6;
+
+/// The overview from `list_agents`, `list_history`, the schedule snapshot,
+/// and the hub's tasks, each as their callers return them.
+pub(crate) fn build(
+    agents: &Value,
+    history: &Value,
+    schedules: Option<&scheduling::Snapshot>,
+    tasks: Value,
+    now: DateTime<Utc>,
+) -> Value {
+    let now_ms = now.timestamp_millis();
+    let live: Vec<Value> = agents["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(agent)
+        .collect();
+    let section = |states: &[&str]| -> Vec<Value> {
+        live.iter()
+            .filter(|agent| states.contains(&agent["state"].as_str().unwrap_or_default()))
+            .cloned()
+            .collect()
+    };
+    let mut attention = section(&["question", "approval"]);
+    let mut running = section(&["running"]);
+    let mut ready = section(&["idle", "unknown"]);
+    // The longest wait first; the newest activity first otherwise.
+    attention.sort_by_key(|agent| agent["updated_ms"].as_i64().unwrap_or_default());
+    for list in [&mut running, &mut ready] {
+        list.sort_by_key(|agent| {
+            std::cmp::Reverse(agent["updated_ms"].as_i64().unwrap_or_default())
+        });
+    }
+    let mut ended: Vec<Value> = history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["exited"] == true)
+        .filter(|entry| {
+            entry["updated_ms"]
+                .as_i64()
+                .is_some_and(|at| now_ms - at <= ENDED_WINDOW_MS)
+        })
+        .map(|entry| {
+            let project = entry["project"]
+                .as_str()
+                .filter(|project| !project.is_empty())
+                .or(entry["tmux_session"].as_str())
+                .unwrap_or_default();
+            json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
+                "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
+                "pane":"","pid":entry["pid"],"process_key":entry["process_key"],
+                "conversation_key":entry["conversation_key"]})
+        })
+        .collect();
+    ended.sort_by_key(|entry| std::cmp::Reverse(entry["updated_ms"].as_i64().unwrap_or_default()));
+    ended.truncate(ENDED_LIMIT);
+    json!({
+        "as_of_ms": now_ms,
+        "attention": attention,
+        "running": running,
+        "ready": ready,
+        "ended": ended,
+        "projects": projects(&live),
+        "schedules": schedules.map_or_else(
+            || json!({"available":false,"worker_running":false,"next":[],"problems":[]}),
+            |snapshot| schedule_summary(snapshot, now),
+        ),
+        "tasks": tasks,
+    })
+}
+
+/// A live agent as the overview shows it; a waiting `input` is a question.
+fn agent(entry: &Value) -> Value {
+    let state = match entry["state"].as_str().unwrap_or_default() {
+        "running" => "running",
+        "idle" => "idle",
+        "input" => "question",
+        "approval" => "approval",
+        _ if entry["question_pending"] == true => "question",
+        _ => "unknown",
+    };
+    json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
+        "project":entry["project"],"state":state,"detail":entry["detail"],
+        "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
+        "process_key":entry["process_key"],"conversation_key":entry["conversation_key"]})
+}
+
+/// Each project with live agents and how many need the owner, run, or are
+/// ready; those needing the owner first, then the busiest.
+fn projects(live: &[Value]) -> Vec<Value> {
+    let mut counts: BTreeMap<&str, [u64; 3]> = BTreeMap::new();
+    for agent in live {
+        let slot = match agent["state"].as_str().unwrap_or_default() {
+            "question" | "approval" => 0,
+            "running" => 1,
+            _ => 2,
+        };
+        counts
+            .entry(agent["project"].as_str().unwrap_or_default())
+            .or_default()[slot] += 1;
+    }
+    let mut projects: Vec<_> = counts.into_iter().collect();
+    projects.sort_by(|(a, x), (b, y)| y[0].cmp(&x[0]).then(y[1].cmp(&x[1])).then(a.cmp(b)));
+    projects
+        .into_iter()
+        .map(|(name, [attention, running, ready])| {
+            json!({"name":name,"attention":attention,"running":running,"ready":ready})
+        })
+        .collect()
+}
+
+/// The next runs, soonest first, and schedules whose last run failed, was
+/// uncertain, or that wait for recovery.
+fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Value {
+    let describe = |record: &Record| {
+        let schedule = &record.schedule;
+        let project = if schedule.tmux_session.is_empty() {
+            crate::codex::project(&schedule.cwd)
+        } else {
+            schedule.tmux_session.clone()
+        };
+        let prompt: String = schedule
+            .prompt
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(120)
+            .collect();
+        json!({"id":schedule.id,"provider":schedule.provider,"project":project,
+            "prompt":prompt,"reminder":schedule.hub.is_some()})
+    };
+    let mut next: Vec<(DateTime<Utc>, &Record)> = snapshot
+        .records
+        .iter()
+        .filter_map(|record| Some((scheduling::next_run(record, now)?, record)))
+        .collect();
+    next.sort_by_key(|(at, record)| (*at, record.schedule.id.clone()));
+    let problems: Vec<Value> = snapshot
+        .records
+        .iter()
+        .filter_map(|record| {
+            let (status, at_ms) = if record.recovery_needed {
+                ("recovery", record.last_outcome.as_ref().map(|o| o.at_ms))
+            } else {
+                let outcome = record.last_outcome.as_ref()?;
+                if !matches!(outcome.status.as_str(), "failed" | "uncertain") {
+                    return None;
+                }
+                (outcome.status.as_str(), Some(outcome.at_ms))
+            };
+            let mut problem = describe(record);
+            problem["status"] = json!(status);
+            problem["at_ms"] = json!(at_ms);
+            Some(problem)
+        })
+        .collect();
+    json!({
+        "available": true,
+        "worker_running": snapshot.running,
+        "next": next
+            .into_iter()
+            .take(SCHEDULE_LIMIT)
+            .map(|(at, record)| {
+                let mut entry = describe(record);
+                entry["next_ms"] = json!(at.timestamp_millis());
+                entry
+            })
+            .collect::<Vec<_>>(),
+        "problems": problems,
+    })
+}
+
+/// Tasks when the hub is off or unreadable: nothing, never a shorter list.
+pub(crate) fn no_tasks(reason: Option<String>) -> Value {
+    json!({"available":false,"timezone":"UTC","items":[],"pending":0,"message":reason})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn live(id: &str, state: &str, project: &str, updated_ms: i64) -> Value {
+        json!({"id":id,"title":id,"provider":"codex","project":project,"state":state,
+            "detail":"","updated_ms":updated_ms,"pane":"%1","pid":1,"question_pending":false,
+            "process_key":"","conversation_key":""})
+    }
+
+    #[test]
+    fn agents_are_grouped_by_what_they_need_and_ordered_by_urgency() {
+        let now = DateTime::from_timestamp_millis(10_000_000_000).unwrap();
+        let agents = json!({"agents":[
+            live("ready-old","idle","beta",1), live("ready-new","idle","beta",5),
+            live("running","running","alpha",3), live("asked-late","input","alpha",9),
+            live("approval-early","approval","gamma",2),
+        ]});
+        let ended = |id: &str, ago_ms: i64| {
+            json!({"id":id,"title":id,"provider":"omp","project":"","tmux_session":"delta",
+                "exited":true,"updated_ms":10_000_000_000 - ago_ms})
+        };
+        let history = json!({"entries":[
+            ended("recent", 60_000), ended("yesterday", 2 * ENDED_WINDOW_MS),
+            {"id":"live","exited":false,"updated_ms":10_000_000_000_i64},
+        ]});
+        let overview = build(&agents, &history, None, no_tasks(None), now);
+        let ids = |key: &str| -> Vec<String> {
+            overview[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(ids("attention"), ["approval-early", "asked-late"]);
+        assert_eq!(overview["attention"][1]["state"], "question");
+        assert_eq!(ids("running"), ["running"]);
+        assert_eq!(ids("ready"), ["ready-new", "ready-old"]);
+        assert_eq!(ids("ended"), ["recent"]);
+        assert_eq!(overview["ended"][0]["project"], "delta");
+        let projects: Vec<_> = overview["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|project| project["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(projects, ["alpha", "gamma", "beta"]);
+        assert_eq!(overview["projects"][2]["ready"], 2);
+        assert_eq!(overview["schedules"]["available"], false);
+        assert_eq!(overview["tasks"]["available"], false);
+    }
+
+    #[test]
+    fn schedules_show_the_next_runs_and_every_problem() {
+        let now = DateTime::parse_from_rfc3339("2099-01-01T08:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let record = |id: &str, at: &str, enabled: bool| {
+            serde_json::from_value::<Record>(json!({
+                "schedule":{"id":id,"at":at,"enabled":enabled,"provider":"codex",
+                    "session_id":null,"session_file":null,"cwd":"/work/site","tmux_session":"",
+                    "prompt":"\n  Review the open pull requests\nthen report"},
+                "created_minute":0,"last_claimed_minute":null,"last_outcome":null
+            }))
+            .unwrap()
+        };
+        let mut failed = record("failed", "2099-01-01T07:00:00Z", false);
+        failed.last_claimed_at = failed.schedule.at.clone();
+        failed.last_outcome = Some(scheduling::Outcome {
+            at_ms: 7,
+            occurrence: String::new(),
+            status: "failed".into(),
+        });
+        let snapshot = scheduling::Snapshot {
+            records: vec![
+                record("later", "2099-01-02T09:00:00Z", true),
+                record("sooner", "2099-01-01T09:00:00Z", true),
+                record("paused", "2099-01-01T08:30:00Z", false),
+                failed,
+            ],
+            running: true,
+            runs: Vec::new(),
+        };
+        let overview = build(&json!({}), &json!({}), Some(&snapshot), no_tasks(None), now);
+        let schedules = &overview["schedules"];
+        assert_eq!(schedules["worker_running"], true);
+        assert_eq!(schedules["next"][0]["id"], "sooner");
+        assert_eq!(schedules["next"][1]["id"], "later");
+        assert_eq!(schedules["next"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            schedules["next"][0]["prompt"],
+            "Review the open pull requests"
+        );
+        assert_eq!(schedules["next"][0]["project"], "site");
+        assert_eq!(
+            schedules["next"][0]["next_ms"],
+            DateTime::parse_from_rfc3339("2099-01-01T09:00:00Z")
+                .unwrap()
+                .timestamp_millis()
+        );
+        assert_eq!(schedules["problems"][0]["id"], "failed");
+        assert_eq!(schedules["problems"][0]["status"], "failed");
+        assert_eq!(schedules["problems"].as_array().unwrap().len(), 1);
+    }
+}

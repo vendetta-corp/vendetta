@@ -429,6 +429,32 @@ impl TaskList {
         self.names.get(project).map_or(project, String::as_str)
     }
 
+    /// The overview's tasks: unfinished and awake, overdue or due or starting
+    /// by the end of today, the most pressing first.
+    pub(crate) fn today(&self, now: DateTime<Utc>) -> Value {
+        let today = now.with_timezone(&self.zone).date_naive();
+        let end = day_start(today.succ_opt().unwrap_or(today), self.zone);
+        let items: Vec<Value> = self
+            .ordered(now)
+            .into_iter()
+            .filter(|task| !task.snoozed(now) && task.due().is_some_and(|due| due <= end))
+            .map(|task| {
+                let time = task.deadline.as_ref().or(task.scheduled.as_ref());
+                json!({
+                    "id": task.id,
+                    "title": task.title,
+                    "project": task.projects.first().map(|project| self.name(project)),
+                    "due_ms": task.due().map(|due| due.timestamp_millis()),
+                    "all_day": matches!(time, Some(HubTime::Day(..))),
+                    "deadline": task.deadline.is_some(),
+                    "overdue": task.overdue(now),
+                })
+            })
+            .collect();
+        json!({"available":true,"timezone":self.zone.name(),"items":items,
+            "pending":self.pending,"message":null})
+    }
+
     /// Overdue first, then by deadline or start, then priority; undated last.
     fn ordered(&self, now: DateTime<Utc>) -> Vec<&Task> {
         let mut tasks: Vec<_> = self.tasks.iter().filter(|task| task.active()).collect();
@@ -2092,6 +2118,32 @@ mod tests {
                 (Some("muxscope"), vec!["plan", "call"])
             ]
         );
+    }
+
+    #[test]
+    fn overview_tasks_are_those_due_or_starting_by_the_end_of_today() {
+        let mut snapshot = snapshot();
+        snapshot["tasks"].as_array_mut().unwrap().extend([
+            json!({"id": "tomorrow", "hash": "h6", "title": "Later", "status": "open", "priority": "normal",
+                "deadline": {"date": "2026-10-27", "zone": "Europe/Athens"}, "project_ids": []}),
+            json!({"id": "asleep", "hash": "h7", "title": "Snoozed", "status": "open", "priority": "normal",
+                "deadline": {"date": "2026-10-21", "zone": "Europe/Athens"},
+                "snoozed_until": "2026-10-27T06:00:00Z", "project_ids": []}),
+        ]);
+        let list = TaskList::parse(&snapshot).unwrap();
+        let today = list.today(parse_at("2026-10-26T08:00:00Z"));
+        let ids: Vec<_> = today["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["late", "plan", "call"]);
+        assert_eq!(today["items"][0]["overdue"], true);
+        assert_eq!(today["items"][0]["all_day"], true);
+        assert_eq!(today["items"][2]["project"], "Muxscope");
+        assert_eq!(today["items"][2]["all_day"], false);
+        assert_eq!(today["pending"], 1);
     }
 
     #[test]
