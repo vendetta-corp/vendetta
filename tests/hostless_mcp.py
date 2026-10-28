@@ -205,6 +205,21 @@ def main():
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'Down'], env=env, check=True)
             wait_for(lambda: f'Runs outside tmux · codex · pid {pid}' in capture(),
                      'chooser preview did not describe the agent outside tmux:\n' + capture())
+            # R on the agent's row names its conversation through the worker.
+            keys = lambda *names: subprocess.run([*screen, 'send-keys', '-t', '=0:', *names], env=env, check=True)
+            keys('R')
+            wait_for(lambda: 'Rename agent' in capture(), 'rename dialog missing:\n' + capture())
+            keys('C-u')
+            keys('-l', 'Chooser named')
+            keys('Enter')
+            wait_for(lambda: named('Chooser named'), 'the chooser rename did not reach the worker')
+            wait_for(lambda: 'Chooser named' in capture(), 'the chooser did not show the name:\n' + capture())
+            keys('R')
+            wait_for(lambda: 'Rename agent' in capture() and 'Chooser named█' in capture(),
+                     'rename dialog did not start from the name:\n' + capture())
+            keys('C-u')
+            keys('Enter')
+            wait_for(lambda: named(agent['title']), 'an empty chooser name did not restore the title')
             # Started outside tmux, a new agent opens in the configured terminal.
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'n'], env=env, check=True)
             wait_for(lambda: 'plain-project · new terminal window' in capture(),
@@ -218,7 +233,7 @@ def main():
             terminal_log.unlink()
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'q'], env=env, check=True)
             subprocess.run([*screen, 'kill-server'], env=env, capture_output=True, timeout=10)
-            print('PASS the chooser lists, previews, records, and launches agents outside tmux with no tmux server')
+            print('PASS the chooser lists, previews, records, renames, and launches agents outside tmux with no tmux server')
 
             rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir), 'project': 'x',
                                       'placement': 'terminal'}, error=True)
