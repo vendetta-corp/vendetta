@@ -1198,27 +1198,27 @@ impl App {
             } else {
                 format!("{} / {title}", entry.project)
             }
-        } else if !entry.project.is_empty() {
-            format!(
-                "{} (exited) / {}",
-                entry.project,
-                if entry.title.is_empty() {
-                    &entry.tab
-                } else {
-                    &entry.title
-                }
-            )
         } else {
-            let project = std::path::Path::new(&entry.cwd)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or(&entry.pane);
+            let (project, title) = if entry.project.is_empty() {
+                let project = std::path::Path::new(&entry.cwd)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&entry.pane);
+                (project, &entry.session_id)
+            } else {
+                (entry.project.as_str(), &entry.tab)
+            };
             let title = if entry.title.is_empty() {
-                &entry.session_id
+                title
             } else {
                 &entry.title
             };
-            format!("{project} (exited) / {title}")
+            // A narrow row keeps the name ahead of the marker that would push it off.
+            if compact {
+                format!("{project} {title} (exited)")
+            } else {
+                format!("{project} (exited) / {title}")
+            }
         }
     }
 
