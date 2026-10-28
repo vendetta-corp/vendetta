@@ -431,6 +431,25 @@ struct DraftPreview: View {
 /// A chat in a list: opens it; swipe left to delete, stop, or pin, right to mark read.
 struct ChatListRow: View {
     @Environment(AppModel.self) private var model
+    var topic: Topic
+    var title: String
+    var stop: (Topic) -> Void
+
+    var body: some View {
+        RouteLink(route: .topic(topic.id)) {
+            TopicRow(topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id))
+        }
+        .listRowInsets(TopicRow.insets)
+        .accessibilityIdentifier("topic-\(topic.id)")
+        .modifier(ChatActions(topic: topic, title: title, stop: stop))
+    }
+}
+
+/// A chat's actions wherever it is listed: swipe left to delete, stop, pin, or
+/// record a voice note, right to mark read, and the same in its context menu.
+/// `stop` asks before stopping.
+struct ChatActions: ViewModifier {
+    @Environment(AppModel.self) private var model
     @Environment(AudioPlayback.self) private var playback
     var topic: Topic
     var title: String
@@ -439,73 +458,69 @@ struct ChatListRow: View {
     /// Recording a voice note for this chat, without opening it.
     @State private var recording = false
 
-    var body: some View {
+    func body(content: Content) -> some View {
         let pinned = model.pins.pinned(chat: topic.id)
-        RouteLink(route: .topic(topic.id)) {
-            TopicRow(topic: topic, title: title, pinned: pinned)
-        }
-        .listRowInsets(TopicRow.insets)
-        .accessibilityIdentifier("topic-\(topic.id)")
-        .swipeActions(edge: .leading) {
-            if model.state.unread(topic.id) > 0 {
-                Button {
-                    model.markRead(topic.id)
-                } label: {
-                    Label("Read", systemImage: "envelope.open")
+        content
+            .swipeActions(edge: .leading) {
+                if model.state.unread(topic.id) > 0 {
+                    Button {
+                        model.markRead(topic.id)
+                    } label: {
+                        Label("Read", systemImage: "envelope.open")
+                    }
+                    .tint(.blue)
                 }
-                .tint(.blue)
             }
-        }
-        .swipeActions(edge: .trailing) {
-            Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
-                .tint(.red)
-            if topic.state != .exited {
-                Button { stop(topic) } label: { Label("Stop", systemImage: "stop.circle") }
-                    .tint(.gray)
+            .swipeActions(edge: .trailing) {
+                Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
+                    .tint(.red)
+                if topic.state != .exited {
+                    Button { stop(topic) } label: { Label("Stop", systemImage: "stop.circle") }
+                        .tint(.gray)
+                }
+                Button {
+                    Haptics.select()
+                    model.updatePins { $0.toggle(chat: topic.id) }
+                } label: {
+                    pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
+                }
+                .tint(.orange)
+                Button {
+                    Haptics.select()
+                    recording = true
+                } label: {
+                    Label("Voice Note", systemImage: "mic.fill")
+                }
+                .tint(.app)
             }
-            Button {
-                Haptics.select()
-                model.updatePins { $0.toggle(chat: topic.id) }
-            } label: {
-                pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
+            .contextMenu {
+                Button { recording = true } label: { Label("Send Voice Note", systemImage: "mic") }
+                Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
+                    pinned ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
+                }
+                QuickActions(topic: topic.id, state: topic.state)
+                if topic.state != .exited {
+                    Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
+                }
+                Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
+            } preview: {
+                ChatPreview(topic: topic.id).environment(model).environment(playback)
             }
-            .tint(.orange)
-            Button {
-                Haptics.select()
-                recording = true
-            } label: {
-                Label("Voice Note", systemImage: "mic.fill")
+            .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
+                Button("Ask to Delete", role: .destructive) {
+                    model.send(text: "/delete", topic: topic.id)
+                    // Muxscope's own Yes/No arrives in the chat.
+                    model.show(.topic(topic.id))
+                }
+            } message: {
+                Text("Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.")
             }
-            .tint(.app)
-        }
-        .contextMenu {
-            Button { recording = true } label: { Label("Send Voice Note", systemImage: "mic") }
-            Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
-                pinned ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
+            .sheet(isPresented: $recording) {
+                QuickVoiceNote(topic: topic.id, title: title)
+                    .environment(model)
+                    .presentationDetents([.height(250)])
+                    .presentationDragIndicator(.visible)
             }
-            QuickActions(topic: topic.id, state: topic.state)
-            if topic.state != .exited {
-                Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
-            }
-            Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
-        } preview: {
-            ChatPreview(topic: topic.id).environment(model).environment(playback)
-        }
-        .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Ask to Delete", role: .destructive) {
-                model.send(text: "/delete", topic: topic.id)
-                // Muxscope's own Yes/No arrives in the chat.
-                model.show(.topic(topic.id))
-            }
-        } message: {
-            Text("Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.")
-        }
-        .sheet(isPresented: $recording) {
-            QuickVoiceNote(topic: topic.id, title: title)
-                .environment(model)
-                .presentationDetents([.height(250)])
-                .presentationDragIndicator(.visible)
-        }
     }
 }
 
