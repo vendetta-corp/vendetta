@@ -79,13 +79,16 @@ fn read(client: &Client) -> Result<Reading> {
     })
 }
 
-/// How long an ending stays before the card goes.
+/// How long an ending stays before the card goes: long enough to read where
+/// the transcript went.
 fn lingers(state: &Dictation) -> Option<Duration> {
     match state {
-        Dictation::Completed { .. } => Some(Duration::from_millis(480)),
+        Dictation::Completed { message, .. } => Some(Duration::from_millis(
+            (1_000 + 30 * message.chars().count() as u64).min(4_000),
+        )),
         Dictation::Error { .. } => Some(Duration::from_millis(2_400)),
         Dictation::Canceled => Some(Duration::from_millis(160)),
-        Dictation::Listening { .. } | Dictation::Transcribing => None,
+        Dictation::Listening { .. } | Dictation::Transcribing | Dictation::Sending { .. } => None,
     }
 }
 
@@ -100,6 +103,7 @@ pub fn title(state: &Dictation) -> &str {
     match state {
         Dictation::Listening { .. } => "Listening",
         Dictation::Transcribing => "Transcribing",
+        Dictation::Sending { .. } => "Sending",
         Dictation::Completed { title, .. } => title,
         Dictation::Error { .. } => "Dictation failed",
         Dictation::Canceled => "Canceled",
@@ -112,6 +116,7 @@ pub fn detail(state: &Dictation) -> String {
             .clone()
             .unwrap_or_else(|| "Press the shortcut again to paste".into()),
         Dictation::Transcribing => "Finishing your transcript…".into(),
+        Dictation::Sending { agent } => format!("To {agent}…"),
         Dictation::Completed { message, .. } | Dictation::Error { message } => message.clone(),
         Dictation::Canceled => "Recording canceled".into(),
     }
@@ -159,7 +164,7 @@ impl Waveform {
                     *value = (self.envelope * spatial).clamp(0.0, 1.0);
                 }
             }
-            Dictation::Transcribing => {
+            Dictation::Transcribing | Dictation::Sending { .. } => {
                 self.envelope += (0.62 - self.envelope) * 0.18;
                 for (index, value) in self.values.iter_mut().enumerate() {
                     let position = index as f64 / WAVEFORM_VALUES as f64;
@@ -242,6 +247,22 @@ mod tests {
         assert!(!shows(&reading(None, 0)));
         assert!(shows(&reading(Some(listening(1)), 60_000)));
         assert!(shows(&reading(Some(Dictation::Transcribing), 60_000)));
+        // Where the transcript goes shows until it is there, and then long
+        // enough to read.
+        let sending = Dictation::Sending {
+            agent: "Master".into(),
+        };
+        assert!(shows(&reading(Some(sending.clone()), 60_000)));
+        assert_eq!(
+            (title(&sending), detail(&sending).as_str()),
+            ("Sending", "To Master…")
+        );
+        let sent = || Dictation::Completed {
+            title: "Sent".into(),
+            message: "Sent the transcript to Master".into(),
+        };
+        assert!(shows(&reading(Some(sent()), 1_500)));
+        assert!(!shows(&reading(Some(sent()), 2_000)));
         let failed = || Dictation::Error {
             message: "x".into(),
         };

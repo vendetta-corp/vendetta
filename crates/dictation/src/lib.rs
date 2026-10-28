@@ -9,7 +9,7 @@ mod session;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 
-pub use session::{Ended, Message, Paste, Phase, Recipient, Session, Status};
+pub use session::{Ended, Message, Paste, Phase, Recipient, Session, Status, Taken};
 
 /// The longest recording: past what one transcription takes, it goes in
 /// segments, so this only stops one left running by mistake.

@@ -57,7 +57,16 @@ pub trait Recipient {
     /// The agent to submit to, once a pick in progress ends: `None` pastes
     /// instead, and an error means the wanted agent cannot have it.
     fn pick(&mut self) -> Result<Option<String>, String>;
-    fn submit(&mut self, text: &str) -> Result<()>;
+    fn submit(&mut self, text: &str) -> Result<Taken>;
+}
+
+/// How the agent took a transcript.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// It was free, so it has the prompt now.
+    Now,
+    /// It was working, so it reads the prompt once its current step ends.
+    Queued,
 }
 
 /// Always paste.
@@ -74,7 +83,7 @@ impl Recipient for Paste {
         Ok(None)
     }
 
-    fn submit(&mut self, _text: &str) -> Result<()> {
+    fn submit(&mut self, _text: &str) -> Result<Taken> {
         bail!("This dictation pastes; it has no agent")
     }
 }
@@ -264,8 +273,14 @@ impl Session<'_> {
         }
     }
 
-    /// Copy the transcript, then submit it to `agent`.
+    /// Copy the transcript, then submit it to `agent`, showing where it goes
+    /// until the agent has it.
     fn submit(&mut self, agent: Result<String, String>, text: String) -> Result<Ended> {
+        if let Ok(agent) = &agent {
+            self.emit(Event::Sending {
+                agent: agent.clone(),
+            })?;
+        }
         let copy = Request::Deliver {
             transcript: text.clone(),
             intent: Intent::ClipboardOnly,
@@ -277,15 +292,25 @@ impl Session<'_> {
         let sent = agent.and_then(|agent| {
             self.recipient
                 .submit(&text)
-                .map(|()| agent.clone())
+                .map(|taken| (agent.clone(), taken))
                 .map_err(|error| format!("{agent} did not get the transcript: {error:#}"))
         });
         match sent {
-            Ok(agent) => {
+            Ok((agent, taken)) => {
                 let copied = if copied { " and copied it" } else { "" };
+                let (title, message) = match taken {
+                    Taken::Now => ("Sent", format!("Sent the transcript to {agent}{copied}")),
+                    Taken::Queued => (
+                        "Queued",
+                        format!(
+                            "Queued the transcript for {agent}{copied}; \
+                             it reads it once its current step ends"
+                        ),
+                    ),
+                };
                 self.emit(Event::Completed {
-                    title: "Sent".into(),
-                    message: format!("Sent the transcript to {agent}{copied}"),
+                    title: title.into(),
+                    message,
                 })?;
                 self.finish(true)?;
                 Ok(Ended::Submitted)
@@ -812,6 +837,7 @@ mod tests {
     struct FakeRecipient {
         focus: Option<u32>,
         refuse: bool,
+        busy: bool,
         submitted: Vec<String>,
     }
 
@@ -832,9 +858,9 @@ mod tests {
             }
         }
 
-        fn submit(&mut self, text: &str) -> Result<()> {
+        fn submit(&mut self, text: &str) -> Result<Taken> {
             self.submitted.push(text.into());
-            Ok(())
+            Ok(if self.busy { Taken::Queued } else { Taken::Now })
         }
     }
 
@@ -868,6 +894,46 @@ mod tests {
         assert_eq!(
             completed["event"]["message"],
             "Sent the transcript to Master and copied it"
+        );
+        // Where it goes shows until the agent has it.
+        assert_eq!(
+            phases(&lines)[1..],
+            [
+                "transcribing",
+                "release_keyboard",
+                "sending",
+                "deliver",
+                "completed",
+                "finished"
+            ]
+        );
+        let sending = lines
+            .iter()
+            .find(|line| line["event"]["phase"] == "sending")
+            .unwrap();
+        assert_eq!(sending["event"]["agent"], "Master");
+
+        // A working agent reads it once its current step ends, and says so.
+        let mut busy = FakeRecipient {
+            busy: true,
+            ..FakeRecipient::default()
+        };
+        let (ended, lines) = run_to(
+            &mut busy,
+            answer,
+            QUICK,
+            None,
+            vec![(Duration::from_millis(100), Control::Toggle)],
+        );
+        assert_eq!(ended.unwrap(), Ended::Submitted);
+        let completed = lines
+            .iter()
+            .find(|line| line["event"]["phase"] == "completed")
+            .unwrap();
+        assert_eq!(completed["event"]["title"], "Queued");
+        assert_eq!(
+            completed["event"]["message"],
+            "Queued the transcript for Master and copied it; it reads it once its current step ends"
         );
 
         let mut refusing = FakeRecipient {

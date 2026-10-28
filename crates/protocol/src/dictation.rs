@@ -16,6 +16,10 @@ pub enum Dictation {
         message: Option<String>,
     },
     Transcribing,
+    /// The transcript is on its way to this agent.
+    Sending {
+        agent: String,
+    },
     Completed {
         title: String,
         message: String,
@@ -44,6 +48,7 @@ impl Dictation {
                 message,
                 ..
             } => *input_level <= 1000 && message.as_deref().is_none_or(short),
+            Self::Sending { agent } => short(agent),
             Self::Completed { title, message } => short(title) && short(message),
             Self::Error { message } => short(message),
             Self::Transcribing | Self::Canceled => true,
@@ -68,6 +73,14 @@ mod tests {
         );
         assert!(listening.valid() && !listening.ended());
         assert!(Dictation::Canceled.ended());
+        let sending = Dictation::Sending {
+            agent: "Master".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&sending).unwrap(),
+            r#"{"phase":"sending","agent":"Master"}"#
+        );
+        assert!(sending.valid() && !sending.ended());
         assert!(
             !Dictation::Error {
                 message: "x".repeat(MAX_DICTATION_TEXT + 1)

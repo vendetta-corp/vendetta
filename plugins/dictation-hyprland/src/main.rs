@@ -10,7 +10,7 @@ mod settings;
 use anyhow::{Result, bail};
 use cancel::Cancel;
 use clap::{Parser, Subcommand};
-use muxscope_dictation::frontend::{Input, Intent, Outcome, Output, Request, receive, send};
+use muxscope_dictation::frontend::{Event, Input, Intent, Outcome, Output, Request, receive, send};
 use settings::Settings;
 use std::{
     io::BufReader,
@@ -82,7 +82,8 @@ fn run() -> Result<()> {
     while let Ok(Some(output)) = receive::<Output>(&mut reader) {
         match output {
             Output::Event { event } => {
-                if event.ended() {
+                // Nothing cancels a transcript on its way to an agent.
+                if event.ended() || matches!(event, Event::Sending { .. }) {
                     cancel.take();
                 }
             }

@@ -118,7 +118,7 @@ Supervised plugins only:
 |---|---|
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service. |
-| `report_dictation {state}` | Supervised plugins only: what the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `completed`, `error`, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
+| `report_dictation {state}` | Supervised plugins only: what the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error`, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
 | `dictation_state` | `{state, age_ms}`: the latest reported dictation, or `null`, and how long ago it came. A display shows an ending for as long as it likes. |
 | `notifications` | `{notifications: [{id, agent, project, pane, provider, event, text, at_ms}]}`: the worker's newest 100 alerts, newest first, while `[notifications] hud` is on: which agent, its project and tmux pane (empty outside tmux), what happened (`finished`, `needs input`, `needs approval`, `reported an error`), and all it said or asks, in lines, up to 4,000 characters. Kept in memory only. |
 | `transcribe {audio}` | Base64 Ogg/Opus, WAV, MP3, or M4A up to 20 MiB and five minutes, to `{text}`. Not retried; the core keeps neither audio nor text. Calls take as long as the service, so use a connection of its own. |
