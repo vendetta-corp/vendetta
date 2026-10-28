@@ -11,6 +11,10 @@ from pathlib import Path
 import subprocess
 import time
 
+# An agent Muxscope launched with a profile runs tests with its own launch
+# marker; fixture agents inheriting it would need a snapshot the test lacks.
+os.environ.pop('MUXSCOPE_SESSION_PROFILE', None)
+
 
 def control_socket(env):
     """The control socket the core names for `env`'s state directory."""
