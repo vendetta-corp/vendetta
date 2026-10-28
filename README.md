@@ -244,7 +244,7 @@ stay live and searchable. `?` shows the legend.
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |
 | S | Stop the selected or tagged agents; conversations stay restorable |
 | R | Rename session, tab, or pane title, starting from its current name |
-| Ctrl+u | Clear the search or name being typed |
+| Ctrl+u | Clear the text being typed: search, rename, or a form field |
 | b | Open tmux's native chooser |
 | Alt+Shift+A | Select the Master agent |
 | ? | Help |

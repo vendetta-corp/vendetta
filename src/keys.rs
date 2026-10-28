@@ -22,7 +22,7 @@ actions! {
     Confirm: "Open selection / restore exited session / confirm input" => ["Enter"],
     Cancel: "Cancel / clear search and filters" => ["Esc"],
     Backspace: "Delete the previous input character" => ["Backspace"],
-    ClearInput: "Clear the search or name being typed" => ["Ctrl+u"],
+    ClearInput: "Clear the text being typed" => ["Ctrl+u"],
     NextProject: "Next project (session)" => ["Tab"],
     PreviousProject: "Previous project (session)" => ["Shift+Tab"],
     PageDown: "Page down" => ["PageDown"],

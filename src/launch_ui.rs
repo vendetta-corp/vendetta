@@ -208,6 +208,13 @@ impl Dialog {
                     self.project.pop();
                 }
             }
+            Some(Action::ClearInput) if editing => {
+                if self.field == 2 {
+                    self.cwd.clear();
+                } else if !self.terminal {
+                    self.project.clear();
+                }
+            }
             Some(Action::Expand | Action::Down | Action::Collapse | Action::Up) => {
                 let backwards = matches!(action, Some(Action::Collapse | Action::Up));
                 if self.field == 0 {

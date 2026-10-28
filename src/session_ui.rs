@@ -109,7 +109,12 @@ impl Dialog {
                         self.confirming = false;
                     }
                 },
-                Some(Action::NextProject | Action::PreviousProject | Action::Backspace) => {
+                Some(
+                    Action::NextProject
+                    | Action::PreviousProject
+                    | Action::Backspace
+                    | Action::ClearInput,
+                ) => {
                     self.confirming = false;
                 }
                 _ => {}
@@ -130,6 +135,10 @@ impl Dialog {
             Some(Action::NextProject | Action::PreviousProject) => self.field = 1 - self.field,
             Some(Action::Backspace) => {
                 self.input().pop();
+                self.error.clear();
+            }
+            Some(Action::ClearInput) => {
+                self.input().clear();
                 self.error.clear();
             }
             Some(Action::Confirm) => match validate_session(&self.name, &self.cwd) {
@@ -258,6 +267,11 @@ mod tests {
         }
         dialog.paste(" space#");
         assert_eq!(dialog.name, "nNqsfhjkl space#");
+        // Ctrl+u clears the field, as in search and rename.
+        let clear = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        dialog.key(clear, &keys, &tmux);
+        assert!(dialog.name.is_empty());
+        dialog.paste("nNqsfhjkl space#");
         dialog.key(key(KeyCode::Tab), &keys, &tmux);
         dialog.key(key(KeyCode::Backspace), &keys, &tmux);
         dialog.paste("relative");
