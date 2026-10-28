@@ -617,8 +617,27 @@ fn run(
                     transitions.alerted(message.chat.clone(), Instant::now());
                     if settings.hud
                         && let Some(control) = &control
+                        && let Some(activity) = entry.activity
                     {
-                        control.notify(&message.title, &message.body);
+                        let text = if activity == Activity::Completed {
+                            let hint = (!entry.session_file.is_empty())
+                                .then(|| Path::new(&entry.session_file));
+                            last_reply(&entry.provider, &entry.session_id, hint).unwrap_or_default()
+                        } else {
+                            asked(&entry.detail).to_owned()
+                        };
+                        let master = !config.master.project.is_empty()
+                            && entry.project == config.master.project;
+                        if let Some(notice) = hud_notice(
+                            &entry.provider,
+                            activity,
+                            &entry.title,
+                            &entry.project,
+                            master,
+                            &text,
+                        ) {
+                            control.notify(notice);
+                        }
                     }
                     dispatcher.enqueue(Arc::new(message), Instant::now() + remaining, None);
                 }
@@ -643,7 +662,23 @@ fn run(
                 if settings.hud
                     && let Some(control) = &control
                 {
-                    control.notify(&message.title, &message.body);
+                    let text = if alert.activity == Activity::Completed {
+                        last_reply(&alert.provider, &alert.session, None).unwrap_or_default()
+                    } else {
+                        asked(&alert.detail).to_owned()
+                    };
+                    let master =
+                        !config.master.project.is_empty() && alert.project == config.master.project;
+                    if let Some(notice) = hud_notice(
+                        &alert.provider,
+                        alert.activity,
+                        &alert.title,
+                        &alert.project,
+                        master,
+                        &text,
+                    ) {
+                        control.notify(notice);
+                    }
                 }
                 dispatcher.enqueue(Arc::new(message), Instant::now() + EXPIRY, None);
             }
@@ -877,6 +912,8 @@ struct Observed {
     activity: Activity,
     title: String,
     key: String,
+    /// What it asks or reports, as the listing says.
+    detail: String,
 }
 
 impl Transitions {
@@ -923,6 +960,7 @@ impl Transitions {
                             activity,
                             title: agent["title"].as_str().unwrap_or("").to_owned(),
                             key: key.to_owned(),
+                            detail: agent["detail"].as_str().unwrap_or("").to_owned(),
                         },
                     ));
                 }
@@ -1008,33 +1046,14 @@ impl Message {
         master: bool,
         settings: &Settings,
     ) -> Option<Self> {
-        let provider = match Provider::parse(provider)? {
-            Provider::Codex => "Codex",
-            Provider::Claude => "Claude Code",
-            Provider::Omp => "omp",
-            Provider::OpenCode => "OpenCode",
-            _ => return None,
-        };
-        let event = match activity {
-            Activity::Input => "needs input",
-            Activity::Approval => "needs approval",
-            Activity::Completed => "finished",
-            Activity::Error => "reported an error",
-            _ => return None,
-        };
+        let provider = provider_label(provider)?;
+        let event = event_label(activity)?;
         // Master is a role, not private text, and its terminal title is often a
         // stale task name: name it, never its title.
         let name = if master {
             Some("Master".to_owned())
         } else if settings.include_title {
-            // Terminal titles lead with provider status glyphs such as ✳.
-            let name: String = title
-                .chars()
-                .filter(|character| visible(*character))
-                .skip_while(|character| !character.is_alphanumeric())
-                .take(120)
-                .collect();
-            Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+            Some(display_title(title)).filter(|name| !name.is_empty())
         } else {
             None
         };
@@ -1062,6 +1081,37 @@ impl Message {
             chat: Some(chat_link(key)),
         })
     }
+}
+
+fn provider_label(provider: &str) -> Option<&'static str> {
+    Some(match Provider::parse(provider)? {
+        Provider::Codex => "Codex",
+        Provider::Claude => "Claude Code",
+        Provider::Omp => "omp",
+        Provider::OpenCode => "OpenCode",
+        _ => return None,
+    })
+}
+
+fn event_label(activity: Activity) -> Option<&'static str> {
+    Some(match activity {
+        Activity::Input => "needs input",
+        Activity::Approval => "needs approval",
+        Activity::Completed => "finished",
+        Activity::Error => "reported an error",
+        _ => return None,
+    })
+}
+
+/// A terminal title without the provider status glyphs that lead it, such as ✳.
+fn display_title(title: &str) -> String {
+    let name: String = title
+        .chars()
+        .filter(|character| visible(*character))
+        .skip_while(|character| !character.is_alphanumeric())
+        .take(120)
+        .collect();
+    name.trim().to_owned()
 }
 
 enum Backend {
@@ -1093,9 +1143,9 @@ fn executable(name: &str) -> Result<PathBuf> {
 /// Characters of a final reply an alert shows; ntfy and lock screens show less.
 const REPLY_CHARS: usize = 400;
 
-/// The start of a conversation's newest final reply as one plain paragraph, when
-/// its exact transcript ends with one written in the last few minutes.
-fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<String> {
+/// A conversation's newest final reply, when its exact transcript ends with
+/// one written in the last few minutes.
+fn last_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<String> {
     if session_id.is_empty() {
         return None;
     }
@@ -1104,7 +1154,62 @@ fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option
     if chrono::Utc::now().timestamp_millis() - last.ts_ms > 5 * 60 * 1000 {
         return None;
     }
-    Some(excerpt(&last.text)).filter(|excerpt| !excerpt.is_empty())
+    Some(last.text.clone())
+}
+
+/// The start of a conversation's newest final reply as one plain paragraph.
+fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<String> {
+    last_reply(provider, session_id, hint)
+        .map(|text| excerpt(&text))
+        .filter(|excerpt| !excerpt.is_empty())
+}
+
+/// Characters of a reply the HUD shows, all of it but the longest.
+const HUD_CHARS: usize = 4000;
+
+/// What the HUD shows of an alert: which agent, in which project, what
+/// happened, and all it said or asks, in its lines. The worker keeps it in
+/// memory only.
+fn hud_notice(
+    provider: &str,
+    activity: Activity,
+    title: &str,
+    project: &str,
+    master: bool,
+    text: &str,
+) -> Option<serde_json::Value> {
+    let provider = provider_label(provider)?;
+    let event = event_label(activity)?;
+    let agent = if master {
+        "Master".to_owned()
+    } else {
+        Some(display_title(title))
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| provider.to_owned())
+    };
+    let text = text.replace("**", "").replace('`', "");
+    let mut shown: String = text
+        .trim()
+        .chars()
+        .filter(|character| *character == '\n' || visible(*character))
+        .take(HUD_CHARS)
+        .collect();
+    if text.trim().chars().count() > HUD_CHARS {
+        shown.push('…');
+    }
+    Some(
+        serde_json::json!({"agent": agent, "project": project, "provider": provider,
+        "event": event, "text": shown}),
+    )
+}
+
+/// What an agent asks or reports, unless it marks the Claude bridge's own records.
+fn asked(detail: &str) -> &str {
+    if detail.starts_with("claude-native-") {
+        ""
+    } else {
+        detail
+    }
 }
 
 /// Markdown reduced to one plain, visible paragraph of at most REPLY_CHARS.
@@ -1808,6 +1913,52 @@ mod tests {
         assert!(
             transitions.pending.is_empty(),
             "only launchable providers alert"
+        );
+    }
+
+    #[test]
+    fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
+        let notice = hud_notice(
+            "claude",
+            Activity::Completed,
+            "✳ Fix the build",
+            "muxscope",
+            false,
+            "## Done\n\n**Fixed** the `alert` path.\u{202e}\n- one",
+        )
+        .unwrap();
+        assert_eq!(
+            notice,
+            serde_json::json!({"agent": "Fix the build", "project": "muxscope",
+                "provider": "Claude Code", "event": "finished",
+                "text": "## Done\n\nFixed the alert path.\n- one"})
+        );
+        let master =
+            hud_notice("codex", Activity::Approval, "stale task", "home", true, "x").unwrap();
+        assert_eq!(
+            (master["agent"].as_str(), master["event"].as_str()),
+            (Some("Master"), Some("needs approval"))
+        );
+        // Untitled, it is named by its provider; very long text is cut.
+        let long = hud_notice(
+            "omp",
+            Activity::Input,
+            "",
+            "p",
+            false,
+            &"word ".repeat(1000),
+        )
+        .unwrap();
+        assert_eq!(long["agent"], "omp");
+        assert_eq!(
+            long["text"].as_str().unwrap().chars().count(),
+            HUD_CHARS + 1
+        );
+        assert!(hud_notice("aider", Activity::Completed, "t", "p", false, "x").is_none());
+        assert_eq!(asked("claude-native-idle"), "");
+        assert_eq!(
+            asked("Permission: exec_command"),
+            "Permission: exec_command"
         );
     }
 

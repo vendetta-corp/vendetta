@@ -1,7 +1,8 @@
-//! The built-in notifications section: the worker's alerts, newest first.
-//! While the card is folded, each shows for a few seconds after it came;
-//! hovering shows the newest of them all, scrolling past a few rows.
-use crate::section::{Color, Row, Section, Span, Text};
+//! The built-in notifications section: the worker's alerts, newest first,
+//! each with its agent, project, what happened, and all it said. While the
+//! card is folded, each shows for a few seconds after it came, over a bar
+//! that runs out with it; hovering shows them all, scrolling past a few.
+use crate::section::{Color, Row, Section, Span, Text, Timer};
 use anyhow::{Result, ensure};
 use muxscope_protocol::{Client, Heartbeat, Topic};
 use muxscope_ui_common::{
@@ -24,13 +25,26 @@ const WAIT: Duration = Duration::from_secs(1);
 const WATCHDOG: Duration = Duration::from_secs(120);
 
 /// One alert, as the worker keeps it.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Notice {
     pub id: u64,
-    pub title: String,
-    #[serde(default)]
-    pub body: String,
+    pub agent: String,
+    pub project: String,
+    pub event: String,
+    /// All the agent said, or what it asks, in lines.
+    pub text: String,
     pub at_ms: i64,
+}
+
+/// The chooser's state colors for what happened.
+fn event_color(event: &str) -> Color {
+    match event {
+        "finished" => Color::hex(0xa6e3a1),
+        "needs input" => Color::hex(0xf9e2af),
+        "needs approval" => Color::hex(0xf38ba8),
+        _ => Color::Error,
+    }
 }
 
 /// The worker's alerts, reread on each new one on a thread of their own. A
@@ -95,26 +109,27 @@ pub fn section(
         .count();
     let rows = shown
         .iter()
-        .map(|notice| {
-            // A label the worker adds goes on the same line.
-            let body = notice
-                .body
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
+        .enumerate()
+        .map(|(index, notice)| {
             let mut text = vec![Span {
-                text: notice.title.clone(),
+                text: notice.agent.clone(),
                 color: None,
             }];
-            if !body.is_empty() {
-                text.push(Span::new(format!("  {body}"), Color::Muted));
+            if !notice.project.is_empty() {
+                text.push(Span::new(format!(" · {}", notice.project), Color::Muted));
             }
+            text.push(Span::new(
+                format!("  {}", notice.event),
+                event_color(&notice.event),
+            ));
             Row {
                 text: Text::Spans(text),
                 detail: ago(now_ms - notice.at_ms).into(),
-                tooltip: notice.body.clone(),
+                note: notice.text.clone().into(),
+                timer: (index < fresh).then_some(Timer {
+                    start_ms: notice.at_ms,
+                    end_ms: notice.at_ms.saturating_add(window),
+                }),
                 ..Row::default()
             }
         })
@@ -154,16 +169,18 @@ mod tests {
     #[test]
     fn fresh_alerts_lead_and_older_ones_wait_in_the_history() {
         let now = 1_000_000;
-        let notice = |id: u64, ago: i64, body: &str| Notice {
+        let notice = |id: u64, ago: i64, text: &str| Notice {
             id,
-            title: format!("Agent {id}"),
-            body: body.into(),
+            agent: format!("Agent {id}"),
+            project: "muxscope".into(),
+            event: "finished".into(),
+            text: text.into(),
             at_ms: now - ago,
         };
         let notices = [
-            notice(4, 1_000, "The tests pass.\nlaptop"),
+            notice(4, 1_000, "The tests pass.\nAll of them."),
             notice(3, 9_000, ""),
-            notice(2, 61_000, "Needs input"),
+            notice(2, 61_000, "Which branch?"),
             notice(1, 7_200_000, ""),
         ];
         let icons = IconSet::detect(Icons::Text);
@@ -177,9 +194,24 @@ mod tests {
                     text: "Agent 4".into(),
                     color: None
                 },
-                Span::new("  The tests pass. · laptop", Color::Muted)
+                Span::new(" · muxscope", Color::Muted),
+                Span::new("  finished", Color::hex(0xa6e3a1)),
             ])
         );
+        // All it said, in its lines, under the row; a bar runs out with it.
+        assert_eq!(
+            section.rows[0].note,
+            Text::from("The tests pass.\nAll of them.")
+        );
+        assert_eq!(
+            section.rows[0].timer,
+            Some(Timer {
+                start_ms: now - 1_000,
+                end_ms: now + 9_000
+            })
+        );
+        assert_eq!(section.rows[0].timer.unwrap().remaining(now), 0.9);
+        assert!(section.rows[2].timer.is_none(), "timed out");
         assert_eq!(section.rows[0].detail, Text::from("now"));
         assert_eq!(section.rows[2].detail, Text::from("1m"));
         assert_eq!(
