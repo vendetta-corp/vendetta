@@ -7,11 +7,19 @@ final class HUDProtocolTests: XCTestCase {
   func testDecodesWhatMuxscopeHudSends() throws {
     let settings = try HUDMessage.decode(
       line: Data(
-        #"{"type":"settings","width_px":380,"font_size":15.0,"opacity":0.75,"layer":"top","monitor":null,"order":["dictation","agents"]}"#
+        #"{"type":"settings","width_px":380,"font_size":15.0,"opacity":0.75,"layer":"top","monitor":null,"order":["dictation","agents"],"collapse":"manual"}"#
           .utf8
       )
     )
     XCTAssertEqual(settings, .settings(.standard))
+    let hovering = try HUDMessage.decode(
+      line: Data(
+        #"{"type":"settings","width_px":380,"font_size":15.0,"opacity":0.75,"layer":"top","monitor":null,"order":["agents"],"collapse":"hover"}"#
+          .utf8
+      )
+    )
+    guard case .settings(let decoded) = hovering else { return XCTFail("Expected settings") }
+    XCTAssertEqual(decoded.collapse, .hover)
 
     let cards = try HUDMessage.decode(
       line: Data(

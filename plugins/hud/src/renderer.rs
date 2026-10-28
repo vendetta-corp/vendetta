@@ -55,6 +55,8 @@ pub enum Output<'a> {
         opacity: f64,
         layer: config::Layer,
         monitor: Option<&'a str>,
+        /// Whether cards open only while hovered, unless kept open.
+        collapse: config::Collapse,
         /// The cards' IDs top to bottom, the dictation's among them.
         order: Vec<&'a str>,
     },
@@ -223,7 +225,12 @@ impl Drop for Server {
 
 /// Each section as a card with its own state; a failed click shows in its
 /// card's header for a moment.
-fn cards(ids: &[String], sections: &[Section], notices: &[Option<(String, Instant)>]) -> Vec<Card> {
+fn cards(
+    hud: &config::Hud,
+    ids: &[String],
+    sections: &[Section],
+    notices: &[Option<(String, Instant)>],
+) -> Vec<Card> {
     ids.iter()
         .zip(sections)
         .zip(notices)
@@ -237,7 +244,7 @@ fn cards(ids: &[String], sections: &[Section], notices: &[Option<(String, Instan
             Card {
                 id: id.clone(),
                 section,
-                minimized: cards::minimized(&cards::key(NAMESPACE, id)),
+                minimized: cards::minimized(&cards::key(NAMESPACE, id), hud.hovers(id)),
             }
         })
         .collect()
@@ -273,6 +280,7 @@ pub fn serve(
         opacity: loaded.hud.opacity,
         layer: loaded.hud.layer,
         monitor: loaded.hud.monitor.as_deref(),
+        collapse: loaded.hud.collapse,
         order: loaded.hud.order(),
     };
     let stack = cards::key(NAMESPACE, "stack");
@@ -308,7 +316,8 @@ pub fn serve(
                     let _ = clicks.send((index, click));
                 }
                 Input::Minimize { card, minimized } if index(&card).is_some() => {
-                    cards::set_minimized(&cards::key(NAMESPACE, &card), minimized)?;
+                    let hover = loaded.hud.hovers(&card);
+                    cards::set_minimized(&cards::key(NAMESPACE, &card), hover, minimized)?;
                 }
                 Input::Place { position } => cards::set_position(&stack, position)?,
                 _ => {}
@@ -317,7 +326,10 @@ pub fn serve(
         while let Ok(pids) = activations.try_recv() {
             server.send(&Output::Activate { pids }, None);
         }
-        let current = (cards(&ids, &sections, &notices), cards::position(&stack));
+        let current = (
+            cards(&loaded.hud, &ids, &sections, &notices),
+            cards::position(&stack),
+        );
         let output = || Output::Cards {
             cards: current.0.clone(),
             position: current.1,

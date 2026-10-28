@@ -27,6 +27,14 @@ public enum HUDLayer: String, Codable, Equatable, Sendable {
   case overlay
 }
 
+/// `manual`: a card shows its rows until its button minimizes it. `hover`:
+/// cards show only their headers, a card's rows while the pointer is over
+/// it, and its button keeps them open.
+public enum HUDCollapse: String, Codable, Equatable, Sendable {
+  case manual
+  case hover
+}
+
 public struct HUDSettings: Equatable, Sendable {
   /// The cards' width before the display's scale, and the rows' text size.
   public var widthPx: Int
@@ -38,6 +46,7 @@ public struct HUDSettings: Equatable, Sendable {
   public var monitor: String?
   /// The cards' IDs top to bottom, `dictation` among them.
   public var order: [String]
+  public var collapse: HUDCollapse
 
   public static let standard = HUDSettings(
     widthPx: 380,
@@ -45,11 +54,13 @@ public struct HUDSettings: Equatable, Sendable {
     opacity: 0.75,
     layer: .top,
     monitor: nil,
-    order: [HUDLayout.dictation, "agents"]
+    order: [HUDLayout.dictation, "agents"],
+    collapse: .manual
   )
 
   public init(
-    widthPx: Int, fontSize: Double, opacity: Double, layer: HUDLayer, monitor: String?, order: [String]
+    widthPx: Int, fontSize: Double, opacity: Double, layer: HUDLayer, monitor: String?, order: [String],
+    collapse: HUDCollapse
   ) {
     self.widthPx = widthPx
     self.fontSize = fontSize
@@ -57,6 +68,7 @@ public struct HUDSettings: Equatable, Sendable {
     self.layer = layer
     self.monitor = monitor
     self.order = order
+    self.collapse = collapse
   }
 }
 
@@ -228,7 +240,7 @@ extension HUDMessage: Decodable {
     case type
     case widthPx = "width_px"
     case fontSize = "font_size"
-    case opacity, layer, monitor, order, cards, position, pids
+    case opacity, layer, monitor, order, collapse, cards, position, pids
   }
 
   public init(from decoder: Decoder) throws {
@@ -242,7 +254,8 @@ extension HUDMessage: Decodable {
           opacity: try container.decode(Double.self, forKey: .opacity),
           layer: try container.decode(HUDLayer.self, forKey: .layer),
           monitor: try container.decodeIfPresent(String.self, forKey: .monitor),
-          order: try container.decode([String].self, forKey: .order)
+          order: try container.decode([String].self, forKey: .order),
+          collapse: try container.decode(HUDCollapse.self, forKey: .collapse)
         )
       )
     case "cards":

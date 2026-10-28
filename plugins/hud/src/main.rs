@@ -100,10 +100,17 @@ fn card_command(explicit: Option<&Path>, command: Command) -> Result<()> {
         }
         None => ids,
     };
-    let keys: Vec<String> = chosen.iter().map(|id| cards::key(NAMESPACE, id)).collect();
-    let minimized = wanted.unwrap_or_else(|| !keys.iter().all(|key| cards::minimized(key)));
-    for key in &keys {
-        cards::set_minimized(key, minimized)?;
+    let keys: Vec<(String, bool)> = chosen
+        .iter()
+        .map(|id| (cards::key(NAMESPACE, id), loaded.hud.hovers(id)))
+        .collect();
+    let minimized = wanted.unwrap_or_else(|| {
+        !keys
+            .iter()
+            .all(|(key, hover)| cards::minimized(key, *hover))
+    });
+    for (key, hover) in &keys {
+        cards::set_minimized(key, *hover, minimized)?;
     }
     Ok(())
 }

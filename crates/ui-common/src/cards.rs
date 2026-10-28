@@ -37,8 +37,9 @@ impl Position {
 }
 
 /// A card is minimized while this file's key exists, so a keybinding's
-/// command can flip it as well as the card's own button. A key also names
-/// the place the column was dragged to.
+/// command can flip it as well as the card's own button; a card that opens
+/// on hover is minimized unless kept open by another. A key also names the
+/// place the column was dragged to.
 pub fn key(namespace: &str, id: &str) -> String {
     format!("{namespace}.{id}")
 }
@@ -50,13 +51,27 @@ fn minimized_file(key: &str) -> PathBuf {
         .join(format!("{key}.minimized"))
 }
 
-pub fn minimized(key: &str) -> bool {
-    minimized_file(key).exists()
+/// A card that opens on hover stays open while this file exists.
+fn open_file(key: &str) -> PathBuf {
+    minimized_file(key).with_extension("open")
 }
 
-pub fn set_minimized(key: &str, minimized: bool) -> Result<()> {
-    let file = minimized_file(key);
-    if minimized {
+/// Whether a card shows only its header; with `hover`, unless kept open.
+pub fn minimized(key: &str, hover: bool) -> bool {
+    if hover {
+        !open_file(key).exists()
+    } else {
+        minimized_file(key).exists()
+    }
+}
+
+pub fn set_minimized(key: &str, hover: bool, minimized: bool) -> Result<()> {
+    let (file, present) = if hover {
+        (open_file(key), !minimized)
+    } else {
+        (minimized_file(key), minimized)
+    };
+    if present {
         private_directory(&file)?;
         fs::write(&file, "")?;
     } else {
@@ -117,12 +132,18 @@ mod tests {
     #[test]
     fn minimizing_is_a_file_a_command_can_flip() {
         let key = key(&format!("muxscope-test-{}", std::process::id()), "agents");
-        assert!(!minimized(&key));
-        set_minimized(&key, true).unwrap();
-        assert!(minimized(&key));
-        set_minimized(&key, false).unwrap();
-        set_minimized(&key, false).unwrap();
-        assert!(!minimized(&key));
+        assert!(!minimized(&key, false));
+        set_minimized(&key, false, true).unwrap();
+        assert!(minimized(&key, false));
+        set_minimized(&key, false, false).unwrap();
+        set_minimized(&key, false, false).unwrap();
+        assert!(!minimized(&key, false));
+        // A card that opens on hover is minimized until kept open.
+        assert!(minimized(&key, true));
+        set_minimized(&key, true, false).unwrap();
+        assert!(!minimized(&key, true) && !minimized(&key, false));
+        set_minimized(&key, true, true).unwrap();
+        assert!(minimized(&key, true));
     }
 
     #[test]
