@@ -333,6 +333,7 @@ pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered>
                 &pane.cwd,
             ),
             Provider::Omp => crate::titles::omp(&pane.title),
+            Provider::Claude => crate::titles::claude(&pane.title),
             _ => pane.title.trim().to_owned(),
         };
         pane.agents.push(found.agent);
