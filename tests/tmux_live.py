@@ -415,6 +415,19 @@ for count in range(900):
         wait_for(lambda: current() == fixture, "Alt+d popup did not navigate its originating client")
         print("PASS installed Alt+d binding, initial history focus, and return to tree navigation")
 
+        # The installed Alt+w binding opens the overview alone; Escape closes it.
+        tmux("switch-client", "-c", client_name, "-t", home)
+        drain()
+        wire.clear()
+        raw(b"\x1bw")
+        wait_for(lambda: b"Overview" in wire and b"Coming up" in wire, "installed Alt+w overview popup failed")
+        overview = ["pgrep", "-f", "--", f"--client {re.escape(client_name)} --overview"]
+        assert subprocess.run(overview, capture_output=True).returncode == 0, "no overview chooser runs"
+        raw(b"\x1b")
+        wait_for(lambda: subprocess.run(overview, capture_output=True).returncode != 0,
+                 "Escape did not close the Alt+w overview")
+        print("PASS installed Alt+w binding opens the overview and Escape closes it")
+
     finally:
         if client:
             subprocess.run(["tmux", "-S", SOCKET, "detach-client", "-t", tty], env=ENV, capture_output=True)
