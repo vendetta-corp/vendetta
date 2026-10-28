@@ -105,6 +105,38 @@ fn project_key(project: &str, panes: &[Pane]) -> String {
 
 // The same unfiltered projection defines both displayed archive parents and
 // parent-selection deletion scope. Topic lookup still uses exact identities.
+/// The chooser's remembered choices, beside its other state.
+fn chooser_state() -> std::path::PathBuf {
+    muxscope_protocol::state_directory().join("chooser.json")
+}
+
+/// Whether exited conversations were hidden when the chooser last changed it.
+fn load_hide_exited() -> bool {
+    std::fs::read(chooser_state())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|state| state["hide_exited"].as_bool())
+        .unwrap_or(false)
+}
+
+/// Best effort: an unsaved choice still applies while the chooser is open.
+fn save_hide_exited(hide: bool) {
+    let path = chooser_state();
+    let temporary = path.with_extension(format!("json.{}", std::process::id()));
+    let saved = muxscope_protocol::private_state_directory(&muxscope_protocol::state_directory())
+        .and_then(|()| {
+            std::fs::write(
+                &temporary,
+                serde_json::json!({ "hide_exited": hide }).to_string(),
+            )?;
+            std::fs::rename(&temporary, &path)?;
+            Ok(())
+        });
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+}
+
 fn archive_location(
     entry: &crate::history::Entry,
     panes: &[Pane],
@@ -388,6 +420,9 @@ struct App {
     query: String,
     agent_filter: View,
     attention_only: bool,
+    /// Exited conversations are hidden from the tree and history; the
+    /// chooser remembers it.
+    hide_exited: bool,
     /// The search matched only rows the view or the needs-you filter hides.
     hidden_matches: bool,
     reverse: bool,
@@ -594,6 +629,7 @@ impl App {
             query: String::new(),
             agent_filter: config.view,
             attention_only: false,
+            hide_exited: false,
             hidden_matches: false,
             reverse: false,
             mode: Mode::Normal,
@@ -1361,6 +1397,7 @@ impl App {
                 let activity = entry.activity();
                 if !self.config.history.events.contains(&activity)
                     || (self.attention_only && !activity.attention())
+                    || (self.hide_exited && entry.exited)
                 {
                     return false;
                 }
@@ -1601,9 +1638,10 @@ impl App {
             let Some((session, index)) = archive_location(entry, &self.panes, &self.server) else {
                 continue;
             };
-            if !self
-                .agent_filter
-                .matches_provider(Provider::parse(&entry.provider))
+            if self.hide_exited
+                || !self
+                    .agent_filter
+                    .matches_provider(Provider::parse(&entry.provider))
                 || (self.attention_only && !entry.activity().attention())
             {
                 continue;
@@ -2699,8 +2737,13 @@ impl App {
             search
         } else {
             format!(
-                " {mode}  ·  {sort}{}  ·{search}",
-                if self.reverse { " ↓" } else { "" }
+                " {mode}  ·  {sort}{}{}  ·{search}",
+                if self.reverse { " ↓" } else { "" },
+                if self.hide_exited {
+                    "  ·  exited hidden"
+                } else {
+                    ""
+                }
             )
         };
         let search_scroll = if compact && matches!(self.mode, Mode::Search) {
@@ -3790,6 +3833,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
     let hub_config = config.clone();
     let mut hub_receiver = None;
     let mut app = App::new(config);
+    app.hide_exited = load_hide_exited();
     // Personal tasks come from the worker, reread when it reports a change. The
     // worker serves the Master's tmux server, so other servers never read them.
     if crate::personal_hub::configured(&hub_config) {
@@ -4662,6 +4706,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 }
                 Some(Action::Attention) => {
                     app.attention_only = !app.attention_only;
+                    app.rebuild();
+                }
+                Some(Action::Exited) => {
+                    app.hide_exited = !app.hide_exited;
+                    save_hide_exited(app.hide_exited);
                     app.rebuild();
                 }
                 Some(Action::Sort) => {
@@ -5620,6 +5669,23 @@ mod tests {
         app.query = "missing".into();
         app.rebuild();
         assert!(app.rows.is_empty());
+    }
+
+    #[test]
+    fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
+        let mut app = App::new(Config {
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        app.update_history(vec![archived(&panes()[0])]);
+        let archives = |app: &App| app.rows.iter().filter(|row| row.archive.is_some()).count();
+        assert_eq!(app.history_rows.len(), 1);
+        assert_eq!(archives(&app), 1);
+        app.hide_exited = true;
+        app.rebuild();
+        assert!(app.history_rows.is_empty());
+        assert_eq!(archives(&app), 0);
     }
 
     #[test]

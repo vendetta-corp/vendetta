@@ -67,6 +67,7 @@ actions! {
     PreviewFollow: "Follow preview cursor" => ["V"],
     CycleView: "Cycle all / agents / Codex / omp / Claude / OpenCode / Gemini / Aider" => ["c"],
     Attention: "Toggle needs-you filter" => ["!"],
+    Exited: "Hide or show exited conversations; remembered" => ["e"],
     Sort: "Cycle sort" => ["O"],
     Reverse: "Reverse sort" => ["r"],
     Tag: "Tag selected row" => ["t"],
@@ -388,6 +389,7 @@ impl Keys {
                     Overview,
                     CycleView,
                     Attention,
+                    Exited,
                     Sort,
                     Reverse,
                     ExpandAll,
@@ -519,16 +521,16 @@ mod tests {
             defaults.action(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::empty())),
             Some(Action::NewAgent)
         );
-        let keys: Keys = toml::from_str("new_session = ['e']").unwrap();
-        assert_eq!(keys.label(Action::NewSession), "e");
+        let keys: Keys = toml::from_str("new_session = ['y']").unwrap();
+        assert_eq!(keys.label(Action::NewSession), "y");
         assert!(
             keys.sections()
                 .into_iter()
                 .flat_map(|(_, rows)| rows)
-                .any(|(key, description)| key == "e"
+                .any(|(key, description)| key == "y"
                     && description == "Create and open an ordinary tmux session")
         );
-        assert!((10..1000).all(|i| !keys.hint(i, 1000).starts_with('e')));
+        assert!((10..1000).all(|i| !keys.hint(i, 1000).starts_with('y')));
         let legacy: Keys = toml::from_str("down = ['N']").unwrap();
         assert_eq!(legacy.label(Action::NewSession), "");
         assert_eq!(

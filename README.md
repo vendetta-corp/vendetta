@@ -230,6 +230,7 @@ stay live and searchable. `?` shows the legend.
 | Esc | Leave search; clear search and filters |
 | c | Cycle view: all → agents → each provider |
 | ! | Only agents that need you |
+| e | Hide or show exited conversations in the tree and history; remembered |
 | g | Switch focus between the tree and history |
 | n / N | New agent / new ordinary tmux session |
 | s | Schedules: a new one for the selection, or the selected schedule |
@@ -1333,6 +1334,7 @@ preview_right = ["Alt+Right"]
 preview_follow = ["V"]
 cycle_view = ["c"]
 attention = ["!"]
+exited = ["e"]
 sort = ["O"]
 reverse = ["r"]
 tag = ["t"]
