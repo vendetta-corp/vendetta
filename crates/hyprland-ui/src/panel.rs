@@ -40,6 +40,8 @@ const GAP: f64 = 10.0;
 const ROOM: f64 = 14.0;
 /// How far the pointer moves before a press on a header becomes a drag.
 const THRESHOLD: f64 = 4.0;
+/// How long a card that opens on hover stays open after the pointer leaves.
+const GRACE: Duration = Duration::from_millis(400);
 
 /// The layer-shell layer: `top` stays under fullscreen windows, `overlay`
 /// above everything.
@@ -94,6 +96,9 @@ struct Screen {
     reserved: [i32; 4],
 }
 
+/// Whether the pointer is over a card, or when it left.
+type Pointer = (bool, Option<Instant>);
+
 /// The column: what its layout and a drag by any header share.
 #[derive(Default)]
 struct Stack {
@@ -118,11 +123,13 @@ pub struct Card {
     frame: gtk::Box,
     id: String,
     key: String,
+    /// While it opens on hover: where the pointer is.
+    hover: Option<Rc<std::cell::Cell<Pointer>>>,
     /// Where the layer is now.
     shown: Position,
     /// The monitor the layer was put on. Moving remaps the surface.
     placed: Option<String>,
-    applied: Option<(u64, bool)>,
+    applied: Option<(u64, bool, bool)>,
     input: Option<[i32; 4]>,
     hidden: bool,
 }
@@ -138,7 +145,15 @@ impl Card {
     }
 
     pub fn minimized(&self) -> bool {
-        cards::minimized(&self.key)
+        cards::minimized(&self.key, self.hover.is_some())
+    }
+
+    /// Whether the pointer is over it, or left only a moment ago.
+    fn hovered(&self) -> bool {
+        self.hover.as_ref().is_some_and(|hover| {
+            let (inside, left) = hover.get();
+            inside || left.is_some_and(|left| left.elapsed() < GRACE)
+        })
     }
 
     /// Empty the body for new content.
@@ -237,8 +252,10 @@ impl Panel {
         })
     }
 
-    /// Add a card below the others; `id` keeps its minimized state.
-    pub fn add(&mut self, id: &str, icon: &str, title: &str) -> &Card {
+    /// Add a card below the others; `id` keeps its minimized state. With
+    /// `hover`, it shows only its header until the pointer is over it or its
+    /// button keeps it open.
+    pub fn add(&mut self, id: &str, icon: &str, title: &str, hover: bool) -> &Card {
         let window = gtk::Window::builder()
             .decorated(false)
             .resizable(false)
@@ -269,7 +286,8 @@ impl Panel {
         {
             let key = key.clone();
             header.toggle.connect_clicked(move |_| {
-                if let Err(error) = cards::set_minimized(&key, !cards::minimized(&key)) {
+                let minimized = !cards::minimized(&key, hover);
+                if let Err(error) = cards::set_minimized(&key, hover, minimized) {
                     eprintln!("{key}: {error:#}");
                 }
             });
@@ -280,6 +298,20 @@ impl Panel {
         frame.append(&body);
         window.set_child(Some(&frame));
         drag(&header, &self.stack_key, &self.stack);
+        let hover = hover.then(|| {
+            let state = Rc::new(std::cell::Cell::new((false, None)));
+            let motion = gtk::EventControllerMotion::new();
+            {
+                let state = state.clone();
+                motion.connect_enter(move |_, _, _| state.set((true, None)));
+            }
+            {
+                let state = state.clone();
+                motion.connect_leave(move |_| state.set((false, Some(Instant::now()))));
+            }
+            frame.add_controller(motion);
+            state
+        });
         self.cards.push(Card {
             header,
             body,
@@ -287,6 +319,7 @@ impl Panel {
             frame,
             id: id.to_owned(),
             key,
+            hover,
             shown: Position::default(),
             placed,
             applied: None,
@@ -321,12 +354,14 @@ impl Panel {
         let (mut offset, mut layers, mut size) = (0, Vec::new(), (0, 0));
         for card in self.cards.iter_mut().filter(|card| !card.hidden) {
             let minimized = card.minimized();
-            let applied = (theme.scale.to_bits(), minimized);
+            // A card that opens on hover shows its rows while hovered.
+            let folded = minimized && !card.hovered();
+            let applied = (theme.scale.to_bits(), folded, minimized);
             if card.applied != Some(applied) {
-                card.body.set_visible(!minimized);
-                card.header.show_minimized(minimized);
+                card.body.set_visible(!folded);
+                card.header.show_minimized(minimized, card.hover.is_some());
                 card.frame
-                    .set_size_request(if minimized { -1 } else { width }, -1);
+                    .set_size_request(if folded { -1 } else { width }, -1);
                 for set in [
                     gtk::Widget::set_margin_top,
                     gtk::Widget::set_margin_bottom,
@@ -681,10 +716,15 @@ impl Header {
         }
     }
 
-    pub fn show_minimized(&self, minimized: bool) {
+    /// The button's sign and tooltip; with `hover`, it keeps the rows open.
+    pub fn show_minimized(&self, minimized: bool, hover: bool) {
         self.toggle.set_label(if minimized { "+" } else { "−" });
-        self.toggle
-            .set_tooltip_text(Some(if minimized { "Restore" } else { "Minimize" }));
+        self.toggle.set_tooltip_text(Some(match (minimized, hover) {
+            (true, false) => "Restore",
+            (false, false) => "Minimize",
+            (true, true) => "Keep open",
+            (false, true) => "Close",
+        }));
     }
 }
 

@@ -26,6 +26,8 @@ pub struct Hud {
     /// A connector name such as "DP-2"; the focused monitor otherwise.
     pub monitor: Option<String>,
     pub layer: Layer,
+    /// Whether cards open only while hovered, unless kept open.
+    pub collapse: Collapse,
     /// Which desktop's HUD runs; `auto` picks the one it finds.
     pub platform: Platform,
     pub sections: Vec<Section>,
@@ -39,6 +41,17 @@ pub enum Layer {
     #[default]
     Top,
     Overlay,
+}
+
+/// `manual`: a card shows its rows until its button minimizes it. `hover`:
+/// cards show only their headers, a card's rows while the pointer is over
+/// it, and its button keeps them open.
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Collapse {
+    #[default]
+    Manual,
+    Hover,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -60,6 +73,7 @@ impl Default for Hud {
             font_size: 15.0,
             monitor: None,
             layer: Layer::Top,
+            collapse: Collapse::Manual,
             platform: Platform::Auto,
             sections: vec![Section::Agents(Agents::default())],
         }
@@ -100,6 +114,11 @@ impl Hud {
             .into_iter()
             .chain(self.sections.iter().map(Section::id))
             .collect()
+    }
+
+    /// Whether the card `id` opens on hover; a running dictation always shows.
+    pub fn hovers(&self, id: &str) -> bool {
+        self.collapse == Collapse::Hover && id != crate::dictation::ID
     }
 
     /// The sections that show rows, without the dictation's place.
@@ -274,6 +293,7 @@ mod tests {
             &path,
             "icons = 'text'\n[master]\nsocket = '/tmp/tmux.sock'\n\
              [plugins.hud]\nmonitor = 'DP-2'\nlayer = 'overlay'\nplatform = 'hyprland'\nopacity = 0.8\nfont_size = 15\n\
+             collapse = 'hover'\n\
              [[plugins.hud.sections]]\ntype = 'todo'\nmax = 4\n\
              [[plugins.hud.sections]]\ntype = 'agents'\n\
              [[plugins.hud.sections]]\ntype = 'command'\nname = 'ci'\n\
@@ -302,6 +322,7 @@ mod tests {
         assert_eq!((loaded.hud.opacity, loaded.hud.font_size), (0.8, 15.0));
         assert_eq!(loaded.icons, Icons::Text);
         assert_eq!(loaded.hud.order(), ["dictation", "todo", "agents", "ci"]);
+        assert!(loaded.hud.hovers("todo") && !loaded.hud.hovers("dictation"));
         std::fs::write(&path, "[plugins.hud]\n").unwrap();
         assert_eq!(
             load(Some(&path)).unwrap().hud.sections,
@@ -317,12 +338,14 @@ mod tests {
         .unwrap();
         let loaded = load(Some(&path)).unwrap();
         assert_eq!(loaded.hud.order(), ["agents", "dictation", "todo"]);
+        assert!(!loaded.hud.hovers("agents"));
         assert_eq!(loaded.hud.shown().count(), 2);
         for bad in [
             "[plugins.hud]\nwidth_px = 50\n",
             "[plugins.hud]\nmonitor = ' '\n",
             "[plugins.hud]\nlayer = 'bottom'\n",
             "[plugins.hud]\nplatform = 'windows'\n",
+            "[plugins.hud]\ncollapse = 'always'\n",
             "[plugins.hud]\nopacity = 1.5\n",
             "[plugins.hud]\nfont_size = 80\n",
             "[plugins.hud]\nsections = []\n",

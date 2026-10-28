@@ -367,6 +367,27 @@ def smoke(owned, binary):
              'The HUD stayed after the worker stopped')
     print('PASS the HUD closes with the worker')
 
+    # With collapse = "hover", cards show only their headers until kept open;
+    # the pointer is never moved, so hovering itself is not exercised here.
+    owned.config.write_text(owned.config.read_text().replace(
+        '[[plugins.hud.sections]]', '[plugins.hud]\ncollapse = "hover"\n\n[[plugins.hud.sections]]', 1))
+    before = set(layers(HUD))
+    with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
+        found = wait_for(lambda: settled(before), 'The HUD did not map its cards with collapse = "hover"')
+        address = dict(zip(NAMES, sorted(found, key=lambda address: found[address]['y'])))
+        wait_for(lambda: cards(lambda now: all(now[name]['w'] < full[name]['w'] for name in NAMES)),
+                 'Cards that open on hover did not start as their headers')
+        run('restore', 'agents')
+        wait_for(lambda: cards(lambda now: now['agents']['w'] == full['agents']['w']
+                               and now['todo']['w'] < full['todo']['w']),
+                 'Keeping the agents open did not show their rows')
+        run('toggle', 'agents')
+        wait_for(lambda: cards(lambda now: now['agents']['w'] < full['agents']['w']),
+                 'Toggling the agents did not fold them to their header again')
+    wait_for(lambda: not {address for address in layers(HUD) if address not in before},
+             'The HUD stayed after the worker stopped')
+    print('PASS with collapse = "hover", cards start as headers, and keep open shows their rows')
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

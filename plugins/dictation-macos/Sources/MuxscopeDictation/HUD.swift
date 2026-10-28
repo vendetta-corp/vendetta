@@ -114,9 +114,43 @@
     override var canBecomeMain: Bool { false }
   }
 
+  /// A card's view, telling when the pointer enters or leaves it, even while
+  /// another app is active.
+  final class HUDHostingView: NSHostingView<HUDCardView> {
+    var onHover: ((Bool) -> Void)?
+    private var area: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let area {
+        removeTrackingArea(area)
+      }
+      let area = NSTrackingArea(
+        rect: bounds,
+        options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+      addTrackingArea(area)
+      self.area = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+      super.mouseEntered(with: event)
+      onHover?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+      super.mouseExited(with: event)
+      onHover?(false)
+    }
+  }
+
   final class HUDCardModel: ObservableObject {
     @Published var card: HUDCard
     @Published var settings: HUDSettings
+    /// Over a card that opens on hover, or just left it.
+    @Published var hovering = false
 
     init(card: HUDCard, settings: HUDSettings) {
       self.card = card
@@ -131,7 +165,9 @@
     private let connection: HUDConnection
     private(set) var settings: HUDSettings?
     private var cards: [HUDCard] = []
-    private var panels: [String: (panel: HUDPanel, model: HUDCardModel, hosting: NSHostingView<HUDCardView>)] = [:]
+    private var panels: [String: (panel: HUDPanel, model: HUDCardModel, hosting: HUDHostingView)] = [:]
+    /// A card the pointer left, until it closes.
+    private var leaving: [String: UUID] = [:]
     /// Where the column was dragged to; the corner when `nil`.
     private var column: HUDPosition?
     /// Where the column is now, and where a drag under way started.
@@ -233,7 +269,7 @@
     }
 
     private func makePanel(_ card: HUDCard, settings: HUDSettings)
-      -> (panel: HUDPanel, model: HUDCardModel, hosting: NSHostingView<HUDCardView>)
+      -> (panel: HUDPanel, model: HUDCardModel, hosting: HUDHostingView)
     {
       let model = HUDCardModel(card: card, settings: settings)
       let id = card.id
@@ -242,7 +278,8 @@
         send: { [weak self] input in self?.send(input, card: id) },
         drag: { [weak self] ended in self?.drag(ended: ended) }
       )
-      let hosting = NSHostingView(rootView: view)
+      let hosting = HUDHostingView(rootView: view)
+      hosting.onHover = { [weak self] inside in self?.hover(id, inside: inside) }
       let panel = HUDPanel(
         contentRect: NSRect(origin: .zero, size: hosting.fittingSize),
         styleMask: [.borderless, .nonactivatingPanel],
@@ -277,6 +314,28 @@
         layout()
       }
       connection.send(input)
+    }
+
+    /// A card that opens on hover shows its rows while the pointer is over
+    /// it, and a moment after it leaves.
+    private func hover(_ id: String, inside: Bool) {
+      guard settings?.collapse == .hover, let entry = panels[id] else { return }
+      guard !inside else {
+        leaving[id] = nil
+        if !entry.model.hovering {
+          entry.model.hovering = true
+          layout()
+        }
+        return
+      }
+      let token = UUID()
+      leaving[id] = token
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        guard let self, self.leaving[id] == token, let entry = self.panels[id] else { return }
+        self.leaving[id] = nil
+        entry.model.hovering = false
+        self.layout()
+      }
     }
 
     /// Any header moves the whole column with the pointer; dropping it
@@ -360,19 +419,23 @@
     )
 
     private var font: Double { model.settings.fontSize }
+    /// Whether the cards open on hover, and whether this one shows only its
+    /// header now.
+    private var hovers: Bool { model.settings.collapse == .hover }
+    private var folded: Bool { model.card.minimized && !(hovers && model.hovering) }
 
     var body: some View {
       let section = model.card.section
       VStack(alignment: .leading, spacing: 0) {
         header(section)
-        if !model.card.minimized {
+        if !folded {
           rows(section)
             .padding(.top, 8)
         }
       }
       .padding(.vertical, 10)
       .padding(.horizontal, 12)
-      .frame(width: model.card.minimized ? nil : CGFloat(model.settings.widthPx), alignment: .leading)
+      .frame(width: folded ? nil : CGFloat(model.settings.widthPx), alignment: .leading)
       .background(
         RoundedRectangle(cornerRadius: 14)
           .fill(Color(nsColor: palette.surface).opacity(model.settings.opacity))
@@ -406,7 +469,11 @@
         .buttonStyle(.plain)
         .font(.system(size: font + 0.5, weight: .semibold))
         .foregroundColor(Color(nsColor: palette.onSurfaceVariant))
-        .help(model.card.minimized ? "Restore" : "Minimize")
+        .help(
+          hovers
+            ? (model.card.minimized ? "Keep open" : "Close")
+            : (model.card.minimized ? "Restore" : "Minimize")
+        )
       }
       .contentShape(Rectangle())
       .gesture(

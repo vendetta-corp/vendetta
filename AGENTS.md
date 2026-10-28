@@ -283,7 +283,9 @@ messaging is explicitly configured.
   shell, and section programs end with the HUD. The cards are one column in
   the configured order, the dictation's slot among them, each shown card
   below the one before. Each card's minimized
-  state is a file under the runtime directory, so a key can flip it; the
+  state is a file under the runtime directory, so a key can flip it; with
+  `collapse = "hover"` a card shows its rows while hovered, and kept open is
+  that file. The
   column, dragged by any header, keeps its place, kept on screen, in a file
   under the state directory. Test it without changing the user's focus or moving the
   pointer.

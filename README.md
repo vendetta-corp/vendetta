@@ -490,9 +490,10 @@ card above them all, or where `sections` places it; a card that appears pushes t
 ones below it down. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
 an agent to open it in the most recently focused terminal showing Muxscope's tmux.
-**−** minimizes a card to its header. Drag any header to move the whole column; it
-stays there across restarts, and a double click on a header returns it to the
-corner.
+**−** minimizes a card to its header. With `collapse = "hover"`, cards show only
+their headers, a card shows its rows while the pointer is over it, and **+** keeps
+it open. Drag any header to move the whole column; it stays there across restarts,
+and a double click on a header returns it to the corner.
 
 On macOS, [the Muxscope app](plugins/dictation-macos/README.md) draws the cards
 from the same settings: `muxscope-hud` serves them on a private socket, and the
@@ -507,6 +508,7 @@ the tmux client used most recently and brings its terminal forward.
 # opacity = 0.75     # the cards' background, 0–1; text stays solid
 # monitor = "DP-2"   # default: the focused monitor
 # layer = "top"      # "overlay" also covers fullscreen windows
+# collapse = "manual" # "hover": headers only, rows while hovered; + keeps a card open
 
 # Sections, top to bottom; the default is agents alone. A running dictation's
 # card goes first unless a { type = "dictation" } entry places it.
