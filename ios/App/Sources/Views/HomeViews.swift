@@ -248,3 +248,219 @@ struct PinsSheet: View {
         }
     }
 }
+
+/// The overview: what needs you, what works, what is ready or ended, what is
+/// scheduled next, and today's tasks, as the server prepares them.
+struct OverviewView: View {
+    @Environment(AppModel.self) private var model
+    @State private var resuming: HistoryEntry?
+
+    /// Changes whenever an agent appears, leaves, or changes state.
+    private var agentStates: String {
+        model.state.topics.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.state.rawValue)" }.joined(separator: ",")
+    }
+
+    var body: some View {
+        List {
+            if let overview = model.overview {
+                content(overview)
+            } else if let error = model.overviewError {
+                ContentUnavailableView("Overview Unavailable", systemImage: "square.grid.2x2", description: Text(error))
+            } else {
+                Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }
+            }
+        }
+        .navigationTitle("Overview")
+        .refreshable { await model.refreshOverview() }
+        // Reread when agents change, and each minute for the clock-driven parts.
+        .task(id: agentStates) { await model.refreshOverview() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                await model.refreshOverview()
+            }
+        }
+        .confirmationDialog(
+            "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let entry = resuming {
+                Button("Resume") {
+                    Task {
+                        await model.resume(entry)
+                        await model.refreshOverview()
+                    }
+                }
+            }
+        } message: {
+            Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ overview: Overview) -> some View {
+        let wire = overview.wire
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(overview.headline).font(.title2.weight(.semibold))
+                Text(
+                    "\(wire.attention.count) need you · \(wire.running.count) working · \(wire.ready.count) ready"
+                        + (wire.tasks.available ? " · \(wire.tasks.items.count) today" : "")
+                )
+                .font(.subheadline).foregroundStyle(.secondary)
+                if let error = model.overviewError {
+                    Text("Not current: \(error)").font(.caption).foregroundStyle(.orange)
+                }
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+        }
+        agentSection("Needs You", wire.attention, empty: "Nothing needs you.")
+        agentSection("Working", wire.running, empty: "No agent is working.")
+        agentSection("Ready", wire.ready, empty: "No agent is waiting for a prompt.")
+        Section("Coming Up") {
+            if !wire.schedules.available {
+                nothing("Schedules are unavailable.")
+            } else {
+                if !wire.schedules.worker_running {
+                    Label("The schedule worker is stopped", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline).foregroundStyle(.orange)
+                }
+                if wire.schedules.next.isEmpty && wire.schedules.problems.isEmpty {
+                    nothing("Nothing scheduled.")
+                }
+                ForEach(Array((wire.schedules.next + wire.schedules.problems).enumerated()), id: \.offset) { _, schedule in
+                    scheduleRow(schedule, zone: .current)
+                }
+            }
+        }
+        Section("Today") {
+            if !wire.tasks.available {
+                nothing("Personal tasks are off or unreadable.")
+            } else if wire.tasks.items.isEmpty {
+                nothing("Nothing due today.")
+            }
+            ForEach(wire.tasks.items, id: \.id) { task in
+                Button { model.show(.tasks) } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(task.title).font(.body.weight(.medium)).lineLimit(2)
+                            if let project = task.project {
+                                Text(project).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Text(Overview.due(task, zone: overview.zone))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(task.overdue ? Color.red : Color.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        Section("Projects") {
+            if wire.projects.isEmpty {
+                nothing("No agents are running.")
+            }
+            ForEach(wire.projects, id: \.name) { project in
+                Button { model.show(.project(project.name)) } label: {
+                    HStack {
+                        Text(project.name).font(.body.weight(.medium)).lineLimit(1)
+                        Spacer(minLength: 8)
+                        if project.attention > 0 { countBadge(project.attention, state: .question) }
+                        if project.running > 0 { countBadge(project.running, state: .running) }
+                        if project.ready > 0 { countBadge(project.ready, state: .idle) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        agentSection("Ended Today", wire.ended, empty: "No conversation ended today.")
+    }
+
+    private func nothing(_ text: String) -> some View {
+        Text(text).font(.subheadline).foregroundStyle(.secondary)
+    }
+
+    private func countBadge(_ value: UInt32, state: AgentState) -> some View {
+        HStack(spacing: 4) {
+            StateIcon(state: state)
+            Text("\(value)").font(.caption.weight(.semibold)).monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func agentSection(_ title: String, _ agents: [WireOverviewAgent], empty: String) -> some View {
+        Section(title) {
+            if agents.isEmpty {
+                nothing(empty)
+            }
+            ForEach(Array(agents.enumerated()), id: \.offset) { _, agent in
+                agentRow(agent)
+            }
+        }
+    }
+
+    private func agentRow(_ agent: WireOverviewAgent) -> some View {
+        let state = AgentState(agent.state)
+        let exited = agent.state == .exited
+        let meta = [agent.project, agent.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
+        return Button {
+            if let topic = agent.topic, model.state.topics[topic] != nil, !exited {
+                model.show(.topic(topic))
+            } else if exited, !agent.id.isEmpty {
+                resuming = HistoryEntry(
+                    wire: WireHistoryEntry(
+                        id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
+                        updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key))
+            } else if let topic = agent.topic, model.state.topics[topic] != nil {
+                model.show(.topic(topic))
+            }
+        } label: {
+            HStack(spacing: 12) {
+                AgentAvatar(name: agent.title, state: state, size: 36)
+                    .opacity(exited ? 0.55 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(Overview.ago(agent.updated_ms)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(agent.detail.isEmpty || exited ? meta : agent.detail)
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    if !agent.detail.isEmpty && !exited {
+                        Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(exited ? "Resumes this conversation" : "Opens its chat")
+    }
+
+    private func scheduleRow(_ schedule: WireOverviewSchedule, zone: TimeZone) -> some View {
+        Button { model.show(.schedule(schedule.id)) } label: {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(schedule.prompt.isEmpty ? schedule.id : schedule.prompt).font(.body.weight(.medium)).lineLimit(2)
+                    Text([schedule.project, schedule.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if let problem = schedule.problem {
+                    Text(Overview.label(problem)).font(.caption.weight(.semibold)).foregroundStyle(.red)
+                } else if let next = schedule.next_ms {
+                    Text(Overview.when(next, zone: zone)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
