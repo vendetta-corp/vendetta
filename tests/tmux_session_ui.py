@@ -244,7 +244,7 @@ def main():
                 replace(previous, invalid)
                 rendered(invalid)
                 key('Enter')
-                rendered('Cwd must be an existing absolute directory')
+                rendered("Give the folder's full path" if invalid == 'relative/path' else 'is not an existing folder')
                 assert 'Create this session?' not in screen()
                 unchanged(baseline)
                 previous = invalid

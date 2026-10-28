@@ -110,11 +110,10 @@ pub fn validate_session(name: &str, cwd: &str) -> Result<()> {
         "Enter a session name without colons or control characters"
     );
     ensure!(
-        Path::new(cwd).is_absolute()
-            && !cwd.chars().any(char::is_control)
-            && Path::new(cwd).is_dir(),
-        "Cwd must be an existing absolute directory"
+        Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control),
+        "Give the folder's full path, starting with /"
     );
+    ensure!(Path::new(cwd).is_dir(), "{cwd} is not an existing folder");
     Ok(())
 }
 
