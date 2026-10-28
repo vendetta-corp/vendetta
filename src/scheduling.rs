@@ -766,8 +766,10 @@ fn request_at(
                             "Schedule limit reached"
                         );
                     }
-                    let cwd = fs::canonicalize(cwd).context("Resolve working directory")?;
-                    ensure!(cwd.is_dir(), "Working directory is not a directory");
+                    let cwd = fs::canonicalize(&cwd)
+                        .ok()
+                        .filter(|resolved| resolved.is_dir())
+                        .with_context(|| format!("{} is not an existing folder", cwd.display()))?;
                     let session_file = session_file
                         .map(|file| {
                             absolute(Path::new(&file))
