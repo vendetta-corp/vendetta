@@ -47,6 +47,8 @@ public actor Session {
     var socket: SocketConnection?
     var task: Task<Void, Never>?
     var backoff = Backoff()
+    /// The closed link is being replaced on purpose: connect again without waiting.
+    var replacing = false
     var wake: CheckedContinuation<Void, Never>?
     var sleeper = 0
     var lastFrame = Date()
@@ -89,6 +91,19 @@ public actor Session {
         }
     }
 
+    /// Replace the connection at once, as when the app returns from the
+    /// background: a link left while suspended is often dead without knowing
+    /// it, and would hold back the latest messages until it failed.
+    public func reconnect() {
+        backoff.reset()
+        if let socket {
+            replacing = true
+            socket.close()
+        } else {
+            nudge()
+        }
+    }
+
     func set(_ state: LinkState) async {
         guard self.state != state else { return }
         self.state = state
@@ -118,6 +133,10 @@ public actor Session {
             socket?.close()
             socket = nil
             if refused || Task.isCancelled { return }
+            if replacing {
+                replacing = false
+                continue
+            }
             let delay = backoff.next()
             await set(.waiting(seconds: delay))
             await sleep(delay)

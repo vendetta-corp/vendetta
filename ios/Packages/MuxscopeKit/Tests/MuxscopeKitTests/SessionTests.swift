@@ -165,6 +165,27 @@ final class SessionTests: XCTestCase {
         await session.stop()
     }
 
+    func testReconnectReplacesTheLinkWithoutWaiting() async throws {
+        let factory = ScriptedFactory([
+            [#"{"type":"welcome","epoch":"e","seq":4}"#],
+            [#"{"type":"welcome","epoch":"e","seq":4}"#],
+        ])
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 4) }, onFrame: { _ in }, onState: { _ in })
+        await session.start()
+        _ = await eventually { await session.state == .online }
+        await session.reconnect()
+        XCTAssertTrue(factory.firstClosed)
+        // Sooner than the shortest backoff, 0.4 s.
+        let replaced = await eventually(0.3) { factory.sent.count == 2 && !factory.sent[1].isEmpty }
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(try JSON.parse(factory.sent[1][0])["cursor"], "4")
+        let online = await eventually { await session.state == .online }
+        XCTAssertTrue(online)
+        await session.stop()
+    }
+
     func testSendRequiresAnOnlineConnection() async throws {
         let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
         let session = Session(
