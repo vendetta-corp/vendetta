@@ -94,6 +94,9 @@ pub struct Options {
 struct Screen {
     name: String,
     reserved: [i32; 4],
+    /// Its top-left corner and size in the layout's pixels, the pointer's.
+    origin: (f64, f64),
+    size: (f64, f64),
 }
 
 /// Whether the pointer is over a card, or when it left.
@@ -304,20 +307,9 @@ impl Panel {
         frame.append(&body);
         window.set_child(Some(&frame));
         drag(&header, &self.stack_key, &self.stack);
-        let hover = hover.then(|| {
-            let state = Rc::new(std::cell::Cell::new((false, None)));
-            let motion = gtk::EventControllerMotion::new();
-            {
-                let state = state.clone();
-                motion.connect_enter(move |_, _, _| state.set((true, None)));
-            }
-            {
-                let state = state.clone();
-                motion.connect_leave(move |_| state.set((false, Some(Instant::now()))));
-            }
-            frame.add_controller(motion);
-            state
-        });
+        // Where the pointer is comes from Hyprland each tick: a card that
+        // grows or moves under it gets no enter or leave of its own.
+        let hover = hover.then(|| Rc::new(std::cell::Cell::new((false, None))));
         self.cards.push(Card {
             header,
             body,
@@ -334,6 +326,35 @@ impl Panel {
             hidden: false,
         });
         self.cards.last().expect("a card was just added")
+    }
+
+    /// Note which cards that open on hover the pointer is over: the card
+    /// itself, not the room around it for its shadow.
+    fn follow_pointer(&self, room: i32) {
+        if self.cards.iter().all(|card| card.hover.is_none()) {
+            return;
+        }
+        let (Some(screen), Ok((x, y))) = (&self.screen, cursor()) else {
+            return;
+        };
+        let [_, reserved_top, reserved_right, _] = screen.reserved.map(f64::from);
+        let right = screen.origin.0 + screen.size.0 - reserved_right;
+        let top = screen.origin.1 + reserved_top;
+        let room = f64::from(room);
+        for card in &self.cards {
+            let Some(hover) = &card.hover else { continue };
+            let size = (
+                f64::from(card.window.width()),
+                f64::from(card.window.height()),
+            );
+            let inside = !card.hidden && over((x, y), (right, top), card.shown, size, room);
+            let (was, left) = hover.get();
+            hover.set(match (inside, was) {
+                (true, _) => (true, None),
+                (false, true) => (false, Some(Instant::now())),
+                (false, false) => (false, left),
+            });
+        }
     }
 
     /// Follow the theme's scale, the monitor, each card's minimized state,
@@ -356,6 +377,7 @@ impl Panel {
         });
         let width = (f64::from(self.width) * theme.scale).round() as i32;
         let room = theme.px(ROOM).round() as i32;
+        self.follow_pointer(room);
         let edge = (theme.px(EDGE).round() as i32 - room).max(0);
         let gap = theme.px(GAP).round() as i32;
         let (mut offset, mut layers, mut size) = (0, Vec::new(), (0, 0));
@@ -451,6 +473,22 @@ impl Panel {
             }
         }
     }
+}
+
+/// Whether `pointer` is over a card whose layer, `size` with `room` for its
+/// shadow on every side, sits at `shown` from the free area's top-right
+/// `corner`, all in the layout's pixels.
+fn over(
+    pointer: (f64, f64),
+    corner: (f64, f64),
+    shown: Position,
+    size: (f64, f64),
+    room: f64,
+) -> bool {
+    let right = corner.0 - f64::from(shown.right);
+    let top = corner.1 + f64::from(shown.top);
+    (right - size.0 + room..=right - room).contains(&pointer.0)
+        && (top + room..=top + size.1 - room).contains(&pointer.1)
 }
 
 /// Dragging any card's header moves the whole column with the pointer;
@@ -677,6 +715,11 @@ fn locate(configured: Option<&str>) -> Result<Screen> {
         .map(|monitor| Screen {
             name: monitor.name.clone(),
             reserved: monitor.reserved,
+            origin: (f64::from(monitor.x), f64::from(monitor.y)),
+            size: (
+                f64::from(monitor.width) / monitor.scale,
+                f64::from(monitor.height) / monitor.scale,
+            ),
         })
         .context("No monitor has focus")
 }
@@ -857,5 +900,20 @@ mod tests {
         // Every size follows the rows' text.
         let larger = super::css(&theme, 26.0, 1.0);
         assert!(larger.contains("font-size: 53px") && larger.contains("font-size: 50px"));
+    }
+
+    #[test]
+    fn the_pointer_is_over_a_card_but_not_its_shadows_room() {
+        // A monitor at x 2560 of the layout, 5120 wide, with a 37 pixel bar.
+        let corner = (2560.0 + 5120.0, 37.0);
+        let shown = Position { right: 2, top: 2 };
+        let size = (408.0, 120.0);
+        let over = |x: f64, y: f64| over((x, y), corner, shown, size, 14.0);
+        // The card spans x 7284..=7664 and y 53..=145.
+        assert!(over(7300.0, 60.0));
+        assert!(over(7664.0, 145.0));
+        assert!(!over(7670.0, 60.0), "in the room for its shadow");
+        assert!(!over(7300.0, 150.0));
+        assert!(!over(7280.0, 60.0));
     }
 }
