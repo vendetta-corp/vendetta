@@ -341,7 +341,7 @@ struct OverviewView: View {
                 nothing("Nothing due today.")
             }
             ForEach(wire.tasks.items, id: \.id) { task in
-                Button { model.show(.tasks) } label: {
+                Button { model.show(.task(task.id)) } label: {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(task.title).font(.body.weight(.medium)).lineLimit(2)
