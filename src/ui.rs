@@ -238,6 +238,44 @@ fn deletion_title(deletion: &Deletion) -> String {
     format!("{}?", parts.join(" and "))
 }
 
+/// What a carried-out deletion did, and the Telegram topics the messaging
+/// worker has yet to delete.
+fn deletion_done(deletion: &Deletion) -> String {
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = Vec::new();
+    if !deletion.targets.is_empty() {
+        parts.push(format!(
+            "Closed {}",
+            count(deletion.targets.len(), "terminal", "terminals")
+        ));
+    }
+    if !deletion.entries.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            if parts.is_empty() {
+                "Deleted"
+            } else {
+                "deleted"
+            },
+            count(deletion.entries.len(), "conversation", "conversations")
+        ));
+    }
+    let mut done = parts.join(" and ");
+    let topics: usize = deletion
+        .entries
+        .iter()
+        .map(|(_, topics)| topics.len())
+        .sum();
+    if topics > 0 {
+        done += &format!(
+            "; the messaging worker has yet to delete {}",
+            count(topics, "Telegram topic", "Telegram topics")
+        );
+    }
+    done
+}
+
 /// Everything the deletion affects: each terminal, conversation, process,
 /// and Telegram topic, then what is kept.
 /// What a confirmed deletion closes and deletes, in lines `columns` wide.
@@ -4656,7 +4694,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                                     for (entry, _) in &deletion.entries {
                                         app.remove_history(entry);
                                     }
-                                    app.error = "Local deletion complete; Telegram cleanup pending in messaging worker (not yet confirmed).".into();
+                                    app.notice = deletion_done(&deletion);
                                 }
                                 Err(error) => app.error = format!("{error:#}"),
                             }
@@ -5530,6 +5568,42 @@ mod tests {
         entry.title.clear();
         assert_eq!(app.history_label(&entry, false), "project (exited) / Codex");
         assert_eq!(app.history_label(&entry, true), "project Codex (exited)");
+    }
+
+    #[test]
+    fn a_finished_deletion_says_what_it_did() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.rebuild();
+        app.selected = 0;
+        app.kill_mode(false);
+        let Mode::Kill { deletion } = &app.mode else {
+            panic!("missing confirmation: {}", app.error)
+        };
+        let mut deletion = deletion.clone();
+        deletion.entries.clear();
+        assert_eq!(deletion_done(&deletion), "Closed 3 terminals");
+        // Only topics left to delete are said to wait on the messaging worker.
+        let entry = activity(&app.panes[0], State::Idle, 0);
+        deletion.entries.push((entry.clone(), Vec::new()));
+        assert_eq!(
+            deletion_done(&deletion),
+            "Closed 3 terminals and deleted 1 conversation"
+        );
+        let topic: crate::lifecycle::TopicRef = serde_json::from_value(serde_json::json!(
+            {"account": "a", "owner": "o", "destination": {"channel": "telegram", "thread": "7"}}
+        ))
+        .unwrap();
+        deletion.entries.push((entry, vec![topic]));
+        deletion.targets.clear();
+        assert_eq!(
+            deletion_done(&deletion),
+            "Deleted 2 conversations; the messaging worker has yet to delete 1 Telegram topic"
+        );
     }
 
     #[test]
