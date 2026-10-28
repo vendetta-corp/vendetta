@@ -982,8 +982,13 @@ impl App {
                         if !exited {
                             return self.open_selected(tmux);
                         }
+                        // Named, since the history panel may be hidden.
+                        let label = self
+                            .selected_history()
+                            .map(|entry| self.history_label(entry, true))
+                            .unwrap_or_default();
                         self.notice = format!(
-                            "{} restores this conversation.",
+                            "{} restores {label}.",
                             self.config.keys.label(Action::Confirm)
                         );
                     }
