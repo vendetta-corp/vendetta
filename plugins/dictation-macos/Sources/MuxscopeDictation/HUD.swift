@@ -493,7 +493,6 @@
       }
     }
 
-    @ViewBuilder
     /// The first `count` rows; with `scrolls`, the error, empty note, and
     /// footer too, and past `visible` rows the rest scroll.
     @ViewBuilder
