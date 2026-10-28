@@ -113,23 +113,28 @@ pub enum Command {
     List,
     /// Latest 1000 occurrences, oldest first; retained after schedule removal.
     History {
+        /// Only this schedule's occurrences.
         #[arg(long)]
         id: Option<String>,
     },
     /// Remove a schedule; its occurrence history stays.
     Remove {
+        /// The schedule to remove.
         #[arg(long)]
         id: String,
     },
     /// Enable; recovery acknowledgement never retries the old occurrence.
     Enable {
+        /// The schedule to enable.
         #[arg(long)]
         id: String,
+        /// Confirm you checked an uncertain run's agent; future runs resume.
         #[arg(long)]
         acknowledge_uncertain: bool,
     },
     /// Pause a schedule without changing its configuration.
     Disable {
+        /// The schedule to pause.
         #[arg(long)]
         id: String,
     },
@@ -148,6 +153,7 @@ pub enum Command {
     Tick,
     /// Explicitly dispatch one occurrence now, including disabled schedules.
     RunNow {
+        /// The schedule to run once now.
         #[arg(long)]
         id: String,
     },

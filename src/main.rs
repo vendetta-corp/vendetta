@@ -100,7 +100,10 @@ enum Action {
     /// Open the previously focused live agent on this exact client.
     LastAgent,
     /// Open the live agent in an exact tmux pane, such as %12, on the client.
-    AgentFocus { pane: String },
+    AgentFocus {
+        /// The agent's exact tmux pane, such as %12.
+        pane: String,
+    },
     /// Manage native cron and one-time schedules and their Muxscope worker.
     Schedule {
         #[command(subcommand)]
