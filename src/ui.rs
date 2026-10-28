@@ -1909,6 +1909,23 @@ impl App {
         self.keep_visible();
     }
 
+    /// While typing a search, the first row whose own name matches every
+    /// word, so Enter opens what was searched for, not the project around it.
+    fn select_search_match(&mut self) {
+        let query = self.query.to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
+        if words.is_empty() || self.focus != Focus::Tree {
+            return;
+        }
+        if let Some(index) = self.rows.iter().position(|row| {
+            let label = row.label.to_lowercase();
+            words.iter().all(|word| label.contains(word))
+        }) {
+            self.selected = index;
+            self.keep_visible();
+        }
+    }
+
     fn keep_visible(&mut self) {
         let height = self.history_height.max(1);
         if self.history_selected < self.history_offset {
@@ -4118,6 +4135,8 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
                             {
                                 app.query.push(c);
+                                app.rebuild();
+                                app.select_search_match();
                             }
                         }
                     }
@@ -4546,6 +4565,33 @@ mod tests {
         crate::keys::Keys::default().hint(index, count)
     }
     use super::*;
+
+    #[test]
+    fn searching_selects_the_row_named_like_the_query() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.rebuild();
+        app.selected = 0;
+        app.query = "tab 1".into();
+        app.rebuild();
+        app.select_search_match();
+        assert!(
+            app.rows[app.selected].label.contains("tab 1"),
+            "{}",
+            app.rows[app.selected].label
+        );
+        // A query that matches only what rows hold, not their names, keeps
+        // the selection the rebuild left.
+        app.query = "terminal".into();
+        app.rebuild();
+        let kept = app.selected;
+        app.select_search_match();
+        assert_eq!(app.selected, kept);
+    }
 
     #[test]
     fn private_numeric_ids_do_not_merge_or_expand_deletion_scope() {
