@@ -632,6 +632,68 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
 }
 
 #[test]
+fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let _calls = fake_control(socket_path.clone(), |method, _| match method {
+        "overview" => Some(Ok(json!({
+            "as_of_ms": 5,
+            "attention": [{"id":"agent-1","title":"✳ Review","provider":"claude","project":"coach",
+                "state":"question","detail":"Which file?","updated_ms":4,"conversation_key":"conv-coach"}],
+            "running": [], "ready": [],
+            "ended": [{"id":"history-2","title":"","provider":"codex","project":"site","state":"exited",
+                "updated_ms":3,"conversation_key":"conv-old"}],
+            "projects": [{"name":"coach","attention":1,"running":0,"ready":0}],
+            "schedules": {"available":true,"worker_running":false,
+                "next":[{"id":"daily","provider":"codex","project":"site","prompt":"Report","reminder":false,"next_ms":9}],
+                "problems":[{"id":"broken","provider":"codex","project":"site","prompt":"Fix","reminder":false,"status":"uncertain","at_ms":2}]},
+            "tasks": {"available":true,"timezone":"Europe/Athens","pending":1,"message":null,
+                "items":[{"id":"t1","title":"Pay","project":null,"due_ms":1,"all_day":true,"deadline":true,"overdue":true}]}
+        }))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("coach").unwrap();
+    let thread = app
+        .create("? coach / Review", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-coach","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"o","action":"overview"}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let overview: wire::Overview = serde_json::from_value(reply["value"].clone()).unwrap();
+    assert_eq!(overview.attention[0].title, "Review");
+    assert_eq!(overview.attention[0].state, wire::TopicState::Question);
+    assert_eq!(
+        overview.attention[0].topic.as_deref(),
+        Some(thread.as_str())
+    );
+    assert_eq!(overview.ended[0].title, "Codex");
+    assert_eq!(overview.ended[0].state, wire::TopicState::Exited);
+    assert_eq!(overview.ended[0].topic, None);
+    assert_eq!(overview.schedules.next[0].next_ms, Some(9));
+    assert_eq!(
+        overview.schedules.problems[0].problem,
+        Some(wire::ScheduleProblem::Uncertain)
+    );
+    assert_eq!(overview.tasks.items[0].project, None);
+    assert!(overview.tasks.items[0].overdue);
+    assert_eq!(overview.projects[0].attention, 1);
+}
+
+#[test]
 fn mentions_add_a_references_block_for_names_still_in_the_text() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());

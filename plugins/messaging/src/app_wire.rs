@@ -348,6 +348,116 @@ pub struct Project {
     pub cwd: String,
 }
 
+/// The dashboard: agents by what they need, conversations that ended in the
+/// last day, the next scheduled runs, and today's personal tasks.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overview {
+    pub as_of_ms: Millis,
+    /// A question or an approval, the longest waiting first.
+    pub attention: Vec<OverviewAgent>,
+    /// The most recent first.
+    pub running: Vec<OverviewAgent>,
+    /// Waiting for a prompt, the most recent first.
+    pub ready: Vec<OverviewAgent>,
+    /// Exited in the last day, the newest first.
+    pub ended: Vec<OverviewAgent>,
+    pub projects: Vec<OverviewProject>,
+    pub schedules: OverviewSchedules,
+    pub tasks: OverviewTasks,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewAgent {
+    /// An ended conversation's history handle, which `resume` takes.
+    pub id: String,
+    pub title: String,
+    pub provider: String,
+    pub project: String,
+    pub state: TopicState,
+    /// What it is doing or asks, when the provider says.
+    pub detail: String,
+    pub updated_ms: Millis,
+    /// Its app chat, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub conversation_key: String,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewProject {
+    pub name: String,
+    pub attention: u32,
+    pub running: u32,
+    pub ready: u32,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewSchedules {
+    pub available: bool,
+    pub worker_running: bool,
+    /// The soonest first.
+    pub next: Vec<OverviewSchedule>,
+    pub problems: Vec<OverviewSchedule>,
+}
+
+/// Why a schedule needs attention.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleProblem {
+    Failed,
+    Uncertain,
+    Recovery,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewSchedule {
+    pub id: String,
+    pub provider: String,
+    pub project: String,
+    /// The prompt's first line.
+    pub prompt: String,
+    /// A personal hub reminder.
+    pub reminder: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_ms: Option<Millis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<ScheduleProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<Millis>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewTasks {
+    /// Off or unreadable: no items, never a partial list.
+    pub available: bool,
+    pub timezone: String,
+    /// Captures still waiting for the Master.
+    pub pending: u32,
+    /// Overdue, due, or starting by the end of today; overdue first.
+    pub items: Vec<OverviewTask>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewTask {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_ms: Option<Millis>,
+    pub all_day: bool,
+    pub deadline: bool,
+    pub overdue: bool,
+}
+
 /// A frame of the given `type` with the value's fields.
 pub(crate) fn frame<T: Serialize>(kind: &str, value: &T) -> serde_json::Value {
     let mut frame = serde_json::to_value(value).expect("wire types serialize");
