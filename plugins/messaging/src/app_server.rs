@@ -602,10 +602,9 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
             }
             "fetch" => {
                 let id = value["blob"].as_str().context("Missing attachment")?;
-                let state = shared.hub.lock();
-                let blob = state
-                    .blobs
-                    .get(id)
+                let held = shared.hub.lock().blobs.get(id).cloned();
+                let blob = held
+                    .or_else(|| crate::app::stored_page(id, &crate::app::pages_directory()))
                     .context("The attachment is no longer available")?;
                 Ok(Some(json!({
                     "type":"blob","blob":id,"mime":blob.mime,"file_name":blob.file_name,
