@@ -3250,6 +3250,16 @@ impl App {
                 "Typing in terminal · {} returns to navigation",
                 self.preview_return_keys()
             )
+        } else if matches!(self.mode, Mode::Search) {
+            // Letters type into the search, so only other keys act.
+            let keys = &self.config.keys;
+            crate::dialog::hint_text([
+                (keys.typing_label(Action::Confirm), "keep filter"),
+                (keys.typing_label(Action::Cancel), "clear"),
+                (keys.typing_label(Action::Down), "move"),
+                (keys.typing_label(Action::NextProject), "project"),
+                (keys.typing_label(Action::ClearInput), "clear text"),
+            ])
         } else if !self.tags.is_empty() {
             let keys = &self.config.keys;
             crate::dialog::hint_text([
@@ -5871,6 +5881,32 @@ mod tests {
         rendered(&mut app, 160, 44);
         assert_eq!(app.selected_pane().unwrap().id, "%1");
         assert!(app.preview_area.width > 0);
+    }
+
+    #[test]
+    fn typing_a_search_shows_only_the_keys_that_act_while_typing() {
+        let mut app = App::new(Config {
+            view: View::All,
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.rebuild();
+        app.mode = Mode::Search;
+        let text = rendered(&mut app, 160, 44).replace('\u{a0}', " ");
+        assert!(
+            text.contains(
+                "Enter keep filter  Esc clear  Down move  Tab project  Ctrl+u clear text"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("new agent") && !text.contains("Down/j"));
+        app.mode = Mode::Normal;
+        assert!(
+            rendered(&mut app, 160, 44)
+                .replace('\u{a0}', " ")
+                .contains("n new agent")
+        );
     }
 
     #[test]
