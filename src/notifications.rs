@@ -278,6 +278,22 @@ impl Paths {
         muxscope_protocol::launch_lock(&self.dir)
     }
 
+    /// The worker lock, or None while a worker holds it. `status` probes it
+    /// by taking it for an instant, so only a lock held throughout a short
+    /// wait means a running worker.
+    fn worker_lock(&self) -> Result<Option<File>> {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            if let Some(lock) = self.lock("worker.lock")? {
+                return Ok(Some(lock));
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn save(&self, name: &str, value: &impl Serialize) -> Result<()> {
         let raw = serde_json::to_vec(value)?;
         ensure!(
@@ -378,7 +394,7 @@ impl Drop for WorkerGuard<'_> {
 
 fn start(paths: &Paths, config: Option<PathBuf>) -> Result<()> {
     let _launch = paths.launch_lock()?;
-    if paths.lock("worker.lock")?.is_none() {
+    if paths.worker_lock()?.is_none() {
         println!(
             "Notification worker is already running; stop it before changing its configuration"
         );
@@ -506,7 +522,7 @@ fn run(
         None
     };
     let lock = paths
-        .lock("worker.lock")?
+        .worker_lock()?
         .context("Notification worker is already running")?;
     let id = startup_id.map_or_else(nonce, Ok)?;
     ensure!(
@@ -1499,6 +1515,29 @@ mod tests {
             project: "PRIVATE_PROJECT".into(),
             tab: "PRIVATE_TAB".into(),
         }
+    }
+
+    #[test]
+    fn a_status_probe_does_not_make_a_starting_worker_quit() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join("notifications")).unwrap();
+        // A probe that holds the lock for an instant, as status does.
+        let probe = paths.lock("worker.lock").unwrap().unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(probe);
+        });
+        let lock = paths.worker_lock().unwrap();
+        release.join().unwrap();
+        assert!(
+            lock.is_some(),
+            "a brief probe was taken for a running worker"
+        );
+        drop(lock);
+        // A worker holding it throughout is still seen.
+        let held = paths.lock("worker.lock").unwrap().unwrap();
+        assert!(paths.worker_lock().unwrap().is_none());
+        drop(held);
     }
 
     #[test]
