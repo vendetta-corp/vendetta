@@ -61,6 +61,7 @@ pub fn devices() -> Result<Vec<InputDevice>> {
     Ok(host
         .input_devices()
         .context("The microphones could not be listed")?
+        .filter(|device| records_sound(&host, device))
         .map(|device| {
             let name = device.to_string();
             let id = device
@@ -74,6 +75,19 @@ pub fn devices() -> Result<Vec<InputDevice>> {
             }
         })
         .collect())
+}
+
+/// Whether `device` records sound rather than what plays: PipeWire also offers
+/// each output, such as speakers, as a device recording its playback.
+fn records_sound(host: &cpal::Host, device: &cpal::Device) -> bool {
+    #[cfg(target_os = "linux")]
+    if host.id() == cpal::HostId::PipeWire {
+        return device
+            .description()
+            .is_ok_and(|description| description.direction() == cpal::DeviceDirection::Input);
+    }
+    let _ = (host, device);
+    true
 }
 
 pub struct Microphone {
