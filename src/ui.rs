@@ -3897,7 +3897,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             if let Some(screen) = &mut app.overview
                 && app.schedule_manager.is_none()
             {
-                if let Event::Key(key) = event
+                if let Event::Mouse(mouse) = event {
+                    screen.mouse(mouse);
+                } else if let Event::Key(key) = event
                     && key.kind != KeyEventKind::Release
                 {
                     if app.config.keys.action(key) == Some(Action::Abort) {
