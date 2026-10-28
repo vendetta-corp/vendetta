@@ -42,15 +42,31 @@ const MAX_STATE_BYTES: u64 = 4096;
 // State files must never follow a symlink supplied by another process.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub desktop: bool,
+    /// Offer each alert to the HUD's notifications section; kept in memory
+    /// only, for any HUD that shows them.
+    pub hud: bool,
     pub label: String,
     pub include_title: bool,
     /// Finished-turn alerts show the start of the agent's final reply.
     pub include_reply: bool,
     pub ntfy: Option<Ntfy>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            desktop: false,
+            hud: true,
+            label: String::new(),
+            include_title: false,
+            include_reply: false,
+            ntfy: None,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -599,6 +615,11 @@ fn run(
                     Message::from_entry(&entry, &config.master.project, &settings)
                 {
                     transitions.alerted(message.chat.clone(), Instant::now());
+                    if settings.hud
+                        && let Some(control) = &control
+                    {
+                        control.notify(&message.title, &message.body);
+                    }
                     dispatcher.enqueue(Arc::new(message), Instant::now() + remaining, None);
                 }
             },
@@ -619,6 +640,11 @@ fn run(
                 !config.master.project.is_empty() && alert.project == config.master.project,
                 &settings,
             ) {
+                if settings.hud
+                    && let Some(control) = &control
+                {
+                    control.notify(&message.title, &message.body);
+                }
                 dispatcher.enqueue(Arc::new(message), Instant::now() + EXPIRY, None);
             }
         }

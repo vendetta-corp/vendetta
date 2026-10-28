@@ -61,6 +61,7 @@ methods below.
 | `deletions` | A local deletion request changed. |
 | `tasks` | The personal hub's tasks or captures changed. |
 | `dictation` | A dictation started, changed, or ended. |
+| `notifications` | An alert for the HUD arrived. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -119,6 +120,7 @@ Supervised plugins only:
 | `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service. |
 | `report_dictation {state}` | Supervised plugins only: what the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `completed`, `error`, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
 | `dictation_state` | `{state, age_ms}`: the latest reported dictation, or `null`, and how long ago it came. A display shows an ending for as long as it likes. |
+| `notifications` | `{notifications: [{id, title, body, at_ms}]}`: the worker's newest 100 alerts, newest first, while `[notifications] hud` is on. Kept in memory only. |
 | `transcribe {audio}` | Base64 Ogg/Opus, WAV, MP3, or M4A up to 20 MiB and five minutes, to `{text}`. Not retried; the core keeps neither audio nor text. Calls take as long as the service, so use a connection of its own. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local topic-deletion requests from the chooser. |
 | `hub_projection`, `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |

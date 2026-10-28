@@ -57,6 +57,7 @@ env = { OPENCODE_PERMISSION = '"allow"' }
 # Opt-in worker: muxscope notify start. Independent of chooser, HUD, and tabs.
 # Native Linux notifications require notify-send and a desktop notification daemon.
 desktop = false
+hud = true # Alerts in the HUD's notifications section; kept in the worker's memory only.
 label = "" # Optional machine alias, shown below the conversation—not in the heading.
 include_title = false # Opt in to sending conversation titles, which may be private.
 include_reply = false # Opt in to showing the start of each final reply in finished alerts.

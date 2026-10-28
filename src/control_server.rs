@@ -29,6 +29,8 @@ use std::{
 };
 
 const QUEUE: usize = 256;
+/// How many notifications the HUD can show.
+const NOTIFICATIONS: usize = 100;
 /// Numbers each connection, so the one that reported a dictation owns it.
 static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
@@ -113,6 +115,9 @@ struct Hub {
     transcription: Option<(Arc<dyn Transcriber>, &'static str)>,
     /// The latest dictation, the connection that reported it, and when.
     dictation: Option<(u64, Dictation, Instant)>,
+    /// The newest notifications for the HUD, newest first, kept in memory only.
+    notifications: std::collections::VecDeque<Value>,
+    notified: u64,
 }
 
 impl Hub {
@@ -178,6 +183,18 @@ impl Server {
         provider: &'static str,
     ) {
         self.hub.lock().unwrap().transcription = Some((transcriber.into(), provider));
+    }
+
+    /// Offer a notification to the HUD: the newest of the last
+    /// [`NOTIFICATIONS`], read through `notifications`.
+    pub(crate) fn notify(&self, title: &str, body: &str) {
+        let mut hub = self.hub.lock().unwrap();
+        hub.notified += 1;
+        let notice = json!({"id": hub.notified, "title": title, "body": body,
+            "at_ms": chrono::Utc::now().timestamp_millis()});
+        hub.notifications.push_front(notice);
+        hub.notifications.truncate(NOTIFICATIONS);
+        hub.publish(&Event::Notifications);
     }
 
     /// Agent listings as they change, keeping the scan running without plugins.
@@ -432,6 +449,9 @@ fn serve(
                     report_dictation(hub, supervision.plugin(peer_pid), connection, params)
                 }
                 "dictation_state" => Ok(dictation_state(hub)),
+                "notifications" => Ok(
+                    json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
+                ),
                 _ => control.call(&method, params),
             };
             respond(&writer, id, result)?;
@@ -1249,6 +1269,38 @@ mod tests {
             display.call("dictation_state", json!({})).unwrap(),
             json!({"state": null, "age_ms": 0})
         );
+    }
+
+    #[test]
+    fn notifications_reach_the_hud_newest_first_and_bounded() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let server = Server::bind(
+            directory.path().join("control/test.sock"),
+            directory.path().join("no-tmux"),
+            Supervision::default(),
+        )
+        .unwrap();
+        let display = Client::connect(server.path(), "hud").unwrap();
+        display.subscribe(&[Topic::Notifications]).unwrap();
+        assert_eq!(
+            display.call("notifications", json!({})).unwrap(),
+            json!({"notifications": []})
+        );
+        server.notify("Fix the build", "Done.");
+        assert_eq!(
+            display.next_event(Duration::from_secs(5)).unwrap(),
+            Some(Event::Notifications)
+        );
+        for index in 0..NOTIFICATIONS {
+            server.notify(&format!("Agent {index}"), "needs input");
+        }
+        let read = display.call("notifications", json!({})).unwrap();
+        let list = read["notifications"].as_array().unwrap();
+        assert_eq!(list.len(), NOTIFICATIONS);
+        assert_eq!(list[0]["title"], format!("Agent {}", NOTIFICATIONS - 1));
+        assert!(list[0]["id"].as_u64() > list[1]["id"].as_u64());
+        assert!(list[0]["at_ms"].as_i64().unwrap() > 0);
+        assert!(list.iter().all(|notice| notice["title"] != "Fix the build"));
     }
 
     #[test]

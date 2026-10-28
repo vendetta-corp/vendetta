@@ -574,7 +574,8 @@ Alerts never send input or approve anything.
 
 ```toml
 [notifications]
-desktop = true        # needs notify-send and a notification daemon
+hud = true            # in the HUD's notifications section; the default
+desktop = false       # needs notify-send and a notification daemon
 include_title = false # opt in: titles may contain private text
 include_reply = false # opt in: finished alerts show the start of the reply
 label = ""            # optional machine name shown in each alert
@@ -592,6 +593,11 @@ muxscope notify status
 muxscope notify stop
 muxscope notify run     # foreground, for a service manager
 ```
+
+Alerts go to the [desktop HUD](#desktop-hud)'s notifications card by default, at
+the bottom of its column, where each shows for a few seconds and the card keeps
+the recent ones; the worker keeps them in memory only. Desktop alerts, which
+cover the HUD, are off unless `desktop = true`.
 
 Start the worker from your graphical session so desktop alerts reach D-Bus.
 Restart it after changing configuration or credentials.
