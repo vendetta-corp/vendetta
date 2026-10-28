@@ -413,7 +413,7 @@ or **Alt+w** in tmux to open it in a popup. It shows:
 - **Needs you**: agents with a question or an approval, the longest waiting first.
 - **Working** and **Ready**: running agents and those waiting for a prompt, the
   most recent first.
-- **Ended today**: conversations that exited in the last day.
+- **Recently ended**: conversations that exited in the last day.
 - **Coming up**: the next scheduled runs, and schedules that failed, are
   uncertain, or need recovery.
 - **Today**: personal tasks that are overdue, due, or starting today.

@@ -574,7 +574,11 @@ fn agent_sections(
         ("attention", "Needs you", "Nothing needs you"),
         ("running", "Working", "No agent is working"),
         ("ready", "Ready", "No agent is waiting for a prompt"),
-        ("ended", "Ended today", "No conversation ended today"),
+        (
+            "ended",
+            "Recently ended",
+            "No conversation ended in the last day",
+        ),
     ] {
         let agents = list(&overview[key]);
         if !lines.is_empty() {

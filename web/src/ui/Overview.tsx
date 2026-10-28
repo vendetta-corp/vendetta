@@ -137,8 +137,8 @@ export function Overview() {
               <Section title="Ready" count={overview.ready.length}>
                 <Agents agents={overview.ready} now={now} onResume={onResume} empty="No agent is waiting for a prompt." />
               </Section>
-              <Section title="Ended today" count={overview.ended.length}>
-                <Agents agents={overview.ended} now={now} onResume={onResume} empty="No conversation ended today." />
+              <Section title="Recently ended" count={overview.ended.length}>
+                <Agents agents={overview.ended} now={now} onResume={onResume} empty="No conversation ended in the last day." />
               </Section>
             </div>
             <div className="overview__column">
