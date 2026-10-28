@@ -1307,6 +1307,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(3);
             let mut stream = loop {
                 if let Ok((stream, _)) = http.accept() {
+                    stream.set_nonblocking(false).unwrap();
                     break stream;
                 }
                 assert!(Instant::now() < deadline);

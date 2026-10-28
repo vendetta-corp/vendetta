@@ -1796,6 +1796,8 @@ mod tests {
                         }
                         Err(_) => return,
                     };
+                    // macOS hands on the listener's nonblocking mode.
+                    stream.set_nonblocking(false).unwrap();
                     stream
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .unwrap();

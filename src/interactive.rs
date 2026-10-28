@@ -824,6 +824,8 @@ mod tests {
                             Err(_) => panic!("Cannot accept native test request"),
                         }
                     };
+                    // macOS hands on the listener's nonblocking mode.
+                    stream.set_nonblocking(false).unwrap();
                     stream.set_read_timeout(Some(TIMEOUT)).unwrap();
                     stream.set_write_timeout(Some(TIMEOUT)).unwrap();
                     let mut body = Vec::new();
