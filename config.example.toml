@@ -411,6 +411,7 @@ preview_right = ["Alt+Right"]
 preview_follow = ["V"]
 cycle_view = ["c"]
 attention = ["!"]
+exited = ["e"] # hide or show exited conversations; remembered
 sort = ["O"]
 reverse = ["r"]
 tag = ["t"]
