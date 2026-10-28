@@ -377,7 +377,7 @@ struct OverviewView: View {
                 .buttonStyle(.plain)
             }
         }
-        agentSection("Ended Today", wire.ended, empty: "No conversation ended today.")
+        agentSection("Recently Ended", wire.ended, empty: "No conversation ended in the last day.")
     }
 
     private func nothing(_ text: String) -> some View {

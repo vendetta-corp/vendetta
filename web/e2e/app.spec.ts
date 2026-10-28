@@ -749,7 +749,7 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   await expect(page.getByRole("dialog").getByRole("textbox").first()).toHaveValue("Renew the domain");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Overview" }).click();
-  await expect(overview.getByRole("region", { name: "Ended today" }).getByText("Personal coach")).toBeVisible();
+  await expect(overview.getByRole("region", { name: "Recently ended" }).getByText("Personal coach")).toBeVisible();
   // Resuming launches an agent, so it asks first.
   await overview.getByRole("button", { name: "Resume Personal coach" }).click();
   const dialog = page.getByRole("dialog");
