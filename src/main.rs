@@ -144,6 +144,7 @@ enum Action {
     InstallOmp,
     /// Update OMP Master MCP, or explicitly create a private native Claude MCP config.
     InstallMasterMcp {
+        /// The Master's provider: omp's config is updated, Claude's is a new file.
         #[arg(long, value_enum, default_value = "omp")]
         provider: session_profiles::Provider,
         /// Fresh file in an existing private directory; required for Claude.
