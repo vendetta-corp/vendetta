@@ -281,10 +281,11 @@ fn deletion_lines(
         lines.push(Line::from(vec![
             Span::styled(format!("  {glyph} "), Style::default().fg(color)),
             Span::styled(
-                if title.is_empty() {
-                    entry.provider.clone()
-                } else {
-                    title
+                // Untitled, as history names it: by its tab, else its provider.
+                match (title.is_empty(), entry.tab.is_empty()) {
+                    (false, _) => title,
+                    (true, false) => clean(&entry.tab),
+                    (true, true) => entry.provider.clone(),
                 },
                 Style::default().fg(FG).bold(),
             ),
