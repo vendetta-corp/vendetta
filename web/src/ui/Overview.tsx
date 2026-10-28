@@ -176,7 +176,7 @@ export function Overview() {
                   <ul className="overview__list">
                     {tasks.items.map((task) => (
                       <li key={task.id}>
-                        <a className="overview__item" href="#/tasks">
+                        <a className="overview__item" href={`#/task/${encodeURIComponent(task.id)}`}>
                           <span className="overview__text">
                             <strong>{task.title}</strong>
                             {task.project && <span className="muted small">{task.project}</span>}

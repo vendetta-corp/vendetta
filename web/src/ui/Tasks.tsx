@@ -449,13 +449,22 @@ function TaskCalendar({ tasks, edit }: { tasks: TaskList; edit: (t: PersonalTask
 }
 
 /** The hub's tasks by project, or with `project` only the tasks filed under it. */
-export function Tasks({ project }: { project?: string }) {
+export function Tasks({ project, open }: { project?: string; open?: string }) {
   const all = useApp((s) => s.tasks);
   const tasks = useMemo(() => (all && project !== undefined ? { ...all, tasks: all.tasks.filter((t) => t.projectIds.includes(project)) } : all), [all, project]);
   const loading = useApp((s) => s.tasksLoading);
   const online = useApp((s) => s.link.kind === "online");
   const [calendar, setCalendar] = useState<boolean>(() => readLocal("tasksCalendar", false));
   const [editing, setEditing] = useState<{ task?: PersonalTask } | null>(null);
+  // A task named in the address opens once the list has it.
+  const [opened, setOpened] = useState<string>();
+  useEffect(() => {
+    const task = open && open !== opened ? tasks?.tasks.find((t) => t.id === open) : undefined;
+    if (task) {
+      setOpened(open);
+      setEditing({ task });
+    }
+  }, [open, opened, tasks]);
   const [working, setWorking] = useState<Set<string>>(new Set());
   // Completed here this session, kept visible so they can be reopened.
   const [finished, setFinished] = useState<PersonalTask[]>([]);
