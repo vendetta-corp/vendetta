@@ -36,6 +36,9 @@ final class OverviewTests: XCTestCase {
         XCTAssertEqual(Overview.ago(ms(-3 * 3600), now: now), "3h")
         XCTAssertEqual(Overview.when(ms(5400), now: now, zone: utc), "09:30 · in 1h")
         XCTAssertEqual(Overview.when(ms(86_400 + 5400), now: now, zone: utc), "tomorrow 09:30")
+        XCTAssertEqual(Overview.when(ms(3 * 86_400 + 5400), now: now, zone: utc), "Fri 09:30")
+        let far = Int64(4_070_943_000) * 1000  // 2099-01-01T09:30:00Z
+        XCTAssertEqual(Overview.when(far, now: now, zone: utc), "1 Jan 2099 09:30")
         let task = WireOverviewTask(
             id: "t", title: "T", project: nil, due_ms: ms(6 * 3600), all_day: false, deadline: true, overdue: false)
         XCTAssertEqual(Overview.due(task, zone: utc), "14:00")
