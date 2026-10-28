@@ -916,9 +916,9 @@ fn plan_sections(
     lines.push(Line::default());
     lines.push(heading("Today", Some(list(&tasks["items"]).len())));
     if tasks["available"] != true {
-        lines.push(empty(match text(&tasks["message"]) {
-            "" => "Personal tasks are off",
-            _ => "Personal tasks are unavailable",
+        lines.push(empty(&match text(&tasks["message"]) {
+            "" => "Personal tasks are off".to_owned(),
+            reason => format!("Personal tasks are unavailable: {reason}"),
         }));
     } else if list(&tasks["items"]).is_empty() {
         lines.push(empty("Nothing due today"));
@@ -1231,6 +1231,43 @@ mod tests {
         screen.selected = 1;
         let narrow = draw(&screen, 100);
         assert!(!narrow.contains("Why is it empty?"));
+    }
+
+    #[test]
+    fn unavailable_tasks_say_why() {
+        let (sender, results) = mpsc::sync_channel(1);
+        let mut screen = Screen {
+            results,
+            stop: Arc::new(AtomicBool::new(false)),
+            overview: None,
+            error: None,
+            selected: 0,
+            standalone: true,
+            drawn: Default::default(),
+            peeking: Default::default(),
+            terminal: Default::default(),
+        };
+        let mut overview = overview();
+        overview["tasks"] = crate::overview::no_tasks(Some("hub timed out".into()));
+        sender.send(Ok(overview)).unwrap();
+        screen.poll();
+        let icons = IconSet::detect(crate::config::Icons::Text);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 50)).unwrap();
+        terminal
+            .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None, None))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            text.contains("Personal tasks are unavailable: hub timed out"),
+            "{text}"
+        );
     }
 
     #[test]
