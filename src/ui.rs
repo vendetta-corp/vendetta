@@ -3600,9 +3600,6 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
     let hub_config = config.clone();
     let mut hub_receiver = None;
     let mut app = App::new(config);
-    if overview {
-        app.overview = Some(crate::overview_ui::Screen::new(&tmux.socket, true));
-    }
     // Personal tasks come from the worker, reread when it reports a change. The
     // worker serves the Master's tmux server, so other servers never read them.
     if crate::personal_hub::configured(&hub_config) {
@@ -3688,6 +3685,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
         });
     }
     let chooser = crate::visibility::advertise(&tmux, client.as_deref()).ok();
+    // After registering: the worker serves the overview to choosers it knows.
+    if overview {
+        app.overview = Some(crate::overview_ui::Screen::new(&tmux.socket, true));
+    }
     let mut terminal = ratatui::init();
     let mut native = false;
     let result = (|| -> Result<Option<TerminalRef>> {
