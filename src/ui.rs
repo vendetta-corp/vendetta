@@ -277,7 +277,7 @@ fn deletion_lines(
             .iter()
             .flat_map(|pane| pane.agents.iter())
             .find(|agent| agent.pid == entry.pid && !agent.title.is_empty());
-        let title = clean(live.map_or(&entry.title, |agent| &agent.title));
+        let title = clean(&live.map_or_else(|| entry.shown_title(), |agent| agent.title.clone()));
         lines.push(Line::from(vec![
             Span::styled(format!("  {glyph} "), Style::default().fg(color)),
             Span::styled(
@@ -1218,10 +1218,11 @@ impl App {
             } else {
                 (entry.project.as_str(), &entry.tab)
             };
-            let title = if entry.title.is_empty() {
+            let recorded = entry.shown_title();
+            let title = if recorded.is_empty() {
                 title
             } else {
-                &entry.title
+                &recorded
             };
             // A narrow row keeps the name ahead of the marker that would push it off.
             if compact {
@@ -1819,7 +1820,7 @@ impl App {
                             label: if entry.title.is_empty() {
                                 entry.tab.clone()
                             } else {
-                                format!("{index}: {}", entry.title)
+                                format!("{index}: {}", entry.shown_title())
                             },
                             agents: vec![],
                         });

@@ -107,6 +107,16 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// The recorded title as shown: older Claude records kept the status
+    /// glyph Claude leads its terminal title with.
+    pub fn shown_title(&self) -> String {
+        if self.provider == "claude" {
+            crate::titles::claude(&self.title)
+        } else {
+            self.title.clone()
+        }
+    }
+
     /// Process identity stays stable across linked sessions and conversation renames.
     pub fn agent_key(&self) -> (String, String, u32, String) {
         (
