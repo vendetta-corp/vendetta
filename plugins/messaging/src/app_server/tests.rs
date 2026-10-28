@@ -729,3 +729,37 @@ fn mentions_add_a_references_block_for_names_still_in_the_text() {
     );
     assert_eq!(next_of(&mut socket, "send_failed")["client_id"], "t");
 }
+
+#[test]
+fn overview_agents_carry_their_peek() {
+    let shown = overview(&json!({
+        "attention": [],
+        "running": [{"id":"a1","title":"Work","provider":"codex","project":"p","state":"running",
+            "detail":"","updated_ms":1,"conversation_key":"k1",
+            "peek":[{"owner":true,"response":false,"text":"Fix it","ts_ms":1},
+                {"owner":false,"response":true,"text":"Reading","ts_ms":2}]}],
+        "ready": [{"id":"a2","title":"Idle","provider":"pi","project":"p","state":"idle",
+            "detail":"","updated_ms":1,"conversation_key":"k2"}],
+        "ended": [], "projects": [], "schedules": {}, "tasks": {},
+    }));
+    assert_eq!(
+        shown.running[0].peek,
+        [
+            wire::OverviewMessage {
+                owner: true,
+                response: false,
+                text: "Fix it".into(),
+                ts_ms: 1
+            },
+            wire::OverviewMessage {
+                owner: false,
+                response: true,
+                text: "Reading".into(),
+                ts_ms: 2
+            }
+        ]
+    );
+    // An agent without a transcript has none, and the wire leaves it out.
+    assert!(shown.ready[0].peek.is_empty());
+    assert!(json!(shown.ready[0]).get("peek").is_none());
+}

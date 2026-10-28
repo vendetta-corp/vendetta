@@ -248,8 +248,17 @@ function overview(): J {
   const entries = historyEntries();
   const details: Record<string, string> = { question: "Which breakpoint should the HUD use?", approval: "Run git push origin main", running: "Editing src/ui/Overview.tsx" };
   const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key });
+  // A live agent's newest prompts and replies, as one plain paragraph each.
+  const peek = (e: J) => {
+    const said = messages
+      .filter((m) => m.topic === e.topic && m.kind === "text" && (m.from === "owner" || m.from === "agent"))
+      .slice(-3)
+      .map((m) => ({ owner: m.from === "owner", response: false, text: String(m.text).replace(/[*`#]/g, "").replace(/\s+/g, " ").trim().slice(0, 400), ts_ms: m.ts }));
+    if (e.state === "running") said.push({ owner: false, response: true, text: "Wiring the ranking into the overview next.", ts_ms: Date.now() });
+    return said.slice(-3);
+  };
   const live = entries.filter((e) => e.state !== "exited");
-  const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map(agent);
+  const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map((e) => ({ ...agent(e), peek: peek(e) }));
   const count = (name: string, states: string[]) => live.filter((e) => e.project === name && states.includes(e.state)).length;
   const today = day(0);
   const items = tasks

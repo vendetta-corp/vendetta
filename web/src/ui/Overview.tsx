@@ -3,7 +3,7 @@
 import { RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { stateLabel } from "../kit/models";
-import { type OverviewAgent, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
+import { type OverviewAgent, type OverviewMessage, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Kbd, Spinner, cx, mod } from "./common";
 import { resumeConfirmation } from "./Sidebar";
@@ -28,7 +28,22 @@ function Nothing({ children }: { children: ReactNode }) {
 
 type Resume = (agent: OverviewAgent) => void;
 
-function Agent({ agent, now, onResume }: { agent: OverviewAgent; now: number; onResume: Resume }) {
+/** What an agent last said and was asked: the owner's prompts in their bubble, text between steps muted. */
+function Peek({ messages }: { messages: OverviewMessage[] }) {
+  return (
+    <span className="overview__peek" role="group" aria-label="Latest messages">
+      {messages.map((message, index) => (
+        <span key={`${message.ts_ms}-${index}`} className={cx("overview__said", message.owner && "is-owner", message.response && "is-step")}>
+          {message.text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Agent({ agent, now, onResume, latest }: { agent: OverviewAgent; now: number; onResume: Resume; latest?: boolean }) {
+  // Ready agents show only their last reply, so a long list stays short.
+  const said = latest ? agent.peek?.slice(-1) : agent.peek;
   const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
   const body = (
     <>
@@ -45,11 +60,13 @@ function Agent({ agent, now, onResume }: { agent: OverviewAgent; now: number; on
   );
   const chat = agent.topic && `#/topic/${encodeURIComponent(agent.topic)}`;
   const resume = agent.state === "exited" && agent.id;
+  const peek = said?.length ? <Peek messages={said} /> : null;
   if (chat && !resume) {
     return (
       <li>
         <a className="overview__item" href={chat}>
           {body}
+          {peek}
         </a>
       </li>
     );
@@ -65,17 +82,18 @@ function Agent({ agent, now, onResume }: { agent: OverviewAgent; now: number; on
           body
         )}
         {resume && <Button size="sm" variant="ghost" icon={<RotateCcw size={14} aria-hidden />} label={`Resume ${agent.title}`} onClick={() => onResume(agent)} />}
+        {peek}
       </div>
     </li>
   );
 }
 
-function Agents({ agents, now, empty, onResume }: { agents: OverviewAgent[]; now: number; empty: string; onResume: Resume }) {
+function Agents({ agents, now, empty, onResume, latest }: { agents: OverviewAgent[]; now: number; empty: string; onResume: Resume; latest?: boolean }) {
   if (!agents.length) return <Nothing>{empty}</Nothing>;
   return (
     <ul className="overview__list">
       {agents.map((agent) => (
-        <Agent key={agent.conversation_key || agent.id} agent={agent} now={now} onResume={onResume} />
+        <Agent key={agent.conversation_key || agent.id} agent={agent} now={now} onResume={onResume} latest={latest} />
       ))}
     </ul>
   );
@@ -135,7 +153,7 @@ export function Overview() {
                 <Agents agents={overview.running} now={now} onResume={onResume} empty="No agent is working." />
               </Section>
               <Section title="Ready" count={overview.ready.length}>
-                <Agents agents={overview.ready} now={now} onResume={onResume} empty="No agent is waiting for a prompt." />
+                <Agents agents={overview.ready} now={now} onResume={onResume} latest empty="No agent is waiting for a prompt." />
               </Section>
               <Section title="Recently ended" count={overview.ended.length}>
                 <Agents agents={overview.ended} now={now} onResume={onResume} empty="No conversation ended in the last day." />

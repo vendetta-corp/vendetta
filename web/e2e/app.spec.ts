@@ -764,6 +764,20 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   await expect(page).toHaveURL(/#\/schedule\/daily-health-check$/);
 });
 
+test("peeks at what each live agent last said in the overview", async ({ page }) => {
+  await open(page);
+  const overview = page.getByRole("main", { name: "Overview" });
+  const working = overview.getByRole("region", { name: "Working" }).getByRole("group", { name: "Latest messages" });
+  await expect(working.locator(".overview__said.is-owner")).toHaveText("Looks good. Keep going and show me the chat first.");
+  await expect(working.locator(".overview__said.is-step")).toHaveText("Wiring the ranking into the overview next.");
+  // Ready agents show only their last reply.
+  const ready = overview.getByRole("region", { name: "Ready" }).getByRole("group", { name: "Latest messages" });
+  await expect(ready.first().locator(".overview__said")).toHaveCount(1);
+  // The peek opens the chat with the rest of the row.
+  await working.click();
+  await expect(page).toHaveURL(/#\/topic\/t1$/);
+});
+
 test("opens the overview on a phone, where home is the chat list", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
