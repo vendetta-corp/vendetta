@@ -187,14 +187,8 @@ impl Server {
 
     /// Offer a notification to the HUD, numbered and timed: the newest of
     /// the last [`NOTIFICATIONS`], read through `notifications`.
-    pub(crate) fn notify(&self, mut notice: Value) {
-        let mut hub = self.hub.lock().unwrap();
-        hub.notified += 1;
-        notice["id"] = json!(hub.notified);
-        notice["at_ms"] = json!(chrono::Utc::now().timestamp_millis());
-        hub.notifications.push_front(notice);
-        hub.notifications.truncate(NOTIFICATIONS);
-        hub.publish(&Event::Notifications);
+    pub(crate) fn notify(&self, notice: Value) {
+        notify(&self.hub, notice);
     }
 
     /// Agent listings as they change, keeping the scan running without plugins.
@@ -449,6 +443,14 @@ fn serve(
                     report_dictation(hub, supervision.plugin(peer_pid), connection, params)
                 }
                 "dictation_state" => Ok(dictation_state(hub)),
+                "test_notification" => {
+                    notify(
+                        hub,
+                        json!({"agent": "Muxscope", "project": "", "pane": "", "provider": "",
+                            "event": "test", "text": "Notification delivery is working."}),
+                    );
+                    Ok(json!({}))
+                }
                 "notifications" => Ok(
                     json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
                 ),
@@ -593,6 +595,18 @@ fn report_dictation(
 }
 
 /// The latest dictation and how long ago it was reported.
+/// Offer `notice` to the HUD, numbered and timed: the newest of the last
+/// [`NOTIFICATIONS`].
+fn notify(hub: &Mutex<Hub>, mut notice: Value) {
+    let mut hub = hub.lock().unwrap();
+    hub.notified += 1;
+    notice["id"] = json!(hub.notified);
+    notice["at_ms"] = json!(chrono::Utc::now().timestamp_millis());
+    hub.notifications.push_front(notice);
+    hub.notifications.truncate(NOTIFICATIONS);
+    hub.publish(&Event::Notifications);
+}
+
 fn dictation_state(hub: &Mutex<Hub>) -> Value {
     match &hub.lock().unwrap().dictation {
         Some((_, state, at)) => json!({
@@ -1301,6 +1315,18 @@ mod tests {
         assert!(list[0]["id"].as_u64() > list[1]["id"].as_u64());
         assert!(list[0]["at_ms"].as_i64().unwrap() > 0);
         assert!(list.iter().all(|notice| notice["agent"] != "Fix the build"));
+        // `muxscope notify test` shows one in the HUD.
+        let tester = Client::connect(server.path(), "notify-test").unwrap();
+        assert_eq!(
+            tester.call("test_notification", json!({})).unwrap(),
+            json!({})
+        );
+        let read = display.call("notifications", json!({})).unwrap();
+        let test = &read["notifications"][0];
+        assert_eq!(
+            (test["agent"].as_str(), test["event"].as_str()),
+            (Some("Muxscope"), Some("test"))
+        );
     }
 
     #[test]

@@ -235,12 +235,22 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Test => {
             let settings = Config::load(config)?.notifications;
             ensure_enabled(&settings)?;
-            let dispatcher = Dispatcher::new(&settings)?;
-            dispatcher.test(Message {
-                title: "Muxscope · Test notification".into(),
-                body: "Notification delivery is working.".into(),
-                chat: None,
-            })?;
+            if settings.desktop || settings.ntfy.is_some() {
+                Dispatcher::new(&settings)?.test(Message {
+                    title: "Muxscope · Test notification".into(),
+                    body: "Notification delivery is working.".into(),
+                    chat: None,
+                })?;
+            }
+            // The HUD's alerts come from the running worker.
+            if settings.hud {
+                muxscope_protocol::Client::connect(
+                    &muxscope_protocol::socket_path()?,
+                    "notify-test",
+                )
+                .context("HUD alerts come from the worker; start it with `muxscope notify start`")?
+                .call("test_notification", serde_json::json!({}))?;
+            }
             println!("Notification test delivered through all configured backends");
             Ok(())
         }
@@ -257,8 +267,9 @@ fn recovery(arguments: &[String]) -> Result<()> {
 fn ensure_enabled(settings: &Settings) -> Result<()> {
     validate(settings)?;
     ensure!(
-        settings.desktop || settings.ntfy.is_some(),
-        "No notification backend enabled; configure notifications.desktop or notifications.ntfy"
+        settings.hud || settings.desktop || settings.ntfy.is_some(),
+        "No notification backend enabled; configure notifications.hud, notifications.desktop, \
+         or notifications.ntfy"
     );
     Ok(())
 }
