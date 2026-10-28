@@ -21,7 +21,7 @@ export type Route =
   | { kind: "home" }
   | { kind: "topic"; topic?: string }
   | { kind: "project"; project: string }
-  | { kind: "tasks"; project?: string }
+  | { kind: "tasks"; project?: string; task?: string }
   | { kind: "schedules"; project?: string }
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "history" }
@@ -45,6 +45,7 @@ export function routePath(route: Route): string {
     case "project":
       return `project/${encodeURIComponent(route.project)}`;
     case "tasks":
+      if (route.task) return `task/${encodeURIComponent(route.task)}`;
       return route.project ? `tasks/${encodeURIComponent(route.project)}` : "tasks";
     case "schedules":
       return route.project ? `schedules/${encodeURIComponent(route.project)}` : "schedules";
@@ -73,6 +74,9 @@ export function parseRoute(hash: string): Route {
     }
     case "tasks":
       return rest[0] ? { kind: "tasks", project: decodeURIComponent(rest[0]) } : { kind: "tasks" };
+    case "task":
+      // One task's editor over the whole list, as the overview opens it.
+      return tail ? { kind: "tasks", task: tail } : { kind: "tasks" };
     case "history":
     case "settings":
       return { kind: head };
