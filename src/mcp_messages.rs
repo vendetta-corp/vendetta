@@ -237,6 +237,24 @@ pub(crate) fn history(
     limit: usize,
     responses: bool,
 ) -> Result<Option<Vec<HistoryEntry>>> {
+    history_within(
+        provider,
+        session_id,
+        hint,
+        limit,
+        responses,
+        &HISTORY_SCAN_BYTES,
+    )
+}
+
+fn history_within(
+    provider: &str,
+    session_id: &str,
+    hint: Option<&Path>,
+    limit: usize,
+    responses: bool,
+    windows: &[u64],
+) -> Result<Option<Vec<HistoryEntry>>> {
     let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
     else {
         return Ok(None);
@@ -259,7 +277,7 @@ pub(crate) fn history(
     let len = file.metadata()?.len();
     let end = complete_end(&mut file, len)?;
     let mut entries = Vec::new();
-    for window in HISTORY_SCAN_BYTES {
+    for &window in windows {
         let start = end.saturating_sub(window);
         entries = scan_history(
             &mut file, provider, session_id, start, end, limit, responses,
@@ -279,6 +297,65 @@ pub(crate) fn history(
         })
         .count();
     Ok(Some(entries.split_off(entries.len() - keep)))
+}
+
+/// How many of a conversation's newest messages the overview shows, and how
+/// far back it looks for them: it is reread whenever an agent changes.
+const PEEK_MESSAGES: usize = 3;
+const PEEK_SCAN_BYTES: [u64; 2] = [256 * 1024, 4 * 1024 * 1024];
+
+/// A conversation's newest prompts, replies, and in-between text, as of its
+/// transcript's size and modification time.
+#[derive(Clone, Debug)]
+pub(crate) struct Peek {
+    path: PathBuf,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    pub messages: Vec<HistoryEntry>,
+}
+
+/// The newest few messages of an exact transcript, reusing `cached` while the
+/// file is unchanged. `None` for providers without transcripts.
+pub(crate) fn peek(
+    provider: &str,
+    session_id: &str,
+    hint: Option<&Path>,
+    cached: Option<&Peek>,
+) -> Result<Option<Peek>> {
+    let Some(parsed) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
+    else {
+        return Ok(None);
+    };
+    if session_id.is_empty() {
+        return Ok(None);
+    }
+    // A found transcript is the hint from then on, so it is never searched for again.
+    let hint = cached.map(|peek| peek.path.as_path()).or(hint);
+    let Some(path) = crate::providers::resolve_session_file(parsed, session_id, hint)? else {
+        return Ok(None);
+    };
+    let metadata = fs::metadata(&path)?;
+    let (len, modified) = (metadata.len(), metadata.modified().ok());
+    if let Some(peek) =
+        cached.filter(|peek| peek.path == path && peek.len == len && peek.modified == modified)
+    {
+        return Ok(Some(peek.clone()));
+    }
+    let messages = history_within(
+        provider,
+        session_id,
+        Some(&path),
+        PEEK_MESSAGES,
+        true,
+        &PEEK_SCAN_BYTES,
+    )?
+    .unwrap_or_default();
+    Ok(Some(Peek {
+        path,
+        len,
+        modified,
+        messages,
+    }))
 }
 
 fn scan_history(
@@ -1774,6 +1851,34 @@ mod tests {
             ],
             "responses between steps, never reasoning or tools"
         );
+        let peeked = peek("claude", CLAUDE_SESSION, Some(&path), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(peeked.messages, full[1..], "the newest three");
+        // The cached transcript is the hint, and unchanged it is not reread.
+        let mut stale = peeked.clone();
+        stale.messages.clear();
+        let reused = peek("claude", CLAUDE_SESSION, None, Some(&stale))
+            .unwrap()
+            .unwrap();
+        assert!(reused.messages.is_empty());
+        writeln!(
+            file,
+            "{}",
+            claude_record(
+                dir.path(),
+                "shipped",
+                "assistant",
+                "end_turn",
+                json!([{"type":"text","text":"Shipped"}]),
+            )
+        )
+        .unwrap();
+        let changed = peek("claude", CLAUDE_SESSION, None, Some(&stale))
+            .unwrap()
+            .unwrap();
+        assert_eq!(changed.messages.last().unwrap().text, "Shipped");
+        assert!(peek("aider", "x", None, None).unwrap().is_none());
     }
 
     #[test]

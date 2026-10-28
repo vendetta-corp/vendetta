@@ -83,6 +83,9 @@ struct TmuxSession {
     activity: u64,
 }
 
+/// How long an overview peek's missing transcript goes unsearched.
+const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub struct Control {
     host: Arc<dyn Host>,
     monitor: Monitor,
@@ -92,6 +95,9 @@ pub struct Control {
     tmux_sessions: HashMap<String, SessionIdentity>,
     archives: HashMap<String, history::Entry>,
     transcript_paths: HashMap<String, PathBuf>,
+    /// The overview's peeks at live agents' transcripts by agent handle, or
+    /// when one was last not found.
+    peeks: HashMap<String, Result<mcp_messages::Peek, std::time::Instant>>,
     resumed: std::collections::HashSet<String>,
     next: u64,
     namespace: String,
@@ -341,6 +347,7 @@ impl Control {
             tmux_sessions: HashMap::new(),
             archives: HashMap::new(),
             transcript_paths: HashMap::new(),
+            peeks: HashMap::new(),
             resumed: std::collections::HashSet::new(),
             next: 0,
             namespace,
@@ -1071,6 +1078,57 @@ impl Control {
         }
         Ok(listed)
     }
+    /// Gives each live overview agent with an exact transcript its newest
+    /// messages as `peek`, oldest first, each one plain paragraph. A transcript
+    /// that cannot be read leaves the agent without one.
+    fn peek(&mut self, overview: &mut Value) {
+        let mut peeks = HashMap::new();
+        for key in ["attention", "running", "ready"] {
+            let Some(agents) = overview[key].as_array_mut() else {
+                continue;
+            };
+            for agent in agents {
+                let Some(id) = agent["id"].as_str().map(str::to_owned) else {
+                    continue;
+                };
+                let cached = self.peeks.remove(&id);
+                // A transcript not found is searched for again only after a while.
+                if let Some(Err(missed)) = cached
+                    && missed.elapsed() < PEEK_RETRY
+                {
+                    peeks.insert(id, Err(missed));
+                    continue;
+                }
+                let found = self
+                    .message_target(&id)
+                    .and_then(|(provider, session_id, _, hint)| {
+                        mcp_messages::peek(
+                            &provider,
+                            &session_id,
+                            hint.as_deref(),
+                            cached.as_ref().and_then(|cached| cached.as_ref().ok()),
+                        )
+                    });
+                let Ok(Some(peek)) = found else {
+                    peeks.insert(id, Err(std::time::Instant::now()));
+                    continue;
+                };
+                agent["peek"] = peek
+                    .messages
+                    .iter()
+                    .map(|message| {
+                        json!({"owner":message.owner,"response":message.response,
+                            "text":crate::notifications::excerpt(&message.text),
+                            "ts_ms":message.ts_ms})
+                    })
+                    .collect();
+                peeks.insert(id, Ok(peek));
+            }
+        }
+        // Only agents still listed keep a cached peek.
+        self.peeks = peeks;
+    }
+
     /// Use the real project session name, never cwd or title inference.
     fn master_handle(&mut self, project: &str) -> Result<Option<String>> {
         let (_, panes) = self.snapshot()?;
@@ -1393,14 +1451,16 @@ impl Control {
                     }
                     _ => crate::overview::no_tasks(None),
                 };
-                Ok(crate::overview::build(
+                let mut overview = crate::overview::build(
                     &agents,
                     &history,
                     &master,
                     schedules.as_ref(),
                     tasks,
                     now,
-                ))
+                );
+                self.peek(&mut overview);
+                Ok(overview)
             }
             // The owner's view: every schedule, including personal hub
             // reminders, whether the worker runs, and the newest runs.
