@@ -952,7 +952,6 @@ impl App {
         tmux: &Tmux,
     ) -> Option<TerminalRef> {
         use crate::overview_ui::Entry;
-        self.overview = None;
         match entry {
             Entry::Agent {
                 pid,
@@ -960,6 +959,7 @@ impl App {
                 pane,
                 exited,
             } => {
+                self.overview = None;
                 if !exited
                     && let Some(index) = self.panes.iter().position(|candidate| {
                         candidate.id == pane && candidate.agents.iter().any(|a| a.pid == pid)
@@ -1023,6 +1023,7 @@ impl App {
                 None
             }
             Entry::Project(name) => {
+                self.overview = None;
                 self.focus = Focus::Tree;
                 match self
                     .rows
@@ -2391,10 +2392,6 @@ impl App {
             screen.draw(frame, &self.config.keys, &self.hub);
             return;
         }
-        if let Some(screen) = &self.overview {
-            screen.draw(frame, &self.config.keys, &self.icons);
-            return;
-        }
         if let Some(manager) = &self.schedule_manager {
             manager.draw(
                 frame,
@@ -2403,6 +2400,11 @@ impl App {
                 &self.schedules,
                 &self.schedule_runs,
             );
+            return;
+        }
+        // Beneath the schedules and tasks it opens, which return to it.
+        if let Some(screen) = &self.overview {
+            screen.draw(frame, &self.config.keys, &self.icons);
             return;
         }
         let compact = self.config.compact.active(area.width, area.height);
