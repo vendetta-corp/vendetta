@@ -317,7 +317,7 @@ struct OverviewView: View {
         }
         agentSection("Needs You", wire.attention, empty: "Nothing needs you.")
         agentSection("Working", wire.running, empty: "No agent is working.")
-        agentSection("Ready", wire.ready, empty: "No agent is waiting for a prompt.")
+        agentSection("Ready", wire.ready, empty: "No agent is waiting for a prompt.", latest: true)
         Section("Coming Up") {
             if !wire.schedules.available {
                 nothing("Schedules are unavailable.")
@@ -398,18 +398,37 @@ struct OverviewView: View {
     }
 
     @ViewBuilder
-    private func agentSection(_ title: String, _ agents: [WireOverviewAgent], empty: String) -> some View {
+    /// `latest`: each agent's peek shows only its last message, so a long list stays short.
+    private func agentSection(_ title: String, _ agents: [WireOverviewAgent], empty: String, latest: Bool = false) -> some View {
         Section(title) {
             if agents.isEmpty {
                 nothing(empty)
             }
             ForEach(Array(agents.enumerated()), id: \.offset) { _, agent in
-                agentRow(agent)
+                agentRow(agent, latest: latest)
             }
         }
     }
 
-    private func agentRow(_ agent: WireOverviewAgent) -> some View {
+    /// One message an agent said or was asked: the owner's in their bubble, text between steps muted.
+    @ViewBuilder
+    private func peekLine(_ message: WireOverviewMessage) -> some View {
+        if message.owner {
+            Text(message.text)
+                .font(.subheadline).lineLimit(2)
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Color.app, in: RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            Text(message.text)
+                .font(.subheadline).italic(message.response).lineLimit(3)
+                .foregroundStyle(message.response ? Color.secondary : Color.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func agentRow(_ agent: WireOverviewAgent, latest: Bool = false) -> some View {
         let state = AgentState(agent.state)
         let exited = agent.state == .exited
         let meta = [agent.project, agent.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -438,6 +457,14 @@ struct OverviewView: View {
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                     if !agent.detail.isEmpty && !exited {
                         Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if let peek = agent.peek, !peek.isEmpty, !exited {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array((latest ? Array(peek.suffix(1)) : peek).enumerated()), id: \.offset) { _, message in
+                                peekLine(message)
+                            }
+                        }
+                        .padding(.top, 4)
                     }
                 }
             }

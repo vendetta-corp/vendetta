@@ -25,6 +25,13 @@ final class OverviewTests: XCTestCase {
         XCTAssertEqual(full.headline, "2 agents need you")
         XCTAssertEqual(Overview.parse(overview(attention: [], running: [agent("running")]))?.headline, "Agents at work")
         XCTAssertEqual(Overview.parse(overview(attention: [], running: []))?.headline, "All quiet")
+        XCTAssertNil(full.wire.attention[0].peek)
+        let working: JSON = [
+            "id": "w", "title": "W", "provider": "codex", "project": "p", "state": "running", "detail": "",
+            "updated_ms": 1, "conversation_key": "k", "peek": [["owner": true, "response": false, "text": "Fix it", "ts_ms": 1]],
+        ]
+        let peeked = try XCTUnwrap(Overview.parse(overview(attention: [], running: [working])))
+        XCTAssertEqual(peeked.wire.running[0].peek, [WireOverviewMessage(owner: true, response: false, text: "Fix it", ts_ms: 1)])
     }
 
     func testReadsTimesBrieflyInTheGivenZone() throws {
