@@ -3025,6 +3025,7 @@ impl App {
                 (Action::Schedule, "schedule"),
                 (Action::Tasks, "tasks"),
                 (Action::Calendar, "calendar"),
+                (Action::Overview, "overview"),
                 (Action::FocusHistory, "tree/history"),
                 (Action::Down, "move"),
                 (Action::NextProject, "project"),
