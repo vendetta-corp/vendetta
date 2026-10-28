@@ -3594,6 +3594,7 @@ a.overview__item:hover {
   cursor: pointer;
 }
 .shortcut svg {
+  flex: none;
   color: var(--color-accent);
 }
 .shortcut:hover {
