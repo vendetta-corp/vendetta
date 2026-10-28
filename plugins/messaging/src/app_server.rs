@@ -253,17 +253,40 @@ fn fail(shared: &Shared) {
     failures.push_back(Instant::now());
 }
 
+/// Frames at least this long go deflated to a client that asked for it.
+const DEFLATE_FROM: usize = 2048;
+
 fn send(socket: &mut WebSocket<TcpStream>, value: &Value) -> Result<()> {
-    socket.send(Message::text(value.to_string()))?;
+    send_text(socket, value.to_string(), false)
+}
+
+/// A frame as JSON text, or, to a client that asked and when it is long
+/// enough to gain, that text deflated (RFC 1951) in a binary frame.
+fn send_text(socket: &mut WebSocket<TcpStream>, text: String, deflate: bool) -> Result<()> {
+    if deflate && text.len() >= DEFLATE_FROM {
+        use flate2::{Compression, write::DeflateEncoder};
+        use std::io::Write;
+        let mut encoder =
+            DeflateEncoder::new(Vec::with_capacity(text.len() / 4), Compression::default());
+        encoder.write_all(text.as_bytes())?;
+        socket.send(Message::binary(encoder.finish()?))?;
+    } else {
+        socket.send(Message::text(text))?;
+    }
     Ok(())
 }
 
 /// One event goes as it is; several go as one `events` frame up to `seq`.
-fn send_events(socket: &mut WebSocket<TcpStream>, events: &[Arc<String>], seq: u64) -> Result<()> {
+fn send_events(
+    socket: &mut WebSocket<TcpStream>,
+    events: &[Arc<String>],
+    seq: u64,
+    deflate: bool,
+) -> Result<()> {
     match events {
         [] => Ok(()),
-        [event] => Ok(socket.send(Message::text(event.as_str()))?),
-        _ => send(socket, &crate::app::batch(events, seq)),
+        [event] => send_text(socket, event.as_str().to_owned(), deflate),
+        _ => send_text(socket, crate::app::batch(events, seq).to_string(), deflate),
     }
 }
 
@@ -385,7 +408,8 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
         Ok(())
     });
     let id = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
-    let result = session(&mut socket, shared, id, &device, &epoch, cursor);
+    let deflate = hello["compress"] == "deflate";
+    let result = session(&mut socket, shared, id, &device, &epoch, cursor, deflate);
     shared.hub.lock().foreground.remove(&id);
     let _ = socket.close(None);
     let _ = socket.flush();
@@ -399,7 +423,11 @@ fn session(
     device: &str,
     epoch: &str,
     cursor: u64,
+    deflate: bool,
 ) -> Result<()> {
+    let send = |socket: &mut WebSocket<TcpStream>, value: &Value| {
+        send_text(socket, value.to_string(), deflate)
+    };
     socket.get_ref().set_read_timeout(Some(SLICE))?;
     let (first, missed, mut cursor) = {
         let state = shared.hub.lock();
@@ -420,7 +448,7 @@ fn session(
         }
     };
     send(socket, &first)?;
-    send_events(socket, &missed, cursor)?;
+    send_events(socket, &missed, cursor, deflate)?;
     let mut epoch = shared.hub.lock().epoch.clone();
     let mut last_frame = Instant::now();
     let mut last_ping = Instant::now();
@@ -507,7 +535,7 @@ fn session(
         if let Some(snapshot) = resync {
             send(socket, &snapshot)?;
         }
-        send_events(socket, &events, cursor)?;
+        send_events(socket, &events, cursor, deflate)?;
         for payload in direct {
             send(socket, &payload)?;
         }

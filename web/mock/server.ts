@@ -7,7 +7,15 @@ const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
 const TOKEN = "mock-token";
 const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
+import { deflateRawSync } from "node:zlib";
+
 type J = Record<string, any>;
+
+/** Long frames go deflated to a client that asked, as the server sends them. */
+function out(ws: any, text: string | Uint8Array) {
+  if (ws.data.compress && typeof text === "string" && text.length >= 2048) return ws.send(deflateRawSync(text));
+  return ws.send(text);
+}
 const now = Date.now();
 const minute = 60_000;
 let nextId = 1000;
@@ -301,7 +309,7 @@ function emit(frame: J) {
   const text = JSON.stringify({ ...frame, seq });
   log.push({ seq, frame: text });
   if (log.length > 500) log.shift();
-  for (const ws of sockets) if (ws.data.authed) ws.send(text);
+  for (const ws of sockets) if (ws.data.authed) out(ws, text);
 }
 
 const features = { personal_hub: true, narration: true, narration_rewrite: true };
@@ -404,10 +412,10 @@ function withReferences(text: string, mentions: J[]): string {
 function handle(ws: any, frame: J) {
   switch (frame.type) {
     case "ping":
-      return ws.send(JSON.stringify({ type: "pong" }));
+      return out(ws, JSON.stringify({ type: "pong" }));
     case "send": {
       const topic = frame.topic ?? null;
-      if (topic && !topics[topic]) return ws.send(JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));
+      if (topic && !topics[topic]) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));
       const atts = frame.attachments ?? [];
       const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
       const owner = add({
@@ -421,7 +429,7 @@ function handle(ws: any, frame: J) {
         reply_to: frame.reply_to,
         blobs: atts.map((a: J) => blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })),
       });
-      ws.send(JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
+      out(ws, JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
       emit({ type: "message", message: owner });
       setTimeout(() => emit({ type: "delivered", id: owner.id }), 300);
       if (kind === "voice") {
@@ -435,7 +443,7 @@ function handle(ws: any, frame: J) {
     case "press": {
       const message = messages.find((m) => m.id === frame.message);
       if (!message?.buttons?.flat().some((b: J) => b.data === frame.data)) {
-        return ws.send(JSON.stringify({ type: "toast", text: "That choice is no longer available" }));
+        return out(ws, JSON.stringify({ type: "toast", text: "That choice is no longer available" }));
       }
       if (frame.data.startsWith("x:")) {
         message.buttons = [];
@@ -451,7 +459,7 @@ function handle(ws: any, frame: J) {
       if (frame.data.includes(":pick-") || frame.data.includes(":cancel-")) {
         message.buttons = [];
         emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
-        ws.send(JSON.stringify({ type: "toast", text: frame.data.includes("cancel") ? "Question cancelled" : "Answer sent" }));
+        out(ws, JSON.stringify({ type: "toast", text: frame.data.includes("cancel") ? "Question cancelled" : "Answer sent" }));
         setState(message.topic, "running");
         setTimeout(() => {
           emit({ type: "message", message: add({ topic: message.topic, from: "agent", ts: Date.now(), text: "Thanks, anchoring it top right." }) });
@@ -459,7 +467,7 @@ function handle(ws: any, frame: J) {
         }, 1500);
         return;
       }
-      return ws.send(JSON.stringify({ type: "toast", text: "Reply with your answer" }));
+      return out(ws, JSON.stringify({ type: "toast", text: "Reply with your answer" }));
     }
     case "read": {
       if (frame.topic && topics[frame.topic]) {
@@ -470,18 +478,18 @@ function handle(ws: any, frame: J) {
     }
     case "fetch": {
       const b = blobs[frame.blob];
-      if (!b) return ws.send(JSON.stringify({ type: "error", code: "request", request: "fetch", message: "The attachment is no longer available" }));
-      return setTimeout(() => ws.send(JSON.stringify({ type: "blob", blob: frame.blob, ...b })), 250);
+      if (!b) return out(ws, JSON.stringify({ type: "error", code: "request", request: "fetch", message: "The attachment is no longer available" }));
+      return setTimeout(() => out(ws, JSON.stringify({ type: "blob", blob: frame.blob, ...b })), 250);
     }
     case "presence":
       return;
     case "tasks":
-      return setTimeout(() => ws.send(JSON.stringify({ type: "tasks", available: true, tasks: tasks.filter((t) => t.status !== "done" && t.status !== "canceled"), timezone: tasksZone, as_of: new Date().toISOString(), pending: 1 })), 300);
+      return setTimeout(() => out(ws, JSON.stringify({ type: "tasks", available: true, tasks: tasks.filter((t) => t.status !== "done" && t.status !== "canceled"), timezone: tasksZone, as_of: new Date().toISOString(), pending: 1 })), 300);
     case "task": {
       const { id: taskId, expected_hash, patch } = frame.args ?? {};
       let task = tasks.find((t) => t.id === taskId);
       if (taskId && task && expected_hash !== task.hash) {
-        return ws.send(JSON.stringify({ type: "task_result", request: frame.request, action: "mutate", ok: false, uncertain: false, message: "conflict: expected_hash does not match" }));
+        return out(ws, JSON.stringify({ type: "task_result", request: frame.request, action: "mutate", ok: false, uncertain: false, message: "conflict: expected_hash does not match" }));
       }
       if (!task) {
         task = { id: "task-" + newId(), status: "open", priority: "normal" };
@@ -490,18 +498,18 @@ function handle(ws: any, frame: J) {
       Object.assign(task, patch);
       for (const k of Object.keys(patch)) if (patch[k] === null) delete task[k];
       task.hash = "h" + newId();
-      return setTimeout(() => ws.send(JSON.stringify({ type: "task_result", request: frame.request, action: "mutate", ok: true, value: { id: task!.id, hash: task!.hash } })), 300);
+      return setTimeout(() => out(ws, JSON.stringify({ type: "task_result", request: frame.request, action: "mutate", ok: true, value: { id: task!.id, hash: task!.hash } })), 300);
     }
     case "schedule": {
       const args = frame.args ?? {};
-      const ok = (value: J = {}) => setTimeout(() => ws.send(JSON.stringify({ type: "schedule_result", request: frame.request, action: frame.action, ok: true, value })), 300);
+      const ok = (value: J = {}) => setTimeout(() => out(ws, JSON.stringify({ type: "schedule_result", request: frame.request, action: frame.action, ok: true, value })), 300);
       const find = () => schedules.find((s) => s.schedule.id === args.id);
       switch (frame.action) {
         case "list":
           return ok({ running: schedulerRunning, schedules: schedules.map(timing) });
         case "preview": {
           if (args.cron && args.cron.trim().split(/\s+/).length !== 5) {
-            return ws.send(JSON.stringify({ type: "schedule_result", request: frame.request, action: "preview", ok: false, uncertain: false, message: "Use five numeric fields: minute hour day month weekday" }));
+            return out(ws, JSON.stringify({ type: "schedule_result", request: frame.request, action: "preview", ok: false, uncertain: false, message: "Use five numeric fields: minute hour day month weekday" }));
           }
           return ok({ next_run: new Date(now + 3_600_000).toISOString(), description: args.cron === "0 9 * * *" ? "Every day at 09:00" : null });
         }
@@ -513,7 +521,7 @@ function handle(ws: any, frame: J) {
             ],
           });
         case "create":
-          if (find()) return ws.send(JSON.stringify({ type: "schedule_result", request: frame.request, action: "create", ok: false, uncertain: false, message: "A schedule with this id exists" }));
+          if (find()) return out(ws, JSON.stringify({ type: "schedule_result", request: frame.request, action: "create", ok: false, uncertain: false, message: "A schedule with this id exists" }));
           schedules.push({ schedule: { ...args, enabled: true }, recovery_needed: false });
           return ok();
         case "update":
@@ -565,7 +573,7 @@ function handle(ws: any, frame: J) {
           q.items = [];
           break;
       }
-      ws.send(JSON.stringify({ type: "queue_result", request: frame.request, ok: true, id: added }));
+      out(ws, JSON.stringify({ type: "queue_result", request: frame.request, ok: true, id: added }));
       emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
       if (!q.items.length && !q.sending && !q.paused) delete queues[topic];
       if (topics[topic]?.state !== "running" && !q.sending) setTimeout(() => drainQueue(topic), 2500);
@@ -573,10 +581,10 @@ function handle(ws: any, frame: J) {
     }
     case "narrate": {
       const seconds = Math.min(8, 1.5 + frame.text.length / 60);
-      return setTimeout(() => ws.send(JSON.stringify({ type: "narration_result", request: frame.request, ok: true, mime: "audio/wav", data: tone(seconds, 180) })), 900);
+      return setTimeout(() => out(ws, JSON.stringify({ type: "narration_result", request: frame.request, ok: true, mime: "audio/wav", data: tone(seconds, 180) })), 900);
     }
     case "agents": {
-      const ok = (value: J) => setTimeout(() => ws.send(JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value })), 400);
+      const ok = (value: J) => setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value })), 400);
       switch (frame.action) {
         case "projects":
           return ok({
@@ -591,7 +599,7 @@ function handle(ws: any, frame: J) {
           return ok({ entries: historyEntries() });
         case "rename": {
           const topic = topics[frame.args?.topic];
-          if (!topic) return ws.send(JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, message: "That chat has no conversation to name" }));
+          if (!topic) return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, message: "That chat has no conversation to name" }));
           const name = String(frame.args?.name ?? "").trim();
           topic.original ??= topic.title;
           topic.title = name || topic.original;
@@ -617,7 +625,7 @@ function handle(ws: any, frame: J) {
         case "resume": {
           const entry = historyEntries().find((e) => e.id === frame.args?.id);
           if (!entry || entry.state !== "exited") {
-            return ws.send(JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, message: "Conversation is already running" }));
+            return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, message: "Conversation is already running" }));
           }
           const g = groups.find((x) => x.name === entry.project)!;
           const topicId = "t" + newId();
@@ -639,7 +647,7 @@ function handle(ws: any, frame: J) {
       return;
     }
     default:
-      return ws.send(JSON.stringify({ type: "error", code: "request", request: frame.type, id: frame.request ?? null, message: "Unsupported request" }));
+      return out(ws, JSON.stringify({ type: "error", code: "request", request: frame.type, id: frame.request ?? null, message: "Unsupported request" }));
   }
 }
 
@@ -698,32 +706,33 @@ Bun.serve({
       try {
         frame = JSON.parse(String(raw));
       } catch {
-        return ws.send(JSON.stringify({ type: "error", code: "invalid", message: "Invalid message" }));
+        return out(ws, JSON.stringify({ type: "error", code: "invalid", message: "Invalid message" }));
       }
       if (!ws.data.authed) {
+        ws.data.compress = frame.compress === "deflate";
         if (frame.type === "pair") {
           if (String(frame.code).toUpperCase() !== CODE) {
-            ws.send(JSON.stringify({ type: "error", code: "pairing", message: "That pairing code is not valid" }));
+            out(ws, JSON.stringify({ type: "error", code: "pairing", message: "That pairing code is not valid" }));
             return ws.close();
           }
           ws.data.authed = true;
-          ws.send(JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
-          return ws.send(JSON.stringify(snapshot()));
+          out(ws, JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
+          return out(ws, JSON.stringify(snapshot()));
         }
         if (frame.type === "hello" && frame.token === TOKEN) {
           ws.data.authed = true;
           const cursor = Number(frame.cursor ?? 0);
           if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
-            ws.send(JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features }));
+            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features }));
             // Missed events come as one batch, like the server's.
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
-            if (missed.length === 1) ws.send(missed[0]);
-            else if (missed.length) ws.send(`{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
+            if (missed.length === 1) out(ws, missed[0]);
+            else if (missed.length) out(ws, `{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
             return;
           }
-          return ws.send(JSON.stringify(snapshot()));
+          return out(ws, JSON.stringify(snapshot()));
         }
-        ws.send(JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
+        out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
         return ws.close();
       }
       handle(ws, frame);

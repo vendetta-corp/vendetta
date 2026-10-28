@@ -27,6 +27,11 @@ only as a SHA-256 digest. Failures reply `{"type":"error","code":"unauthorized"|
 and close. Ten failures in a minute make every new attempt wait. Revoked devices
 are disconnected within seconds.
 
+Either frame may add `"compress":"deflate"`: the server then sends each frame
+of 2 KiB or more, such as a snapshot or a batch, as a binary frame holding that
+frame's JSON deflated (RFC 1951, no header), about a fifth of its size. Shorter
+frames stay text.
+
 ## Synchronization
 
 `snapshot` carries `epoch`, `seq`, `device`, `features`
