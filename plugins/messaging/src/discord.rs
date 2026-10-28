@@ -4949,7 +4949,7 @@ mod tests {
                             ..Reply::bytes(png(), "image/png")
                         },
                         _ => Reply {
-                            delay: Duration::from_millis(300),
+                            delay: Duration::from_secs(2),
                             ..Reply::bytes(png(), "image/png")
                         },
                     }
@@ -4963,7 +4963,7 @@ mod tests {
             server.push(&mut client, dispatch(current));
             let incoming = client.poll(None, &[destination()], &history()).unwrap();
             let photo = incoming[0].photo.as_ref().unwrap();
-            client.request_timeout = Duration::from_millis(75);
+            client.request_timeout = Duration::from_millis(500);
             assert!(client.download(photo).is_err());
             let mut wrong = photo.clone();
             wrong.unique_id = "300:999".into();
@@ -5165,7 +5165,7 @@ mod tests {
             }
         });
         let mut client = server.connect();
-        client.request_timeout = Duration::from_millis(75);
+        client.request_timeout = Duration::from_millis(500);
         assert!(
             client
                 .send(

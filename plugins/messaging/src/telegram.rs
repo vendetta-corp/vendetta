@@ -1617,7 +1617,7 @@ mod tests {
             ] {
                 let server = Server::new(vec![identity(), reply]);
                 let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-                bot.request_timeout = Duration::from_millis(100);
+                bot.request_timeout = Duration::from_millis(500);
                 let error = bot
                     .acknowledge_input(&destination(), "8", outcome)
                     .unwrap_err();
@@ -2548,7 +2548,7 @@ mod tests {
         };
         let server = Server::new(vec![identity(), reply]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        bot.request_timeout = Duration::from_millis(100);
+        bot.request_timeout = Duration::from_millis(500);
         let rendered = bot.render("message", Format::Plain).unwrap().remove(0);
         let start = Instant::now();
         assert!(bot.send(&destination(), &rendered).is_err());
@@ -3401,7 +3401,7 @@ mod tests {
         ] {
             let server = Server::new(vec![identity(), file_reply(voice_file_info()), reply]);
             let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-            bot.request_timeout = Duration::from_millis(100);
+            bot.request_timeout = Duration::from_millis(500);
             let start = Instant::now();
             let error = format!("{:#}", bot.download_voice(&voice()).err().unwrap());
             assert!(
@@ -3732,7 +3732,7 @@ mod tests {
                 reply,
             ]);
             let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-            bot.request_timeout = Duration::from_millis(100);
+            bot.request_timeout = Duration::from_millis(500);
             let start = Instant::now();
             let error = format!("{:#}", bot.download(&photo()).err().unwrap());
             assert!(

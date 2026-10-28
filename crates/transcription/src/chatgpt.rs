@@ -330,15 +330,17 @@ mod tests {
         let server = thread::spawn(move || {
             let mut stream = accept(&listener);
             read_request(&mut stream);
-            let _ = hold.recv_timeout(Duration::from_secs(2));
+            let _ = hold.recv_timeout(Duration::from_secs(5));
         });
         let start = Instant::now();
-        let result = upload(&backend, false, Duration::from_millis(200));
+        // The deadline covers running the token command, which a Mac may
+        // check before its first run.
+        let result = upload(&backend, false, Duration::from_secs(1));
         let elapsed = start.elapsed();
         let _ = release.send(());
         server.join().unwrap();
         assert!(result.is_err());
-        assert!(elapsed < Duration::from_secs(1));
+        assert!(elapsed < Duration::from_secs(3));
     }
 
     #[test]
