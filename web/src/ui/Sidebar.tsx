@@ -522,7 +522,7 @@ export function Sidebar() {
         </a>
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
         <div className="sidebar__actions">
-          <Button variant="ghost" label="Overview" icon={<LayoutGrid size={18} />} onClick={() => store.show({ kind: "home" })} />
+          <Button variant="ghost" label="Overview" icon={<LayoutGrid size={18} />} onClick={() => store.show({ kind: "overview" })} />
           <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
           {personalHub && (
             <Button
