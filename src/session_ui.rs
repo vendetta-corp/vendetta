@@ -69,7 +69,7 @@ impl Dialog {
 
     pub fn paste(&mut self, text: &str) {
         if !self.dispatched && !self.confirming {
-            self.input().push_str(text);
+            self.input().push_str(&dialog::pasted_line(text));
             self.error.clear();
         }
     }
