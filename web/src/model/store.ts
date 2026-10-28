@@ -528,13 +528,31 @@ export class AppStore {
     this.changed();
   }
 
-  /** Resend a failed message as a new message; the old one is discarded. */
-  resend(message: Message) {
-    if (message.delivery !== "failed" || !message.clientId) return;
-    const attachments = this.localUploads.get(message.clientId) ?? [];
-    this.state = chat.discard(this.state, message.clientId);
-    this.localUploads.delete(message.clientId);
-    this.send(message.text, message.topic, message.replyTo, attachments);
+  /** Send a failed or refused message again as a new message. A failed one
+   *  never reached the server and is replaced; a refused one stays as it was. */
+  async resend(message: Message) {
+    if (message.delivery === "failed" && message.clientId) {
+      const attachments = this.localUploads.get(message.clientId) ?? [];
+      this.state = chat.discard(this.state, message.clientId);
+      this.localUploads.delete(message.clientId);
+      this.send(message.text, message.topic, message.replyTo, attachments);
+    } else if (message.delivery === "rejected") {
+      const attachments = await this.savedAttachments(message);
+      if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
+      this.send(message.text, message.topic, message.replyTo, attachments);
+    }
+  }
+
+  /** A sent message's attachments, as this browser cached them. */
+  private async savedAttachments(message: Message): Promise<Outgoing[] | undefined> {
+    const attachments: Outgoing[] = [];
+    for (const blob of message.blobs) {
+      const data = await this.blobs.blob(blob.id);
+      if (!data) return undefined;
+      const kind = message.kind === "voice" ? "voice" : blob.mime.startsWith("image/") ? "photo" : "document";
+      attachments.push({ kind, mime: blob.mime, data, fileName: blob.fileName, duration: blob.duration });
+    }
+    return attachments;
   }
 
   discard(message: Message) {

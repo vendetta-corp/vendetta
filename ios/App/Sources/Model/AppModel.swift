@@ -403,13 +403,38 @@ final class AppModel {
         Haptics.error()
     }
 
-    /// Resend a failed message as a new message; the old one is discarded.
+    /// Send a failed or refused message again as a new message. A failed one
+    /// never reached the server and is replaced; a refused one stays as it was.
     func resend(_ message: Message) {
-        guard message.delivery == .failed, let client = message.clientId else { return }
-        let attachments = localUploads[client] ?? []
-        state.discard(clientId: client)
-        localUploads[client] = nil
-        send(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments)
+        switch message.delivery {
+        case .failed:
+            guard let client = message.clientId else { return }
+            let attachments = localUploads[client] ?? []
+            state.discard(clientId: client)
+            localUploads[client] = nil
+            send(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments)
+        case .rejected:
+            guard let attachments = savedAttachments(message) else {
+                toast = Toast(text: "Its attachments are no longer on this iPhone.", isError: true)
+                return
+            }
+            send(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments)
+        default:
+            return
+        }
+    }
+
+    /// A sent message's attachments, as this device cached them.
+    private func savedAttachments(_ message: Message) -> [OutgoingAttachment]? {
+        var attachments: [OutgoingAttachment] = []
+        for blob in message.blobs {
+            guard let url = blobs.url(blob.id), let data = try? Data(contentsOf: url) else { return nil }
+            let kind: OutgoingAttachment.Kind =
+                message.kind == .voice ? .voice : blob.mime.hasPrefix("image/") ? .photo : .document
+            attachments.append(
+                OutgoingAttachment(kind: kind, mime: blob.mime, data: data, fileName: blob.fileName, duration: blob.duration))
+        }
+        return attachments
     }
 
     func discard(_ message: Message) {

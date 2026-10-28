@@ -685,6 +685,21 @@ test("copies a link from a message's menu", async ({ page }) => {
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.com/docs/app-protocol.md");
 });
 
+test("sends a refused message again with its photo", async ({ page }) => {
+  await open(page, "#/topic/t3");
+  const refused = page.locator(".message--owner", { hasText: "Use this screenshot" });
+  await expect(refused.locator("img")).toBeVisible();
+  await expect(refused.getByLabel("Rejected")).toBeVisible();
+  await refused.locator(".bubble").click({ button: "right", position: { x: 6, y: 6 } });
+  await page.getByRole("menuitem", { name: "Send again" }).click();
+  await expect(refused).toHaveCount(2);
+  const again = refused.last();
+  await expect(again.locator("img")).toBeVisible();
+  await expect(again.getByLabel("Delivered")).toBeVisible();
+  // The refused one stays as it was.
+  await expect(refused.first().getByLabel("Rejected")).toBeVisible();
+});
+
 test("voice links start voice mode with Master or a chat", async ({ page }) => {
   await open(page, "#/tasks");
   await page.evaluate(() => (location.hash = "#/voice"));
