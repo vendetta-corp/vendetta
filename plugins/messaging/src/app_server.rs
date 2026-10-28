@@ -782,7 +782,8 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
 }
 
 /// The agent tool behind an app action: projects to start in, history of live
-/// and exited conversations, starting a new agent, and resuming an exited one.
+/// and exited conversations, starting a new agent, resuming an exited one, and
+/// the overview.
 /// History handles stay valid on this plugin's shared control connection.
 fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
@@ -790,6 +791,7 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "history" => "list_history",
         "create" => "create_agent",
         "resume" => "resume_agent",
+        "overview" => "overview",
         _ => bail!("Unsupported agent action"),
     };
     let arguments = match args {
@@ -846,6 +848,15 @@ fn spawn_call(
                         value = json!({"entries": history_entries(&value["entries"])});
                     } else if method == "list_tmux_sessions" {
                         value = json!({"sessions": projects(&value["sessions"])});
+                    } else if method == "overview" {
+                        for key in ["attention", "running", "ready", "ended"] {
+                            link_chats(
+                                &worker,
+                                &mut value[key],
+                                |agent| &agent["conversation_key"],
+                            );
+                        }
+                        value = json!(overview(&value));
                     }
                     payload["ok"] = json!(true);
                     payload["value"] = value;
@@ -1023,19 +1034,9 @@ fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
         .flatten()
         .filter_map(|entry| {
             let provider = text(&entry["provider"]);
-            let title = wire::clean_title(entry["title"].as_str().unwrap_or_default(), None);
             Some(wire::HistoryEntry {
                 id: entry["id"].as_str()?.to_owned(),
-                title: if !title.is_empty() {
-                    title
-                } else if provider.is_empty() {
-                    "Agent".into()
-                } else {
-                    let mut chars = provider.chars();
-                    chars.next().map_or(String::new(), |first| {
-                        first.to_uppercase().chain(chars).collect()
-                    })
-                },
+                title: display_title(&entry["title"], &provider),
                 project: entry["project"]
                     .as_str()
                     .filter(|project| !project.is_empty())
@@ -1063,6 +1064,111 @@ fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
         (exited, !exited && idle, std::cmp::Reverse(entry.updated_ms))
     });
     entries
+}
+
+/// A clean title, or the provider's name when the agent has none.
+fn display_title(title: &Value, provider: &str) -> String {
+    let title = wire::clean_title(title.as_str().unwrap_or_default(), None);
+    if !title.is_empty() {
+        return title;
+    }
+    let mut chars = provider.chars();
+    chars.next().map_or_else(
+        || "Agent".into(),
+        |first| first.to_uppercase().chain(chars).collect(),
+    )
+}
+
+/// The worker's overview as the app shows it: clean titles, app states, and
+/// each agent's chat that `link_chats` found.
+fn overview(value: &Value) -> wire::Overview {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let count =
+        |value: &Value| u32::try_from(value.as_u64().unwrap_or_default()).unwrap_or(u32::MAX);
+    let millis = |value: &Value| value.as_i64();
+    let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let agents = |key: &str| -> Vec<wire::OverviewAgent> {
+        items(&value[key])
+            .iter()
+            .map(|agent| {
+                let provider = text(&agent["provider"]);
+                wire::OverviewAgent {
+                    id: text(&agent["id"]),
+                    title: display_title(&agent["title"], &provider),
+                    project: text(&agent["project"]),
+                    provider,
+                    state: match agent["state"].as_str().unwrap_or_default() {
+                        "running" => wire::TopicState::Running,
+                        "idle" => wire::TopicState::Idle,
+                        "question" => wire::TopicState::Question,
+                        "approval" => wire::TopicState::Approval,
+                        "exited" => wire::TopicState::Exited,
+                        _ => wire::TopicState::Unknown,
+                    },
+                    detail: text(&agent["detail"]),
+                    updated_ms: agent["updated_ms"].as_i64().unwrap_or_default(),
+                    topic: agent["topic"].as_str().map(str::to_owned),
+                    conversation_key: text(&agent["conversation_key"]),
+                }
+            })
+            .collect()
+    };
+    let schedule = |schedule: &Value| wire::OverviewSchedule {
+        id: text(&schedule["id"]),
+        provider: text(&schedule["provider"]),
+        project: text(&schedule["project"]),
+        prompt: text(&schedule["prompt"]),
+        reminder: schedule["reminder"] == true,
+        next_ms: millis(&schedule["next_ms"]),
+        problem: match schedule["status"].as_str() {
+            Some("failed") => Some(wire::ScheduleProblem::Failed),
+            Some("uncertain") => Some(wire::ScheduleProblem::Uncertain),
+            Some("recovery") => Some(wire::ScheduleProblem::Recovery),
+            _ => None,
+        },
+        at_ms: millis(&schedule["at_ms"]),
+    };
+    let schedules = &value["schedules"];
+    let tasks = &value["tasks"];
+    wire::Overview {
+        as_of_ms: value["as_of_ms"].as_i64().unwrap_or_default(),
+        attention: agents("attention"),
+        running: agents("running"),
+        ready: agents("ready"),
+        ended: agents("ended"),
+        projects: items(&value["projects"])
+            .iter()
+            .map(|project| wire::OverviewProject {
+                name: text(&project["name"]),
+                attention: count(&project["attention"]),
+                running: count(&project["running"]),
+                ready: count(&project["ready"]),
+            })
+            .collect(),
+        schedules: wire::OverviewSchedules {
+            available: schedules["available"] == true,
+            worker_running: schedules["worker_running"] == true,
+            next: items(&schedules["next"]).iter().map(schedule).collect(),
+            problems: items(&schedules["problems"]).iter().map(schedule).collect(),
+        },
+        tasks: wire::OverviewTasks {
+            available: tasks["available"] == true,
+            timezone: text(&tasks["timezone"]),
+            pending: count(&tasks["pending"]),
+            items: items(&tasks["items"])
+                .iter()
+                .map(|task| wire::OverviewTask {
+                    id: text(&task["id"]),
+                    title: text(&task["title"]),
+                    project: task["project"].as_str().map(str::to_owned),
+                    due_ms: millis(&task["due_ms"]),
+                    all_day: task["all_day"] == true,
+                    deadline: task["deadline"] == true,
+                    overdue: task["overdue"] == true,
+                })
+                .collect(),
+        },
+    }
 }
 
 /// Projects a new agent can start in, once each and by name.

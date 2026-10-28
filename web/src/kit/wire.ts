@@ -213,3 +213,88 @@ export interface Project {
 	cwd: string;
 }
 
+export interface OverviewAgent {
+	/** An ended conversation's history handle, which `resume` takes. */
+	id: string;
+	title: string;
+	provider: string;
+	project: string;
+	state: TopicState;
+	/** What it is doing or asks, when the provider says. */
+	detail: string;
+	updated_ms: number;
+	/** Its app chat, when it has one. */
+	topic?: string;
+	conversation_key: string;
+}
+
+export interface OverviewProject {
+	name: string;
+	attention: number;
+	running: number;
+	ready: number;
+}
+
+/** Why a schedule needs attention. */
+export type ScheduleProblem = "failed" | "uncertain" | "recovery";
+
+export interface OverviewSchedule {
+	id: string;
+	provider: string;
+	project: string;
+	/** The prompt's first line. */
+	prompt: string;
+	/** A personal hub reminder. */
+	reminder: boolean;
+	next_ms?: number;
+	problem?: ScheduleProblem;
+	at_ms?: number;
+}
+
+export interface OverviewSchedules {
+	available: boolean;
+	worker_running: boolean;
+	/** The soonest first. */
+	next: OverviewSchedule[];
+	problems: OverviewSchedule[];
+}
+
+export interface OverviewTask {
+	id: string;
+	title: string;
+	project?: string;
+	due_ms?: number;
+	all_day: boolean;
+	deadline: boolean;
+	overdue: boolean;
+}
+
+export interface OverviewTasks {
+	/** Off or unreadable: no items, never a partial list. */
+	available: boolean;
+	timezone: string;
+	/** Captures still waiting for the Master. */
+	pending: number;
+	/** Overdue, due, or starting by the end of today; overdue first. */
+	items: OverviewTask[];
+}
+
+/**
+ * The dashboard: agents by what they need, conversations that ended in the
+ * last day, the next scheduled runs, and today's personal tasks.
+ */
+export interface Overview {
+	as_of_ms: number;
+	/** A question or an approval, the longest waiting first. */
+	attention: OverviewAgent[];
+	/** The most recent first. */
+	running: OverviewAgent[];
+	/** Waiting for a prompt, the most recent first. */
+	ready: OverviewAgent[];
+	/** Exited in the last day, the newest first. */
+	ended: OverviewAgent[];
+	projects: OverviewProject[];
+	schedules: OverviewSchedules;
+	tasks: OverviewTasks;
+}
+
