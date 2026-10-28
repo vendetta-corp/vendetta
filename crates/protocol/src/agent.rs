@@ -20,7 +20,7 @@ impl State {
             Self::Input => "WAITING",
             Self::Approval => "APPROVAL",
             Self::Idle => "IDLE",
-            Self::Unknown => "DETECTED",
+            Self::Unknown => "UNKNOWN",
         }
     }
     pub fn priority(self) -> u8 {
