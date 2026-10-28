@@ -5,6 +5,7 @@ import base64
 import re
 import fcntl
 import json
+import tomllib
 import os
 from pathlib import Path
 import pty
@@ -71,6 +72,20 @@ def key(*keys):
     tmux("send-keys", "-t", chooser, *keys)
     time.sleep(0.2)
     drain()
+
+
+def cycle_to_all():
+    """Escape returns to the configured view; only All lists plain terminals.
+    Press c exactly as often as the installed config's view needs: raw output
+    carries screen diffs, so the view label cannot be read back reliably."""
+    order = ["all", "agents", "codex", "omp", "claude", "opencode", "gemini", "aider"]
+    config = Path(ENV.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "muxscope" / "config.toml"
+    try:
+        view = tomllib.loads(config.read_text()).get("view", "agents")
+    except FileNotFoundError:
+        view = "agents"
+    for _ in range((len(order) - order.index(view)) % len(order)):
+        raw(b"c")
 
 
 def raw(data):
@@ -210,7 +225,13 @@ for count in range(900):
         tmux("resize-window", "-t", fixture, "-x", "200", "-y", "80")
         wait_for(lambda: tmux("display-message", "-p", "-t", fixture, "#{pane_title}") == "Muxscope live OSC title",
                  "OSC title did not reach tmux")
-        key("Escape")  # Clear the agent filter to find our non-agent terminal fixture.
+        key("Escape")  # Clear filters; Esc returns to the configured view.
+        # Our non-agent terminal fixture shows only in the All view.
+        for _ in range(9):
+            if screen().splitlines()[2].lstrip().startswith("ALL"):
+                break
+            key("c")
+        assert screen().splitlines()[2].lstrip().startswith("ALL"), screen()
         key("/")
         tmux("send-keys", "-t", chooser, "-l", "--", f"{SESSION} {fixture}")
         key("Enter")
@@ -297,7 +318,8 @@ for count in range(900):
 
         # Keep all direct-jump targets visible for the 18-row alphabet test.
         jump_config = Path(temp) / "jump-config.toml"
-        jump_config.write_text("[history]\nenabled = false\n")
+        # All sessions: the jump targets are plain terminals, not agents.
+        jump_config.write_text('view = "all"\n[history]\nenabled = false\n')
         command = [str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(jump_config)]
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
@@ -353,11 +375,11 @@ for count in range(900):
             wait_for(lambda: len(image_ids()) == 2, "popup swallowed a provider icon transmission")
         wire.clear()
         raw(b"\x1b")
-        # tmux can redraw only "LL" over "AGENTS", so raw bytes need not contain
-        # "ALL". Navigating to the non-agent fixture below verifies filter clearing.
-        # Wait for it before typing: Escape and "/" in one read are Alt+/, and the
-        # search would then arrive as commands.
-        wait_for(lambda: b"LL" in wire, "popup Escape did not show every session")
+        # Escape keeps the configured view, so the non-agent fixture is reached
+        # by cycling views to All. Pause before typing: Escape and "/" in one
+        # read are Alt+/, and the search would then arrive as commands.
+        time.sleep(0.5)
+        cycle_to_all()
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
@@ -383,7 +405,8 @@ for count in range(900):
         raw(b"g")  # History starts focused; switch to the tree for our non-agent fixture.
         wire.clear()
         raw(b"\x1b")
-        wait_for(lambda: b"LL" in wire, "Alt+d Escape did not show every session")
+        time.sleep(0.5)  # Escape alone, not Alt+/ with the search that follows.
+        cycle_to_all()
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not start with history focus")
