@@ -377,7 +377,7 @@ impl Manager {
         let blank = if existing {
             let mut blank = fields.clone();
             blank[0].clear();
-            blank[1] = match &seed.timezone {
+            blank[1] = match seed.timezone.clone().or_else(crate::scheduling::local_zone) {
                 Some(zone) => format!("0 9 * * * {zone}"),
                 None => "0 9 * * *".into(),
             };

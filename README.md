@@ -632,8 +632,9 @@ muxscope schedule disable --id review   # also: enable, remove
 - Cron has five numeric fields (minute, hour, day, month, weekday) with lists,
   ranges, and steps. Sunday is 0 or 7. When both day fields are restricted, either
   one matching is enough.
-- `--timezone` takes an IANA zone; without it, schedules use UTC. A zoned schedule
-  follows local clock time through daylight saving:
+- `--timezone` takes an IANA zone; without it, schedules use UTC. A new schedule in
+  the chooser starts in this machine's zone. A zoned schedule follows local clock
+  time through daylight saving:
   - a local time that repeats when clocks go back runs once;
   - a time skipped when clocks go forward runs right after the jump.
 - `--at` takes an RFC 3339 time with whole seconds and an explicit offset. A

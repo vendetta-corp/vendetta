@@ -61,8 +61,8 @@ def main():
             time.sleep(.15)
 
         def replace(old, new):
-            for _ in old:
-                key('BSpace')
+            # The whole field: a new schedule's timing also names the local zone.
+            key('-N', str(len(old) + 48), 'BSpace')
             text(new)
 
         def record(identifier):
