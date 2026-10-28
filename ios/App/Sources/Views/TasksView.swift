@@ -7,7 +7,10 @@ struct TasksView: View {
     @Environment(AppModel.self) private var model
     /// Only this project's tasks, when set; new tasks are filed under it.
     var project: String? = nil
+    /// A task to open in its editor once the list has it, as the overview asks.
+    var open: String? = nil
     @State private var editing: TaskEditor.Target?
+    @State private var opened = false
     /// Tasks with a change on its way, shown with a spinner.
     @State private var working: Set<String> = []
     /// Completed here this session, kept visible so they can be reopened.
@@ -52,6 +55,13 @@ struct TasksView: View {
             TaskEditor(target: target, zone: model.tasks?.timezone ?? TimeZone.current.identifier)
         }
         .onAppear { model.refreshTasks() }
+        .onChange(of: model.tasks?.tasks.map(\.id), initial: true) { openNamedTask() }
+    }
+
+    private func openNamedTask() {
+        guard !opened, let open, let task = model.tasks?.tasks.first(where: { $0.id == open }) else { return }
+        opened = true
+        editing = .edit(task)
     }
 
     /// The hub's tasks, or one project's.
