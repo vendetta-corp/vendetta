@@ -317,9 +317,10 @@ messaging is explicitly configured.
   never persist prompts, answers, messages, or tool arguments in Muxscope state.
 - Preserve other hooks, extensions, and existing config when installing.
 - Dictation submits only to the one agent the focused terminal shows as recording
-  starts (the active pane of its tmux client, or one running in it directly), or the unique
-  Master with `--master`, through `send_message` and its input guards. Ambiguity
-  or no agent pastes; a rejected or missing agent leaves the text on the clipboard.
+  starts (the active pane of its tmux client, or one running in it directly); with
+  no such terminal focused, the one in the active pane of the worker's most recently
+  used tmux client; or the unique Master with `--master`, through `send_message`
+  and its input guards. Ambiguity or no agent pastes; a rejected or missing agent leaves the text on the clipboard.
   Never retry an uncertain submission or paste after one. The Hyprland frontend's
   cancel key is a Hyprland bind only while the session records or transcribes; a
   keepalive holds it, so Hyprland drops it if the frontend dies. The plugin reports

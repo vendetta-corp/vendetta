@@ -1,6 +1,7 @@
 //! The agent a transcript is submitted to instead of pasted: the one shown in
-//! the window that had focus, or Master. Both are found through the worker,
-//! which also submits the prompt with its usual input guards.
+//! the window that had focus, else the one in the tmux client used last, or
+//! Master. They are found through the worker, which also submits the prompt
+//! with its usual input guards.
 use anyhow::{Result, anyhow, bail};
 use muxscope_dictation::Recipient;
 use muxscope_protocol::{Client, InputBlockReason, uncertain};
@@ -175,18 +176,33 @@ fn list(client: &Client) -> Result<Vec<Agent>, String> {
 
 /// The one agent shown in the window of `pid`: in the active pane of the
 /// worker's tmux clients running there, or running there directly. Several
-/// panes or agents could be the one with focus, so they paste instead.
+/// panes or agents could be the one with focus, so they paste instead. A
+/// window with neither, such as a browser, gets the last used client's.
 fn in_window(client: &Client, pid: u32) -> Pick {
     let agents = list(client)?;
     // A tmux server that is not running has no clients.
-    let clients = Tmux::new(&client.welcome().tmux_socket)
-        .call(&["list-clients", "-F", "#{client_pid}\x1f#{pane_id}"])
+    let listed = Tmux::new(&client.welcome().tmux_socket)
+        .call(&[
+            "list-clients",
+            "-F",
+            "#{client_pid}\x1f#{pane_id}\x1f#{client_activity}",
+        ])
         .unwrap_or_default();
-    let panes: BTreeSet<&str> = clients
+    let clients: Vec<(u32, &str, u64)> = listed
         .lines()
-        .filter_map(|line| line.split_once('\x1f'))
-        .filter(|(client, _)| client.parse().is_ok_and(|client| descendant(client, pid)))
-        .map(|(_, pane)| pane)
+        .filter_map(|line| {
+            let mut fields = line.split('\x1f');
+            Some((
+                fields.next()?.parse().ok()?,
+                fields.next()?,
+                fields.next()?.parse().ok()?,
+            ))
+        })
+        .collect();
+    let panes: BTreeSet<&str> = clients
+        .iter()
+        .filter(|(client, _, _)| descendant(*client, pid))
+        .map(|(_, pane, _)| *pane)
         .collect();
     let direct: Vec<&Agent> = agents
         .iter()
@@ -197,6 +213,7 @@ fn in_window(client: &Client, pid: u32) -> Pick {
             .iter()
             .filter(|agent| panes.contains(agent.pane.as_str()))
             .collect(),
+        (0, 0) => last_used(&agents, &clients),
         (0, _) => direct,
         _ => Vec::new(),
     };
@@ -204,6 +221,14 @@ fn in_window(client: &Client, pid: u32) -> Pick {
         [agent] => Some((agent.clone(), name(agent))),
         _ => None,
     })
+}
+
+/// The agents in the active pane of the tmux client used most recently.
+fn last_used<'a>(agents: &'a [Agent], clients: &[(u32, &str, u64)]) -> Vec<&'a Agent> {
+    let Some((_, pane, _)) = clients.iter().max_by_key(|(_, _, activity)| *activity) else {
+        return Vec::new();
+    };
+    agents.iter().filter(|agent| agent.pane == *pane).collect()
 }
 
 /// Short enough for the overlay.
@@ -246,6 +271,28 @@ mod tests {
             prompt("  one\r\ntwo\rthree\tfour\u{7}  \n"),
             "one\ntwo\nthree\tfour"
         );
+    }
+
+    #[test]
+    fn with_no_terminal_focused_the_last_used_clients_agent_is_picked() {
+        let agent = |id: &str, pane: &str| Agent {
+            id: id.into(),
+            pid: 1,
+            pane: pane.into(),
+            project: "p".into(),
+            title: String::new(),
+            provider: "codex".into(),
+        };
+        let agents = [agent("a1", "%1"), agent("a2", "%2")];
+        let clients = [(10, "%1", 100), (11, "%2", 300), (12, "%3", 200)];
+        let picked: Vec<&str> = last_used(&agents, &clients)
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect();
+        assert_eq!(picked, ["a2"]);
+        // A shell in the last used client's pane is no agent.
+        assert!(last_used(&agents, &[(12, "%3", 200)]).is_empty());
+        assert!(last_used(&agents, &[]).is_empty());
     }
 
     #[test]

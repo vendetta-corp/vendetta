@@ -374,6 +374,22 @@ def smoke(owned, binary, sink, work, master, focus):
         assert work.read_bytes() == before, 'The focused agent got a Master prompt'
         print('PASS --master sends to Master whatever has focus')
 
+        # Another app has focus, such as a browser: a process with no tmux
+        # client in it. The agent of the client used last gets the prompt.
+        browser = subprocess.Popen(['sleep', '60'])
+        try:
+            before = (work.read_bytes(), master.read_bytes())
+            lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(browser.pid)})
+            deliver = delivered(lines)
+            assert deliver['intent'] == 'clipboard_only', deliver
+            assert event(lines, 'completed')['title'] == 'Sent', owned.report('Not sent to the last agent')()
+            wait_for(lambda: deliver['transcript'].encode() in work.read_bytes()[len(before[0]):],
+                     lambda: f'The last used agent did not get the prompt: {work.read_bytes()!r}')
+            assert master.read_bytes() == before[1], 'Master got the prompt'
+        finally:
+            browser.kill()
+        print('PASS with no terminal focused, the agent of the tmux client used last gets the transcript')
+
         start = len(owned.lines())
         owned.cli('start')
         wait_for(lambda: 'listening' in owned.phases(start), owned.report('The canceling session did not listen'))
