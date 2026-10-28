@@ -1082,7 +1082,7 @@ fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option
 }
 
 /// Markdown reduced to one plain, visible paragraph of at most REPLY_CHARS.
-fn excerpt(text: &str) -> String {
+pub(crate) fn excerpt(text: &str) -> String {
     let plain = text
         .replace("**", "")
         .replace('`', "")
