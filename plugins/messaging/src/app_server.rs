@@ -258,6 +258,15 @@ fn send(socket: &mut WebSocket<TcpStream>, value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// One event goes as it is; several go as one `events` frame up to `seq`.
+fn send_events(socket: &mut WebSocket<TcpStream>, events: &[Arc<String>], seq: u64) -> Result<()> {
+    match events {
+        [] => Ok(()),
+        [event] => Ok(socket.send(Message::text(event.as_str()))?),
+        _ => send(socket, &crate::app::batch(events, seq)),
+    }
+}
+
 fn read_json(socket: &mut WebSocket<TcpStream>) -> Result<Option<Value>> {
     match socket.read() {
         Ok(Message::Text(text)) => Ok(Some(
@@ -392,7 +401,7 @@ fn session(
     cursor: u64,
 ) -> Result<()> {
     socket.get_ref().set_read_timeout(Some(SLICE))?;
-    let mut cursor = {
+    let (first, missed, mut cursor) = {
         let state = shared.hub.lock();
         match state.events_after(epoch, cursor) {
             Some(events) => {
@@ -402,18 +411,16 @@ fn session(
                     device: device.to_owned(),
                     features: shared.features(),
                 };
-                send(socket, &wire::frame("welcome", &welcome))?;
-                for event in events {
-                    socket.send(Message::text(event.as_str()))?;
-                }
+                (wire::frame("welcome", &welcome), events, state.seq)
             }
             None => {
                 let snapshot = state.snapshot(device, shared.features());
-                send(socket, &wire::frame("snapshot", &snapshot))?;
+                (wire::frame("snapshot", &snapshot), Vec::new(), state.seq)
             }
         }
-        state.seq
     };
+    send(socket, &first)?;
+    send_events(socket, &missed, cursor)?;
     let mut epoch = shared.hub.lock().epoch.clone();
     let mut last_frame = Instant::now();
     let mut last_ping = Instant::now();
@@ -500,9 +507,7 @@ fn session(
         if let Some(snapshot) = resync {
             send(socket, &snapshot)?;
         }
-        for event in events {
-            socket.send(Message::text(event.as_str()))?;
-        }
+        send_events(socket, &events, cursor)?;
         for payload in direct {
             send(socket, &payload)?;
         }

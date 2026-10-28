@@ -1,0 +1,190 @@
+{
+  "description": "Missed events arrive after the welcome as one `events` batch holding each message's and topic's latest copy in its first place; the client applies them in one pass and takes the batch's `seq`.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "delivery": "delivered",
+          "from": "owner",
+          "history": false,
+          "id": "101",
+          "text": "fix it"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "102",
+          "text": ""
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "103",
+          "text": "Fixed"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 103,
+        "state": "idle",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 0
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [
+        {
+          "format": "plain",
+          "from": "owner",
+          "id": "101",
+          "kind": "text",
+          "same": [
+            "6b8f4961ce7644cd"
+          ],
+          "text": "fix it",
+          "topic": "t1",
+          "ts": 1700000000101
+        }
+      ],
+      "queues": [],
+      "root_read": "0",
+      "seq": 10,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "master": false,
+          "read": "0",
+          "state": "running",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "seq": 17,
+      "type": "welcome"
+    },
+    {
+      "events": [
+        {
+          "message": {
+            "format": "progress",
+            "from": "agent",
+            "id": "102",
+            "kind": "text",
+            "responses": [
+              "Looking",
+              "Found it"
+            ],
+            "same": [
+              "6fd23223f8ec321f",
+              "61275bd02df591b5"
+            ],
+            "spoken": [
+              "Looking.",
+              "Found it."
+            ],
+            "text": "",
+            "topic": "t1",
+            "ts": 1700000000102
+          },
+          "seq": 11,
+          "type": "message"
+        },
+        {
+          "id": "101",
+          "seq": 12,
+          "type": "delivered"
+        },
+        {
+          "seq": 14,
+          "topic": {
+            "created_ms": 1700000000000,
+            "group": "g1",
+            "id": "t1",
+            "master": false,
+            "read": "0",
+            "state": "idle",
+            "title": "Fix it"
+          },
+          "type": "topic"
+        },
+        {
+          "message": {
+            "format": "markdown",
+            "from": "agent",
+            "id": "103",
+            "kind": "text",
+            "same": [
+              "af4c0cd8faa31f95"
+            ],
+            "spoken": [
+              "Fixed."
+            ],
+            "text": "Fixed",
+            "topic": "t1",
+            "ts": 1700000000103
+          },
+          "seq": 15,
+          "type": "message"
+        },
+        {
+          "seq": 16,
+          "topic": "t1",
+          "type": "read",
+          "upto": "103"
+        }
+      ],
+      "seq": 17,
+      "type": "events"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "104",
+        "kind": "text",
+        "same": [
+          "d836538983727b76"
+        ],
+        "spoken": [
+          "Replayed."
+        ],
+        "text": "Replayed",
+        "topic": "t1",
+        "ts": 1700000000104
+      },
+      "seq": 17,
+      "type": "message"
+    }
+  ]
+}

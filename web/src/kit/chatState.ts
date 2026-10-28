@@ -5,6 +5,7 @@ import {
   type Message,
   type ProjectGroup,
   type Topic,
+  arr,
   bool,
   fromWire,
   fromWireTopic,
@@ -186,6 +187,18 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       return [state, [{ type: "pushRegistered" }]];
     case "pong":
       return [state, []];
+    case "events": {
+      // Several events at once, such as the missed ones after a reconnect.
+      let next = state;
+      const effects: Effect[] = [];
+      for (const event of arr(f.events)) {
+        const [after, more] = apply(next, event);
+        next = after;
+        effects.push(...more);
+      }
+      const seq = num(f.seq);
+      return [seq === undefined || seq <= next.seq ? next : { ...next, seq }, effects];
+    }
     default: {
       const seq = num(f.seq);
       if (seq === undefined || seq <= state.seq) return [state, []];

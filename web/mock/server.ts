@@ -648,7 +648,10 @@ Bun.serve({
           const cursor = Number(frame.cursor ?? 0);
           if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
             ws.send(JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features }));
-            for (const entry of log) if (entry.seq > cursor) ws.send(entry.frame);
+            // Missed events come as one batch, like the server's.
+            const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
+            if (missed.length === 1) ws.send(missed[0]);
+            else if (missed.length) ws.send(`{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
             return;
           }
           return ws.send(JSON.stringify(snapshot()));

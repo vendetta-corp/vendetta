@@ -244,6 +244,36 @@ fn resume_replays_missed_events_and_resyncs_otherwise() {
 }
 
 #[test]
+fn a_batch_keeps_each_subject_once_in_its_first_place() {
+    let events: Vec<Arc<String>> = [
+        json!({"type": "message", "seq": 1, "message": {"id": "5", "text": "a"}}),
+        json!({"type": "topic", "seq": 2, "topic": {"id": "t1", "state": "running"}}),
+        json!({"type": "edit", "seq": 3, "message": {"id": "5", "text": "ab"}}),
+        json!({"type": "delivered", "seq": 4, "id": "4"}),
+        json!({"type": "edit", "seq": 5, "message": {"id": "6", "text": "x"}}),
+        json!({"type": "edit", "seq": 6, "message": {"id": "5", "text": "abc"}}),
+        json!({"type": "topic", "seq": 7, "topic": {"id": "t1", "state": "idle"}}),
+        json!({"type": "read", "seq": 8, "topic": null, "upto": "4"}),
+        json!({"type": "read", "seq": 9, "topic": "t1", "upto": "5"}),
+        json!({"type": "read", "seq": 10, "topic": "t1", "upto": "6"}),
+    ]
+    .iter()
+    .map(|event| Arc::new(event.to_string()))
+    .collect();
+    assert_eq!(
+        batch(&events, 10),
+        json!({"type": "events", "seq": 10, "events": [
+            {"type": "message", "seq": 1, "message": {"id": "5", "text": "abc"}},
+            {"type": "topic", "seq": 2, "topic": {"id": "t1", "state": "idle"}},
+            {"type": "delivered", "seq": 4, "id": "4"},
+            {"type": "edit", "seq": 5, "message": {"id": "6", "text": "x"}},
+            {"type": "read", "seq": 8, "topic": null, "upto": "4"},
+            {"type": "read", "seq": 9, "topic": "t1", "upto": "6"},
+        ]})
+    );
+}
+
+#[test]
 fn read_markers_sync_and_drive_unread_counts() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
