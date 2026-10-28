@@ -75,6 +75,7 @@ struct Persisted {
     last_id: u64,
 }
 
+#[derive(Clone)]
 pub(crate) struct Blob {
     pub bytes: Arc<Vec<u8>>,
     pub mime: String,
@@ -677,6 +678,10 @@ impl State {
             blob.bytes.len() <= MAX_BLOB_BYTES / 4,
             "Attachment exceeds the app media bound"
         );
+        // The same page in another reply is already held.
+        if self.blobs.contains_key(&id) {
+            return Ok(());
+        }
         self.blob_bytes += blob.bytes.len();
         self.blobs.insert(id.clone(), blob);
         self.blob_order.push_back(id);
@@ -823,19 +828,14 @@ impl App {
             String::new(),
         );
         content(&message.payload)?.apply(&mut body);
-        for (index, path) in message.payload["pages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
+        for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path
                 .as_str()
                 .and_then(|path| read_page(Path::new(path), &self.pages))
             else {
                 continue;
             };
-            let blob = format!("p{id}-{index}");
+            let blob = page_blob_id(&page);
             let size = page.bytes.len();
             state.add_blob(
                 blob.clone(),
@@ -928,6 +928,33 @@ fn read_page(path: &Path, directory: &Path) -> Option<Page> {
     let bytes = std::fs::read(&path).ok()?;
     let name = path.file_stem()?.to_string_lossy().into_owned();
     Some(Page { name, bytes })
+}
+
+/// A page's blob ID names its file and pins its content, so the page can be
+/// read again from the folder once the server no longer holds it.
+fn page_blob_id(page: &Page) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(&page.bytes);
+    let hash: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("p{hash}.{}", page.name)
+}
+
+/// A page by its blob ID, from the folder, while its file still holds the
+/// same content.
+pub(crate) fn stored_page(id: &str, directory: &Path) -> Option<Blob> {
+    let (_, name) = id.strip_prefix('p')?.split_once('.')?;
+    let page = read_page(&directory.join(format!("{name}.html")), directory)?;
+    (page_blob_id(&page) == id).then(|| Blob {
+        bytes: Arc::new(page.bytes),
+        mime: "text/html".into(),
+        owner: false,
+        topic: None,
+        file_name: Some(page.name),
+        duration: None,
+    })
 }
 
 /// A rendered payload's content, including router-injected buttons.

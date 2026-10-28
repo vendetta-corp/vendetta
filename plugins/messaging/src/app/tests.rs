@@ -508,6 +508,15 @@ fn replies_carry_linked_pages_from_the_pages_folder_only() {
     let stored = state.blobs.get(blob["id"].as_str().unwrap()).unwrap();
     assert_eq!(stored.bytes.as_slice(), b"<html><body>TCP</body></html>");
     assert!(!stored.owner);
+    // A server that no longer holds the page reads it again from the folder,
+    // until the file changes.
+    let id = blob["id"].as_str().unwrap();
+    let again = crate::app::stored_page(id, &pages).unwrap();
+    assert_eq!(again.bytes.as_slice(), b"<html><body>TCP</body></html>");
+    assert_eq!(again.file_name.as_deref(), Some("tcp handshake"));
+    std::fs::write(pages.join("tcp handshake.html"), "<html>changed</html>").unwrap();
+    assert!(crate::app::stored_page(id, &pages).is_none());
+    assert!(crate::app::stored_page("p0011223344556677.escape", &pages).is_none());
     // Plain replies never look for pages.
     drop(state);
     assert!(
