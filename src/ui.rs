@@ -2735,7 +2735,7 @@ impl App {
             }),
             Constraint::Min(1),
             Constraint::Length(if compact {
-                if self.error.is_empty() { 0 } else { 1 }
+                u16::from(!self.error.is_empty() || self.worker_error.is_some())
             } else {
                 2
             }),
@@ -3320,8 +3320,12 @@ impl App {
         } else {
             format!("{first_hint} is the first visible row")
         };
+        // Compact mode has no header, where the worker's problem shows.
+        let worker_error = self.worker_error.as_ref().filter(|_| compact);
         let footer = if !self.error.is_empty() {
             self.error.clone()
+        } else if let Some(error) = worker_error {
+            clean(error)
         } else if !self.notice.is_empty() {
             self.notice.clone()
         } else if self.interaction.is_some() {
@@ -3390,13 +3394,15 @@ impl App {
         };
         frame.render_widget(
             Paragraph::new(footer)
-                .style(Style::default().fg(if !self.error.is_empty() {
-                    RED
-                } else if !self.notice.is_empty() {
-                    GREEN
-                } else {
-                    MUTED
-                }))
+                .style(
+                    Style::default().fg(if !self.error.is_empty() || worker_error.is_some() {
+                        RED
+                    } else if !self.notice.is_empty() {
+                        GREEN
+                    } else {
+                        MUTED
+                    }),
+                )
                 .wrap(Wrap { trim: true }),
             layout[3],
         );
@@ -6175,6 +6181,28 @@ mod tests {
                 .replace('\u{a0}', " ")
                 .contains("n new agent")
         );
+    }
+
+    #[test]
+    fn a_compact_chooser_says_why_the_worker_is_unavailable() {
+        let mut app = App::new(Config {
+            view: View::All,
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.panes = panes();
+        app.rebuild();
+        app.worker_error = Some("The Muxscope worker is not running".into());
+        // Wide, the header says it; compact, the bottom line does.
+        assert!(rendered(&mut app, 160, 44).contains("The Muxscope worker is not running"));
+        let compact = rendered(&mut app, 60, 20);
+        assert!(!compact.contains("MUXSCOPE"), "{compact}");
+        assert!(
+            compact.contains("The Muxscope worker is not running"),
+            "{compact}"
+        );
+        app.worker_error = None;
+        assert!(!rendered(&mut app, 60, 20).contains("worker"));
     }
 
     #[test]
