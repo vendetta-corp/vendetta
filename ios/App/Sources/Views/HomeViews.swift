@@ -45,13 +45,16 @@ struct HistoryList: View {
                 ContentUnavailableView.search(text: query)
             }
             if !live.isEmpty {
-                Section("Live") { ForEach(live) { row($0) } }
+                Section { ForEach(live) { row($0) } } header: { header("Live", count: live.count) }
             }
             if !exited.isEmpty {
-                Section("Exited") { ForEach(exited) { row($0) } }
+                Section { ForEach(exited) { row($0) } } header: { header("Exited", count: exited.count) }
             }
         }
         .listStyle(.plain)
+        // As dense as the chat list: headers sit right on their rows.
+        .listSectionSpacing(0)
+        .environment(\.defaultMinListHeaderHeight, 0)
         .refreshable { await model.refreshHistory() }
         .task {
             await model.refreshHistory()
@@ -69,6 +72,17 @@ struct HistoryList: View {
         }
     }
 
+    /// Small, like the chat list's project headers.
+    private func header(_ title: String, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .textCase(nil)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+    }
+
     private func row(_ entry: HistoryEntry) -> some View {
         Button {
             if let topic = entry.topic, model.state.topics[topic] != nil, !entry.exited {
@@ -82,6 +96,7 @@ struct HistoryList: View {
             HistoryRow(entry: entry)
         }
         .buttonStyle(.plain)
+        .listRowInsets(TopicRow.insets)
         .swipeActions(edge: .trailing) {
             if entry.exited {
                 Button { resuming = entry } label: { Label("Resume", systemImage: "play.fill") }.tint(.green)
@@ -129,7 +144,6 @@ struct HistoryRow: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint(entry.exited ? "Resumes this conversation" : "Opens its chat")
