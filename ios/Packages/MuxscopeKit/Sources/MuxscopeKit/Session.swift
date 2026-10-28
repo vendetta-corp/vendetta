@@ -9,6 +9,13 @@ public protocol SocketConnection: AnyObject, Sendable {
 
 public protocol SocketFactory: Sendable {
     func connect(_ url: URL) async throws -> SocketConnection
+    /// Its connections turn the server's deflated binary frames back into
+    /// text, so the handshake asks for them.
+    var inflates: Bool { get }
+}
+
+extension SocketFactory {
+    public var inflates: Bool { false }
 }
 
 public enum Credentials: Equatable, Sendable {
@@ -179,18 +186,20 @@ public actor Session {
     func connectOnce() async throws -> Bool {
         let socket = try await factory.connect(url)
         self.socket = socket
+        var first: [String: JSON]
         switch credentials {
         case .pairing(let code, let name):
-            try await socket.send(JSON.object(["type": "pair", "code": .string(code), "device_name": .string(name)]).serialized())
+            first = ["type": "pair", "code": .string(code), "device_name": .string(name)]
         case .token(let token):
             let point = fresh ? (epoch: "", seq: UInt64(0)) : await resume()
             fresh = false
-            try await socket.send(
-                JSON.object([
-                    "type": "hello", "token": .string(token), "epoch": .string(point.epoch),
-                    "cursor": .string(String(point.seq)),
-                ]).serialized())
+            first = [
+                "type": "hello", "token": .string(token), "epoch": .string(point.epoch),
+                "cursor": .string(String(point.seq)),
+            ]
         }
+        if factory.inflates { first["compress"] = "deflate" }
+        try await socket.send(JSON.object(first).serialized())
         lastFrame = Date()
         // Each ping gets a pong; a silent link is closed so receive fails fast.
         let pinger = Task { [pingInterval] in
@@ -247,6 +256,8 @@ public actor Session {
             session = URLSession(configuration: configuration)
         }
 
+        public var inflates: Bool { true }
+
         public func connect(_ url: URL) async throws -> SocketConnection {
             let task = session.webSocketTask(with: url)
             task.maximumMessageSize = 48 * 1024 * 1024
@@ -265,7 +276,10 @@ public actor Session {
         func receive() async throws -> String {
             switch try await task.receive() {
             case .string(let text): return text
-            case .data(let data): return String(decoding: data, as: UTF8.self)
+            case .data(let data):
+                // A long frame, deflated as the handshake asked.
+                let text = try (data as NSData).decompressed(using: .zlib) as Data
+                return String(decoding: text, as: UTF8.self)
             @unknown default: return ""
             }
         }

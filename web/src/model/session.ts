@@ -20,6 +20,12 @@ export interface SessionOptions {
   onState: (state: LinkState) => void;
 }
 
+/** A deflated frame's JSON text (RFC 1951, no header). */
+async function inflate(data: ArrayBuffer): Promise<string> {
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Response(stream).text();
+}
+
 export class Session {
   private socket?: WebSocket;
   private backoff = new Backoff();
@@ -117,16 +123,21 @@ export class Session {
       return;
     }
     this.socket = socket;
+    socket.binaryType = "arraybuffer";
     let refused = false;
     socket.onopen = () => {
       this.lastFrame = Date.now();
+      let first: Record<string, unknown>;
       if (this.credentials.kind === "pairing") {
-        socket.send(JSON.stringify({ type: "pair", code: this.credentials.code, device_name: this.credentials.deviceName }));
+        first = { type: "pair", code: this.credentials.code, device_name: this.credentials.deviceName };
       } else {
         const point = this.fresh ? { epoch: "", seq: 0 } : this.options.resume();
         this.fresh = false;
-        socket.send(JSON.stringify({ type: "hello", token: this.credentials.token, epoch: point.epoch, cursor: String(point.seq) }));
+        first = { type: "hello", token: this.credentials.token, epoch: point.epoch, cursor: String(point.seq) };
       }
+      // Long frames then come deflated, about a fifth of their size.
+      if (typeof DecompressionStream !== "undefined") first.compress = "deflate";
+      socket.send(JSON.stringify(first));
       const interval = (this.options.pingInterval ?? 25) * 1000;
       clearInterval(this.pinger);
       // Each ping gets a pong; a silent link is closed so it reconnects quickly.
@@ -138,11 +149,24 @@ export class Session {
         if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" }));
       }, interval);
     };
+    // A deflated frame is inflated first; later frames wait for it, in order.
+    let inflating: Promise<void> | undefined;
     socket.onmessage = (event) => {
       this.lastFrame = Date.now();
+      const data: unknown = event.data;
+      if (typeof data === "string" && !inflating) return receive(data);
+      const step = (inflating ?? Promise.resolve()).then(async () =>
+        receive(typeof data === "string" ? data : await inflate(data as ArrayBuffer)),
+      );
+      inflating = step;
+      step.catch(() => socket.close()).finally(() => {
+        if (inflating === step) inflating = undefined;
+      });
+    };
+    const receive = (text: string) => {
       let frame: Record<string, unknown>;
       try {
-        frame = JSON.parse(String(event.data));
+        frame = JSON.parse(text);
       } catch {
         return;
       }

@@ -373,6 +373,26 @@ test("refreshes a chat to bring back a reply it missed", async ({ page }) => {
   await expect(page.locator(".toast")).toHaveText("Up to date");
 });
 
+test("takes long frames deflated and shows what they carry", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    const counted = window as unknown as { binary: number };
+    counted.binary = 0;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        this.addEventListener("message", (event) => {
+          if (event.data instanceof ArrayBuffer) counted.binary++;
+        });
+      }
+    };
+  });
+  await open(page);
+  // The snapshot is long enough to come deflated; the chat list is drawn from it.
+  expect(await page.evaluate(() => (window as unknown as { binary: number }).binary)).toBeGreaterThan(0);
+  await expect(row(page, "Checkout copy")).toBeVisible();
+});
+
 test("previews a chat's end beside its menu", async ({ page }) => {
   await open(page);
   await row(page, "Checkout copy").click({ button: "right" });

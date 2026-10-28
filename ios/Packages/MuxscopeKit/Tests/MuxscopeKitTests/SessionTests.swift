@@ -129,6 +129,8 @@ final class SessionTests: XCTestCase {
         let hello = try JSON.parse(factory.sent[1][0])
         XCTAssertEqual(hello["type"], "hello")
         XCTAssertEqual(hello["token"], "secret")
+        // A socket that cannot inflate never asks for deflated frames.
+        XCTAssertTrue(hello["compress"].isNull)
         XCTAssertEqual(hello["epoch"], "e")
         XCTAssertEqual(hello["cursor"], "3")
         await session.stop()

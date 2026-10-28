@@ -17,6 +17,7 @@ path = "src/main.rs"
 libc.workspace = true
 anyhow.workspace = true
 base64.workspace = true
+flate2.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 clap.workspace = true

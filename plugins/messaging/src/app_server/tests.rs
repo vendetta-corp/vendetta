@@ -144,6 +144,48 @@ fn pair(fixture: &Fixture) -> (Client, String, Value) {
 }
 
 #[test]
+fn a_client_that_asks_gets_long_frames_deflated() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("muxscope").unwrap();
+    for index in 0..30 {
+        app.create(&format!("✓ muxscope / Agent {index}"), Some(&group))
+            .unwrap();
+    }
+    let code = crate::app_devices::store_for(&fixture.directory)
+        .begin_pairing()
+        .unwrap();
+    let mut socket = connect(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"pair","code":code,"device_name":"Test iPhone","compress":"deflate"}),
+    );
+    // Short frames stay text; a long one is deflated JSON in a binary frame.
+    let Message::Text(paired) = socket.ws.read().unwrap() else {
+        panic!("a short frame was not text");
+    };
+    assert!(paired.as_str().contains("paired"));
+    let Message::Binary(bytes) = socket.ws.read().unwrap() else {
+        panic!("a long frame was not deflated");
+    };
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::DeflateDecoder::new(bytes.as_ref()),
+        &mut text,
+    )
+    .unwrap();
+    assert!(
+        text.len() >= DEFLATE_FROM && bytes.len() < text.len() / 2,
+        "{} -> {}",
+        text.len(),
+        bytes.len()
+    );
+    let snapshot: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(snapshot["topics"].as_array().unwrap().len(), 30);
+}
+
+#[test]
 fn other_paths_are_refused_before_any_message() {
     let fixture = fixture();
     assert!(tungstenite::connect(format!("ws://{}/other", fixture.address)).is_err());
