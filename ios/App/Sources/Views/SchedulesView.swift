@@ -63,7 +63,7 @@ struct SchedulesView: View {
                 .disabled(model.schedules == nil)
             }
         }
-        .sheet(isPresented: $creating) { ScheduleEditor(original: nil) }
+        .sheet(isPresented: $creating) { ScheduleEditor(original: nil, project: project) }
         .confirmationDialog("Start the scheduler?", isPresented: $confirmStart, titleVisibility: .visible) {
             Button("Start") { Task { await model.changeSchedule("start", .null, success: "Scheduler started") } }
         } message: {
@@ -438,6 +438,8 @@ struct ScheduleEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let original: Schedule?
+    /// The project a new schedule starts in, as from its schedules screen.
+    var project: String? = nil
 
     enum Repeat: String, CaseIterable, Identifiable {
         case daily = "Every Day", weekdays = "Weekdays", weekly = "Weekly", hourly = "Hourly", custom = "Custom"
@@ -461,6 +463,8 @@ struct ScheduleEditor: View {
     @State private var sessionFile: String?
     @State private var cwd = ""
     @State private var tmuxSession = ""
+    /// A folder the form filled in follows the project; one typed by hand stays.
+    @State private var filled = false
     @State private var prompt = ""
     @State private var saving = false
     /// The scheduler's reading of the draft's cron and zone.
@@ -507,6 +511,8 @@ struct ScheduleEditor: View {
             }
             .interactiveDismissDisabled(saving)
             .onAppear(perform: load)
+            .onChange(of: tmuxSession) { fillFolder() }
+            .onChange(of: model.projects) { fillFolder() }
         }
     }
 
@@ -575,7 +581,7 @@ struct ScheduleEditor: View {
                 TextField("Project (tmux session)", text: $tmuxSession)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                let projects = model.state.groups.values.map(\.name).sorted()
+                let projects = Set(model.state.groups.values.map(\.name) + model.projects.map(\.name)).sorted()
                 if !projects.isEmpty && !pinned {
                     Menu {
                         ForEach(projects, id: \.self) { name in Button(name) { tmuxSession = name } }
@@ -585,7 +591,14 @@ struct ScheduleEditor: View {
                     .accessibilityLabel("Choose Project")
                 }
             }
-            TextField("Folder", text: $cwd)
+            TextField(
+                "Folder",
+                text: Binding(
+                    get: { cwd },
+                    set: {
+                        cwd = $0
+                        filled = false
+                    }))
                 .font(.body.monospaced())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -684,11 +697,23 @@ struct ScheduleEditor: View {
         return nil
     }
 
+    /// The chosen project's folder, while the folder is one the form filled in.
+    private func fillFolder() {
+        let name = tmuxSession.trimmingCharacters(in: .whitespaces)
+        guard filled, let folder = model.projects.first(where: { $0.name == name })?.cwd else { return }
+        cwd = folder
+    }
+
     private func load() {
         guard let original else {
-            if tmuxSession.isEmpty, let first = model.state.groups.values.map(\.name).sorted().first {
+            filled = true
+            if tmuxSession.isEmpty, let first = project ?? model.state.groups.values.map(\.name).sorted().first {
                 tmuxSession = first
             }
+            if model.projects.isEmpty {
+                Task { await model.refreshProjects() }
+            }
+            fillFolder()
             return
         }
         id = original.id
