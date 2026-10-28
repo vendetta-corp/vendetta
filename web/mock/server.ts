@@ -178,6 +178,8 @@ messages.push(derive({
     [{ text: "Cancel", data: "q:hud:0:cancel-0" }],
   ],
 }));
+add({ topic: "t3", from: "owner", ts: now - 27 * minute, kind: "image", text: "Use this screenshot", format: "plain", blob: blob("image/svg+xml", svg(200, "Notes", 600, 400), { width: 600, height: 400 }), outcome: "rejected" });
+add({ topic: "t3", from: "agent", ts: now - 26 * minute, text: "Nothing was submitted. It is waiting for an approval in its terminal.", format: "plain" });
 add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
 const voice = blob("audio/wav", tone(3.2), { duration: 3 });
 add({ topic: "t4", from: "owner", ts: now - 300 * minute, kind: "voice", text: "", format: "plain", blob: voice, transcript: "Make the checkout copy shorter and friendlier.", outcome: "accepted" });

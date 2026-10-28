@@ -220,7 +220,9 @@ export const MessageRow = memo(function MessageRow({
     ...copyLinks(message.links ?? []),
     ...(message.delivery === "failed"
       ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
-      : []),
+      : message.delivery === "rejected"
+        ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }]
+        : []),
   ];
 
   let bubble = null;

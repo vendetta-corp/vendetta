@@ -91,8 +91,10 @@ struct MessageRow: View {
                 }
                 ShareLink(item: message.text) { Label("Share", systemImage: "square.and.arrow.up") }
             }
-            if message.delivery == .failed {
+            if message.delivery == .failed || message.delivery == .rejected {
                 Button { model.resend(message) } label: { Label("Send again", systemImage: "arrow.clockwise") }
+            }
+            if message.delivery == .failed {
                 Button(role: .destructive) { model.discard(message) } label: { Label("Discard", systemImage: "trash") }
             }
         }
