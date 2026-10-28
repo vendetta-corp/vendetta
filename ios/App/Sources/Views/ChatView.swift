@@ -441,16 +441,22 @@ struct DayHeader: View {
 }
 
 /// Pulling up past the newest message reloads the chat from the server, for
-/// a reply the app may have missed: a ring fills as it is pulled, a tick says
-/// letting go refreshes, and the arrow spins until the server answered.
+/// a reply the app may have missed: a ring fills as it is pulled and, once
+/// full, the arrow spins until the server answered, as the system's own pull
+/// to refresh starts while the finger is still down.
 struct PullUpToRefresh: ViewModifier {
     /// Changed by the chat's menu: refresh as if pulled.
     var trigger: Int
     var action: () async -> Bool
     @State private var pull: CGFloat = 0
+    /// How far the content's end sits above the bottom while nothing scrolls,
+    /// as in a chat too short to fill the screen; only a pull past it counts.
+    @State private var resting: CGFloat = 0
     @State private var interacting = false
+    @State private var scrolling = false
     @State private var phase = Phase.idle
-    static let distance: CGFloat = 72
+    /// Past the end, so about twice that of finger travel against the bounce.
+    static let distance: CGFloat = 50
 
     enum Phase: Equatable {
         case idle, refreshing, done(Bool)
@@ -465,23 +471,22 @@ struct PullUpToRefresh: ViewModifier {
     @ViewBuilder private func pulling(_ content: Content) -> some View {
         if #available(iOS 18, *) {
             content
+                .scrollBounceBehavior(.always, axes: .vertical)
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    // How far the content is pulled up past its end.
-                    let end = max(
-                        geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height,
-                        -geometry.contentInsets.top)
-                    return max(0, geometry.contentOffset.y - end)
-                } action: { previous, pulled in
-                    if interacting, phase == .idle, previous < Self.distance, pulled >= Self.distance {
-                        Haptics.select()
+                    // How far the content's end is above the bottom of what shows.
+                    geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
+                        - geometry.contentSize.height
+                } action: { _, beyond in
+                    if !scrolling { resting = max(0, beyond) }
+                    let pulled = max(0, beyond - resting)
+                    if interacting, phase == .idle, pull < Self.distance, pulled >= Self.distance {
+                        refresh()
                     }
                     pull = pulled
                 }
-                .onScrollPhaseChange { old, new in
+                .onScrollPhaseChange { _, new in
                     interacting = new == .interacting
-                    if old == .interacting, new != .interacting, pull >= Self.distance, phase == .idle {
-                        refresh()
-                    }
+                    scrolling = new != .idle
                 }
                 .overlay(alignment: .bottom) {
                     indicator
