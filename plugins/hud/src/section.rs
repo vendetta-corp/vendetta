@@ -40,6 +40,9 @@ pub struct Section {
     /// when 0. Built-in sections only.
     #[serde(skip_deserializing, skip_serializing_if = "is_zero")]
     pub lines: usize,
+    /// The card's text size instead of the HUD's. Built-in sections only.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f64>,
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -309,6 +312,7 @@ impl Section {
             peek: self.peek.min(MAX_ROWS),
             visible: self.visible.min(MAX_ROWS),
             lines: self.lines,
+            font_size: self.font_size,
         }
     }
 }

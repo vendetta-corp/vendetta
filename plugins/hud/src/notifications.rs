@@ -151,6 +151,7 @@ pub fn section(
         peek: fresh,
         visible: settings.visible,
         lines: settings.lines,
+        font_size: settings.font_size,
         ..Section::default()
     }
 }

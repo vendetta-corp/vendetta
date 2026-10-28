@@ -106,6 +106,16 @@ impl Section {
             Self::Notifications(_) => crate::notifications::ID,
         }
     }
+
+    /// The card's own text size, when it has one.
+    // Drawn here on Hyprland; the macOS app reads it from the section.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn font_size(&self) -> Option<f64> {
+        match self {
+            Self::Notifications(notifications) => notifications.font_size,
+            _ => None,
+        }
+    }
 }
 
 impl Hud {
@@ -151,6 +161,8 @@ pub struct Notifications {
     pub visible: usize,
     /// How many lines of what an agent said each shows.
     pub lines: usize,
+    /// The card's own text size, instead of the HUD's.
+    pub font_size: Option<f64>,
 }
 
 impl Default for Notifications {
@@ -160,6 +172,7 @@ impl Default for Notifications {
             max: 50,
             visible: 8,
             lines: 6,
+            font_size: None,
         }
     }
 }
@@ -268,9 +281,13 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
                     (1..=3600).contains(&notifications.seconds)
                         && (1..=100).contains(&notifications.max)
                         && (1..=50).contains(&notifications.visible)
-                        && (1..=50).contains(&notifications.lines),
+                        && (1..=50).contains(&notifications.lines)
+                        && notifications
+                            .font_size
+                            .is_none_or(|size| (6.0..=36.0).contains(&size)),
                     "plugins.hud notifications show for 1 to 3600 seconds, keep 1 to 100, \
-                     show 1 to 50 rows before scrolling, and 1 to 50 lines of each"
+                     show 1 to 50 rows before scrolling and 1 to 50 lines of each, \
+                     at a font_size of 6..36"
                 );
                 continue;
             }
@@ -378,7 +395,8 @@ mod tests {
         assert!(defaults.hovers("notifications") && !defaults.hovers("agents"));
         std::fs::write(
             &path,
-            "[[plugins.hud.sections]]\ntype = 'notifications'\nseconds = 5\nmax = 20\nvisible = 4\nlines = 3\n",
+            "[[plugins.hud.sections]]\ntype = 'notifications'\nseconds = 5\nmax = 20\nvisible = 4\nlines = 3\n\
+             font_size = 17\n",
         )
         .unwrap();
         assert_eq!(
@@ -387,7 +405,8 @@ mod tests {
                 seconds: 5,
                 max: 20,
                 visible: 4,
-                lines: 3
+                lines: 3,
+                font_size: Some(17.0),
             })]
         );
         // The dictation's card goes where it is listed.

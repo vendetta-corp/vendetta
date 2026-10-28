@@ -56,7 +56,13 @@ pub fn serve(loaded: config::Loaded) -> Result<()> {
     for id in loaded.hud.order() {
         if id == running::ID {
             spoken = panel.cards.len();
-            panel.add(running::ID, icons.get(running::ICON), running::TITLE, false);
+            panel.add(
+                running::ID,
+                icons.get(running::ICON),
+                running::TITLE,
+                false,
+                None,
+            );
             continue;
         }
         let configured = listed.next().expect("each listed section has a card");
@@ -68,6 +74,7 @@ pub fn serve(loaded: config::Loaded) -> Result<()> {
             &waiting.icon,
             &waiting.title,
             loaded.hud.hovers(configured.id()),
+            configured.font_size(),
         );
         sections.push(waiting);
         sources.push(source);

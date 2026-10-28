@@ -531,6 +531,7 @@ type = "notifications" # the worker's alerts; with agents, the default
 # max = 50           # how many the history keeps, 1–100
 # visible = 8        # history rows before the rest scroll, 1–50
 # lines = 6          # lines of what each agent said, 1–50
+# font_size = 17     # its own text size, 6–36; the HUD's by default
 
 [[plugins.hud.sections]]
 type = "command"     # your own; see docs/hud-sections.md

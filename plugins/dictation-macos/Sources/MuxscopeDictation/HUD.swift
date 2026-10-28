@@ -418,7 +418,7 @@
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     )
 
-    private var font: Double { model.settings.fontSize }
+    private var font: Double { model.card.section.fontSize ?? model.settings.fontSize }
     /// Whether the cards open on hover, and whether this one shows only its
     /// header now.
     private var hovers: Bool { model.card.hover }

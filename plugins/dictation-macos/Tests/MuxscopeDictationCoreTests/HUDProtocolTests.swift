@@ -32,7 +32,8 @@ final class HUDProtocolTests: XCTestCase {
         {"text":"said","italic":true},{"text":"x = 1","code":true}],
         "timer":{"start_ms":1793197000000,"end_ms":1793197010000}}],
         "empty":"","footer":"","error":""},"minimized":false,"hover":false},
-        {"id":"notifications","section":{"title":"Notifications","rows":[],"peek":2,"visible":8,"lines":6},"minimized":true,
+        {"id":"notifications","section":{"title":"Notifications","rows":[],"peek":2,"visible":8,"lines":6,
+        "font_size":17},"minimized":true,
         "hover":true}],"position":{"right":4,"top":8}}
         """#.replacingOccurrences(of: "\n", with: "").utf8
       )
@@ -70,6 +71,9 @@ final class HUDProtocolTests: XCTestCase {
     XCTAssertEqual(decoded[1].section.peek, 2)
     XCTAssertEqual(decoded[1].section.visible, 8)
     XCTAssertEqual(decoded[1].section.lines, 6)
+    // A card's own text size, or the HUD's when it has none.
+    XCTAssertEqual(decoded[1].section.fontSize, 17)
+    XCTAssertNil(agents.section.fontSize)
     XCTAssertEqual(agents.section.peek, 0)
     XCTAssertEqual(agents.section.lines, 0)
 
