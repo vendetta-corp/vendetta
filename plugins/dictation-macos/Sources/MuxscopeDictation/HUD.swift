@@ -580,11 +580,10 @@
 
     private func spans(_ text: HUDText) -> Text {
       text.spans.reduce(Text(verbatim: "")) { joined, span in
-        let part = Text(verbatim: span.text)
-          .foregroundColor(color(span.color))
-          .bold(span.bold)
-          .italic(span.italic)
-          .monospaced(span.code)
+        var part = Text(verbatim: span.text).foregroundColor(color(span.color))
+        if span.bold { part = part.bold() }
+        if span.italic { part = part.italic() }
+        if span.code, #available(macOS 13.3, *) { part = part.monospaced() }
         return joined + part
       }
     }
