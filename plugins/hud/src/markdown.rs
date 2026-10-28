@@ -1,5 +1,6 @@
 //! An agent's Markdown as spans, so what it said reads as it would in its
-//! chat: emphasis, code, headings, lists, quotes, and tables keep their look.
+//! chat: emphasis, code, headings, lists, quotes, and tables keep their look,
+//! with a blank line between blocks.
 //! It never becomes markup: HTML stays literal text.
 use crate::section::{Color, Span, Text};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -57,13 +58,18 @@ impl Spans {
 
     fn open(&mut self, tag: Tag) {
         match tag {
-            Tag::Paragraph | Tag::HtmlBlock | Tag::Table(_) | Tag::TableRow => {
-                self.block();
+            Tag::Paragraph | Tag::HtmlBlock | Tag::Table(_) => self.block(),
+            Tag::TableRow => {
+                self.row();
                 self.cells = 0;
             }
-            Tag::Heading { .. } | Tag::TableHead => {
-                self.block();
+            Tag::TableHead => {
+                self.row();
                 self.cells = 0;
+                self.bold += 1;
+            }
+            Tag::Heading { .. } => {
+                self.block();
                 self.bold += 1;
             }
             Tag::BlockQuote(_) => {
@@ -74,9 +80,12 @@ impl Spans {
                 self.block();
                 self.code = true;
             }
-            Tag::List(first) => self.lists.push(first),
-            Tag::Item => {
+            Tag::List(first) => {
                 self.block();
+                self.lists.push(first);
+            }
+            Tag::Item => {
+                self.row();
                 let depth = self.lists.len().saturating_sub(1);
                 let marker = match self.lists.last_mut() {
                     Some(Some(number)) => {
@@ -138,10 +147,28 @@ impl Spans {
         }
     }
 
-    /// A block starts on a line of its own, unless only its list marker is
-    /// there yet.
+    /// A block starts on a line of its own, after a blank line unless it is
+    /// inside a list or a quote.
     fn block(&mut self) {
-        if !self.start && !self.marked {
+        self.starts(self.lists.is_empty() && self.quotes == 0);
+    }
+
+    /// A list item or a table row: on a line of its own, kept close.
+    fn row(&mut self) {
+        self.starts(false);
+    }
+
+    /// A new line, a blank one before it when `apart`, unless they are there
+    /// already, or only a list marker is.
+    fn starts(&mut self, apart: bool) {
+        let Some(last) = self.spans.last() else {
+            return;
+        };
+        if self.marked {
+            return;
+        }
+        let ended = last.text.len() - last.text.trim_end_matches('\n').len();
+        for _ in ended..1 + usize::from(apart) {
             self.line();
         }
     }
@@ -215,7 +242,7 @@ mod tests {
     fn prose_keeps_its_lines_in_one_span() {
         assert_eq!(
             spans("The tests pass.\nAll of them.\n\nDone.\n"),
-            [Span::plain("The tests pass.\nAll of them.\nDone.")]
+            [Span::plain("The tests pass.\nAll of them.\n\nDone.")]
         );
         assert!(text("").is_empty());
     }
@@ -226,7 +253,7 @@ mod tests {
             spans("## Done\n\n**Fixed** the `alert` path, *carefully*."),
             [
                 Span::plain("Done").bold(),
-                Span::plain("\n"),
+                Span::plain("\n\n"),
                 Span::plain("Fixed").bold(),
                 Span::plain(" the "),
                 Span::plain("alert").code(),
@@ -239,6 +266,17 @@ mod tests {
 
     #[test]
     fn lists_quotes_and_code_blocks_read_as_they_would_in_a_chat() {
+        // A list's items stay close, and a paragraph before it stays apart.
+        assert_eq!(
+            spans("Found:\n- one\n- two"),
+            [
+                Span::plain("Found:\n\n"),
+                Span::new("• ", Color::Muted),
+                Span::plain("one\n"),
+                Span::new("• ", Color::Muted),
+                Span::plain("two"),
+            ]
+        );
         let muted = |text: &str| Span::new(text, Color::Muted);
         assert_eq!(
             spans(
@@ -252,11 +290,11 @@ mod tests {
                 muted("  1. "),
                 Span::plain("nested\n"),
                 muted("  2. "),
-                Span::plain("again\n"),
+                Span::plain("again\n\n"),
                 muted("│ quoted"),
                 Span::plain("\n"),
                 muted("│ more"),
-                Span::plain("\n"),
+                Span::plain("\n\n"),
                 Span::plain("let x = 1;").code(),
             ]
         );
@@ -273,9 +311,9 @@ mod tests {
                 Span::plain("b").bold(),
                 Span::plain("\n1"),
                 muted(" │ "),
-                Span::plain("2\n"),
+                Span::plain("2\n\n"),
                 muted("───"),
-                Span::plain("\n<b>raw</b> "),
+                Span::plain("\n\n<b>raw</b> "),
                 Span::new("docs", Color::Primary),
             ]
         );
