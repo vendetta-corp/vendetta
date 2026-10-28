@@ -25,6 +25,18 @@ func topic(_ id: String, _ title: String, _ state: String, group: String? = nil,
 }
 
 final class ChatStateTests: XCTestCase {
+    func testKnownKeysListHeldContentNewestFirst() {
+        var state = ChatState()
+        var old = Message(id: "1", topic: "t", from: .agent, ts: 10, text: "old")
+        old.same = ["a"]
+        var new = Message(id: "2", topic: "u", from: .agent, ts: 20, text: "new")
+        new.same = ["b", "c"]
+        state.upsert(old)
+        state.upsert(new)
+        XCTAssertEqual(state.knownKeys(), ["b", "c", "a"])
+        XCTAssertEqual(state.knownKeys(limit: 2), ["b", "c"])
+    }
+
     func snapshot(epoch: String = "e1", seq: Int = 5, topics: [JSON]? = nil, messages: [JSON]? = nil) -> JSON {
         [
             "type": "snapshot", "epoch": .string(epoch), "seq": .number(Double(seq)), "device": "d1",

@@ -115,7 +115,7 @@ final class SessionTests: XCTestCase {
         let recorder = Recorder()
         let session = Session(
             factory: factory, url: url, credentials: .pairing(code: "CODE", deviceName: "Phone"),
-            pingInterval: 60, resume: { ("e", 3) },
+            pingInterval: 60, resume: { ("e", 3) }, known: { ["k1", "k2"] },
             onFrame: { await recorder.frame($0) }, onState: { await recorder.state($0) })
         await session.start()
         let online = await eventually { await session.state == .online }
@@ -131,6 +131,9 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(hello["token"], "secret")
         // A socket that cannot inflate never asks for deflated frames.
         XCTAssertTrue(hello["compress"].isNull)
+        // The content keys it holds, so a snapshot leaves out history it has.
+        XCTAssertEqual(hello["known"], ["k1", "k2"])
+        XCTAssertTrue(try JSON.parse(factory.sent[0][0])["known"].isNull)
         XCTAssertEqual(hello["epoch"], "e")
         XCTAssertEqual(hello["cursor"], "3")
         await session.stop()

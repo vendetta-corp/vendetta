@@ -325,6 +325,7 @@ export class AppStore {
       url,
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
+      known: () => chat.knownKeys(this.state),
       onFrame: (frame) => this.handle(frame),
       onState: (state) => this.linkChanged(state),
     });

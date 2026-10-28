@@ -27,6 +27,11 @@ only as a SHA-256 digest. Failures reply `{"type":"error","code":"unauthorized"|
 and close. Ten failures in a minute make every new attempt wait. Revoked devices
 are disconnected within seconds.
 
+A `hello` may list `known`, the content keys (`same`) of messages the client
+holds, newest first, at most 10,000: a snapshot then leaves out transcript
+history whose keys it all knows, since the client keeps its own copy. After a
+plugin restart, or a refresh, that is most of a snapshot.
+
 Either frame may add `"compress":"deflate"`: the server then sends each frame
 of 2 KiB or more, such as a snapshot or a batch, as a binary frame holding that
 frame's JSON deflated (RFC 1951, no header), about a fifth of its size. Shorter
@@ -68,8 +73,9 @@ Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
-`links` (web links in the text), and, for agent text, `spoken`: the prose to
-read aloud, one entry per shown part (the text, or each response).
+`links` (web links in the text), and `same`, content keys: a history copy
+sharing one with a live message is the same message. Clients derive what agent
+text reads aloud when they read it, as `fixtures/speakable.json` shows.
 
 The server prepares what clients show:
 

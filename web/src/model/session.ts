@@ -16,6 +16,8 @@ export interface SessionOptions {
   credentials: Credentials;
   pingInterval?: number;
   resume: () => { epoch: string; seq: number };
+  /** Content keys of the messages held: a snapshot leaves out history the client has. */
+  known?: () => string[];
   onFrame: (frame: Record<string, unknown>) => void;
   onState: (state: LinkState) => void;
 }
@@ -134,6 +136,8 @@ export class Session {
         const point = this.fresh ? { epoch: "", seq: 0 } : this.options.resume();
         this.fresh = false;
         first = { type: "hello", token: this.credentials.token, epoch: point.epoch, cursor: String(point.seq) };
+        const known = this.options.known?.() ?? [];
+        if (known.length) first.known = known;
       }
       // Long frames then come deflated, about a fifth of their size.
       if (typeof DecompressionStream !== "undefined") first.compress = "deflate";

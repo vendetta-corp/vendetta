@@ -104,7 +104,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
             event(["type": "message", "message": [
                 "id": .string(next()), "topic": topic, "from": "agent", "ts": now(), "kind": "text",
-                "format": .string(reply.format), "text": .string(reply.text), "spoken": [.string(reply.text)],
+                "format": .string(reply.format), "text": .string(reply.text),
             ]])
         case "press":
             let topic = frame["topic"]
@@ -328,9 +328,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]
         let findings = "## Findings\nThe `retry` helper races.\n\n```rust\nfn retry() -> Result<()> {\n    Ok(())\n}\n```\n- one\n- two"
         var messages: [JSON] = []
-        messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown", "spoken": ["Good morning. Two agents need you."]]))
+        messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown"]))
         messages.append(message(2, "t-running", "owner", 2, "Run the suite and fix flakes"))
-        messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown", "spoken": ["Findings. The retry helper races. one. two."]]))
+        messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown"]))
         let responses: JSON = [
             "I'll reproduce the flake first by running the scheduler tests in a loop.",
             "It fails about one run in five: the **retry** helper races the lease timer. Fixing that now.",

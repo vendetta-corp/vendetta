@@ -109,10 +109,6 @@
               "6fd23223f8ec321f",
               "61275bd02df591b5"
             ],
-            "spoken": [
-              "Looking.",
-              "Found it."
-            ],
             "text": "",
             "topic": "t1",
             "ts": 1700000000102
@@ -147,9 +143,6 @@
             "same": [
               "af4c0cd8faa31f95"
             ],
-            "spoken": [
-              "Fixed."
-            ],
             "text": "Fixed",
             "topic": "t1",
             "ts": 1700000000103
@@ -175,9 +168,6 @@
         "kind": "text",
         "same": [
           "d836538983727b76"
-        ],
-        "spoken": [
-          "Replayed."
         ],
         "text": "Replayed",
         "topic": "t1",

@@ -205,8 +205,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var links: [String]?
     /// Content keys: a history message sharing one with a live message is the same message.
     public var same: [String]?
-    /// What it reads aloud: the prose of its text, or of each response.
-    public var spoken: [String]?
     /// One response of a running turn, as `displayed` shows it.
     public var step: Bool?
 
@@ -218,9 +216,12 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// The agent's final reply, the one that notifies; only finals are Markdown.
     public var isFinal: Bool { from == .agent && format == .markdown && step != true }
 
-    /// The prose this message reads aloud, if any.
+    /// The prose an agent's text reads aloud, if any, derived when it is read:
+    /// of its text, or of each response of a running turn.
     public var spokenText: String {
-        (spoken ?? []).filter { !$0.isEmpty }.joined(separator: " ")
+        guard from == .agent, kind == .text else { return "" }
+        let parts = format == .progress ? responses ?? [] : [text]
+        return parts.map(Speakable.text).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     public var webLinks: [URL] { (links ?? []).compactMap(URL.init(string:)) }
@@ -252,14 +253,12 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             response.plan = nil
             response.footer = nil
             response.buttons = []
-            response.spoken = spoken.flatMap { index < $0.count ? [$0[index]] : nil }
             response.step = true
             shown.append(response)
         }
         var status = self
         status.text = ""
         status.responses = nil
-        status.spoken = nil
         shown.append(status)
         return shown
     }
@@ -360,7 +359,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         question = wire.question
         links = wire.links
         same = wire.same
-        spoken = wire.spoken
     }
 
     /// A message frame's payload, when it is one.

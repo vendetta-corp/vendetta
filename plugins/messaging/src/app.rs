@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::OpenOptionsExt,
@@ -358,7 +358,14 @@ impl State {
         self.emit(json!({"type": "topic", "topic": topic}));
     }
 
-    pub(crate) fn snapshot(&self, device: &str, features: wire::Features) -> wire::Snapshot {
+    /// The full state for a device, without transcript history whose content
+    /// it already `known`s by content key: it keeps its own copy.
+    pub(crate) fn snapshot(
+        &self,
+        device: &str,
+        features: wire::Features,
+        known: &HashSet<String>,
+    ) -> wire::Snapshot {
         wire::Snapshot {
             epoch: self.epoch.clone(),
             seq: self.seq,
@@ -387,6 +394,11 @@ impl State {
                     messages
                         .iter()
                         .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
+                        .filter(|message| {
+                            !(message.history
+                                && !message.same.is_empty()
+                                && message.same.iter().all(|key| known.contains(key)))
+                        })
                         .cloned()
                 })
                 .collect(),
@@ -399,7 +411,7 @@ impl State {
     pub(crate) fn snapshot_json(&self) -> Value {
         wire::frame(
             "snapshot",
-            &self.snapshot("device", wire::Features::default()),
+            &self.snapshot("device", wire::Features::default(), &HashSet::new()),
         )
     }
 

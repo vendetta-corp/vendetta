@@ -119,11 +119,6 @@ export interface Message {
 	 * the same message.
 	 */
 	same?: string[];
-	/**
-	 * What an agent message reads aloud: the prose of its text, or of each
-	 * response. Empty when there is nothing to read.
-	 */
-	spoken?: string[];
 }
 
 export interface Group {

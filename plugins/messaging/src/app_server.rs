@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     io::ErrorKind,
     net::{TcpListener, TcpStream},
     path::PathBuf,
@@ -255,6 +255,8 @@ fn fail(shared: &Shared) {
 
 /// Frames at least this long go deflated to a client that asked for it.
 const DEFLATE_FROM: usize = 2048;
+/// The most content keys a client lists as already held.
+const MAX_KNOWN: usize = 10_000;
 
 fn send(socket: &mut WebSocket<TcpStream>, value: &Value) -> Result<()> {
     send_text(socket, value.to_string(), false)
@@ -408,12 +410,38 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
         Ok(())
     });
     let id = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
-    let deflate = hello["compress"] == "deflate";
-    let result = session(&mut socket, shared, id, &device, &epoch, cursor, deflate);
+    let handshake = Handshake {
+        epoch,
+        cursor,
+        deflate: hello["compress"] == "deflate",
+        known: hello["known"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MAX_KNOWN)
+            .filter_map(|key| {
+                key.as_str()
+                    .filter(|key| key.len() <= 64)
+                    .map(str::to_owned)
+            })
+            .collect(),
+    };
+    let result = session(&mut socket, shared, id, &device, &handshake);
     shared.hub.lock().foreground.remove(&id);
     let _ = socket.close(None);
     let _ = socket.flush();
     result
+}
+
+/// What a client's first frame asked for.
+struct Handshake {
+    /// Where it resumes from.
+    epoch: String,
+    cursor: u64,
+    /// It takes long frames deflated.
+    deflate: bool,
+    /// Content keys of messages it holds, for a snapshot to leave out.
+    known: HashSet<String>,
 }
 
 fn session(
@@ -421,10 +449,15 @@ fn session(
     shared: &Arc<Shared>,
     connection: u64,
     device: &str,
-    epoch: &str,
-    cursor: u64,
-    deflate: bool,
+    handshake: &Handshake,
 ) -> Result<()> {
+    let Handshake {
+        epoch,
+        cursor,
+        deflate,
+        known,
+    } = handshake;
+    let (cursor, deflate) = (*cursor, *deflate);
     let send = |socket: &mut WebSocket<TcpStream>, value: &Value| {
         send_text(socket, value.to_string(), deflate)
     };
@@ -442,7 +475,7 @@ fn session(
                 (wire::frame("welcome", &welcome), events, state.seq)
             }
             None => {
-                let snapshot = state.snapshot(device, shared.features());
+                let snapshot = state.snapshot(device, shared.features(), known);
                 (wire::frame("snapshot", &snapshot), Vec::new(), state.seq)
             }
         }
@@ -527,7 +560,7 @@ fn session(
                 }
                 None => {
                     cursor = state.seq;
-                    let snapshot = state.snapshot(device, shared.features());
+                    let snapshot = state.snapshot(device, shared.features(), known);
                     (Vec::new(), direct, Some(wire::frame("snapshot", &snapshot)))
                 }
             }

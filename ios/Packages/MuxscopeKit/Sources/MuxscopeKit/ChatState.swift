@@ -129,6 +129,17 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
+    /// Content keys of the messages held, newest first: a snapshot leaves out
+    /// transcript history the app already has.
+    public func knownKeys(limit: Int = 8000) -> [String] {
+        var keys: [String] = []
+        for message in messages.values.joined().sorted(by: { $0.ts > $1.ts }) {
+            keys += message.same ?? []
+            if keys.count >= limit { break }
+        }
+        return Array(keys.prefix(limit))
+    }
+
     // MARK: Server frames
 
     public mutating func apply(_ frame: JSON) -> [Effect] {

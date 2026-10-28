@@ -48,6 +48,9 @@ public actor Session {
     let url: URL
     var credentials: Credentials
     let resume: ResumePoint
+    /// Content keys of the messages the app holds: a snapshot leaves out
+    /// transcript history it already has.
+    let known: @Sendable () async -> [String]
     let onFrame: FrameHandler
     let onState: StateHandler
     let pingInterval: Double
@@ -65,13 +68,15 @@ public actor Session {
 
     public init(
         factory: SocketFactory, url: URL, credentials: Credentials, pingInterval: Double = 25,
-        resume: @escaping ResumePoint, onFrame: @escaping FrameHandler, onState: @escaping StateHandler
+        resume: @escaping ResumePoint, known: @escaping @Sendable () async -> [String] = { [] },
+        onFrame: @escaping FrameHandler, onState: @escaping StateHandler
     ) {
         self.factory = factory
         self.url = url
         self.credentials = credentials
         self.pingInterval = pingInterval
         self.resume = resume
+        self.known = known
         self.onFrame = onFrame
         self.onState = onState
     }
@@ -197,6 +202,8 @@ public actor Session {
                 "type": "hello", "token": .string(token), "epoch": .string(point.epoch),
                 "cursor": .string(String(point.seq)),
             ]
+            let known = await self.known()
+            if !known.isEmpty { first["known"] = .array(known.map(JSON.string)) }
         }
         if factory.inflates { first["compress"] = "deflate" }
         try await socket.send(JSON.object(first).serialized())

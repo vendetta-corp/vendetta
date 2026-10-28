@@ -101,7 +101,6 @@ function derive(message: J): J {
   }
   const parts: string[] = out.responses ?? [out.kind === "voice" ? out.transcript ?? "" : out.text];
   out.links = [...new Set(parts.join("\n").match(/https?:\/\/[^\s<>()[\]"']+/g) ?? [])].map((l) => l.replace(/[.,;:!?]+$/, ""));
-  out.spoken = out.from === "agent" && out.kind === "text" ? parts.map((p) => p.replace(/```[\s\S]*?```|^>.*$|^⏺.*$|[*_`#|]/gm, "").replace(/\s+/g, " ").trim()) : [];
   out.same = parts.filter((p) => p.trim()).map((p) => `${out.from}:${p.trim()}`);
   return out;
 }
@@ -314,14 +313,15 @@ function emit(frame: J) {
 
 const features = { personal_hub: true, narration: true, narration_rewrite: true };
 
-function snapshot(): J {
+/** The full state, without transcript history the client already holds by content key. */
+function snapshot(known: Set<string> = new Set()): J {
   return {
     type: "snapshot",
     epoch,
     seq,
     groups,
     topics: Object.values(topics),
-    messages,
+    messages: messages.filter((m) => !(m.history && m.same?.length && m.same.every((key: string) => known.has(key)))),
     root_read: "0",
     queues: Object.entries(queues).map(([topic, q]) => ({ topic, ...q })),
     device: "mock-web",
@@ -730,7 +730,7 @@ Bun.serve({
             else if (missed.length) out(ws, `{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
             return;
           }
-          return out(ws, JSON.stringify(snapshot()));
+          return out(ws, JSON.stringify(snapshot(new Set(Array.isArray(frame.known) ? frame.known : []))));
         }
         out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
         return ws.close();

@@ -92,9 +92,6 @@
           "same": [
             "af4c0cd8faa31f95"
           ],
-          "spoken": [
-            "Fixed."
-          ],
           "text": "Fixed",
           "topic": "t1",
           "ts": 1700000000302
@@ -111,9 +108,6 @@
         "kind": "text",
         "same": [
           "ee7c786280691550"
-        ],
-        "spoken": [
-          "Back again."
         ],
         "text": "Back again",
         "topic": "t1",

@@ -319,6 +319,31 @@ fn catch_up() -> Value {
     })
 }
 
+/// What clients read aloud from a message, as the server's own narration
+/// derives it: `fixtures/speakable.json` holds `[{text, spoken}]`.
+fn speakable() -> Value {
+    let cases = [
+        "Done, and **the bug** is fixed in `app.rs`.",
+        "# Done\n\nI fixed **the bug** in `app.rs`; see [the PR](https://x.dev/1) or https://x.dev/2\n\n> thinking\n\n```\ncode\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAll green",
+        "Steps:\n\n1. Read the logs\n2. Fix the *race*\n   in the scheduler\n- [x] tests pass\n- [ ] ship it",
+        "## Summary\nThe cache is warm!\nNext I check the deploy?",
+        "⏺ Read(src/app.rs)\n⏺ Edit(src/app.rs)",
+        "Found it.\n⏺ Bash(cargo test)",
+        "First look\u{2029}Then a fix",
+        "Visit <https://example.com/a> and ~~old~~ new text\n\n---\n\n***Bold italic*** wins",
+        "~~~rust\nfn main() {}\n~~~\nAfter the fence",
+        "Path snake_case_name stays; a\\*star\\* escaped.",
+        "![diagram](https://x.dev/d.png) shows it",
+        "",
+    ];
+    json!(
+        cases
+            .iter()
+            .map(|text| json!({"text": text, "spoken": crate::narration::speakable(text)}))
+            .collect::<Vec<_>>()
+    )
+}
+
 #[test]
 fn client_fixtures_are_current() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app");
@@ -328,6 +353,7 @@ fn client_fixtures_are_current() {
         ("history", history_matching()),
         ("backfill", backfill()),
         ("catch-up", catch_up()),
+        ("../speakable", speakable()),
     ] {
         let path = directory.join(format!("{name}.json"));
         let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
