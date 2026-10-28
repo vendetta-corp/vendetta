@@ -354,6 +354,7 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # seconds = 10 # How long each shows while folded.
 # max = 50 # How many the history keeps.
 # visible = 8 # History rows before the rest scroll.
+# lines = 6 # Lines of what each agent said.
 # [[plugins.hud.sections]]
 # type = "command" # A program's own section, as JSON lines (docs/hud-sections.md).
 # name = "disk"

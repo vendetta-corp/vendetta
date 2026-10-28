@@ -80,16 +80,10 @@ pub fn section(snapshot: &Snapshot, max: usize, now: DateTime<Utc>, icons: &Icon
         Ok(tasks) => tasks,
         Err(error) => return Section { error, ..section },
     };
-    let mut summary = vec![Span {
-        text: format!("{} open", tasks.tasks.len()),
-        color: None,
-    }];
+    let mut summary = vec![Span::plain(format!("{} open", tasks.tasks.len()))];
     let overdue = tasks.overdue(now);
     if overdue > 0 {
-        summary.push(Span {
-            text: " · ".into(),
-            color: None,
-        });
+        summary.push(Span::plain(" · "));
         summary.push(Span::new(format!("{overdue} overdue"), Color::Error));
     }
     let rows = tasks
@@ -109,10 +103,7 @@ pub fn section(snapshot: &Snapshot, max: usize, now: DateTime<Utc>, icons: &Icon
                 Priority::High => text.push(Span::new("! ", TODAY)),
                 Priority::Normal | Priority::Low => {}
             }
-            text.push(Span {
-                text: task.title.clone(),
-                color: None,
-            });
+            text.push(Span::plain(task.title.clone()));
             let (when, due) = task.when(tasks.zone, now);
             let color = match due {
                 Due::Overdue => Color::Error,
@@ -168,13 +159,7 @@ mod tests {
         assert_eq!(section.footer, Text::from("+1 more"));
         assert_eq!(
             section.rows[0].text,
-            Text::Spans(vec![
-                Span::new("‼ ", Color::Error),
-                Span {
-                    text: "Pay".into(),
-                    color: None
-                }
-            ])
+            Text::Spans(vec![Span::new("‼ ", Color::Error), Span::plain("Pay")])
         );
         assert_eq!(
             section.rows[0].detail,

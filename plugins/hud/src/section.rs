@@ -34,6 +34,10 @@ pub struct Section {
     /// sections only.
     #[serde(skip_deserializing, skip_serializing_if = "is_zero")]
     pub visible: usize,
+    /// How many lines of each row's note show, ending in an ellipsis; all
+    /// when 0. Built-in sections only.
+    #[serde(skip_deserializing, skip_serializing_if = "is_zero")]
+    pub lines: usize,
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -113,10 +117,7 @@ impl From<String> for Text {
 impl Text {
     pub fn spans(&self) -> Vec<Span> {
         match self {
-            Self::Plain(text) => vec![Span {
-                text: text.clone(),
-                color: None,
-            }],
+            Self::Plain(text) => vec![Span::plain(text.clone())],
             Self::Spans(spans) => spans.clone(),
         }
     }
@@ -164,14 +165,30 @@ pub struct Span {
     pub text: String,
     #[serde(default)]
     pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
 }
 
 impl Span {
+    /// In the text's own color.
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            color: None,
+            bold: false,
+        }
+    }
+
     pub fn new(text: impl Into<String>, color: Color) -> Self {
         Self {
             text: text.into(),
             color: Some(color),
+            bold: false,
         }
+    }
+
+    pub fn bold(self) -> Self {
+        Self { bold: true, ..self }
     }
 
     fn clean(self) -> Self {
@@ -266,6 +283,7 @@ impl Section {
             error: line(&self.error, 1000),
             peek: self.peek.min(MAX_ROWS),
             visible: self.visible.min(MAX_ROWS),
+            lines: self.lines,
         }
     }
 }

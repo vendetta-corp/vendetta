@@ -631,8 +631,7 @@ fn run(
                         if let Some(notice) = hud_notice(
                             &entry.provider,
                             activity,
-                            &entry.title,
-                            &entry.project,
+                            (&entry.title, &entry.project, &entry.pane),
                             master,
                             &text,
                         ) {
@@ -672,8 +671,7 @@ fn run(
                     if let Some(notice) = hud_notice(
                         &alert.provider,
                         alert.activity,
-                        &alert.title,
-                        &alert.project,
+                        (&alert.title, &alert.project, &alert.pane),
                         master,
                         &text,
                     ) {
@@ -914,6 +912,8 @@ struct Observed {
     key: String,
     /// What it asks or reports, as the listing says.
     detail: String,
+    /// The tmux pane it shows in; empty outside tmux.
+    pane: String,
 }
 
 impl Transitions {
@@ -961,6 +961,7 @@ impl Transitions {
                             title: agent["title"].as_str().unwrap_or("").to_owned(),
                             key: key.to_owned(),
                             detail: agent["detail"].as_str().unwrap_or("").to_owned(),
+                            pane: agent["pane"].as_str().unwrap_or("").to_owned(),
                         },
                     ));
                 }
@@ -1167,14 +1168,13 @@ fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option
 /// Characters of a reply the HUD shows, all of it but the longest.
 const HUD_CHARS: usize = 4000;
 
-/// What the HUD shows of an alert: which agent, in which project, what
-/// happened, and all it said or asks, in its lines. The worker keeps it in
-/// memory only.
+/// What the HUD shows of an alert: which agent, in which project and pane,
+/// what happened, and all it said or asks, in its lines. The worker keeps it
+/// in memory only.
 fn hud_notice(
     provider: &str,
     activity: Activity,
-    title: &str,
-    project: &str,
+    (title, project, pane): (&str, &str, &str),
     master: bool,
     text: &str,
 ) -> Option<serde_json::Value> {
@@ -1198,8 +1198,8 @@ fn hud_notice(
         shown.push('…');
     }
     Some(
-        serde_json::json!({"agent": agent, "project": project, "provider": provider,
-        "event": event, "text": shown}),
+        serde_json::json!({"agent": agent, "project": project, "pane": pane,
+        "provider": provider, "event": event, "text": shown}),
     )
 }
 
@@ -1921,8 +1921,7 @@ mod tests {
         let notice = hud_notice(
             "claude",
             Activity::Completed,
-            "✳ Fix the build",
-            "muxscope",
+            ("✳ Fix the build", "muxscope", "%12"),
             false,
             "## Done\n\n**Fixed** the `alert` path.\u{202e}\n- one",
         )
@@ -1930,11 +1929,17 @@ mod tests {
         assert_eq!(
             notice,
             serde_json::json!({"agent": "Fix the build", "project": "muxscope",
-                "provider": "Claude Code", "event": "finished",
+                "pane": "%12", "provider": "Claude Code", "event": "finished",
                 "text": "## Done\n\nFixed the alert path.\n- one"})
         );
-        let master =
-            hud_notice("codex", Activity::Approval, "stale task", "home", true, "x").unwrap();
+        let master = hud_notice(
+            "codex",
+            Activity::Approval,
+            ("stale task", "home", ""),
+            true,
+            "x",
+        )
+        .unwrap();
         assert_eq!(
             (master["agent"].as_str(), master["event"].as_str()),
             (Some("Master"), Some("needs approval"))
@@ -1943,8 +1948,7 @@ mod tests {
         let long = hud_notice(
             "omp",
             Activity::Input,
-            "",
-            "p",
+            ("", "p", ""),
             false,
             &"word ".repeat(1000),
         )
@@ -1954,7 +1958,7 @@ mod tests {
             long["text"].as_str().unwrap().chars().count(),
             HUD_CHARS + 1
         );
-        assert!(hud_notice("aider", Activity::Completed, "t", "p", false, "x").is_none());
+        assert!(hud_notice("aider", Activity::Completed, ("t", "p", ""), false, "x").is_none());
         assert_eq!(asked("claude-native-idle"), "");
         assert_eq!(
             asked("Permission: exec_command"),

@@ -36,11 +36,13 @@ pub fn markup(text: &Text, theme: &Theme) -> String {
         .iter()
         .map(|span| {
             let escaped = glib::markup_escape_text(&span.text);
+            let weight = if span.bold { " weight=\"bold\"" } else { "" };
             match span.color {
                 Some(value) => format!(
-                    "<span foreground=\"{}\">{escaped}</span>",
+                    "<span foreground=\"{}\"{weight}>{escaped}</span>",
                     color(value, theme)
                 ),
+                None if span.bold => format!("<span{weight}>{escaped}</span>"),
                 None => escaped.to_string(),
             }
         })
@@ -78,11 +80,12 @@ pub fn show(card: &Card, index: usize, section: &Section, theme: &Theme, clicks:
     }
     // The leading rows also show while the card is folded.
     for row in section.rows.iter().take(section.peek) {
-        card.peek.append(&self::row(row, index, theme, clicks));
+        card.peek
+            .append(&self::row(row, section.lines, index, theme, clicks));
     }
     let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
     for row in &section.rows {
-        list.append(&self::row(row, index, theme, clicks));
+        list.append(&self::row(row, section.lines, index, theme, clicks));
     }
     match list.first_child() {
         // Past `visible` rows the rest scroll, as tall as the first of them.
@@ -113,8 +116,9 @@ pub fn show(card: &Card, index: usize, section: &Section, theme: &Theme, clicks:
     }
 }
 
-/// A row's line, all of its note under it, and the bar of its timer.
-fn row(row: &Row, index: usize, theme: &Theme, clicks: &Clicks) -> gtk::Box {
+/// A row's line, its note under it, `lines` of it at most unless 0, and the
+/// bar of its timer.
+fn row(row: &Row, lines: usize, index: usize, theme: &Theme, clicks: &Clicks) -> gtk::Box {
     let cell = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     line.add_css_class("panel-row");
@@ -144,6 +148,10 @@ fn row(row: &Row, index: usize, theme: &Theme, clicks: &Clicks) -> gtk::Box {
         note.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         // Wrapped at the card's width, never widening it.
         note.set_max_width_chars(1);
+        if lines > 0 {
+            note.set_lines(i32::try_from(lines).unwrap_or(i32::MAX));
+            note.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        }
         cell.append(&note);
     }
     if let Some(timer) = row.timer {
@@ -229,10 +237,7 @@ mod tests {
         let theme = Theme::default();
         let text = Text::Spans(vec![
             Span::new("<b>1</b> & ", Color::Error),
-            Span {
-                text: "plain".into(),
-                color: None,
-            },
+            Span::plain("plain"),
             Span::new("x", Color::hex(0xa6e3a1)),
         ]);
         assert_eq!(

@@ -149,6 +149,8 @@ pub struct Notifications {
     pub seconds: u64,
     pub max: usize,
     pub visible: usize,
+    /// How many lines of what an agent said each shows.
+    pub lines: usize,
 }
 
 impl Default for Notifications {
@@ -157,6 +159,7 @@ impl Default for Notifications {
             seconds: 10,
             max: 50,
             visible: 8,
+            lines: 6,
         }
     }
 }
@@ -264,9 +267,10 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
                 ensure!(
                     (1..=3600).contains(&notifications.seconds)
                         && (1..=100).contains(&notifications.max)
-                        && (1..=50).contains(&notifications.visible),
-                    "plugins.hud notifications show for 1 to 3600 seconds, keep 1 to 100, and \
-                     show 1 to 50 rows before scrolling"
+                        && (1..=50).contains(&notifications.visible)
+                        && (1..=50).contains(&notifications.lines),
+                    "plugins.hud notifications show for 1 to 3600 seconds, keep 1 to 100, \
+                     show 1 to 50 rows before scrolling, and 1 to 50 lines of each"
                 );
                 continue;
             }
@@ -374,7 +378,7 @@ mod tests {
         assert!(defaults.hovers("notifications") && !defaults.hovers("agents"));
         std::fs::write(
             &path,
-            "[[plugins.hud.sections]]\ntype = 'notifications'\nseconds = 5\nmax = 20\nvisible = 4\n",
+            "[[plugins.hud.sections]]\ntype = 'notifications'\nseconds = 5\nmax = 20\nvisible = 4\nlines = 3\n",
         )
         .unwrap();
         assert_eq!(
@@ -382,7 +386,8 @@ mod tests {
             [Section::Notifications(Notifications {
                 seconds: 5,
                 max: 20,
-                visible: 4
+                visible: 4,
+                lines: 3
             })]
         );
         // The dictation's card goes where it is listed.
