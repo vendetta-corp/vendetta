@@ -50,7 +50,8 @@ Every field is optional.
 | `error` | Shown instead of the rows. |
 
 A row has `icons` (up to four glyphs, each in a narrow column), `text`, `detail`
-(at the right), `tooltip`, and `command`: an argv that runs, detached and without a
+(at the right), `note` (shown whole under the row, keeping its lines, up to 4,096
+characters), `tooltip`, and `command`: an argv that runs, detached and without a
 shell, when the row is clicked.
 
 Text is a string, or a list of spans `{"text": "…", "color": "…"}`, each also
