@@ -41,8 +41,12 @@ struct HistoryList: View {
                 Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }
             } else if let error = model.historyError, model.history.isEmpty {
                 ContentUnavailableView("History Unavailable", systemImage: "clock.badge.exclamationmark", description: Text(error))
-            } else if entries.isEmpty {
+            } else if entries.isEmpty && !query.isEmpty {
                 ContentUnavailableView.search(text: query)
+            } else if entries.isEmpty {
+                ContentUnavailableView(
+                    "No History Yet", systemImage: "clock",
+                    description: Text("Conversations appear here once Muxscope sees them."))
             }
             if !live.isEmpty {
                 Section { ForEach(live) { row($0) } } header: { header("Live", count: live.count) }
@@ -56,7 +60,9 @@ struct HistoryList: View {
         .listSectionSpacing(0)
         .environment(\.defaultMinListHeaderHeight, 0)
         .refreshable { await model.refreshHistory() }
-        .task {
+        .task(id: model.link == .online) {
+            // Opened before the connection, as at launch, it waits for it.
+            guard model.link == .online else { return }
             await model.refreshHistory()
             loaded = true
         }
