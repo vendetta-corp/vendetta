@@ -513,6 +513,10 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert re.search(r"Activity history\s+\d/" + count_before, screen())
         assert launches() == [], "restore launched a currently running conversation"
         key("g")
+        # Another project than the chooser's own, which it never closes.
+        key("/")
+        text("alpha")
+        key("Enter")
         key("x")
         assert current() == live_before and pane_ids() == panes_before
         # Closing terminals alone says close; with conversations, delete.

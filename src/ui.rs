@@ -2552,6 +2552,17 @@ impl App {
                 entries.push(entry.clone());
             }
         }
+        // The worker never closes the chooser's own terminal; say so before
+        // asking, not after.
+        if self
+            .panes
+            .iter()
+            .any(|pane| Deletion::contains(&targets, pane) && chooser_ancestor(pane.pid))
+        {
+            self.error =
+                "That includes the chooser's own terminal; close it from another one.".into();
+            return;
+        }
         if !targets.is_empty() || !entries.is_empty() {
             match Deletion::new(&self.server, targets, &self.panes, entries) {
                 Ok(mut deletion) => {
@@ -5397,6 +5408,26 @@ mod tests {
         entry.title.clear();
         assert_eq!(app.history_label(&entry, false), "project (exited) / Codex");
         assert_eq!(app.history_label(&entry, true), "project Codex (exited)");
+    }
+
+    #[test]
+    fn closing_the_choosers_own_terminal_is_refused_before_confirming() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        app.panes = panes();
+        // The chooser runs in the project's first pane.
+        app.panes[0].pid = std::process::id();
+        app.rebuild();
+        app.selected = 0;
+        app.kill_mode(false);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(
+            app.error,
+            "That includes the chooser's own terminal; close it from another one."
+        );
     }
 
     #[test]
