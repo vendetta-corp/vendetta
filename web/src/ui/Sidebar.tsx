@@ -515,6 +515,7 @@ export function Sidebar() {
   const [pins, setPins] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const more = useMenu();
   const online = link.kind === "online";
   useEffect(() => {
@@ -597,7 +598,16 @@ export function Sidebar() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+              // Enter opens the top result; Down moves into the results.
+              const first = query.trim() ? list.current?.querySelector<HTMLElement>("a.hit, .row__link") : null;
+              if (first && (e.key === "Enter" || e.key === "ArrowDown")) {
+                e.preventDefault();
+                if (e.key === "Enter") first.click();
+                else first.focus();
+              }
+            }}
             placeholder={tab === "chats" ? "Chats and messages" : "History"}
             aria-label={tab === "chats" ? "Search chats and messages" : "Search history"}
           />
@@ -632,7 +642,9 @@ export function Sidebar() {
           ]}
         />
       </div>
-      <div className="sidebar__list">{tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} /> : <HistoryList query={query} onResume={onResume} />}</div>
+      <div className="sidebar__list" ref={list}>
+        {tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} /> : <HistoryList query={query} onResume={onResume} />}
+      </div>
       {newAgent && <NewAgentDialog project={newAgent.project} onClose={() => setNewAgent(null)} />}
       {pins && <PinsDialog onClose={() => setPins(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
