@@ -990,14 +990,23 @@ mod tests {
         );
         drop(server);
         assert!(!path.exists());
-        // A stale socket file from a crashed worker is replaced.
+        // A stale socket file from a crashed worker is replaced. A fork
+        // elsewhere in the test binary can hold the listener until it execs.
         UnixListener::bind(&path).unwrap();
-        let server = Server::bind(
-            path.clone(),
-            directory.path().join("no-tmux"),
-            Supervision::default(),
-        )
-        .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let server = loop {
+            match Server::bind(
+                path.clone(),
+                directory.path().join("no-tmux"),
+                Supervision::default(),
+            ) {
+                Ok(server) => break server,
+                Err(error) => {
+                    assert!(std::time::Instant::now() < deadline, "{error:#}");
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        };
         Client::connect(server.path(), "test").unwrap();
     }
 

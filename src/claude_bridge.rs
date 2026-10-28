@@ -1471,7 +1471,15 @@ mod tests {
         assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
         assert!(fixture.path.exists());
         fixture.listener.take();
-        reclaim_socket(&fixture.path, 42, "77").unwrap();
+        // A fork elsewhere in the test binary can hold the listener until it execs.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while reclaim_socket(&fixture.path, 42, "77").is_err() {
+            assert!(
+                Instant::now() < deadline,
+                "The closed socket was never reclaimed"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(!fixture.path.exists());
         assert!(!fixture.path.with_extension("owner").exists());
     }
