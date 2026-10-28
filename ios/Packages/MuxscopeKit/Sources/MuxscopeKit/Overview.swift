@@ -51,7 +51,9 @@ public struct Overview: Equatable, Sendable {
         format.timeZone = zone
         format.dateFormat = "HH:mm"
         let time = format.string(from: at)
-        format.dateFormat = "EEE"
+        // A weekday names a day only within the coming week.
+        let sameYear = calendar.component(.year, from: at) == calendar.component(.year, from: now)
+        format.dateFormat = (2...6).contains(days) ? "EEE" : sameYear ? "EEE d MMM" : "d MMM yyyy"
         let day = days == 0 ? "" : days == 1 ? "tomorrow " : format.string(from: at) + " "
         let minutes = max(0, Int((at.timeIntervalSince(now)) / 60))
         let soon =

@@ -38,7 +38,16 @@ export function when(ms: number, now = Date.now(), zone?: string): string {
   const at = new Date(ms);
   const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
   const days = Math.round((Date.parse(dayKey(at, zone)) - Date.parse(dayKey(new Date(now), zone))) / 86_400_000);
-  const day = days === 0 ? "" : days === 1 ? "tomorrow " : at.toLocaleDateString("en-GB", { weekday: "short", timeZone: zone }) + " ";
+  // A weekday names a day only within the coming week.
+  const sameYear = at.toLocaleDateString("en-GB", { year: "numeric", timeZone: zone }) === new Date(now).toLocaleDateString("en-GB", { year: "numeric", timeZone: zone });
+  const day =
+    days === 0
+      ? ""
+      : days === 1
+        ? "tomorrow "
+        : days > 1 && days < 7
+          ? at.toLocaleDateString("en-GB", { weekday: "short", timeZone: zone }) + " "
+          : at.toLocaleDateString("en-GB", sameYear ? { weekday: "short", day: "numeric", month: "short", timeZone: zone } : { day: "numeric", month: "short", year: "numeric", timeZone: zone }) + " ";
   const minutes = Math.max(0, Math.floor((ms - now) / 60_000));
   const soon = minutes === 0 ? " · now" : minutes < 60 ? ` · in ${minutes}m` : minutes < 1440 ? ` · in ${Math.floor(minutes / 60)}h` : "";
   return `${day}${time}${soon}`;

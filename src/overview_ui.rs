@@ -7,7 +7,7 @@ use crate::{
     icons::{Icon, IconSet},
     keys::{Action, Keys},
 };
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Datelike, Local, Utc};
 use crossterm::event::KeyEvent;
 use muxscope_protocol::Provider;
 use ratatui::{
@@ -348,10 +348,13 @@ fn when(ms: i64, now: DateTime<Utc>) -> String {
     };
     let local = at.with_timezone(&Local);
     let today = now.with_timezone(&Local).date_naive();
+    // A weekday names a day only within the coming week.
     let day = match (local.date_naive() - today).num_days() {
         0 => String::new(),
         1 => "tomorrow ".into(),
-        _ => local.format("%a ").to_string(),
+        2..=6 => local.format("%a ").to_string(),
+        _ if local.year() == today.year() => local.format("%a %-d %b ").to_string(),
+        _ => local.format("%-d %b %Y ").to_string(),
     };
     let minutes = (ms - now.timestamp_millis()).max(0) / 60_000;
     let soon = match minutes {
@@ -776,5 +779,8 @@ mod tests {
         assert_eq!(ago(1_000_000_000_000 - 5 * 60_000, now), "5m");
         assert_eq!(ago(1_000_000_000_000 - 3 * 3_600_000, now), "3h");
         assert!(when(1_000_000_000_000 + 12 * 60_000, now).ends_with("(in 12m)"));
+        // Beyond a week a weekday alone is ambiguous: the date shows.
+        let far = DateTime::parse_from_rfc3339("2099-01-04T09:00:00Z").unwrap();
+        assert!(when(far.timestamp_millis(), now).contains("2099"));
     }
 }

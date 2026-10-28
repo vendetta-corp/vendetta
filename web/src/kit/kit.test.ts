@@ -509,6 +509,8 @@ describe("overview", () => {
     expect(ago(now - 3 * 3_600_000, now)).toBe("3h");
     expect(when(Date.parse("2026-10-27T09:30:00Z"), now, "UTC")).toBe("09:30 · in 1h");
     expect(when(Date.parse("2026-10-28T09:30:00Z"), now, "UTC")).toBe("tomorrow 09:30");
+    expect(when(Date.parse("2026-10-30T09:30:00Z"), now, "UTC")).toBe("Fri 09:30");
+    expect(when(Date.parse("2099-01-04T09:30:00Z"), now, "UTC")).toBe("4 Jan 2099 09:30");
     const task: Wire.OverviewTask = { id: "t", title: "T", all_day: false, deadline: true, overdue: false, due_ms: Date.parse("2026-10-27T14:00:00Z") };
     expect(taskDue(task, "UTC")).toBe("14:00");
     expect(taskDue({ ...task, overdue: true }, "UTC")).toBe("overdue");
