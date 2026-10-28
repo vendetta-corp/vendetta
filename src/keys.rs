@@ -76,7 +76,7 @@ actions! {
     Close: "Close tree selection / delete exited history" => ["x"],
     CloseTagged: "Close the tagged rows" => ["X"],
     Stop: "Stop the selected or tagged agents; conversations stay restorable" => ["S"],
-    Rename: "Rename session, tab, or pane title" => ["R"],
+    Rename: "Rename the selected agent, or a session, tab, or pane title" => ["R"],
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
     Abort: "Close chooser from any mode" => ["Ctrl+c"],

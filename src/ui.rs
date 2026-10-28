@@ -195,6 +195,11 @@ enum Mode {
     },
     Help,
     Rename(String),
+    /// Naming the conversation `key`; empty restores its own title.
+    Name {
+        key: String,
+        input: String,
+    },
     Kill {
         deletion: Deletion,
     },
@@ -752,6 +757,31 @@ impl App {
         self.deleted_history.insert(key.clone());
         self.history.retain(|entry| entry.agent_key() != key);
         self.rebuild();
+    }
+
+    /// The conversation renaming the selected row names, by key, and its title
+    /// now: a history entry, or the one agent a tab or pane row shows.
+    fn name_subject(&self) -> Option<(String, String)> {
+        if let Some(entry) = self.selected_entry() {
+            return Some((crate::lifecycle::conversation(entry), entry.shown_title()));
+        }
+        let row = self.rows.get(self.selected)?;
+        if row.kind == Kind::Session {
+            return None;
+        }
+        let mut agents = row
+            .members
+            .iter()
+            .flat_map(|&member| &self.panes[member].agents)
+            .chain(row.agents.iter().map(|&index| &self.unplaced[index].agent));
+        let agent = agents.next()?;
+        if agents.next().is_some() {
+            return None;
+        }
+        Some((
+            crate::names::key(agent.provider, agent.pid, &agent.session_id),
+            agent.title.clone(),
+        ))
     }
 
     /// What renaming the selected row renames, and its name now, which the
@@ -3344,6 +3374,9 @@ impl App {
                 let title = self.rename_subject().map_or_else(|| "Rename".to_owned(), |(subject, _)| format!("Rename {subject}"));
                 self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
             }
+            Mode::Name { input, .. } => {
+                self.overlay(frame, "Rename agent", format!("{input}█\nEvery app shows this name; saved empty, the agent's own title returns.\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
+            }
             Mode::Kill { deletion } => {
                 let deletion = deletion.clone();
                 self.draw_deletion(frame, &deletion);
@@ -4007,7 +4040,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             }
             if !matches!(
                 app.mode,
-                Mode::Jump { .. } | Mode::Kill { .. } | Mode::Stop(_) | Mode::Rename(_)
+                Mode::Jump { .. }
+                    | Mode::Kill { .. }
+                    | Mode::Stop(_)
+                    | Mode::Rename(_)
+                    | Mode::Name { .. }
             ) {
                 while let Ok((result, schedules)) = receiver.try_recv() {
                     match schedules {
@@ -4281,7 +4318,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 if matches!(app.mode, Mode::Search) {
                     app.query.push_str(&crate::dialog::pasted_line(text));
                     app.rebuild();
-                } else if let Mode::Rename(name) = &mut app.mode {
+                } else if let Mode::Rename(name) | Mode::Name { input: name, .. } = &mut app.mode {
                     name.push_str(&crate::dialog::pasted_line(text));
                 }
                 continue;
@@ -4560,6 +4597,41 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                     }
                     continue;
                 }
+                Mode::Name {
+                    key: conversation,
+                    input,
+                } => {
+                    match action {
+                        Some(Action::Cancel) => app.mode = Mode::Normal,
+                        Some(Action::Backspace) => {
+                            input.pop();
+                        }
+                        Some(Action::ClearInput) => input.clear(),
+                        Some(Action::Confirm) => {
+                            // The worker keeps the name; listings bring it back as the title.
+                            let named = crate::server::shared(&tmux.socket).and_then(|server| {
+                                server.call(
+                                    "rename_agent",
+                                    serde_json::json!({"conversation_key": conversation, "name": input}),
+                                )
+                            });
+                            match named {
+                                Ok(_) => app.mode = Mode::Normal,
+                                Err(error) => app.error = format!("{error:#}"),
+                            }
+                        }
+                        _ => {
+                            if let KeyCode::Char(c) = key.code
+                                && !key
+                                    .modifiers
+                                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                            {
+                                input.push(c);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 Mode::Kill { deletion } => {
                     match action {
                         Some(Action::Cancel) => app.mode = Mode::Normal,
@@ -4808,7 +4880,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 Some(Action::CloseTagged) => app.kill_mode(true),
                 Some(Action::Stop) => app.stop_mode(),
                 Some(Action::Rename) => {
-                    if let Some((_, current)) = app.rename_subject() {
+                    if let Some((key, input)) = app.name_subject() {
+                        app.mode = Mode::Name { key, input };
+                    } else if let Some((_, current)) = app.rename_subject() {
                         app.mode = Mode::Rename(current);
                     } else {
                         app.error = "Cannot rename a managed project or a shared window; select an exact pane.".into();
@@ -4871,6 +4945,54 @@ mod tests {
         crate::keys::Keys::default().hint(index, count)
     }
     use super::*;
+
+    #[test]
+    fn renaming_a_row_with_one_agent_names_its_conversation() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        let agent = |pid: u32, session: &str, title: &str| crate::codex::Agent {
+            provider: Provider::Claude,
+            title: title.into(),
+            pid,
+            session_id: session.into(),
+            state: crate::codex::State::Idle,
+            question_pending: false,
+            detail: String::new(),
+            updated_ms: 0,
+            source: String::new(),
+            cwd: "/tmp/project".into(),
+        };
+        let mut fixture = panes();
+        fixture[0].agents.push(agent(200, "s-0", "Fix it"));
+        fixture[2].agents.push(agent(201, "s-1", "One"));
+        fixture[2].agents.push(agent(202, "s-2", "Two"));
+        app.panes = fixture;
+        app.rebuild();
+        let row = |app: &App, kind: Kind, pane: usize| {
+            app.rows
+                .iter()
+                .position(|row| row.kind == kind && row.members.contains(&pane))
+                .unwrap()
+        };
+        app.selected = row(&app, Kind::Pane, 0);
+        assert_eq!(
+            app.name_subject(),
+            Some((
+                crate::names::key(Provider::Claude, 200, "s-0"),
+                "Fix it".into()
+            ))
+        );
+        // A tab with two agents, a pane without one, and a session rename
+        // in tmux as before.
+        for (kind, pane) in [(Kind::Window, 2), (Kind::Pane, 1), (Kind::Session, 0)] {
+            app.selected = row(&app, kind, pane);
+            assert_eq!(app.name_subject(), None);
+            assert!(app.rename_subject().is_some());
+        }
+    }
 
     #[test]
     fn searching_selects_the_row_named_like_the_query() {

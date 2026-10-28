@@ -245,7 +245,7 @@ stay live and searchable. `?` shows the legend.
 | t / T / Ctrl+t | Select (tag) rows for X or S / tag visible / clear tags |
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |
 | S | Stop the selected or tagged agents; conversations stay restorable |
-| R | Rename session, tab, or pane title, starting from its current name |
+| R | Rename the selected agent (a history entry, or a tab or pane showing one agent) for every client, or a session, tab, or pane title, starting from its current name; an agent saved with an empty name gets its own title back |
 | Ctrl+u | Clear the text being typed: search, rename, or a form field |
 | b | Open tmux's native chooser |
 | Alt+Shift+A | Select the Master agent |
