@@ -106,6 +106,7 @@ pub fn popup(
     client: &str,
     config: Option<&std::path::Path>,
     focus: Option<crate::config::Focus>,
+    overview: bool,
 ) -> Result<()> {
     let executable = std::env::current_exe()?;
     let executable = executable.to_string_lossy();
@@ -118,7 +119,11 @@ pub fn popup(
     if let Some(focus) = focus {
         command.extend(["--focus", focus.argument()]);
     }
-    tmux.popup(client, " Muxscope ", &command)
+    if overview {
+        command.push("--overview");
+    }
+    let title = if overview { " Overview " } else { " Muxscope " };
+    tmux.popup(client, title, &command)
 }
 
 #[cfg(test)]

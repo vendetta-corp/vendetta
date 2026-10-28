@@ -79,7 +79,7 @@ struct Cli {
     #[arg(long, value_enum, global = true)]
     focus: Option<config::Focus>,
     /// Open on the overview dashboard; leaving it closes the chooser.
-    #[arg(long)]
+    #[arg(long, global = true)]
     overview: bool,
     #[command(subcommand)]
     command: Option<Action>,
@@ -204,6 +204,7 @@ fn main() -> Result<()> {
             cli.client.as_deref().context("popup requires --client")?,
             cli.config.as_deref(),
             cli.focus,
+            cli.overview,
         ),
         Some(Action::Snapshot) => {
             let mut monitor = codex::Monitor::default();
