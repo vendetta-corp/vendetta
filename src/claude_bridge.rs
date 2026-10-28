@@ -1518,6 +1518,8 @@ mod tests {
         let mut host = host();
         host.hook = fixture.directory.join("native.json");
         let (stream, mut client) = UnixStream::pair().unwrap();
+        // macOS refuses socket options once the peer has closed.
+        client.set_read_timeout(Some(IO_TIME)).unwrap();
         host.pending = Some(Pending {
             id: "0123456789abcdef0123456789abcdef".into(),
             session_id: "session".into(),
@@ -1533,7 +1535,6 @@ mod tests {
         assert!(response["command"].is_null());
         assert!(host.pending.is_none());
         assert!(matches!(host.settled, Some((_, _, Settlement::Rejected))));
-        client.set_read_timeout(Some(IO_TIME)).unwrap();
         let receipt: Value =
             serde_json::from_slice(&read_line(&mut client, EXTERNAL_LIMIT).unwrap()).unwrap();
         assert_eq!(receipt["rejected"], true);
@@ -1575,6 +1576,8 @@ mod tests {
             fs::write(&path, format!("{before}{appended}")).unwrap();
             let mut host = host();
             let (stream, mut client) = UnixStream::pair().unwrap();
+            // macOS refuses socket options once the peer has closed.
+            client.set_read_timeout(Some(IO_TIME)).unwrap();
             host.pending = Some(Pending {
                 id: "0123456789abcdef0123456789abcdef".into(),
                 session_id: "session".into(),
@@ -1587,7 +1590,6 @@ mod tests {
             host.expire();
             assert!(host.pending.is_none());
             assert!(matches!(&host.settled, Some((_, _, status)) if *status == expected));
-            client.set_read_timeout(Some(IO_TIME)).unwrap();
             let receipt: Value =
                 serde_json::from_slice(&read_line(&mut client, EXTERNAL_LIMIT).unwrap()).unwrap();
             assert_eq!(
