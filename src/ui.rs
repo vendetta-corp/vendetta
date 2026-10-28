@@ -3832,9 +3832,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 })
                 .map_err(|e| e.to_string());
             let schedules_observed_at = Instant::now();
+            // The header's one line says what is wrong, not its causes.
             let schedules = worker_schedules(&worker_tmux.socket)
                 .map(|snapshot| (schedules_observed_at, snapshot))
-                .map_err(|e| format!("{e:#}"));
+                .map_err(|e| e.to_string());
             let result = (result, schedules);
             match sender.try_send(result) {
                 Ok(()) => {
