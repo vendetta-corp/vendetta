@@ -619,7 +619,10 @@ For an always-on systemd user service, use `Restart=always` and `RestartSec=5`.
 With that setting, stop or restart it through `systemctl --user`, since
 `notify stop` alone would be restarted.
 
-The log is at `~/.local/state/muxscope/notifications/worker.log`.
+`notify start` logs the worker and its plugins to
+`~/.local/state/muxscope/notifications/worker.log`; under a service manager,
+`notify run` logs to standard error, such as the systemd journal
+(`journalctl --user -u <unit>`).
 
 **ntfy notes:**
 
