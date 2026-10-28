@@ -384,6 +384,8 @@ Claude launch changes also run `python3 tests/claude_trust.py`, which launches r
 Claude Code into fresh folders with an isolated config and synthetic loopback model.
 Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, which
 has real Claude Code with the installed Mod continue a turn its synthetic model cut off.
+Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
+session started by hand is renamed before its first Muxscope prompt's turn ends.
 Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the rendered
 status bar on isolated servers without requiring a desktop.
 Chooser tests run an owned worker (`tests/owned_worker.py`) on their isolated

@@ -718,36 +718,51 @@ test('questions beyond the described header and label limits stay remotely answe
   assert.equal(describeQuestion(e, id), null, 'multi-select answers join labels with commas');
 });
 
-test('a session whose only prompt came from Muxscope is renamed after acceptance', { timeout: 2000 }, async () => {
+const heldStore = () => {
+  let stored = { value: [], version: 0 };
+  return {
+    get: async () => stored,
+    set: async (value, version) => version === stored.version ? (stored = { value, version: version + 1 }, { isSet: true }) : { isSet: false },
+  };
+};
+
+test('a fresh session is renamed from its first Muxscope prompt before that prompt runs', { timeout: 2000 }, async () => {
   const { bridge, $, calls } = fixture();
   let turns = 0;
-  const renames = [];
+  const events = [];
   const model = deferred();
   const requests = [];
-  $.prompt.submit = async ({ text }) => { turns++; return { text }; };
+  $.held = heldStore();
+  $.prompt.submit = async ({ text }) => { turns++; events.push(['prompt', text]); return { text }; };
   $.session.turns = async () => turns;
   $.model = { complete: request => { requests.push(request); return model.promise; } };
-  $.command = { run: async input => { renames.push(input); return {}; } };
+  $.command = { run: async input => { events.push(['rename', input.args]); return {}; } };
   const submit = text => bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text }, bridge.socket);
-  await submit('Run the Tesla news job');
-  // Acceptance never waits on the title.
+  const first = submit('Run the Tesla news job');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  // Held, the prompt is accepted at once; the title never holds acceptance up.
   assert.equal(calls.find(call => call.url.endsWith('/settle')).body.status, 'accepted');
   assert.equal(requests[0].model, 'haiku');
   assert.equal(requests[0].prompt, 'Run the Tesla news job');
+  // A prompt sent meanwhile waits with the first.
+  await submit('And the BMW one');
+  assert.deepEqual(events, []);
   model.resolve({ isAnswered: true, text: '"Tesla news research."\n' });
-  await new Promise(resolve => setTimeout(resolve, 10));
-  assert.deepEqual(renames, [{ command: 'rename', args: 'Tesla news research' }]);
+  await first;
+  assert.deepEqual(events, [['rename', 'Tesla news research'], ['prompt', 'Run the Tesla news job\n\nAnd the BMW one']]);
+  // Later prompts run at once and keep the name.
   bridge.state = 'idle';
   await submit('Another prompt');
-  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(events.at(-1), ['prompt', 'Another prompt']);
   assert.equal(requests.length, 1);
-  assert.equal(renames.length, 1);
+  assert.equal(events.filter(([kind]) => kind === 'rename').length, 1);
 });
 
 test('titled or concurrently typed sessions keep their names; model failure falls back', { timeout: 2000 }, async () => {
   const { bridge, $ } = fixture();
   let turns = 4;
   const renames = [];
+  $.held = heldStore();
   $.prompt.submit = async ({ text }) => { turns++; return { text }; };
   $.session.turns = async () => turns;
   $.model = { complete: async () => { throw new Error('offline'); } };
@@ -759,7 +774,8 @@ test('titled or concurrently typed sessions keep their names; model failure fall
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Check the cluster. Then report.' }, bridge.socket);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(renames, [{ command: 'rename', args: 'Check the cluster.' }]);
-  turns = 0; bridge.state = 'idle';
+  // As in a fresh session, where a prompt typed while the title is made wins.
+  turns = 0; bridge.state = 'idle'; bridge.firstNamed = null;
   $.model.complete = async () => { turns++; return { isAnswered: true, text: 'Late title' }; };
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Raced by a typed prompt' }, bridge.socket);
   await new Promise(resolve => setTimeout(resolve, 10));
@@ -810,7 +826,7 @@ test('the first prompt after /clear renames the session unless it was launch-nam
   await bridge.goalTitle($, typed('and another thing'), bridge.epoch);
   assert.equal(renames.length, 1);
 
-  // Muxscope's own first prompt is named after acceptance, not here.
+  // Muxscope's own first prompt is named before it runs, not here.
   await clear('third');
   await bridge.goalTitle($, { text: 'Run the job', origin: { kind: 'plugin', name: 'muxscope', asUser: true } }, bridge.epoch);
   await bridge.goalTitle($, typed('a later typed prompt'), bridge.epoch);

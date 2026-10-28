@@ -90,7 +90,8 @@ Notes:
   through Claude's command API as if typed, after any running turn; a name
   Claude doesn't know is rejected. Claude titles a session only after a typed prompt, so
   a new session started by a Muxscope prompt is renamed with a short Haiku
-  title once the prompt is accepted; titled sessions keep theirs. A session whose
+  title before that prompt runs, so the name shows at once; the prompt is
+  accepted at once and waits only for the title. Titled sessions keep theirs. A session whose
   first prompt is `/goal` is named from the goal the same way, and so is the
   first prompt after `/clear`, which otherwise keeps the ended conversation's
   name; a session started with `--name` keeps it. A turn that

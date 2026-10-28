@@ -34,6 +34,10 @@ export class NativeBridge {
     // prompt.
     this.namedNext = false;
     this.retitle = false;
+    // A fresh session is being named before its first prompt runs, and the
+    // session last named so, once.
+    this.naming = false;
+    this.firstNamed = null;
   }
   cleared(id) {
     if (this.named === id) this.namedNext = true;
@@ -186,7 +190,19 @@ export class NativeBridge {
     if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
     const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(command.text.trim());
     if (slash) return this.runCommand(api, command, socket, slash[1], slash[2] ?? '');
+    // Prompts sent while a fresh session is named wait with its first.
+    if (this.naming) return this.hold(api, command, socket, false);
     if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
+    if (this.named !== this.session && this.firstNamed !== this.session) {
+      this.pending = command;
+      let fresh = false;
+      try { fresh = await api.session.turns() === 0; } catch { /* Unknown is not fresh. */ }
+      if (this.pending === command) this.pending = null;
+      // The guards above, again after the wait.
+      if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit() || (command.require_idle && this.state !== 'idle')) return this.settle(api, command, 'rejected', socket);
+      if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
+      if (fresh) return this.nameFirst(api, command, socket);
+    }
     const before = { state: this.state, epoch: this.epoch, activity: this.activity };
     // No await between the final identity/readiness guard and native dispatch.
     this.pending = command;
@@ -202,7 +218,6 @@ export class NativeBridge {
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
     void this.publish(api);
-    if (status === 'accepted') void this.nameSession(api, command.text, before.epoch);
   }
   // A slash command runs as if typed: Claude queues it behind a running turn,
   // never folding it into the turn as text. Claude refuses mod prompts that
@@ -226,7 +241,7 @@ export class NativeBridge {
   // Claude runs a mod's prompt only once idle, but folds typed prompts into the
   // running turn at the next tool result. Held prompts live in native session
   // state, so a mod reload keeps them; acceptance is that native write.
-  async hold(api, command, socket) {
+  async hold(api, command, socket, flush = true) {
     this.pending = command;
     let status = 'rejected';
     try {
@@ -239,8 +254,9 @@ export class NativeBridge {
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
     // The turn may have ended, and flushed, while this prompt was being held.
-    if (status === 'accepted' && this.currentTurn === null) await this.flushHeld(api);
+    if (flush && status === 'accepted' && this.currentTurn === null) await this.flushHeld(api);
     void this.publish(api);
+    return status;
   }
   async takeHeld(api) {
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -263,22 +279,31 @@ export class NativeBridge {
     const held = await this.takeHeld(api).catch(() => []);
     if (held.length) void api.prompt.submit({ text: held.join('\n\n'), asUser: true }).catch(() => {});
   }
-  // Only a session whose sole prompt is this one is renamed, after acceptance,
-  // so titled and launch-named sessions keep theirs and submission never waits
-  // on the model.
-  async nameSession(api, text, epoch) {
+  // A fresh session's first prompt is held, which accepts it, while the session
+  // is named from it: idle, Claude runs the rename at once and then the prompt.
+  // Sent after the prompt, the rename would wait for its whole first turn.
+  // Launch-named sessions keep their names, and a prompt typed meanwhile
+  // leaves the name to Claude.
+  async nameFirst(api, command, socket) {
+    const epoch = this.epoch;
+    this.naming = true;
     try {
-      if (await api.session.turns() !== 1 || this.named === this.session) return;
-      const title = await generateTitle(api, text);
-      if (title && epoch === this.epoch && await api.session.turns() === 1)
-        await api.command.run({ command: 'rename', args: title });
-    } catch { /* Integration failures never break native input. */ }
+      if (await this.hold(api, command, socket, false) !== 'accepted') return;
+      this.firstNamed = command.session_id;
+      try {
+        const title = await generateTitle(api, command.text);
+        if (title && epoch === this.epoch && await api.session.turns() === 0)
+          await api.command.run({ command: 'rename', args: title });
+      } catch { /* Integration failures never break native input. */ }
+      // A turn typed meanwhile takes the held prompts, as it does any.
+      if (this.currentTurn === null) await this.flushHeld(api);
+    } finally { this.naming = false; }
   }
   // Claude titles a session from its first ordinary prompt, but never from
   // /goal, nor after a /clear, which keeps the ended conversation's name. A
   // session whose first model prompt is a goal is named from it, and so is one
   // whose first prompt follows a /clear; Muxscope's own prompts are named
-  // after acceptance instead.
+  // before they run instead.
   async goalTitle(api, e, epoch) {
     if (e.isMeta || (e.command && e.command.name !== 'goal')) return;
     try {
