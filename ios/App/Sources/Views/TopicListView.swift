@@ -239,6 +239,7 @@ struct TopicListView: View {
                     ForEach(Array(exited)) { entry in
                         Button { resuming = entry } label: { HistoryRow(entry: entry) }
                             .buttonStyle(.plain)
+                            .listRowInsets(TopicRow.insets)
                     }
                 }
             }
