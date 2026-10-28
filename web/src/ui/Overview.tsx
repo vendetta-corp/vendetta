@@ -78,7 +78,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
         <span className="muted small">{agent.detail && agent.state !== "exited" ? agent.detail : meta}</span>
       </span>
       <span className="overview__aside muted small" title={stateLabel[agent.state]}>
-        {agent.detail && agent.state !== "exited" ? `${meta} · ` : ""}
+        {agent.detail && agent.state !== "exited" ? <span className="overview__meta">{meta} · </span> : null}
         {ago(agent.updated_ms, now)}
       </span>
     </>
