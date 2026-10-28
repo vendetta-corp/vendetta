@@ -414,8 +414,8 @@ or **Alt+w** in tmux to open it in a popup. It shows:
 - **Working** and **Ready**: running agents and those waiting for a prompt, the
   most recent first.
 - **Recently ended**: conversations that exited in the last day.
-- **Coming up**: the next scheduled runs, and schedules that failed, are
-  uncertain, or need recovery.
+- **Coming up**: the next scheduled runs, schedules that failed, are uncertain,
+  or need recovery, and how many are paused.
 - **Today**: personal tasks that are overdue, due, or starting today.
 - **Projects**: each project's agents by state.
 
