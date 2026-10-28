@@ -1751,12 +1751,17 @@ impl Cron {
             fields.len() == 5,
             "Cron requires five fields: minute hour day month weekday"
         );
+        // Name the field and its bounds, so a typo is easy to find.
+        let field = |index: usize, name: &str, min: u32, max: u32, sunday: bool| {
+            Field::parse(fields[index], min, max, sunday)
+                .with_context(|| format!("Cron {name} must be {min}–{max}: {}", fields[index]))
+        };
         Ok(Self {
-            minute: Field::parse(fields[0], 0, 59, false)?,
-            hour: Field::parse(fields[1], 0, 23, false)?,
-            day: Field::parse(fields[2], 1, 31, false)?,
-            month: Field::parse(fields[3], 1, 12, false)?,
-            weekday: Field::parse(fields[4], 0, 7, true)?,
+            minute: field(0, "minute", 0, 59, false)?,
+            hour: field(1, "hour", 0, 23, false)?,
+            day: field(2, "day", 1, 31, false)?,
+            month: field(3, "month", 1, 12, false)?,
+            weekday: field(4, "weekday", 0, 7, true)?,
         })
     }
 
