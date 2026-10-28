@@ -28,7 +28,8 @@ final class HUDProtocolTests: XCTestCase {
         "summary":[{"text":"1","color":"#a6e3a1"},{"text":" running","color":"muted"}],
         "rows":[{"icons":[{"text":"▶","color":"primary","bold":true}],"text":"Fix the bug","detail":"muxscope:0",
         "tooltip":"","command":[],"agent":"%12"},{"text":"note","command":[],"agent":null},
-        {"text":"Done","note":[{"text":"All of it\nkept","color":"muted"},{"text":" here"}],
+        {"text":"Done","note":[{"text":"All of it\nkept","color":"muted"},{"text":" here"},
+        {"text":"said","italic":true},{"text":"x = 1","code":true}],
         "timer":{"start_ms":1793197000000,"end_ms":1793197010000}}],
         "empty":"","footer":"","error":""},"minimized":false,"hover":false},
         {"id":"notifications","section":{"title":"Notifications","rows":[],"peek":2,"visible":8,"lines":6},"minimized":true,
@@ -54,7 +55,10 @@ final class HUDProtocolTests: XCTestCase {
     XCTAssertNil(agents.section.rows[0].timer)
     XCTAssertEqual(
       agents.section.rows[2].note,
-      .spans([HUDSpan(text: "All of it\nkept", color: .muted), HUDSpan(text: " here")])
+      .spans([
+        HUDSpan(text: "All of it\nkept", color: .muted), HUDSpan(text: " here"),
+        HUDSpan(text: "said", italic: true), HUDSpan(text: "x = 1", code: true),
+      ])
     )
     XCTAssertEqual(
       agents.section.rows[2].timer,
