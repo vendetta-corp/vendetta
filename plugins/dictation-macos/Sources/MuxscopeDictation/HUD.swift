@@ -494,7 +494,7 @@
     }
 
     /// The first `count` rows; with `scrolls`, the error, empty note, and
-    /// footer too, and past `visible` rows the rest scroll.
+    /// footer too, and past about `visible` rows' height the rest scroll.
     @ViewBuilder
     private func rows(_ section: HUDSection, count: Int, scrolls: Bool) -> some View {
       let list = VStack(alignment: .leading, spacing: 2) {
@@ -510,44 +510,69 @@
             .foregroundColor(Color(nsColor: palette.onSurfaceVariant))
         }
         ForEach(Array(section.rows.prefix(count).enumerated()), id: \.offset) { index, row in
-          HStack(spacing: 6) {
-            ForEach(Array(row.icons.enumerated()), id: \.offset) { _, icon in
-              spans(.spans([icon]))
-                .frame(minWidth: font * 1.3)
-            }
-            spans(row.text)
-              .lineLimit(1)
-              .truncationMode(.tail)
-              .frame(maxWidth: .infinity, alignment: .leading)
-            if !row.detail.isEmpty {
-              spans(row.detail)
-                .font(.system(size: font - 1))
-                .lineLimit(1)
-                .truncationMode(.head)
-            }
-          }
-          .font(.system(size: font))
-          .padding(.vertical, 4)
-          .padding(.horizontal, 6)
-          .contentShape(Rectangle())
-          .help(row.tooltip)
-          .onTapGesture {
-            if row.clickable {
-              send(.click(card: model.card.id, row: index))
-            }
-          }
+          item(row, at: index)
         }
         if scrolls && !section.footer.isEmpty {
           spans(section.footer)
             .font(.system(size: font - 1))
         }
       }
-      if scrolls && section.visible > 0 && section.rows.count > section.visible {
-        // Each row is a line of text with its padding.
-        ScrollView(.vertical) { list }
-          .frame(height: CGFloat(section.visible) * (font * 1.3 + 10))
+      if scrolls && section.visible > 0 {
+        // As tall as the rows, up to `visible` one-line rows with their
+        // padding; taller, they scroll.
+        HUDCapped(height: CGFloat(section.visible) * (font * 1.3 + 10)) {
+          ViewThatFits(in: .vertical) {
+            list
+            ScrollView(.vertical) { list }
+          }
+        }
       } else {
         list
+      }
+    }
+
+    /// A row's line, its note wrapped under it, and its timer's bar until
+    /// the timer ends.
+    private func item(_ row: HUDRow, at index: Int) -> some View {
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 6) {
+          ForEach(Array(row.icons.enumerated()), id: \.offset) { _, icon in
+            spans(.spans([icon]))
+              .frame(minWidth: font * 1.3)
+          }
+          spans(row.text)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          if !row.detail.isEmpty {
+            spans(row.detail)
+              .font(.system(size: font - 1))
+              .lineLimit(1)
+              .truncationMode(.head)
+          }
+        }
+        if !row.note.isEmpty {
+          spans(row.note)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let timer = row.timer, timer.remaining(at: Date()) > 0 {
+          HUDTimerBar(
+            timer: timer,
+            color: Color(nsColor: palette.primary),
+            track: Color(nsColor: palette.primary).opacity(0.2)
+          )
+        }
+      }
+      .font(.system(size: font))
+      .padding(.vertical, 4)
+      .padding(.horizontal, 6)
+      .contentShape(Rectangle())
+      .help(row.tooltip)
+      .onTapGesture {
+        if row.clickable {
+          send(.click(card: model.card.id, row: index))
+        }
       }
     }
 
@@ -574,6 +599,70 @@
       case .text?, nil:
         return Color(nsColor: palette.onSurface)
       }
+    }
+  }
+
+  /// Its view as tall as it asks, up to `height`, which it offers the view
+  /// even inside `.fixedSize()`.
+  private struct HUDCapped: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+      guard let view = subviews.first else { return .zero }
+      let size = view.sizeThatFits(ProposedViewSize(width: proposal.width, height: height))
+      return CGSize(width: size.width, height: min(size.height, height))
+    }
+
+    func placeSubviews(
+      in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+      subviews.first?.place(
+        at: bounds.origin,
+        proposal: ProposedViewSize(width: bounds.width, height: height)
+      )
+    }
+  }
+
+  /// A thin bar that runs down from full to empty as a row's timer does,
+  /// and draws nothing once it ends; its height never changes.
+  private struct HUDTimerBar: View {
+    let timer: HUDTimer
+    let color: Color
+    let track: Color
+
+    var body: some View {
+      TimelineView(HUDCountdown(end: timer.end)) { context in
+        let left = timer.remaining(at: context.date)
+        GeometryReader { geometry in
+          if left > 0 {
+            ZStack(alignment: .leading) {
+              Capsule().fill(track)
+              Capsule().fill(color).frame(width: geometry.size.width * CGFloat(left))
+            }
+          }
+        }
+      }
+      .frame(height: 3)
+    }
+  }
+
+  /// A timer's frames until it ends, the last at its end.
+  private struct HUDCountdown: TimelineSchedule {
+    let end: Date
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> UnfoldFirstSequence<Date> {
+      let end = self.end
+      return sequence(first: start) { date in date < end ? min(date + 1.0 / 30, end) : nil }
+    }
+  }
+
+  extension HUDTimer {
+    fileprivate var end: Date {
+      Date(timeIntervalSince1970: TimeInterval(endMs) / 1000)
+    }
+
+    fileprivate func remaining(at date: Date) -> Double {
+      remaining(at: Int64((date.timeIntervalSince1970 * 1000).rounded(.down)))
     }
   }
 #endif

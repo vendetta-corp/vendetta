@@ -145,10 +145,38 @@ extension HUDText: Decodable {
   }
 }
 
+/// A countdown under a row, in Unix milliseconds.
+public struct HUDTimer: Decodable, Equatable, Sendable {
+  public var startMs: Int64
+  public var endMs: Int64
+
+  private enum CodingKeys: String, CodingKey {
+    case startMs = "start_ms"
+    case endMs = "end_ms"
+  }
+
+  public init(startMs: Int64, endMs: Int64) {
+    self.startMs = startMs
+    self.endMs = endMs
+  }
+
+  /// The part still to run at `nowMs`, from 1 before it starts to 0 once it
+  /// ends; 0 when it has no length.
+  public func remaining(at nowMs: Int64) -> Double {
+    guard endMs > startMs else { return 0 }
+    let fraction = (Double(endMs) - Double(nowMs)) / (Double(endMs) - Double(startMs))
+    return min(max(fraction, 0), 1)
+  }
+}
+
 public struct HUDRow: Equatable, Sendable {
   public var icons: [HUDSpan]
   public var text: HUDText
   public var detail: HUDText
+  /// Wrapped under the row, all of it.
+  public var note: HUDText
+  /// A bar under the row that runs down until it ends.
+  public var timer: HUDTimer?
   public var tooltip: String
   /// What a click asks `muxscope-hud` to do: open this agent or run this
   /// command. The app only says which row was clicked.
@@ -157,7 +185,7 @@ public struct HUDRow: Equatable, Sendable {
 
 extension HUDRow: Decodable {
   private enum CodingKeys: String, CodingKey {
-    case icons, text, detail, tooltip, command, agent
+    case icons, text, detail, note, timer, tooltip, command, agent
   }
 
   public init(from decoder: Decoder) throws {
@@ -165,6 +193,8 @@ extension HUDRow: Decodable {
     icons = try container.decodeIfPresent([HUDSpan].self, forKey: .icons) ?? []
     text = try container.decodeIfPresent(HUDText.self, forKey: .text) ?? .plain("")
     detail = try container.decodeIfPresent(HUDText.self, forKey: .detail) ?? .plain("")
+    note = try container.decodeIfPresent(HUDText.self, forKey: .note) ?? .plain("")
+    timer = try container.decodeIfPresent(HUDTimer.self, forKey: .timer)
     tooltip = try container.decodeIfPresent(String.self, forKey: .tooltip) ?? ""
     let command = try container.decodeIfPresent([String].self, forKey: .command) ?? []
     let agent = try container.decodeIfPresent(String.self, forKey: .agent)

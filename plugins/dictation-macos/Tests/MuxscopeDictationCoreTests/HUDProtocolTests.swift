@@ -27,7 +27,9 @@ final class HUDProtocolTests: XCTestCase {
         {"type":"cards","cards":[{"id":"agents","section":{"title":"Agents","icon":"*",
         "summary":[{"text":"1","color":"#a6e3a1"},{"text":" running","color":"muted"}],
         "rows":[{"icons":[{"text":"▶","color":"primary"}],"text":"Fix the bug","detail":"muxscope:0",
-        "tooltip":"","command":[],"agent":"%12"},{"text":"note","command":[],"agent":null}],
+        "tooltip":"","command":[],"agent":"%12"},{"text":"note","command":[],"agent":null},
+        {"text":"Done","note":[{"text":"All of it\nkept","color":"muted"},{"text":" here"}],
+        "timer":{"start_ms":1793197000000,"end_ms":1793197010000}}],
         "empty":"","footer":"","error":""},"minimized":false,"hover":false},
         {"id":"notifications","section":{"title":"Notifications","rows":[],"peek":2,"visible":8},"minimized":true,
         "hover":true}],"position":{"right":4,"top":8}}
@@ -46,6 +48,16 @@ final class HUDProtocolTests: XCTestCase {
     XCTAssertEqual(agents.section.rows[0].icons, [HUDSpan(text: "▶", color: .primary)])
     XCTAssertTrue(agents.section.rows[0].clickable)
     XCTAssertFalse(agents.section.rows[1].clickable)
+    XCTAssertEqual(agents.section.rows[0].note, .plain(""))
+    XCTAssertNil(agents.section.rows[0].timer)
+    XCTAssertEqual(
+      agents.section.rows[2].note,
+      .spans([HUDSpan(text: "All of it\nkept", color: .muted), HUDSpan(text: " here")])
+    )
+    XCTAssertEqual(
+      agents.section.rows[2].timer,
+      HUDTimer(startMs: 1_793_197_000_000, endMs: 1_793_197_010_000)
+    )
     XCTAssertEqual(position, HUDPosition(right: 4, top: 8))
     XCTAssertTrue(decoded[1].minimized)
     XCTAssertTrue(decoded[1].hover)
@@ -63,6 +75,18 @@ final class HUDProtocolTests: XCTestCase {
     ] {
       XCTAssertThrowsError(try HUDMessage.decode(line: Data(bad.utf8)), bad)
     }
+  }
+
+  func testATimerRunsDownFromFullToNothing() {
+    let timer = HUDTimer(startMs: 1_000, endMs: 11_000)
+    XCTAssertEqual(timer.remaining(at: 0), 1)
+    XCTAssertEqual(timer.remaining(at: 1_000), 1)
+    XCTAssertEqual(timer.remaining(at: 3_500), 0.75)
+    XCTAssertEqual(timer.remaining(at: 11_000), 0)
+    XCTAssertEqual(timer.remaining(at: 20_000), 0)
+    // One without length never shows.
+    XCTAssertEqual(HUDTimer(startMs: 5_000, endMs: 5_000).remaining(at: 0), 0)
+    XCTAssertEqual(HUDTimer(startMs: 5_000, endMs: 4_000).remaining(at: 0), 0)
   }
 
   func testInputsAreSingleJsonLines() throws {
