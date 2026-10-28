@@ -486,10 +486,11 @@ Cards stack in one column in the top-right corner of the focused monitor, over
 every window, in Noctalia's colors. Each card is a section: **agents**, running
 first, your [Personal Hub](#personal-hub) **to-dos**, overdue first, the worker's
 **notifications**, and anything a program of yours prints. A notification names the
-agent and its project, says what happened, and shows all the agent said or asks. It
-shows in its card for a few seconds, over a bar that runs out with it, so several at
-once stay readable as each times out; hover the card, or keep it open with **+**, to
-scroll back through the newest ones. While you [dictate](#dictation), the recording shows in a
+project and the agent in bold, says what happened, and shows what the agent said or
+asks, up to a few lines; click it to open that agent. It shows in its card for a few
+seconds, over a bar that runs out with it, so several at once stay readable as each
+times out; hover the card, or keep it open with **+**, to scroll back through the
+newest ones. While you [dictate](#dictation), the recording shows in a
 card above them all, or where `sections` places it; a card that appears pushes the
 ones below it down. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
@@ -529,6 +530,7 @@ type = "notifications" # the worker's alerts; with agents, the default
 # seconds = 10       # how long each shows while the card is folded, 1–3600
 # max = 50           # how many the history keeps, 1–100
 # visible = 8        # history rows before the rest scroll, 1–50
+# lines = 6          # lines of what each agent said, 1–50
 
 [[plugins.hud.sections]]
 type = "command"     # your own; see docs/hud-sections.md

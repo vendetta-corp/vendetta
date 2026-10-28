@@ -156,9 +156,7 @@ impl Source {
                 *built = Some(Instant::now());
                 Ok(Some(notifications::section(
                     current,
-                    settings.seconds,
-                    settings.max,
-                    settings.visible,
+                    settings,
                     Utc::now().timestamp_millis(),
                     icons,
                 )))

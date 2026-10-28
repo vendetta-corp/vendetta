@@ -84,16 +84,10 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
         let count = agents.iter().filter(|agent| agent.state == state).count();
         if count > 0 {
             if !summary.is_empty() {
-                summary.push(Span {
-                    text: "   ".into(),
-                    color: None,
-                });
+                summary.push(Span::plain("   "));
             }
             summary.push(Span::new(icons.state(state), color));
-            summary.push(Span {
-                text: format!(" {count}"),
-                color: None,
-            });
+            summary.push(Span::plain(format!(" {count}")));
         }
     }
     let rows = ranked(agents, max)
