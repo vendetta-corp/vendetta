@@ -6,6 +6,7 @@ use crate::{
     dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
     icons::{Icon, IconSet},
     keys::{Action, Keys},
+    preview::{Preview, Scroll},
 };
 use chrono::{DateTime, Datelike, Local, Utc};
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
@@ -56,6 +57,8 @@ pub(crate) struct Screen {
     pub(crate) standalone: bool,
     /// The columns as last drawn, for the mouse.
     drawn: std::cell::RefCell<Vec<Drawn>>,
+    /// Whether the last drawing had room to peek at the selected agent.
+    peeking: std::cell::Cell<bool>,
 }
 
 impl Drop for Screen {
@@ -84,6 +87,7 @@ impl Screen {
             selected: 0,
             standalone,
             drawn: Default::default(),
+            peeking: Default::default(),
         }
     }
 
@@ -136,6 +140,29 @@ impl Screen {
                 Err(error) => self.error = Some(error),
             }
         }
+    }
+
+    /// The selected entry's agent, when it is a live one: the live sections
+    /// come first.
+    fn selected_agent(&self) -> Option<&Value> {
+        let overview = self.overview.as_ref()?;
+        ["attention", "running", "ready"]
+            .iter()
+            .flat_map(|key| list(&overview[*key]))
+            .nth(self.selected)
+    }
+
+    /// The pane and process of the selected live agent while its peek is
+    /// drawn, for the chooser to capture.
+    pub(crate) fn peek_target(&self) -> Option<(String, u32)> {
+        let agent = self.selected_agent().filter(|_| self.peeking.get())?;
+        let pane = text(&agent["pane"]);
+        (!pane.is_empty()).then(|| {
+            (
+                pane.to_owned(),
+                agent["pid"].as_u64().unwrap_or_default() as u32,
+            )
+        })
     }
 
     /// Every selectable entry, in drawing order.
@@ -234,7 +261,14 @@ impl Screen {
         Outcome::Stay
     }
 
-    pub(crate) fn draw(&self, frame: &mut Frame, keys: &Keys, icons: &IconSet) {
+    /// Draws the overview; `live` is the selected agent's captured terminal.
+    pub(crate) fn draw(
+        &self,
+        frame: &mut Frame,
+        keys: &Keys,
+        icons: &IconSet,
+        live: Option<(&Preview, &mut Scroll)>,
+    ) {
         let area = frame.area();
         let inner = dialog::modal(frame, "Overview", area.width, area.height);
         let regions = Layout::vertical([
@@ -290,8 +324,19 @@ impl Screen {
             &mut left,
             &mut left_places,
         );
+        // Beside the agents, the selected one's terminal or newest messages
+        // above the plans.
+        let selected = self.selected_agent().filter(|_| columns.len() == 2);
+        self.peeking.set(selected.is_some());
+        let mut plans = *columns.last().unwrap();
+        if let Some(agent) = selected {
+            let split = Layout::vertical([Constraint::Percentage(60), Constraint::Min(6)])
+                .split(columns[1]);
+            peek(frame, split[0], agent, live);
+            plans = split[1];
+        }
         let (mut right, mut right_places) = (Vec::new(), Vec::new());
-        let right_width = width(*columns.last().unwrap());
+        let right_width = width(plans);
         plan_sections(
             overview,
             icons,
@@ -313,13 +358,7 @@ impl Screen {
             drawn.push(column(frame, columns[0], left, left_places, self.selected));
         } else {
             drawn.push(column(frame, columns[0], left, left_places, self.selected));
-            drawn.push(column(
-                frame,
-                columns[1],
-                right,
-                right_places,
-                self.selected,
-            ));
+            drawn.push(column(frame, plans, right, right_places, self.selected));
         }
         *self.drawn.borrow_mut() = drawn;
         if let Some(error) = &self.error {
@@ -552,6 +591,72 @@ fn entry(
     Line::from(spans)
 }
 
+/// The selected agent's live terminal, cropped to its cursor's rows, or else
+/// its newest messages: the owner's after ›, text between steps muted.
+fn peek(frame: &mut Frame, area: Rect, agent: &Value, live: Option<(&Preview, &mut Scroll)>) {
+    let title = match text(&agent["title"]) {
+        "" => dialog::provider_name(
+            Provider::parse(text(&agent["provider"])).unwrap_or(Provider::Codex),
+        ),
+        title => title,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(SURFACE))
+        .title(Span::styled(
+            format!(
+                " {} ",
+                dialog::head(
+                    &dialog::one_line(title),
+                    usize::from(area.width.saturating_sub(4))
+                )
+            ),
+            Style::default().fg(FG),
+        ))
+        .padding(ratatui::widgets::Padding::horizontal(1));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if let Some((preview, scroll)) = live {
+        let viewport = preview.viewport(scroll, inner);
+        frame.render_widget(
+            tui_term::widget::PseudoTerminal::new(&viewport).style(crate::preview::style()),
+            inner,
+        );
+        return;
+    }
+    let messages = list(&agent["peek"]);
+    if messages.is_empty() {
+        frame.render_widget(
+            Paragraph::new("Nothing to show: no terminal here and no transcript to read.")
+                .style(Style::default().fg(MUTED))
+                .wrap(ratatui::widgets::Wrap { trim: true }),
+            inner,
+        );
+        return;
+    }
+    let mut lines = Vec::new();
+    for message in messages {
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        let body = text(&message["text"]).to_owned();
+        lines.push(if message["owner"] == true {
+            Line::styled(format!("› {body}"), Style::default().fg(BLUE))
+        } else if message["response"] == true {
+            Line::styled(body, Style::default().fg(MUTED))
+        } else {
+            Line::styled(body, Style::default().fg(FG))
+        });
+    }
+    // The newest at the bottom, scrolled into view.
+    let paragraph = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true });
+    let scroll = paragraph
+        .line_count(inner.width)
+        .saturating_sub(usize::from(inner.height));
+    frame.render_widget(paragraph.scroll((scroll as u16, 0)), inner);
+}
+
 /// Where an entry is drawn in its column: its first line and how many.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Place {
@@ -629,6 +734,20 @@ fn agent_sections(
                         dialog::head(&dialog::one_line(note), width.saturating_sub(2))
                     ),
                     Style::default().fg(MUTED),
+                ));
+            }
+            // What it last said, or the prompt it works on.
+            if let Some(message) = list(&agent["peek"]).last() {
+                let mark = if message["owner"] == true { "› " } else { "" };
+                lines.push(Line::styled(
+                    format!(
+                        "  {mark}{}",
+                        dialog::head(
+                            &dialog::one_line(text(&message["text"])),
+                            width.saturating_sub(2 + mark.chars().count())
+                        )
+                    ),
+                    Style::default().fg(MUTED).italic(),
                 ));
             }
             places.push(Place {
@@ -877,6 +996,7 @@ mod tests {
             selected: 0,
             standalone: true,
             drawn: Default::default(),
+            peeking: Default::default(),
         };
         sender.send(Ok(overview())).unwrap();
         screen.poll();
@@ -945,6 +1065,7 @@ mod tests {
             selected: 0,
             standalone: true,
             drawn: Default::default(),
+            peeking: Default::default(),
         };
         sender.send(Ok(overview())).unwrap();
         screen.poll();
@@ -952,7 +1073,7 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
         let icons = IconSet::detect(crate::config::Icons::Text);
         terminal
-            .draw(|frame| screen.draw(frame, &Keys::default(), &icons))
+            .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None))
             .unwrap();
         let buffer = terminal.backend().buffer().clone();
         let (column, row) = (0..buffer.area.height)
@@ -976,6 +1097,62 @@ mod tests {
             screen.entries()[screen.selected],
             Entry::Schedule("daily".into())
         );
+    }
+
+    #[test]
+    fn the_selected_agent_shows_its_newest_messages_without_a_terminal() {
+        let (sender, results) = mpsc::sync_channel(1);
+        let screen = Screen {
+            results,
+            stop: Arc::new(AtomicBool::new(false)),
+            overview: None,
+            error: None,
+            selected: 0,
+            standalone: true,
+            drawn: Default::default(),
+            peeking: Default::default(),
+        };
+        let mut overview = overview();
+        overview["attention"][0]["peek"] = json!([
+            {"owner":true,"response":false,"text":"Why is it empty?","ts_ms":0},
+            {"owner":false,"response":true,"text":"Reading the handler.","ts_ms":0},
+            {"owner":false,"response":false,"text":"It skipped the check. Trim spaces too?","ts_ms":0},
+        ]);
+        sender.send(Ok(overview)).unwrap();
+        let mut screen = screen;
+        screen.poll();
+        let icons = IconSet::detect(crate::config::Icons::Text);
+        let draw = |screen: &Screen, width| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
+            terminal
+                .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..buffer.area.height)
+                .map(|row| {
+                    (0..buffer.area.width)
+                        .map(|column| buffer[(column, row)].symbol().to_owned())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let wide = draw(&screen, 140);
+        assert!(wide.contains("› Why is it empty?"), "{wide}");
+        assert!(wide.contains("Reading the handler."));
+        // Each live agent's row carries what it last said.
+        assert_eq!(wide.matches("It skipped the check.").count(), 2, "{wide}");
+        assert!(
+            screen
+                .peek_target()
+                .is_some_and(|(pane, pid)| pane == "%3" && pid == 3)
+        );
+        // A narrow overview has no room beside the agents: the row alone.
+        let narrow = draw(&screen, 100);
+        assert_eq!(narrow.matches("It skipped the check.").count(), 1);
+        assert!(!narrow.contains("Why is it empty?"));
+        assert!(screen.peek_target().is_none());
     }
 
     #[test]
