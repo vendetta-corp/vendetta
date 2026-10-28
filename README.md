@@ -423,6 +423,10 @@ Enter opens the selection: an agent's pane, an ended conversation in the history
 (Enter there restores it), a schedule, a task, or a project. Esc goes back, or
 closes the popup. The overview refreshes as agents change.
 
+The apps show the same overview: the web client with no chat open, and the iOS
+app from the grid button on its home screen. There, an ended conversation
+resumes after a confirmation.
+
 ## Floating panel and tab labels
 
 These are plugins of the notification worker (`muxscope notify start`). They follow
