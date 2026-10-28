@@ -382,6 +382,8 @@ struct App {
     query: String,
     agent_filter: View,
     attention_only: bool,
+    /// The search matched only rows the view or the needs-you filter hides.
+    hidden_matches: bool,
     reverse: bool,
     mode: Mode,
     help_scroll: u16,
@@ -597,6 +599,7 @@ impl App {
             query: String::new(),
             agent_filter: config.view,
             attention_only: false,
+            hidden_matches: false,
             reverse: false,
             mode: Mode::Normal,
             help_scroll: 0,
@@ -1504,6 +1507,7 @@ impl App {
             archives.entry(session).or_default().push((index, i));
         }
         let mut sessions: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut hidden_match = false;
         for (i, p) in self.panes.iter().enumerate() {
             if p.managed_project.is_none()
                 && archives
@@ -1513,22 +1517,6 @@ impl App {
                             *index == p.window_index && !self.history[*archive].managed
                         })
                     })
-            {
-                continue;
-            }
-            if self.agent_filter != View::All
-                && !p
-                    .agents
-                    .iter()
-                    .any(|a| self.agent_filter.matches_provider(a.provider))
-            {
-                continue;
-            }
-            if self.attention_only
-                && !p
-                    .agents
-                    .iter()
-                    .any(|a| matches!(a.state, State::Input | State::Approval))
             {
                 continue;
             }
@@ -1554,6 +1542,21 @@ impl App {
             )
             .to_lowercase();
             if !words.iter().all(|q| searchable.contains(q)) {
+                continue;
+            }
+            // A match the view or the needs-you filter hides, for the empty-list hint.
+            if (self.agent_filter != View::All
+                && !p
+                    .agents
+                    .iter()
+                    .any(|a| self.agent_filter.matches_provider(a.provider)))
+                || (self.attention_only
+                    && !p
+                        .agents
+                        .iter()
+                        .any(|a| matches!(a.state, State::Input | State::Approval)))
+            {
+                hidden_match = true;
                 continue;
             }
             sessions
@@ -1907,6 +1910,7 @@ impl App {
                 }
             }
         }
+        self.hidden_matches = hidden_match;
         self.rows = rows;
         self.rebuild_history();
         self.selected = old
@@ -2855,6 +2859,17 @@ impl App {
             frame.render_widget(
                 Paragraph::new(if compact {
                     "No matches".into()
+                } else if self.hidden_matches && self.attention_only {
+                    // Esc returns to the configured view, which may hide them too.
+                    format!(
+                        " Nothing waiting matches. {} shows every agent.",
+                        self.config.keys.label(Action::Attention)
+                    )
+                } else if self.hidden_matches {
+                    format!(
+                        " Only other views match. {} cycles views; All lists every session.",
+                        self.config.keys.label(Action::CycleView)
+                    )
                 } else {
                     format!(
                         " No matching sessions or panes. Press {} to clear filters.",
