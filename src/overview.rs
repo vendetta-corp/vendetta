@@ -120,7 +120,7 @@ pub(crate) fn build(
         "ended": ended,
         "projects": projects(&live),
         "schedules": schedules.map_or_else(
-            || json!({"available":false,"worker_running":false,"next":[],"problems":[]}),
+            || json!({"available":false,"worker_running":false,"paused":0,"next":[],"problems":[]}),
             |snapshot| schedule_summary(snapshot, now),
         ),
         "tasks": tasks,
@@ -219,9 +219,16 @@ fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Valu
             Some(problem)
         })
         .collect();
+    // Paused ones never show among the next runs; say how many there are.
+    let paused = snapshot
+        .records
+        .iter()
+        .filter(|record| !record.schedule.enabled && !crate::scheduling_ui::finished(record, now))
+        .count();
     json!({
         "available": true,
         "worker_running": snapshot.running,
+        "paused": paused,
         "next": next
             .into_iter()
             .take(SCHEDULE_LIMIT)
@@ -348,6 +355,7 @@ mod tests {
         assert_eq!(schedules["next"][0]["id"], "sooner");
         assert_eq!(schedules["next"][1]["id"], "later");
         assert_eq!(schedules["next"].as_array().unwrap().len(), 2);
+        assert_eq!(schedules["paused"], 1);
         assert_eq!(
             schedules["next"][0]["prompt"],
             "Review the open pull requests"

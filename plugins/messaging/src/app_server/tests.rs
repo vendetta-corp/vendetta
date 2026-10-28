@@ -644,7 +644,7 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
             "ended": [{"id":"history-2","title":"","provider":"codex","project":"site","state":"exited",
                 "updated_ms":3,"conversation_key":"conv-old"}],
             "projects": [{"name":"coach","attention":1,"running":0,"ready":0}],
-            "schedules": {"available":true,"worker_running":false,
+            "schedules": {"available":true,"worker_running":false,"paused":2,
                 "next":[{"id":"daily","provider":"codex","project":"site","prompt":"Report","reminder":false,"next_ms":9}],
                 "problems":[{"id":"broken","provider":"codex","project":"site","prompt":"Fix","reminder":false,"status":"uncertain","at_ms":2}]},
             "tasks": {"available":true,"timezone":"Europe/Athens","pending":1,"message":null,
@@ -684,6 +684,7 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
     assert_eq!(overview.ended[0].state, wire::TopicState::Exited);
     assert_eq!(overview.ended[0].topic, None);
     assert_eq!(overview.schedules.next[0].next_ms, Some(9));
+    assert_eq!(overview.schedules.paused, 2);
     assert_eq!(
         overview.schedules.problems[0].problem,
         Some(wire::ScheduleProblem::Uncertain)

@@ -254,6 +254,8 @@ export interface OverviewSchedule {
 export interface OverviewSchedules {
 	available: boolean;
 	worker_running: boolean;
+	/** Paused schedules, which never appear among the next runs. */
+	paused: number;
 	/** The soonest first. */
 	next: OverviewSchedule[];
 	problems: OverviewSchedule[];
