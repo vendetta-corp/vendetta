@@ -558,8 +558,9 @@ to the corner.
 
 ### Agent titles in tmux tabs
 
-`muxscope tabs start` publishes `@muxscope-tab-label` on each window that holds an
-agent. The label has provider and status icons plus the title; several agents in
+With `[plugins.tabs]` in the config (an empty table is enough), and the worker
+restarted, `muxscope tabs start` publishes `@muxscope-tab-label` on each window
+that holds an agent. The label has provider and status icons plus the title; several agents in
 one tab appear in pane order. It works over SSH and leaves window names untouched.
 
 ```tmux
