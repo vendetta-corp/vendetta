@@ -428,7 +428,9 @@ Tab and Shift+Tab move between sections. Enter opens the selection: an agent's
 pane, an ended conversation in the history (Enter there restores it), a
 schedule, a task, or a project. An agent also takes the tree's keys: **S** stops
 it, **x** closes its terminal, and **s** schedules it, each confirmed as in the
-tree; **x** on an ended conversation deletes it from the history. Esc goes back,
+tree; **x** on an ended conversation deletes it from the history.
+**Shift+Enter** types into the terminal beside the list, as in the preview,
+until pressed again. Esc goes back,
 or closes the popup. The overview
 refreshes as agents change.
 

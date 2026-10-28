@@ -952,6 +952,27 @@ impl App {
             .map(Pane::location)
     }
 
+    /// Types into the overview's selected agent's terminal beside the list,
+    /// pinned to its process as the tree's preview does.
+    fn overview_type(&mut self) {
+        let Some(pane) = self.overview_pane().and_then(|location| {
+            self.panes
+                .iter()
+                .find(|pane| pane.location() == location)
+                .cloned()
+        }) else {
+            self.error = "Select a live agent whose terminal shows beside the list.".into();
+            return;
+        };
+        match muxscope_tmux::input::Target::new(&pane) {
+            Ok(target) => {
+                self.interaction = Some(target);
+                self.preview_scroll = Scroll::default();
+            }
+            Err(error) => self.error = error.to_string(),
+        }
+    }
+
     /// The tree's stop, close, or schedule for the overview's selected agent,
     /// selected in the tree and confirmed over the overview; an ended
     /// conversation's close deletes it from the history, as there.
@@ -2536,13 +2557,17 @@ impl App {
             } else {
                 None
             };
+            let typing = self.interaction.is_some();
             screen.draw(
                 frame,
                 &self.config.keys,
                 &self.icons,
-                live.map(|preview| (preview, &mut self.preview_scroll)),
+                live.map(|preview| (preview, &mut self.preview_scroll, typing)),
                 status,
             );
+            // Typing needs the terminal on screen, as in the tree's preview.
+            let terminal = screen.terminal_area();
+            self.preview_area = terminal;
             // Its agents' close and stop confirm over it.
             match &self.mode {
                 Mode::Kill { deletion } => {
@@ -4089,9 +4114,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 }
                 continue;
             }
-            // A close or stop confirmation over the overview takes its keys.
+            // A close or stop confirmation over the overview takes its keys,
+            // as its agent's terminal does while typing into it.
             if let Some(screen) = &mut app.overview
                 && app.schedule_manager.is_none()
+                && app.interaction.is_none()
                 && !matches!(app.mode, Mode::Kill { .. } | Mode::Stop(_))
             {
                 if let Event::Mouse(mouse) = event {
@@ -4105,6 +4132,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                     }
                     app.error.clear();
                     app.notice.clear();
+                    if action == Some(Action::PreviewEnter) {
+                        app.overview_type();
+                        continue;
+                    }
                     if let Some(action @ (Action::Close | Action::Stop | Action::Schedule)) = action
                         && let Some(entry) = screen.selected_entry()
                     {

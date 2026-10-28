@@ -59,6 +59,8 @@ pub(crate) struct Screen {
     drawn: std::cell::RefCell<Vec<Drawn>>,
     /// Whether the last drawing had room to peek at the selected agent.
     peeking: std::cell::Cell<bool>,
+    /// Where the selected agent's terminal was last drawn, for typing into it.
+    terminal: std::cell::Cell<Rect>,
 }
 
 impl Drop for Screen {
@@ -88,6 +90,7 @@ impl Screen {
             standalone,
             drawn: Default::default(),
             peeking: Default::default(),
+            terminal: Default::default(),
         }
     }
 
@@ -168,6 +171,12 @@ impl Screen {
     /// The selected entry, for the chooser's own actions on it.
     pub(crate) fn selected_entry(&self) -> Option<Entry> {
         self.entries().get(self.selected).cloned()
+    }
+
+    /// Where the selected agent's live terminal was last drawn; empty when it
+    /// was not.
+    pub(crate) fn terminal_area(&self) -> Rect {
+        self.terminal.get()
     }
 
     /// Every selectable entry, in drawing order.
@@ -266,14 +275,15 @@ impl Screen {
         Outcome::Stay
     }
 
-    /// Draws the overview; `live` is the selected agent's captured terminal,
-    /// and `status` the chooser's latest outcome, an error when `true`.
+    /// Draws the overview; `live` is the selected agent's captured terminal
+    /// and whether the owner types into it, and `status` the chooser's latest
+    /// outcome, an error when `true`.
     pub(crate) fn draw(
         &self,
         frame: &mut Frame,
         keys: &Keys,
         icons: &IconSet,
-        live: Option<(&Preview, &mut Scroll)>,
+        live: Option<(&Preview, &mut Scroll, bool)>,
         status: Option<(&str, bool)>,
     ) {
         let area = frame.area();
@@ -285,22 +295,31 @@ impl Screen {
         ])
         .split(inner);
         let close = if self.standalone { "close" } else { "back" };
+        let typing = live.as_ref().is_some_and(|(_, _, typing)| *typing);
         // An agent offers what its tree row does; an ended one, deletion.
         let mut hints = vec![(Action::Confirm, "open")];
         match self.selected_entry() {
-            Some(Entry::Agent { exited: false, .. }) => hints.extend([
-                (Action::Stop, "stop"),
-                (Action::Close, "close"),
-                (Action::Schedule, "schedule"),
-            ]),
+            _ if typing => hints = vec![(Action::PreviewEnter, "return")],
+            Some(Entry::Agent { exited: false, .. }) => {
+                if live.is_some() {
+                    hints.push((Action::PreviewEnter, "type"));
+                }
+                hints.extend([
+                    (Action::Stop, "stop"),
+                    (Action::Close, "close"),
+                    (Action::Schedule, "schedule"),
+                ]);
+            }
             Some(Entry::Agent { exited: true, .. }) => hints.push((Action::Close, "delete")),
             _ => {}
         }
-        hints.extend([
-            (Action::Down, "move"),
-            (Action::NextProject, "section"),
-            (Action::Cancel, close),
-        ]);
+        if !typing {
+            hints.extend([
+                (Action::Down, "move"),
+                (Action::NextProject, "section"),
+                (Action::Cancel, close),
+            ]);
+        }
         frame.render_widget(
             Paragraph::new(dialog::action_hints(keys, &hints)),
             regions[2],
@@ -360,11 +379,14 @@ impl Screen {
         // above the plans.
         let selected = self.selected_agent().filter(|_| columns.len() == 2);
         self.peeking.set(selected.is_some());
+        self.terminal.set(Rect::default());
         let mut plans = *columns.last().unwrap();
         if let Some(agent) = selected {
             let split = Layout::vertical([Constraint::Percentage(60), Constraint::Min(6)])
                 .split(columns[1]);
-            peek(frame, split[0], agent, live);
+            if let Some(area) = peek(frame, split[0], agent, live) {
+                self.terminal.set(area);
+            }
             plans = split[1];
         }
         let (mut right, mut right_places) = (Vec::new(), Vec::new());
@@ -620,39 +642,49 @@ fn entry(
     Line::from(spans)
 }
 
-/// The selected agent's live terminal, cropped to its cursor's rows, or else
-/// its newest messages: the owner's after ›, text between steps muted.
-fn peek(frame: &mut Frame, area: Rect, agent: &Value, live: Option<(&Preview, &mut Scroll)>) {
+/// The selected agent's live terminal, cropped to its cursor's rows and
+/// highlighted while the owner types into it, or else its newest messages:
+/// the owner's after ›, text between steps muted. Returns where a terminal
+/// was drawn.
+fn peek(
+    frame: &mut Frame,
+    area: Rect,
+    agent: &Value,
+    live: Option<(&Preview, &mut Scroll, bool)>,
+) -> Option<Rect> {
     let title = match text(&agent["title"]) {
         "" => dialog::provider_name(
             Provider::parse(text(&agent["provider"])).unwrap_or(Provider::Codex),
         ),
         title => title,
     };
+    let typing = live.as_ref().is_some_and(|(_, _, typing)| *typing);
+    let title = if typing {
+        format!("{} · typing", dialog::one_line(title))
+    } else {
+        dialog::one_line(title).into_owned()
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(SURFACE))
+        .border_style(Style::default().fg(if typing { GREEN } else { SURFACE }))
         .title(Span::styled(
             format!(
                 " {} ",
-                dialog::head(
-                    &dialog::one_line(title),
-                    usize::from(area.width.saturating_sub(4))
-                )
+                dialog::head(&title, usize::from(area.width.saturating_sub(4)))
             ),
-            Style::default().fg(FG),
+            Style::default().fg(if typing { GREEN } else { FG }),
         ))
         .padding(ratatui::widgets::Padding::horizontal(1));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    if let Some((preview, scroll)) = live {
+    if let Some((preview, scroll, _)) = live {
         let viewport = preview.viewport(scroll, inner);
         frame.render_widget(
             tui_term::widget::PseudoTerminal::new(&viewport).style(crate::preview::style()),
             inner,
         );
-        return;
+        return Some(inner);
     }
     let messages = list(&agent["peek"]);
     if messages.is_empty() {
@@ -662,7 +694,7 @@ fn peek(frame: &mut Frame, area: Rect, agent: &Value, live: Option<(&Preview, &m
                 .wrap(ratatui::widgets::Wrap { trim: true }),
             inner,
         );
-        return;
+        return None;
     }
     let mut lines = Vec::new();
     for message in messages {
@@ -684,6 +716,7 @@ fn peek(frame: &mut Frame, area: Rect, agent: &Value, live: Option<(&Preview, &m
         .line_count(inner.width)
         .saturating_sub(usize::from(inner.height));
     frame.render_widget(paragraph.scroll((scroll as u16, 0)), inner);
+    None
 }
 
 /// Where an entry is drawn in its column: its first line and how many.
@@ -1035,6 +1068,7 @@ mod tests {
             standalone: true,
             drawn: Default::default(),
             peeking: Default::default(),
+            terminal: Default::default(),
         };
         sender.send(Ok(overview())).unwrap();
         screen.poll();
@@ -1104,6 +1138,7 @@ mod tests {
             standalone: true,
             drawn: Default::default(),
             peeking: Default::default(),
+            terminal: Default::default(),
         };
         sender.send(Ok(overview())).unwrap();
         screen.poll();
@@ -1149,6 +1184,7 @@ mod tests {
             standalone: true,
             drawn: Default::default(),
             peeking: Default::default(),
+            terminal: Default::default(),
         };
         let mut overview = overview();
         overview["attention"][0]["peek"] = json!([
