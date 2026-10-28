@@ -747,7 +747,8 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   await expect(overview.getByRole("region", { name: "Ended today" }).getByText("Personal coach")).toBeVisible();
   await needs.getByText("Fix the HUD resize").click();
   await expect(page).toHaveURL(/#\/topic\/t2$/);
-  await page.goto("/#/");
+  await page.getByRole("button", { name: "Overview" }).click();
+  await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
   await overview.getByRole("region", { name: "Coming up" }).getByText("Check the cluster and report anything unusual.").click();
   await expect(page).toHaveURL(/#\/schedule\/daily-health-check$/);
 });
