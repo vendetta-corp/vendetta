@@ -122,6 +122,12 @@ struct RichText: View {
     }
 
     var body: some View {
+        // Always as tall as its lines at the width it gets: measured at one
+        // width and placed at a narrower one, a paragraph would end in "…".
+        content.fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var content: some View {
         if value.runs.contains(where: { $0.link != nil }) {
             let resolved = Color.app.resolve(in: environment)
             let accent = UIColor(

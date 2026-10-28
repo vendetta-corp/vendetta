@@ -296,6 +296,7 @@ struct VoiceTranscript: View {
             Text(long && collapsed ? String(text.prefix(Self.excerpt)) + "…" : text)
                 .font(.subheadline)
                 .opacity(0.9)
+                .fixedSize(horizontal: false, vertical: true)
             if long {
                 MoreButton(title: collapsed ? "Show more" : "Show less", expand: collapsed, action: toggle)
             }
