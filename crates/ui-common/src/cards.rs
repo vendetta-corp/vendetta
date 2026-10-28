@@ -1,6 +1,6 @@
 //! A HUD card's own state, whichever desktop draws it: whether it is
-//! minimized, a file a keybinding's command can flip, and the place its
-//! header was dragged to, kept across restarts.
+//! minimized, a file a keybinding's command can flip, and the place the
+//! cards' column was dragged to, kept across restarts.
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,8 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Where a card's layer sits: its distance from the top-right corner of the
-/// monitor's free area, beside any bar, in logical pixels.
+/// Where the cards' column sits: its distance from the top-right corner of
+/// the monitor's free area, beside any bar, in logical pixels.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Position {
     pub right: i32,
@@ -37,8 +37,8 @@ impl Position {
 }
 
 /// A card is minimized while this file's key exists, so a keybinding's
-/// command can flip it as well as the card's own button. The same key names
-/// the place a card was dragged to.
+/// command can flip it as well as the card's own button. A key also names
+/// the place the column was dragged to.
 pub fn key(namespace: &str, id: &str) -> String {
     format!("{namespace}.{id}")
 }
@@ -72,13 +72,13 @@ fn position_file(key: &str) -> PathBuf {
         .join(format!("{key}.position.json"))
 }
 
-/// Where a card was dragged to; `None` while it stacks in the corner.
+/// Where the column was dragged to; `None` while it sits in the corner.
 pub fn position(key: &str) -> Option<Position> {
     let text = crate::safe_file::read_regular_text(&position_file(key), 1024).ok()?;
     serde_json::from_str(&text).ok()
 }
 
-/// Keep a card at `position`, or with `None` return it to the stack.
+/// Keep the column at `position`, or with `None` return it to the corner.
 pub fn set_position(key: &str, position: Option<Position>) -> Result<()> {
     let file = position_file(key);
     match position {

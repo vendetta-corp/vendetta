@@ -482,16 +482,17 @@ runs.
 
 ### Desktop HUD
 
-Cards stack in the top-right corner of the focused monitor, over every window, in
-Noctalia's colors. Each card is a section: **agents**, running first,
-your [Personal Hub](#personal-hub) **to-dos**, overdue first, and anything a
+Cards stack in one column in the top-right corner of the focused monitor, over
+every window, in Noctalia's colors. Each card is a section: **agents**, running
+first, your [Personal Hub](#personal-hub) **to-dos**, overdue first, and anything a
 program of yours prints. While you [dictate](#dictation), the recording shows in a
-card above them all. The HUD never
+card above them all, or where `sections` places it; a card that appears pushes the
+ones below it down. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
 an agent to open it in the most recently focused terminal showing Muxscope's tmux.
-**−** minimizes a card to its header. Drag a card by its header to put it anywhere;
-it stays there across restarts, and a double click on the header returns it to the
-stack.
+**−** minimizes a card to its header. Drag any header to move the whole column; it
+stays there across restarts, and a double click on a header returns it to the
+corner.
 
 On macOS, [the Muxscope app](plugins/dictation-macos/README.md) draws the cards
 from the same settings: `muxscope-hud` serves them on a private socket, and the
@@ -507,7 +508,8 @@ the tmux client used most recently and brings its terminal forward.
 # monitor = "DP-2"   # default: the focused monitor
 # layer = "top"      # "overlay" also covers fullscreen windows
 
-# Sections, top to bottom; the default is agents alone.
+# Sections, top to bottom; the default is agents alone. A running dictation's
+# card goes first unless a { type = "dictation" } entry places it.
 [[plugins.hud.sections]]
 type = "agents"
 # max = 8            # rows, 1–50
@@ -536,8 +538,8 @@ bind = SUPER, A, exec, muxscope-hud toggle          # every section
 bind = SUPER SHIFT, A, exec, muxscope-hud toggle todo
 ```
 
-`minimize` and `restore` take a section too, and `reset [SECTION]` returns
-dragged cards to the stack.
+`minimize` and `restore` take a section too, and `reset` returns a dragged column
+to the corner.
 
 ### Agent titles in tmux tabs
 
@@ -1184,7 +1186,7 @@ bind = SUPER, D, exec, muxscope-dictation start
 bindr = SUPER, D, exec, muxscope-dictation stop
 ```
 
-The HUD's dictation card, first in its stack, shows the recording and where the
+The HUD's dictation card, first in its column unless placed, shows the recording and where the
 transcript will go; typing stays where it was. Press the shortcut again to finish,
 or Escape to discard the recording: while it records or transcribes, Hyprland
 binds `cancel_key` to `muxscope-dictation cancel`, and the key does nothing else

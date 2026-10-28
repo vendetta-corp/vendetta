@@ -7,7 +7,7 @@ final class HUDProtocolTests: XCTestCase {
   func testDecodesWhatMuxscopeHudSends() throws {
     let settings = try HUDMessage.decode(
       line: Data(
-        #"{"type":"settings","width_px":380,"font_size":15.0,"opacity":0.75,"layer":"top","monitor":null}"#
+        #"{"type":"settings","width_px":380,"font_size":15.0,"opacity":0.75,"layer":"top","monitor":null,"order":["dictation","agents"]}"#
           .utf8
       )
     )
@@ -20,12 +20,12 @@ final class HUDProtocolTests: XCTestCase {
         "summary":[{"text":"1","color":"#a6e3a1"},{"text":" running","color":"muted"}],
         "rows":[{"icons":[{"text":"▶","color":"primary"}],"text":"Fix the bug","detail":"muxscope:0",
         "tooltip":"","command":[],"agent":"%12"},{"text":"note","command":[],"agent":null}],
-        "empty":"","footer":"","error":""},"minimized":false,"position":{"right":4,"top":8}},
-        {"id":"todo","section":{"title":"To-do","rows":[]},"minimized":true,"position":null}]}
+        "empty":"","footer":"","error":""},"minimized":false},
+        {"id":"todo","section":{"title":"To-do","rows":[]},"minimized":true}],"position":{"right":4,"top":8}}
         """#.replacingOccurrences(of: "\n", with: "").utf8
       )
     )
-    guard case .cards(let decoded) = cards else {
+    guard case .cards(let decoded, let position) = cards else {
       return XCTFail("Expected cards, got \(cards)")
     }
     XCTAssertEqual(decoded.map(\.id), ["agents", "todo"])
@@ -37,9 +37,8 @@ final class HUDProtocolTests: XCTestCase {
     XCTAssertEqual(agents.section.rows[0].icons, [HUDSpan(text: "▶", color: .primary)])
     XCTAssertTrue(agents.section.rows[0].clickable)
     XCTAssertFalse(agents.section.rows[1].clickable)
-    XCTAssertEqual(agents.position, HUDPosition(right: 4, top: 8))
+    XCTAssertEqual(position, HUDPosition(right: 4, top: 8))
     XCTAssertTrue(decoded[1].minimized)
-    XCTAssertNil(decoded[1].position)
 
     XCTAssertEqual(
       try HUDMessage.decode(line: Data(#"{"type":"activate","pids":[42,7]}"#.utf8)),
@@ -63,33 +62,39 @@ final class HUDProtocolTests: XCTestCase {
       "{\"card\":\"todo\",\"minimized\":true,\"type\":\"minimize\"}\n"
     )
     XCTAssertEqual(
-      String(decoding: try HUDInput.place(card: "todo", position: nil).line(), as: UTF8.self),
-      "{\"card\":\"todo\",\"position\":null,\"type\":\"place\"}\n"
+      String(decoding: try HUDInput.place(position: nil).line(), as: UTF8.self),
+      "{\"position\":null,\"type\":\"place\"}\n"
     )
     XCTAssertEqual(
-      String(
-        decoding: try HUDInput.place(card: "todo", position: HUDPosition(right: 3, top: 9)).line(),
-        as: UTF8.self
-      ),
-      "{\"card\":\"todo\",\"position\":{\"right\":3,\"top\":9},\"type\":\"place\"}\n"
+      String(decoding: try HUDInput.place(position: HUDPosition(right: 3, top: 9)).line(), as: UTF8.self),
+      "{\"position\":{\"right\":3,\"top\":9},\"type\":\"place\"}\n"
     )
   }
 
-  func testCardsStackBelowTheReservedSlotAndDraggedOnesStayOnScreen() {
-    let places = HUDLayout.places(
-      cards: [
-        (id: "agents", size: (width: 400, height: 120), saved: nil),
-        (id: "todo", size: (width: 400, height: 200), saved: HUDPosition(right: 5000, top: 30)),
-        (id: "builds", size: (width: 400, height: 80), saved: nil),
-      ],
-      width: 1440,
-      height: 900,
-      reserved: 100
+  func testCardsStackAsOneColumnInOrderAndMoveTogether() {
+    let order = ["agents", HUDLayout.dictation, "todo", "builds"]
+    var sizes: [String: (width: Int, height: Int)] = [
+      "agents": (width: 400, height: 120),
+      "todo": (width: 400, height: 200),
+      "builds": (width: 120, height: 40),
+    ]
+    let corner = HUDLayout.places(order: order, sizes: sizes, saved: nil, width: 1440, height: 900)
+    XCTAssertEqual(corner.column, HUDPosition(right: 16, top: 16))
+    XCTAssertEqual(corner.places["agents"], HUDPosition(right: 16, top: 16))
+    XCTAssertEqual(corner.places["todo"], HUDPosition(right: 16, top: 146))
+    XCTAssertEqual(corner.places["builds"], HUDPosition(right: 16, top: 356))
+    XCTAssertNil(corner.places[HUDLayout.dictation])
+    // A dictation that shows takes its slot and pushes the cards below it down.
+    sizes[HUDLayout.dictation] = (width: 400, height: 90)
+    let speaking = HUDLayout.places(order: order, sizes: sizes, saved: nil, width: 1440, height: 900)
+    XCTAssertEqual(speaking.places[HUDLayout.dictation], HUDPosition(right: 16, top: 146))
+    XCTAssertEqual(speaking.places["todo"], HUDPosition(right: 16, top: 246))
+    // Dragged, every card moves with the column, which stays on the screen.
+    let dragged = HUDLayout.places(
+      order: order, sizes: sizes, saved: HUDPosition(right: 5000, top: 30), width: 1440, height: 900
     )
-    XCTAssertEqual(places["agents"], HUDPosition(right: 16, top: 116))
-    // A dragged card leaves no gap in the stack, and stays on the screen.
-    XCTAssertEqual(places["builds"], HUDPosition(right: 16, top: 246))
-    XCTAssertEqual(places["todo"], HUDPosition(right: 1040, top: 30))
+    XCTAssertEqual(dragged.column, HUDPosition(right: 1040, top: 30))
+    XCTAssertEqual(dragged.places["builds"], HUDPosition(right: 1040, top: 470))
   }
 
   func testTheSocketIsWhereTheWorkerPutsIt() {

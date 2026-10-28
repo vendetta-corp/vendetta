@@ -7,7 +7,7 @@ fixture agents, a scripted Personal Hub, a scripted section program, and a
 scripted plugin that reports a dictation. The HUD appears on the current
 Hyprland desktop without taking the keyboard; the test reads its layer geometry
 from Hyprland and never changes focus. A HUD already on the desktop, such as
-the user's, is told apart by address. A card's dragged place is checked
+the user's, is told apart by address. The column's dragged place is checked
 through the file a drop saves, without moving the pointer. The HUD also saves
 a picture of each card, kept with --snapshots.
 
@@ -311,24 +311,29 @@ def smoke(owned, binary):
         assert refused.returncode != 0 and 'agents, todo, builds' in refused.stderr, refused.stderr
         print('PASS each section minimizes, and toggle flips them all')
 
-        # A drop saves the card's place; a saved place is what a drag leaves.
+        # A drop saves the column's place, whichever header dragged it; a saved
+        # place is what a drag leaves, and every card moves with it.
         places = owned.root / 'state/muxscope/panels'
         places.mkdir(mode=0o700, exist_ok=True)
-        place = places / f'{HUD}.todo.position.json'
+        place = places / f'{HUD}.stack.position.json'
         place.write_text(json.dumps({'right': 300, 'top': 400}))
-        moved = wait_for(lambda: cards(lambda now: abs(right - (now['todo']['x'] + now['todo']['w']) - 300) <= 1
-                                       and abs(now['todo']['y'] - usable - 400) <= 1),
-                         'The to-do card did not move to its saved place')
-        assert moved['builds']['y'] < full['builds']['y'], 'The stack kept room for the moved card'
+        moved = wait_for(lambda: cards(lambda now: all(abs(right - (now[name]['x'] + now[name]['w']) - 300) <= 1
+                                                       for name in NAMES)
+                                       and abs(now['agents']['y'] - usable - 400) <= 1),
+                         'The column did not move to its saved place')
+        for upper, lower in zip(NAMES, NAMES[1:]):
+            bottom = moved[upper]['y'] + moved[upper]['h']
+            assert bottom - 48 <= moved[lower]['y'] <= bottom, moved
         place.write_text(json.dumps({'right': 100000, 'top': 100000}))
-        wait_for(lambda: cards(lambda now: now['todo']['x'] >= monitor['x'] - 1
-                               and now['todo']['y'] + now['todo']['h'] <= monitor['y'] + monitor['height'] / monitor['scale'] + 1),
-                 'A saved place off the screen did not keep the card on it')
-        run('reset', 'todo')
+        wait_for(lambda: cards(lambda now: now['agents']['x'] >= monitor['x'] - 1
+                               and now['agents']['y'] + now['agents']['h'] <= monitor['y'] + monitor['height'] / monitor['scale'] + 1),
+                 'A saved place off the screen did not keep the column on it')
+        run('reset')
         assert not place.exists()
-        wait_for(lambda: cards(lambda now: (now['todo']['x'], now['todo']['y']) == (full['todo']['x'], full['todo']['y'])),
-                 'Reset did not return the card to the stack')
-        print('PASS a card keeps its saved place on screen, and reset stacks it again')
+        wait_for(lambda: cards(lambda now: all((now[name]['x'], now[name]['y']) == (full[name]['x'], full[name]['y'])
+                                               for name in NAMES)),
+                 'Reset did not return the column to the corner')
+        print('PASS the column keeps its saved place on screen as one, and reset returns it to the corner')
 
         # A dictation shows first, above the others, only while it runs.
         phase = owned.root / 'dictation/phase'

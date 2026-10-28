@@ -72,6 +72,8 @@ pub enum Section {
     Agents(Agents),
     Todo(Todo),
     Command(Command),
+    /// Where a running dictation's card goes; on top when not listed.
+    Dictation(Dictation),
 }
 
 impl Section {
@@ -81,9 +83,36 @@ impl Section {
             Self::Agents(_) => "agents",
             Self::Todo(_) => "todo",
             Self::Command(command) => &command.name,
+            Self::Dictation(_) => crate::dictation::ID,
         }
     }
 }
+
+impl Hud {
+    /// The cards' IDs top to bottom: the dictation's first unless placed.
+    pub fn order(&self) -> Vec<&str> {
+        let listed = self
+            .sections
+            .iter()
+            .any(|section| matches!(section, Section::Dictation(_)));
+        (!listed)
+            .then_some(crate::dictation::ID)
+            .into_iter()
+            .chain(self.sections.iter().map(Section::id))
+            .collect()
+    }
+
+    /// The sections that show rows, without the dictation's place.
+    pub fn shown(&self) -> impl Iterator<Item = &Section> {
+        self.sections
+            .iter()
+            .filter(|section| !matches!(section, Section::Dictation(_)))
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Dictation {}
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -172,7 +201,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         "plugins.hud.monitor must name a monitor"
     );
     ensure!(
-        (1..=20).contains(&hud.sections.len()),
+        (1..=20).contains(&hud.shown().count()) && hud.sections.len() <= 21,
         "plugins.hud needs 1 to 20 sections"
     );
     let mut ids = HashSet::new();
@@ -183,6 +212,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
             section.id()
         );
         let max = match section {
+            Section::Dictation(_) => continue,
             Section::Agents(agents) => agents.max,
             Section::Todo(todo) => todo.max,
             Section::Command(command) => {
@@ -271,11 +301,23 @@ mod tests {
         );
         assert_eq!((loaded.hud.opacity, loaded.hud.font_size), (0.8, 15.0));
         assert_eq!(loaded.icons, Icons::Text);
+        assert_eq!(loaded.hud.order(), ["dictation", "todo", "agents", "ci"]);
         std::fs::write(&path, "[plugins.hud]\n").unwrap();
         assert_eq!(
             load(Some(&path)).unwrap().hud.sections,
             [Section::Agents(Agents::default())]
         );
+        // The dictation's card goes where it is listed.
+        std::fs::write(
+            &path,
+            "[[plugins.hud.sections]]\ntype = 'agents'\n\
+             [[plugins.hud.sections]]\ntype = 'dictation'\n\
+             [[plugins.hud.sections]]\ntype = 'todo'\n",
+        )
+        .unwrap();
+        let loaded = load(Some(&path)).unwrap();
+        assert_eq!(loaded.hud.order(), ["agents", "dictation", "todo"]);
+        assert_eq!(loaded.hud.shown().count(), 2);
         for bad in [
             "[plugins.hud]\nwidth_px = 50\n",
             "[plugins.hud]\nmonitor = ' '\n",
@@ -284,6 +326,10 @@ mod tests {
             "[plugins.hud]\nopacity = 1.5\n",
             "[plugins.hud]\nfont_size = 80\n",
             "[plugins.hud]\nsections = []\n",
+            "[[plugins.hud.sections]]\ntype = 'dictation'\n",
+            "[[plugins.hud.sections]]\ntype = 'dictation'\n[[plugins.hud.sections]]\ntype = 'dictation'\n\
+             [[plugins.hud.sections]]\ntype = 'agents'\n",
+            "[[plugins.hud.sections]]\ntype = 'dictation'\nmax = 3\n[[plugins.hud.sections]]\ntype = 'agents'\n",
             "[[plugins.hud.sections]]\ntype = 'agents'\n[[plugins.hud.sections]]\ntype = 'agents'\n",
             "[[plugins.hud.sections]]\ntype = 'agents'\nmax = 0\n",
             "[[plugins.hud.sections]]\ntype = 'agents'\nlimit = 3\n",

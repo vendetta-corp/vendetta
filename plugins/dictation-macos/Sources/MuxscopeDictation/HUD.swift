@@ -124,17 +124,24 @@
     }
   }
 
-  /// The HUD's cards, as `muxscope-hud` serves them: stacked down from the
-  /// top-right corner, below the dictation while it shows, or where their
-  /// headers were dragged to.
+  /// The HUD's cards, as `muxscope-hud` serves them: one column in the
+  /// settings' order with the dictation's card in its slot, in the top-right
+  /// corner or where any header dragged it.
   final class HUDController {
     private let connection: HUDConnection
     private(set) var settings: HUDSettings?
     private var cards: [HUDCard] = []
     private var panels: [String: (panel: HUDPanel, model: HUDCardModel, hosting: NSHostingView<HUDCardView>)] = [:]
-    private var dragging: (id: String, mouse: NSPoint, origin: NSPoint)?
-    /// The dictation's height while it shows at the top.
-    private var reserved: CGFloat = 0
+    /// Where the column was dragged to; the corner when `nil`.
+    private var column: HUDPosition?
+    /// Where the column is now, and where a drag under way started.
+    private var shown = HUDPosition(right: HUDLayout.edge, top: HUDLayout.edge)
+    private var dragging: (mouse: NSPoint, column: HUDPosition)?
+    /// The dictation's size while it shows, and its card's top-right corner.
+    private var dictation: CGSize?
+    private var dictationCorner: NSPoint?
+    /// Moves the dictation's card when the column moves.
+    var onDictationMove: ((NSPoint) -> Void)?
     private var screens: NSObjectProtocol?
 
     init() {
@@ -154,17 +161,19 @@
       connection.start()
     }
 
-    /// Make room at the top for a card `height` points tall, such as the
-    /// dictation's; the top-right corner it goes to, while the HUD runs.
+    /// Make room in the dictation's slot for its card, `height` points tall;
+    /// the top-right corner it goes to, while the HUD runs.
     func reserve(height: CGFloat) -> NSPoint? {
-      guard settings != nil, let area = screen()?.visibleFrame else { return nil }
-      reserved = height + CGFloat(HUDLayout.gap)
+      guard let settings else { return nil }
+      dictation = CGSize(width: CGFloat(settings.widthPx), height: height)
       layout()
-      return NSPoint(x: area.maxX - CGFloat(HUDLayout.edge), y: area.maxY - CGFloat(HUDLayout.edge))
+      return dictationCorner
     }
 
     func release() {
-      reserved = 0
+      dictation = nil
+      dictationCorner = nil
+      onDictationMove = nil
       layout()
     }
 
@@ -177,7 +186,10 @@
           entry.panel.level = level(settings)
         }
         layout()
-      case .cards(let cards):
+      case .cards(let cards, let position):
+        if dragging == nil {
+          column = position
+        }
         update(cards)
       case .activate(let pids):
         for pid in pids {
@@ -228,7 +240,7 @@
       let view = HUDCardView(
         model: model,
         send: { [weak self] input in self?.send(input, card: id) },
-        drag: { [weak self] ended in self?.drag(id, ended: ended) }
+        drag: { [weak self] ended in self?.drag(ended: ended) }
       )
       let hosting = NSHostingView(rootView: view)
       let panel = HUDPanel(
@@ -253,48 +265,39 @@
       return (panel, model, hosting)
     }
 
-    /// Clicks, minimizing, and returning to the stack go to muxscope-hud,
-    /// which keeps each card's state; minimizing shows at once.
+    /// Clicks, minimizing, and returning to the corner go to muxscope-hud,
+    /// which keeps the cards' state; minimizing shows at once.
     private func send(_ input: HUDInput, card id: String) {
       if case .minimize(_, let minimized) = input, let entry = panels[id] {
         entry.model.card.minimized = minimized
         layout()
       }
-      if case .place(_, nil) = input, let index = cards.firstIndex(where: { $0.id == id }) {
-        cards[index].position = nil
-        panels[id]?.model.card.position = nil
+      if case .place(nil) = input {
+        column = nil
         layout()
       }
       connection.send(input)
     }
 
-    /// The header follows the pointer; dropping it keeps the place.
-    private func drag(_ id: String, ended: Bool) {
-      guard let entry = panels[id], let area = screen()?.visibleFrame else { return }
+    /// Any header moves the whole column with the pointer; dropping it
+    /// keeps the place.
+    private func drag(ended: Bool) {
       let mouse = NSEvent.mouseLocation
-      if dragging?.id != id {
-        dragging = (id, mouse, entry.panel.frame.origin)
+      if dragging == nil {
+        dragging = (mouse, shown)
       }
       guard let start = dragging else { return }
-      var frame = entry.panel.frame
-      frame.origin = NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y)
-      let position = HUDPosition(
-        right: Int((area.maxX - frame.maxX).rounded()),
-        top: Int((area.maxY - frame.maxY).rounded())
-      ).within(width: Int(area.width), height: Int(area.height), size: (Int(frame.width), Int(frame.height)))
-      frame.origin = NSPoint(
-        x: area.maxX - CGFloat(position.right) - frame.width,
-        y: area.maxY - CGFloat(position.top) - frame.height
+      // Points grow upward on macOS; the column's top grows downward.
+      layout(
+        column: HUDPosition(
+          right: start.column.right - Int((mouse.x - start.mouse.x).rounded()),
+          top: start.column.top + Int((start.mouse.y - mouse.y).rounded())
+        )
       )
-      entry.panel.setFrame(frame, display: true)
       guard ended else { return }
       dragging = nil
-      if let index = cards.firstIndex(where: { $0.id == id }) {
-        cards[index].position = position
-      }
-      entry.model.card.position = position
-      connection.send(.place(card: id, position: position))
-      layout()
+      column = shown
+      connection.send(.place(position: shown))
     }
 
     /// The configured display, else the one with the pointer.
@@ -308,30 +311,40 @@
       return NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
     }
 
-    private func layout() {
-      guard let area = screen()?.visibleFrame else { return }
-      var order: [(id: String, size: (width: Int, height: Int), saved: HUDPosition?)] = []
+    /// Place every shown card, and the dictation's, in the column at its
+    /// place, or at `dragged` while a drag moves it.
+    private func layout(column dragged: HUDPosition? = nil) {
+      guard let settings, let area = screen()?.visibleFrame else { return }
+      var sizes: [String: (width: Int, height: Int)] = [:]
       for card in cards {
         guard let entry = panels[card.id] else { continue }
         let size = entry.hosting.fittingSize
         entry.panel.setContentSize(size)
-        order.append((card.id, (Int(size.width.rounded()), Int(size.height.rounded())), entry.model.card.position))
+        sizes[card.id] = (Int(size.width.rounded()), Int(size.height.rounded()))
       }
-      let places = HUDLayout.places(
-        cards: order,
+      if let dictation {
+        sizes[HUDLayout.dictation] = (Int(dictation.width.rounded()), Int(dictation.height.rounded()))
+      }
+      let laid = HUDLayout.places(
+        order: settings.order,
+        sizes: sizes,
+        saved: dragged ?? column,
         width: Int(area.width),
-        height: Int(area.height),
-        reserved: Int(reserved.rounded())
+        height: Int(area.height)
       )
-      for (id, place) in places where dragging?.id != id {
+      shown = laid.column
+      for (id, place) in laid.places {
+        let corner = NSPoint(x: area.maxX - CGFloat(place.right), y: area.maxY - CGFloat(place.top))
+        if id == HUDLayout.dictation {
+          if dictationCorner != corner {
+            dictationCorner = corner
+            onDictationMove?(corner)
+          }
+          continue
+        }
         guard let panel = panels[id]?.panel else { continue }
         let size = panel.frame.size
-        panel.setFrameOrigin(
-          NSPoint(
-            x: area.maxX - CGFloat(place.right) - size.width,
-            y: area.maxY - CGFloat(place.top) - size.height
-          )
-        )
+        panel.setFrameOrigin(NSPoint(x: corner.x - size.width, y: corner.y - size.height))
       }
     }
   }
@@ -402,7 +415,7 @@
           .onEnded { _ in drag(true) }
       )
       .onTapGesture(count: 2) {
-        send(.place(card: model.card.id, position: nil))
+        send(.place(position: nil))
       }
     }
 
