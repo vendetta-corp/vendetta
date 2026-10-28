@@ -4223,6 +4223,31 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                             if let Some(row) = app.rows.get(app.selected)
                                 && let Some(target) = row.rename_target(&app.panes)
                             {
+                                // tmux refuses a name in use; say so, keeping the name to edit.
+                                let taken = target
+                                    .tmux()
+                                    .and_then(|physical| {
+                                        physical.call(&[
+                                            "list-sessions",
+                                            "-F",
+                                            "#{session_id}\x1f#{session_name}",
+                                        ])
+                                    })
+                                    .ok()
+                                    .and_then(|sessions| {
+                                        sessions.lines().find_map(|line| {
+                                            let (id, name) = line.split_once('\x1f')?;
+                                            (name == input.as_str()).then(|| id.to_owned())
+                                        })
+                                    });
+                                if row.kind == Kind::Session
+                                    && taken.is_some_and(|id| id != target.target)
+                                {
+                                    app.error = format!(
+                                        "A session named {input} already exists; choose another name."
+                                    );
+                                    continue;
+                                }
                                 let args = match row.kind {
                                     Kind::Session => {
                                         vec![
