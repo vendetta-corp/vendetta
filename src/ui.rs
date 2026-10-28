@@ -544,17 +544,6 @@ fn fit(text: &str, columns: u16) -> String {
     crate::dialog::head(text, usize::from(columns))
 }
 
-fn shorten_home(path: &str) -> String {
-    std::env::var("HOME")
-        .ok()
-        .and_then(|h| {
-            path.strip_prefix(&h)
-                .filter(|s| s.is_empty() || s.starts_with('/'))
-                .map(|s| format!("~{s}"))
-        })
-        .unwrap_or_else(|| path.to_string())
-}
-
 impl App {
     fn new(config: Config) -> Self {
         Self {
@@ -2723,21 +2712,28 @@ impl App {
                         Style::default().fg(MUTED),
                     )
                 });
-            let mut suffix: Line = match (p, row.kind, row.agents.first()) {
-                (Some(p), _, _) if !p.dead => clean(&shorten_home(&p.cwd)).into(),
-                (None, Kind::Window, Some(&index)) => {
-                    clean(&shorten_home(&self.unplaced[index].agent.cwd)).into()
-                }
-                _ => "exited".into(),
-            };
-            if let Some(tasks) = tasks.clone() {
-                suffix.spans.insert(0, tasks);
-            }
             let label_width = if compact {
                 available
             } else {
                 (available / 2).min(48)
             };
+            // A folder keeps its end, the project's own name, when cut.
+            let room = usize::from(available.saturating_sub(label_width))
+                .saturating_sub(tasks.as_ref().map_or(0, |span| span.width()));
+            let mut suffix: Line = match (p, row.kind, row.agents.first()) {
+                (Some(p), _, _) if !p.dead => {
+                    clean(&crate::dialog::short_path(&p.cwd, room)).into()
+                }
+                (None, Kind::Window, Some(&index)) => clean(&crate::dialog::short_path(
+                    &self.unplaced[index].agent.cwd,
+                    room,
+                ))
+                .into(),
+                _ => "exited".into(),
+            };
+            if let Some(tasks) = tasks.clone() {
+                suffix.spans.insert(0, tasks);
+            }
             let label = if compact && row.kind == Kind::Window && p.is_some_and(|p| p.window_active)
             {
                 row.label
@@ -2923,7 +2919,7 @@ impl App {
                     Paragraph::new(clean(&format!(
                         "{}\n{}",
                         if title.is_empty() { &p.title } else { &title },
-                        shorten_home(&p.cwd)
+                        crate::dialog::short_path(&p.cwd, usize::from(pieces[0].width))
                     )))
                     .style(Style::default().fg(BLUE)),
                     pieces[0],
@@ -2940,7 +2936,7 @@ impl App {
                         } else {
                             &agent.title
                         },
-                        shorten_home(&agent.cwd)
+                        crate::dialog::short_path(&agent.cwd, usize::from(pieces[0].width))
                     )))
                     .style(Style::default().fg(BLUE)),
                     pieces[0],
