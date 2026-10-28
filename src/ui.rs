@@ -5083,6 +5083,46 @@ mod tests {
     }
 
     #[test]
+    fn agents_are_found_by_the_state_the_legend_names() {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand: Expand::Panes,
+            ..Config::default()
+        });
+        app.panes = panes();
+        for (pane, state) in [(1, State::Unknown), (2, State::Input)] {
+            app.panes[pane].agents.push(crate::codex::Agent {
+                question_pending: false,
+                provider: Provider::Claude,
+                title: format!("agent {pane}"),
+                pid: 40 + pane as u32,
+                session_id: format!("s{pane}"),
+                state,
+                detail: String::new(),
+                updated_ms: 0,
+                source: "hook".into(),
+                cwd: String::new(),
+            });
+        }
+        for (query, found, hidden) in [
+            ("unknown", "agent 1", "agent 2"),
+            ("waiting", "agent 2", "agent 1"),
+        ] {
+            app.query = query.into();
+            app.rebuild();
+            let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+            assert!(
+                labels.iter().any(|label| label.contains(found)),
+                "{query}: {labels:?}"
+            );
+            assert!(
+                !labels.iter().any(|label| label.contains(hidden)),
+                "{query}: {labels:?}"
+            );
+        }
+    }
+
+    #[test]
     fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
         // %0 is the project's selected terminal; the Master agent runs elsewhere.
         for (agent, kind) in [(2, Kind::Window), (1, Kind::Pane)] {
