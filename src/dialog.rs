@@ -281,8 +281,10 @@ const NBSP: &str = "\u{a0}";
 
 /// Pasted text for a one-line field: its lines joined by spaces, as typing
 /// them would give, with no control characters left to hide in it.
+/// Terminals often paste line breaks as carriage returns.
 pub fn pasted_line(text: &str) -> String {
-    text.lines()
+    text.split(['\r', '\n'])
+        .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
@@ -517,6 +519,7 @@ mod tests {
         assert_eq!(pasted_line("new\nname\n"), "new name");
         assert_eq!(pasted_line("a\r\nb\tc"), "a b c");
         assert_eq!(pasted_line("plain"), "plain");
+        assert_eq!(pasted_line("pasted\rproject\r"), "pasted project");
     }
 
     #[test]
