@@ -124,12 +124,25 @@ pub fn dispatch(expression: &str) -> Result<()> {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Monitor {
     pub name: String,
+    #[serde(default)]
+    pub x: i32,
     pub y: i32,
+    /// In the monitor's own pixels; `scale` divides them into the layout's.
+    #[serde(default)]
+    pub width: i32,
+    #[serde(default)]
+    pub height: i32,
+    #[serde(default = "one")]
+    pub scale: f64,
     #[serde(default)]
     pub focused: bool,
     /// Room other surfaces reserve: left, top, right, bottom.
     #[serde(default)]
     pub reserved: [i32; 4],
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 #[derive(Clone, Debug, Deserialize)]
