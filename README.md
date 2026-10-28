@@ -589,8 +589,9 @@ Alerts never send input or approve anything.
 [notifications]
 hud = true            # in the HUD's notifications section; the default
 desktop = false       # needs notify-send and a notification daemon
-include_title = false # opt in: titles may contain private text
-include_reply = false # opt in: finished alerts show the start of the reply
+include_title = false # opt in for desktop and phone: titles may contain private text
+include_reply = false # opt in for desktop and phone: the start of the reply
+                      # (the HUD, on this machine only, always shows both)
 label = ""            # optional machine name shown in each alert
 
 [notifications.ntfy]  # optional phone delivery
