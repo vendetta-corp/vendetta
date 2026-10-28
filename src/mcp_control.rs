@@ -2058,6 +2058,7 @@ impl Control {
                 let limit = args.limit.unwrap_or(256);
                 ensure!((1..=2000).contains(&limit), "limit must be 1 to 2000");
                 let (_, panes) = self.snapshot()?;
+                let names = crate::names::current();
                 let mut entries = Vec::new();
                 for entry in history::refresh(&panes, &self.unplaced, limit) {
                     let id = if let Some((id, _)) = self.archives.iter().find(|(_, old)| {
@@ -2072,13 +2073,16 @@ impl Control {
                     value["id"] = json!(id);
                     value["exited"] = json!(entry.exited);
                     value["resumed"] = json!(self.resumed.contains(&id));
-                    value["conversation_key"] = json!(conversation_key(
+                    let conversation = conversation_key(
                         &entry.boot,
                         &entry.provider,
                         entry.pid,
                         &entry.process_start,
                         &entry.session_id,
-                    ));
+                    );
+                    // The title is a name the owner gave the conversation.
+                    value["named"] = json!(names.contains_key(&conversation));
+                    value["conversation_key"] = json!(conversation);
                     value["process_key"] = json!(process_key(
                         &entry.boot,
                         &entry.provider,

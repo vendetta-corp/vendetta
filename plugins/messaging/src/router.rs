@@ -6155,8 +6155,16 @@ impl Router {
             // Discovery absence is not proof that a signaled process actually exited.
             return Ok(false);
         }
-        // Where a rename bumps the topic, only a stale running marker is replaced.
-        if self.transport.silent_renames()
+        let key = topic.conversation_key.clone();
+        // A name the owner gave the exited conversation retitles its topic.
+        let named = self
+            .owner_name(&key)
+            .and_then(|title| named_topic_name(&self.state.topics[index], &title));
+        let topic = &self.state.topics[index];
+        if let Some(name) = named {
+            self.rename_topic(index, name)?;
+        } else if self.transport.silent_renames()
+            // Where a rename bumps the topic, only a stale running marker is replaced.
             || (!self.idle_stop_requested(&topic.conversation_key, &topic.process_key)
                 && topic.name.starts_with("▶ "))
         {
@@ -6542,12 +6550,22 @@ fn topic_name(agent: &Agent, master: bool) -> String {
     bounded_topic_name(&name)
 }
 
-fn inactive_topic_name(topic: &Topic, symbol: &str) -> String {
-    let body = topic
-        .name
-        .split_once(' ')
+/// A topic name without its leading status symbol.
+fn topic_body(name: &str) -> &str {
+    name.split_once(' ')
         .filter(|(prefix, _)| matches!(*prefix, "▶" | "✓" | "?" | "⚠" | "○" | "■"))
-        .map_or(topic.name.as_str(), |(_, body)| body);
+        .map_or(name, |(_, body)| body)
+}
+
+/// An exited topic's name under the name its owner gave the conversation, or
+/// `None` when it already has it. Master's topic, without a project, keeps its own.
+fn named_topic_name(topic: &Topic, title: &str) -> Option<String> {
+    let (project, current) = topic_body(&topic.name).split_once(" / ")?;
+    (current != title).then(|| bounded_topic_name(&format!("■ {project} / {title}")))
+}
+
+fn inactive_topic_name(topic: &Topic, symbol: &str) -> String {
+    let body = topic_body(&topic.name);
     let name = if topic.provider == Provider::Omp
         && let Some((project, title)) = body.split_once(" / ")
     {
@@ -9151,6 +9169,28 @@ mod tests {
         assert!(harness.lock().renamed.is_empty());
         let after = harness.lock().sent.len();
         assert_eq!(after, sent, "{:?}", sent_text(&harness));
+    }
+
+    #[test]
+    fn exited_topic_takes_the_name_its_owner_gave_the_conversation() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let key = router.state.topics[0].conversation_key.clone();
+        harness.lock().agents.clear();
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert!(harness.lock().renamed.is_empty());
+        harness.lock().history = vec![
+            json!({"conversation_key": key, "title": "Worker", "named": false}),
+            json!({"conversation_key": "other", "title": "Elsewhere", "named": true}),
+        ];
+        router.tick().unwrap();
+        assert!(harness.lock().renamed.is_empty());
+        harness.lock().history =
+            vec![json!({"conversation_key": key, "title": "Coach", "named": true})];
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed, ["■ project / Coach"]);
     }
 
     #[test]

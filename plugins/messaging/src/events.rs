@@ -26,6 +26,9 @@ pub(super) struct Observed {
     idle: HashMap<String, (String, super::idle_timeout::IdleStatus)>,
     /// No local deletion request needed work at the last check.
     deletions_settled: bool,
+    /// Names the owner gave conversations, by conversation key, as
+    /// `list_history` last listed them; valid until a history event.
+    names: Option<HashMap<String, String>>,
 }
 
 impl Router {
@@ -56,7 +59,10 @@ impl Router {
                         .idle
                         .retain(|_, (process, _)| *process != process_key);
                 }
-                Event::History | Event::Deletions => self.observed.deletions_settled = false,
+                Event::History | Event::Deletions => {
+                    self.observed.deletions_settled = false;
+                    self.observed.names = None;
+                }
                 Event::Tasks | Event::Dictation | Event::Notifications => {}
             }
         }
@@ -75,6 +81,31 @@ impl Router {
             return Ok(agents);
         }
         self.discover()
+    }
+
+    /// The name the owner gave a conversation, if any, read from history once
+    /// per history change (on every call without events).
+    pub(super) fn owner_name(&mut self, conversation_key: &str) -> Option<String> {
+        self.apply_events();
+        if self.observed.names.is_none() {
+            let history = self.call("list_history", serde_json::json!({})).ok()?;
+            let names: HashMap<String, String> = history["entries"]
+                .as_array()?
+                .iter()
+                .filter(|entry| entry["named"] == true)
+                .filter_map(|entry| {
+                    Some((
+                        entry["conversation_key"].as_str()?.to_owned(),
+                        entry["title"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect();
+            if self.observed.inbox.is_none() {
+                return names.get(conversation_key).cloned();
+            }
+            self.observed.names = Some(names);
+        }
+        self.observed.names.as_ref()?.get(conversation_key).cloned()
     }
 
     /// Remember a successful discovery; a later event invalidates it.
