@@ -111,17 +111,28 @@ public struct HUDSpan: Equatable, Sendable {
   public var text: String
   public var color: HUDColor?
   public var bold: Bool
+  public var italic: Bool
+  /// In a monospaced font.
+  public var code: Bool
 
-  public init(text: String, color: HUDColor? = nil, bold: Bool = false) {
+  public init(
+    text: String,
+    color: HUDColor? = nil,
+    bold: Bool = false,
+    italic: Bool = false,
+    code: Bool = false
+  ) {
     self.text = text
     self.color = color
     self.bold = bold
+    self.italic = italic
+    self.code = code
   }
 }
 
 extension HUDSpan: Decodable {
   private enum CodingKeys: String, CodingKey {
-    case text, color, bold
+    case text, color, bold, italic, code
   }
 
   public init(from decoder: Decoder) throws {
@@ -129,6 +140,8 @@ extension HUDSpan: Decodable {
     text = try container.decode(String.self, forKey: .text)
     color = try container.decodeIfPresent(HUDColor.self, forKey: .color)
     bold = try container.decodeIfPresent(Bool.self, forKey: .bold) ?? false
+    italic = try container.decodeIfPresent(Bool.self, forKey: .italic) ?? false
+    code = try container.decodeIfPresent(Bool.self, forKey: .code) ?? false
   }
 }
 
