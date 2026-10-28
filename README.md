@@ -428,7 +428,7 @@ tmux; on a narrow one its row lists those messages.
 
 Tab and Shift+Tab move between sections. Enter opens the selection: an agent's
 pane, an ended conversation in the history (Enter there restores it), a
-schedule, a task, or a project. An agent also takes the tree's keys: **S** stops
+schedule, a task, or a project, selected in the tree. An agent also takes the tree's keys: **S** stops
 it, **x** closes its terminal, and **s** schedules it, each confirmed as in the
 tree; **x** on an ended conversation deletes it from the history.
 **Shift+Enter** types into the terminal beside the list, as in the preview,
