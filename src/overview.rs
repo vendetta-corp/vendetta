@@ -79,7 +79,13 @@ pub(crate) fn build(
                 .filter(|project| !project.is_empty())
                 .or(entry["tmux_session"].as_str())
                 .unwrap_or_default();
-            json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
+            // Untitled, as history names it: by its tab.
+            let title = entry["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .or(entry["tab"].as_str())
+                .unwrap_or_default();
+            json!({"id":entry["id"],"title":title,"provider":entry["provider"],
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
                 "pane":"","pid":entry["pid"],"process_key":entry["process_key"],
                 "conversation_key":entry["conversation_key"]})
@@ -229,8 +235,8 @@ mod tests {
             live("approval-early","approval","gamma",2),
         ]});
         let ended = |id: &str, ago_ms: i64| {
-            json!({"id":id,"title":id,"provider":"omp","project":"","tmux_session":"delta",
-                "exited":true,"updated_ms":10_000_000_000 - ago_ms})
+            json!({"id":id,"title":"","tab":"1: agent","provider":"omp","project":"",
+                "tmux_session":"delta","exited":true,"updated_ms":10_000_000_000 - ago_ms})
         };
         let history = json!({"entries":[
             ended("recent", 60_000), ended("yesterday", 2 * ENDED_WINDOW_MS),
@@ -253,6 +259,7 @@ mod tests {
         assert_eq!(overview["ready"][0]["updated_ms"], 7);
         assert_eq!(ids("ended"), ["recent"]);
         assert_eq!(overview["ended"][0]["project"], "delta");
+        assert_eq!(overview["ended"][0]["title"], "1: agent");
         let projects: Vec<_> = overview["projects"]
             .as_array()
             .unwrap()
