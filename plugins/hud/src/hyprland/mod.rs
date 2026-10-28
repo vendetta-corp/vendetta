@@ -1,5 +1,6 @@
 //! The HUD on Hyprland: each section a card on its own layer-shell surface,
-//! over every window of the focused monitor, in Noctalia's colors.
+//! over every window of the focused monitor, in Noctalia's colors, stacked
+//! in the configured order as one column.
 mod card;
 mod dictation;
 mod open;
@@ -46,17 +47,27 @@ pub fn serve(loaded: config::Loaded) -> Result<()> {
         opacity: loaded.hud.opacity,
         font_size: loaded.hud.font_size,
     })?;
-    panel.add(running::ID, icons.get(running::ICON), running::TITLE);
-    let mut display = dictation::Display::new(&mut panel.cards[0], &icons)?;
+    // The cards in their order; `placed[i]` is section i's card.
     let mut sources = Vec::new();
     let mut sections = Vec::new();
-    for configured in &loaded.hud.sections {
+    let mut placed = Vec::new();
+    let mut spoken = 0;
+    let mut listed = loaded.hud.shown();
+    for id in loaded.hud.order() {
+        if id == running::ID {
+            spoken = panel.cards.len();
+            panel.add(running::ID, icons.get(running::ICON), running::TITLE);
+            continue;
+        }
+        let configured = listed.next().expect("each listed section has a card");
         let source = Source::new(configured)?;
         let waiting = source.waiting(&icons);
+        placed.push(panel.cards.len());
         panel.add(configured.id(), &waiting.icon, &waiting.title);
         sections.push(waiting);
         sources.push(source);
     }
+    let mut display = dictation::Display::new(&mut panel.cards[spoken], &icons)?;
     let socket = loaded.socket.clone();
     let (clicks, failed) = crate::open::clicks(move |pane| open::open(&socket, pane))?;
     let heartbeat = Heartbeat::new("HUD panel", WATCHDOG);
@@ -67,7 +78,7 @@ pub fn serve(loaded: config::Loaded) -> Result<()> {
         if terminating() {
             return Ok(false);
         }
-        display.poll(&mut panel.cards[0], theme)?;
+        display.poll(&mut panel.cards[spoken], theme)?;
         for (source, section) in sources.iter_mut().zip(&mut sections) {
             if let Some(next) = source.poll(&icons)? {
                 *section = next.clean();
@@ -78,7 +89,8 @@ pub fn serve(loaded: config::Loaded) -> Result<()> {
                 *notice = Some((error, Instant::now()));
             }
         }
-        for (index, card) in panel.cards[1..].iter().enumerate() {
+        for (index, &card) in placed.iter().enumerate() {
+            let card = &panel.cards[card];
             let mut section = sections[index].clone();
             if let Some((error, at)) = &notices[index]
                 && at.elapsed() < NOTICE

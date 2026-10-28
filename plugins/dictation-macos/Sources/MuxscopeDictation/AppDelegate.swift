@@ -414,8 +414,8 @@
       overlay.showError(message)
     }
 
-    /// While the HUD runs, the dictation is its first card: as wide as its
-    /// cards, as opaque, and with the others below it.
+    /// While the HUD runs, the dictation is one of its cards, in its slot of
+    /// the column: as wide as its cards, as opaque, and moving with them.
     private func makeOverlay(screen: NSScreen) -> MacOverlayController {
       guard let settings = hud?.settings else {
         return MacOverlayController(screen: screen, scale: config.appearance.scale)
@@ -426,6 +426,10 @@
       )
       if let corner = hud?.reserve(height: overlay.cardHeight) {
         overlay.place(cardTopRight: corner, opacity: settings.opacity)
+      }
+      // In its slot, it moves with the column.
+      hud?.onDictationMove = { [weak overlay] corner in
+        overlay?.place(cardTopRight: corner, opacity: settings.opacity)
       }
       return overlay
     }

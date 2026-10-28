@@ -44,8 +44,8 @@ messaging is explicitly configured.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the cancel key it binds in Hyprland's Lua while the session records or transcribes (`cancel.rs`), and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
-- `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, stacked top-right until dragged by their header; each card minimizes to its header.
-- `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs` and `todo.rs` (with `tasks.rs`) and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and places are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and places, and never runs a click itself.
+- `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, one column in order in the top-right corner, dragged as one by any header; each card minimizes to its header.
+- `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs` and `todo.rs` (with `tasks.rs`) and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -280,10 +280,12 @@ messaging is explicitly configured.
   `agent-focus` path and never sends it input; the to-do section never edits
   tasks and shows nothing from an incomplete hub snapshot. Command sections are
   drawn as literal text, never markup; a row's click runs its argv without a
-  shell, and section programs end with the HUD. Each card's minimized
-  state is a file under the runtime directory, so a key can flip it; a card
-  dragged by its header keeps its place, kept on screen, in a file under the
-  state directory. Test it without changing the user's focus or moving the
+  shell, and section programs end with the HUD. The cards are one column in
+  the configured order, the dictation's slot among them, each shown card
+  below the one before. Each card's minimized
+  state is a file under the runtime directory, so a key can flip it; the
+  column, dragged by any header, keeps its place, kept on screen, in a file
+  under the state directory. Test it without changing the user's focus or moving the
   pointer.
 - Tab labels are opt-in through `muxscope tabs start`, independent of the HUD or
   desktop. Publish only the owned per-window `@muxscope-tab-label`; preserve names,

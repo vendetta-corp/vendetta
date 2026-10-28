@@ -1,8 +1,9 @@
 //! The HUD for a desktop whose cards another program draws, as the Muxscope
 //! app does on macOS. This process gathers the sections and each card's
 //! state and serves them on a private socket: one JSON line per change, the
-//! settings first. The renderer answers with clicks, minimizing, and the
-//! places cards are dragged to; it never runs a click itself.
+//! settings first. The renderer stacks the cards as one column in the
+//! settings' order and answers with clicks, minimizing, and the place the
+//! column is dragged to; it never runs a click itself.
 use crate::{
     NAMESPACE, config,
     open::{self, Click, Clicks},
@@ -54,15 +55,17 @@ pub enum Output<'a> {
         opacity: f64,
         layer: config::Layer,
         monitor: Option<&'a str>,
+        /// The cards' IDs top to bottom, the dictation's among them.
+        order: Vec<&'a str>,
     },
     Cards {
         cards: Vec<Card>,
+        /// Where the column was dragged to; the top-right corner otherwise.
+        position: Option<Position>,
     },
     /// Bring forward the first of these processes that is an app: the
     /// terminal that now shows the agent clicked.
-    Activate {
-        pids: Vec<u32>,
-    },
+    Activate { pids: Vec<u32> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -70,7 +73,6 @@ pub struct Card {
     pub id: String,
     pub section: Section,
     pub minimized: bool,
-    pub position: Option<Position>,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -84,8 +86,8 @@ pub enum Input {
         card: String,
         minimized: bool,
     },
+    /// Where the column was dropped; `None` returns it to the corner.
     Place {
-        card: String,
         position: Option<Position>,
     },
 }
@@ -232,12 +234,10 @@ fn cards(ids: &[String], sections: &[Section], notices: &[Option<(String, Instan
             {
                 section.summary = Text::Spans(vec![Span::new(error.clone(), Color::Error)]);
             }
-            let key = cards::key(NAMESPACE, id);
             Card {
                 id: id.clone(),
                 section,
-                minimized: cards::minimized(&key),
-                position: cards::position(&key),
+                minimized: cards::minimized(&cards::key(NAMESPACE, id)),
             }
         })
         .collect()
@@ -254,7 +254,7 @@ pub fn serve(
     let mut sources = Vec::new();
     let mut sections = Vec::new();
     let mut ids = Vec::new();
-    for configured in &loaded.hud.sections {
+    for configured in loaded.hud.shown() {
         let source = Source::new(configured)?;
         sections.push(source.waiting(&icons));
         sources.push(source);
@@ -273,10 +273,12 @@ pub fn serve(
         opacity: loaded.hud.opacity,
         layer: loaded.hud.layer,
         monitor: loaded.hud.monitor.as_deref(),
+        order: loaded.hud.order(),
     };
+    let stack = cards::key(NAMESPACE, "stack");
     let heartbeat = Heartbeat::new("HUD", WATCHDOG);
     let mut notices: Vec<Option<(String, Instant)>> = vec![None; sections.len()];
-    let mut sent: Option<Vec<Card>> = None;
+    let mut sent: Option<(Vec<Card>, Option<Position>)> = None;
     while !terminating() {
         heartbeat.beat();
         let accepted = server.accept()?;
@@ -308,32 +310,24 @@ pub fn serve(
                 Input::Minimize { card, minimized } if index(&card).is_some() => {
                     cards::set_minimized(&cards::key(NAMESPACE, &card), minimized)?;
                 }
-                Input::Place { card, position } if index(&card).is_some() => {
-                    cards::set_position(&cards::key(NAMESPACE, &card), position)?;
-                }
+                Input::Place { position } => cards::set_position(&stack, position)?,
                 _ => {}
             }
         }
         while let Ok(pids) = activations.try_recv() {
             server.send(&Output::Activate { pids }, None);
         }
-        let current = cards(&ids, &sections, &notices);
+        let current = (cards(&ids, &sections, &notices), cards::position(&stack));
+        let output = || Output::Cards {
+            cards: current.0.clone(),
+            position: current.1,
+        };
         if accepted > 0 {
             server.send(&settings, Some(accepted));
-            server.send(
-                &Output::Cards {
-                    cards: current.clone(),
-                },
-                Some(accepted),
-            );
+            server.send(&output(), Some(accepted));
         }
         if sent.as_ref() != Some(&current) {
-            server.send(
-                &Output::Cards {
-                    cards: current.clone(),
-                },
-                None,
-            );
+            server.send(&output(), None);
             sent = Some(current);
         }
         thread::sleep(TICK);
@@ -362,8 +356,8 @@ mod tests {
                     id: "agents".into(),
                     section,
                     minimized: false,
-                    position: Some(Position { right: 4, top: 8 }),
                 }],
+                position: Some(Position { right: 4, top: 8 }),
             },
             Some(1),
         );
@@ -376,13 +370,13 @@ mod tests {
             sent["cards"][0]["section"]["summary"][0]["color"],
             "#a6e3a1"
         );
-        assert_eq!(sent["cards"][0]["position"]["right"], 4);
+        assert_eq!(sent["position"]["right"], 4);
         let mut writer = client;
         writer
             .write_all(
                 b"{\"type\":\"click\",\"card\":\"agents\",\"row\":2}\n\
                   {\"type\":\"minimize\",\"card\":\"todo\",\"minimized\":true}\n\
-                  {\"type\":\"place\",\"card\":\"todo\",\"position\":null}\n{\"type\":\"pla",
+                  {\"type\":\"place\",\"position\":null}\n{\"type\":\"pla",
             )
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -401,10 +395,7 @@ mod tests {
                     card: "todo".into(),
                     minimized: true
                 },
-                Input::Place {
-                    card: "todo".into(),
-                    position: None
-                },
+                Input::Place { position: None },
             ]
         );
         // A bad line drops its renderer.

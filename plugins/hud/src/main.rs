@@ -1,11 +1,12 @@
 //! The HUD. Started by the notification worker as `[plugins.hud]`, it shows
-//! its sections as cards over every window, stacked in the top-right corner
-//! in the configured order: the built-in agents and to-do sections, and any
-//! program's own. A running dictation shows above them all. Each card
-//! minimizes to its header, from its button or `muxscope-hud toggle
-//! [SECTION]`, and keeps the place its header is dragged to until a double
-//! click or `reset` stacks it again. The same settings serve each desktop;
-//! `platform` picks which desktop's HUD runs when `auto` guesses wrong.
+//! its sections as cards over every window, one column in the top-right
+//! corner in the configured order: the built-in agents and to-do sections,
+//! and any program's own. A running dictation shows above them all unless
+//! the order places it. Each card minimizes to its header, from its button
+//! or `muxscope-hud toggle [SECTION]`; dragged by any header, the column
+//! keeps its place until a double click or `reset` returns it to the corner.
+//! The same settings serve each desktop; `platform` picks which desktop's
+//! HUD runs when `auto` guesses wrong.
 mod agents;
 mod command;
 mod config;
@@ -57,8 +58,8 @@ enum Command {
     /// Minimize or restore a section; with none, minimize every section
     /// unless all are minimized already.
     Toggle { section: Option<String> },
-    /// Return a dragged section to the corner's stack, or every section.
-    Reset { section: Option<String> },
+    /// Return the dragged column to the top-right corner.
+    Reset,
 }
 
 fn main() {
@@ -77,14 +78,16 @@ fn run() -> Result<()> {
 }
 
 fn card_command(explicit: Option<&Path>, command: Command) -> Result<()> {
+    if let Command::Reset = command {
+        return cards::set_position(&cards::key(NAMESPACE, "stack"), None);
+    }
     let loaded = config::load(explicit)?;
-    let ids: Vec<&str> = std::iter::once(dictation::ID)
-        .chain(loaded.hud.sections.iter().map(|s| s.id()))
-        .collect();
+    let ids = loaded.hud.order();
     let (section, wanted) = match &command {
         Command::Minimize { section } => (section, Some(true)),
         Command::Restore { section } => (section, Some(false)),
-        Command::Toggle { section } | Command::Reset { section } => (section, None),
+        Command::Toggle { section } => (section, None),
+        Command::Reset => unreachable!("the column was reset above"),
     };
     let chosen = match section {
         Some(name) => {
@@ -98,12 +101,6 @@ fn card_command(explicit: Option<&Path>, command: Command) -> Result<()> {
         None => ids,
     };
     let keys: Vec<String> = chosen.iter().map(|id| cards::key(NAMESPACE, id)).collect();
-    if let Command::Reset { .. } = command {
-        for key in &keys {
-            cards::set_position(key, None)?;
-        }
-        return Ok(());
-    }
     let minimized = wanted.unwrap_or_else(|| !keys.iter().all(|key| cards::minimized(key)));
     for key in &keys {
         cards::set_minimized(key, minimized)?;

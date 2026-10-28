@@ -1,9 +1,10 @@
-//! A panel of cards in the top-right corner of a monitor. Each card is its
-//! own layer that never takes the keyboard and takes the pointer only over
-//! the card. Dragged by its header, a card stays where it is dropped, across
-//! restarts; the others stack down from the corner. They stay on a
-//! configured monitor or follow the focused one. Each card minimizes to its
-//! header.
+//! A panel of cards in one column, in the top-right corner of a monitor.
+//! Each card is its own layer that never takes the keyboard and takes the
+//! pointer only over the card; together they act as one window. The shown
+//! cards stack in order, so one appearing pushes those below it down.
+//! Dragged by any header, the column moves as one and stays where it is
+//! dropped, across restarts. It stays on a configured monitor or follows the
+//! focused one. Each card minimizes to its header.
 use crate::{
     hyprland,
     theme::{self, Theme},
@@ -93,15 +94,19 @@ struct Screen {
     reserved: [i32; 4],
 }
 
-/// What a card's layout and its drag share.
+/// The column: what its layout and a drag by any header share.
 #[derive(Default)]
-struct Place {
-    /// Where the layer is now.
+struct Stack {
+    /// Where the column's top-right corner is now.
     shown: Position,
     /// The free area of the monitor, once known.
     area: Option<(i32, i32)>,
-    /// From where the pointer and the card started, while dragging.
+    /// The column's width and its top card's height, kept on screen.
+    size: (i32, i32),
+    /// From where the pointer and the column started, while dragging.
     drag: Option<((f64, f64), Position)>,
+    /// Each shown card's layer, and how far below the column's top it is.
+    layers: Vec<(gtk::Window, i32)>,
 }
 
 /// One card, on its own layer: a header that stays, and a body that
@@ -113,7 +118,8 @@ pub struct Card {
     frame: gtk::Box,
     id: String,
     key: String,
-    place: Rc<RefCell<Place>>,
+    /// Where the layer is now.
+    shown: Position,
     /// The monitor the layer was put on. Moving remaps the surface.
     placed: Option<String>,
     applied: Option<(u64, bool)>,
@@ -150,10 +156,10 @@ impl Card {
         (width, height)
     }
 
-    fn show_at(&self, position: Position) {
+    fn show_at(&mut self, position: Position) {
         self.window.set_margin(Edge::Right, position.right);
         self.window.set_margin(Edge::Top, position.top);
-        self.place.borrow_mut().shown = position;
+        self.shown = position;
     }
 
     /// The room around the card lets clicks through.
@@ -183,6 +189,9 @@ impl Card {
 pub struct Panel {
     pub cards: Vec<Card>,
     namespace: &'static str,
+    /// Names the place the column was dragged to.
+    stack_key: String,
+    stack: Rc<RefCell<Stack>>,
     level: Level,
     width: u32,
     opacity: f64,
@@ -215,6 +224,8 @@ impl Panel {
         Ok(Self {
             cards: Vec::new(),
             namespace,
+            stack_key: cards::key(namespace, "stack"),
+            stack: Rc::default(),
             level,
             width,
             opacity,
@@ -226,8 +237,7 @@ impl Panel {
         })
     }
 
-    /// Add a card below the others; `id` keeps its minimized state and the
-    /// place it is dragged to.
+    /// Add a card below the others; `id` keeps its minimized state.
     pub fn add(&mut self, id: &str, icon: &str, title: &str) -> &Card {
         let window = gtk::Window::builder()
             .decorated(false)
@@ -269,8 +279,7 @@ impl Panel {
         frame.append(&header.row);
         frame.append(&body);
         window.set_child(Some(&frame));
-        let place = Rc::new(RefCell::new(Place::default()));
-        drag(&window, &header, &key, &place);
+        drag(&header, &self.stack_key, &self.stack);
         self.cards.push(Card {
             header,
             body,
@@ -278,7 +287,7 @@ impl Panel {
             frame,
             id: id.to_owned(),
             key,
-            place,
+            shown: Position::default(),
             placed,
             applied: None,
             input: None,
@@ -287,8 +296,8 @@ impl Panel {
         self.cards.last().expect("a card was just added")
     }
 
-    /// Follow the theme's scale, the monitor, and each card's minimized
-    /// state and place, and keep the pointer only over the cards.
+    /// Follow the theme's scale, the monitor, each card's minimized state,
+    /// and the column's place, and keep the pointer only over the cards.
     fn tick(&mut self, theme: &Theme) {
         while let Ok(screen) = self.screens.try_recv() {
             self.screen = Some(screen);
@@ -309,7 +318,7 @@ impl Panel {
         let room = theme.px(ROOM).round() as i32;
         let edge = (theme.px(EDGE).round() as i32 - room).max(0);
         let gap = theme.px(GAP).round() as i32;
-        let mut stacked = edge;
+        let (mut offset, mut layers, mut size) = (0, Vec::new(), (0, 0));
         for card in self.cards.iter_mut().filter(|card| !card.hidden) {
             let minimized = card.minimized();
             let applied = (theme.scale.to_bits(), minimized);
@@ -334,29 +343,52 @@ impl Panel {
                 card.window.set_monitor(Some(found));
                 card.placed = Some(screen.name.clone());
             }
-            let size = card.size();
-            let dragging = {
-                let mut place = card.place.borrow_mut();
-                place.area = area;
-                place.drag.is_some()
-            };
-            if dragging {
-                continue;
+            let (width, height) = card.size();
+            if layers.is_empty() {
+                size.1 = height;
             }
-            let position = match cards::position(&card.key) {
-                Some(saved) => saved,
-                None => {
-                    let position = Position {
-                        right: edge,
-                        top: stacked,
-                    };
-                    stacked += size.1 - 2 * room + gap;
-                    position
+            size.0 = size.0.max(width);
+            layers.push((card.window.clone(), offset));
+            offset += height - 2 * room + gap;
+        }
+        let anchor = {
+            let mut stack = self.stack.borrow_mut();
+            stack.area = area;
+            stack.size = size;
+            stack.layers = layers;
+            // A drag moves the layers itself.
+            if stack.drag.is_some() {
+                None
+            } else {
+                let saved = cards::position(&self.stack_key).unwrap_or(Position {
+                    right: edge,
+                    top: edge,
+                });
+                stack.shown = area.map_or(saved, |area| saved.within(area, size));
+                Some((
+                    stack.shown,
+                    stack
+                        .layers
+                        .iter()
+                        .map(|(_, offset)| *offset)
+                        .collect::<Vec<_>>(),
+                ))
+            }
+        };
+        if let Some((anchor, offsets)) = anchor {
+            for (card, offset) in self
+                .cards
+                .iter_mut()
+                .filter(|card| !card.hidden)
+                .zip(offsets)
+            {
+                let position = Position {
+                    right: anchor.right,
+                    top: anchor.top + offset,
+                };
+                if card.shown != position {
+                    card.show_at(position);
                 }
-            };
-            let position = area.map_or(position, |area| position.within(area, size));
-            if card.place.borrow().shown != position {
-                card.show_at(position);
             }
         }
         for card in self.cards.iter_mut().filter(|card| !card.hidden) {
@@ -376,24 +408,24 @@ impl Panel {
     }
 }
 
-/// Dragging a card's header moves its layer with the pointer; dropping it
-/// keeps the place. The minimize button stays a button.
-fn drag(window: &gtk::Window, header: &Header, key: &str, place: &Rc<RefCell<Place>>) {
+/// Dragging any card's header moves the whole column with the pointer;
+/// dropping it keeps the place. The minimize button stays a button.
+fn drag(header: &Header, key: &str, stack: &Rc<RefCell<Stack>>) {
     let gesture = gtk::GestureDrag::new();
     gesture.set_button(gdk::BUTTON_PRIMARY);
     let row = header.row.clone();
     row.set_cursor_from_name(Some("grab"));
     header.toggle.set_cursor_from_name(Some("default"));
     {
-        let (place, row, toggle) = (place.clone(), row.clone(), header.toggle.clone());
+        let (stack, row, toggle) = (stack.clone(), row.clone(), header.toggle.clone());
         gesture.connect_drag_begin(move |gesture, x, y| {
             let on_button = toggle.compute_bounds(&row).is_some_and(|bounds| {
                 bounds.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
             });
             match cursor() {
                 Ok(at) if !on_button => {
-                    let mut place = place.borrow_mut();
-                    place.drag = Some((at, place.shown));
+                    let mut stack = stack.borrow_mut();
+                    stack.drag = Some((at, stack.shown));
                 }
                 _ => {
                     gesture.set_state(gtk::EventSequenceState::Denied);
@@ -402,43 +434,46 @@ fn drag(window: &gtk::Window, header: &Header, key: &str, place: &Rc<RefCell<Pla
         });
     }
     {
-        let (place, window, row) = (place.clone(), window.clone(), row.clone());
+        let (stack, row) = (stack.clone(), row.clone());
         gesture.connect_drag_update(move |_, x, y| {
-            if x.hypot(y) < THRESHOLD && place.borrow().shown == start(&place) {
+            if x.hypot(y) < THRESHOLD && stack.borrow().shown == start(&stack) {
                 return;
             }
             let Ok(to) = cursor() else {
                 return;
             };
-            let mut place = place.borrow_mut();
-            let Some((from, start)) = place.drag else {
+            let mut stack = stack.borrow_mut();
+            let Some((from, start)) = stack.drag else {
                 return;
             };
-            let size = (window.width(), window.height());
             let moved = start.dragged(from, to);
-            let moved = place.area.map_or(moved, |area| moved.within(area, size));
-            window.set_margin(Edge::Right, moved.right);
-            window.set_margin(Edge::Top, moved.top);
-            place.shown = moved;
+            let moved = stack
+                .area
+                .map_or(moved, |area| moved.within(area, stack.size));
+            for (window, offset) in &stack.layers {
+                window.set_margin(Edge::Right, moved.right);
+                window.set_margin(Edge::Top, moved.top + offset);
+            }
+            stack.shown = moved;
             row.set_cursor_from_name(Some("grabbing"));
         });
     }
     {
-        let (place, key) = (place.clone(), key.to_owned());
+        let (stack, key) = (stack.clone(), key.to_owned());
         gesture.connect_drag_end(move |_, _, _| {
             row.set_cursor_from_name(Some("grab"));
-            let mut place = place.borrow_mut();
-            if let Some((_, start)) = place.drag
-                && place.shown != start
-                && let Err(error) = cards::set_position(&key, Some(place.shown))
+            let mut stack = stack.borrow_mut();
+            if let Some((_, start)) = stack.drag
+                && stack.shown != start
+                && let Err(error) = cards::set_position(&key, Some(stack.shown))
             {
                 eprintln!("{key}: {error:#}");
             }
-            place.drag = None;
+            stack.drag = None;
         });
     }
     header.row.add_controller(gesture);
-    // A double click puts the card back in the stack.
+    // A double click puts the column back in the corner.
     let click = gtk::GestureClick::new();
     click.set_button(gdk::BUTTON_PRIMARY);
     {
@@ -454,10 +489,10 @@ fn drag(window: &gtk::Window, header: &Header, key: &str, place: &Rc<RefCell<Pla
     header.row.add_controller(click);
 }
 
-/// Where a drag started from, or where the card is when none is under way.
-fn start(place: &Rc<RefCell<Place>>) -> Position {
-    let place = place.borrow();
-    place.drag.map_or(place.shown, |(_, start)| start)
+/// Where a drag started from, or where the column is when none is under way.
+fn start(stack: &Rc<RefCell<Stack>>) -> Position {
+    let stack = stack.borrow();
+    stack.drag.map_or(stack.shown, |(_, start)| start)
 }
 
 /// The pointer, in the desktop's logical pixels.

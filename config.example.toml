@@ -339,7 +339,9 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # opacity = 0.75 # The cards' background, 0–1; text stays solid.
 # monitor = "DP-2" # The focused monitor when unset.
 # layer = "top" # "overlay" also covers fullscreen windows.
-# [[plugins.hud.sections]] # Top to bottom; agents alone by default.
+# [[plugins.hud.sections]] # Top to bottom, one column; agents alone by default.
+# type = "dictation" # Where a running dictation shows; first when not listed.
+# [[plugins.hud.sections]]
 # type = "agents"
 # max = 8
 # [[plugins.hud.sections]]

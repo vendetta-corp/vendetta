@@ -60,6 +60,9 @@ impl Source {
                 snapshot: None,
                 built: None,
             },
+            config::Section::Dictation(_) => {
+                anyhow::bail!("The dictation's place in the HUD is not a section")
+            }
             config::Section::Command(configured) => Self::Command {
                 name: configured.name.clone(),
                 runner: command::Runner::start(
