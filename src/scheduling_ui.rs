@@ -1055,7 +1055,11 @@ impl Manager {
             }),
         ));
         lines.push(fact("Project", schedule.tmux_session.clone()));
-        lines.push(fact("Folder", schedule.cwd.clone()));
+        // Home as ~, as the tree and the editor write it.
+        lines.push(fact(
+            "Folder",
+            dialog::short_path(&schedule.cwd, usize::MAX),
+        ));
         lines.push(Line::raw(""));
         lines.push(dialog::heading("Recent runs"));
         let mut recent = runs.iter().filter(|run| run.id == schedule.id).peekable();
