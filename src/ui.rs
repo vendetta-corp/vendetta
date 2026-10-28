@@ -942,6 +942,16 @@ impl App {
         }
     }
 
+    /// The pane of the overview's selected live agent while it peeks at it,
+    /// when that agent is still in it.
+    fn overview_pane(&self) -> Option<TerminalRef> {
+        let (pane, pid) = self.overview.as_ref()?.peek_target()?;
+        self.panes
+            .iter()
+            .find(|candidate| candidate.id == pane && candidate.agents.iter().any(|a| a.pid == pid))
+            .map(Pane::location)
+    }
+
     /// Opens what an overview entry names: an agent's pane, an ended
     /// conversation in the history, a schedule, a task, or a project.
     fn open_overview(
@@ -2426,7 +2436,18 @@ impl App {
         }
         // Beneath the schedules and tasks it opens, which return to it.
         if let Some(screen) = &self.overview {
-            screen.draw(frame, &self.config.keys, &self.icons);
+            // Only the selected agent's own capture, never a stale one.
+            let pane = self.overview_pane();
+            let live = self
+                .preview
+                .as_ref()
+                .filter(|_| pane.is_some() && self.preview_pane == pane);
+            screen.draw(
+                frame,
+                &self.config.keys,
+                &self.icons,
+                live.map(|preview| (preview, &mut self.preview_scroll)),
+            );
             return;
         }
         let compact = self.config.compact.active(area.width, area.height);
@@ -3848,8 +3869,22 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 && app.preview_visible(size.width, size.height)
                 && app.selected_pane().is_some()
                 && !matches!(app.mode, Mode::Help);
-            if let Some(pane) = app.selected_pane().map(Pane::location)
-                && preview_visible
+            // Beneath its own screens, the overview peeks at its selected agent.
+            let overview_pane = if app.schedule_manager.is_none()
+                && app.tasks_screen.is_none()
+                && !matches!(app.mode, Mode::Help)
+            {
+                app.overview_pane()
+            } else {
+                None
+            };
+            let capturing = preview_visible || overview_pane.is_some();
+            let target = if preview_visible {
+                app.selected_pane().map(Pane::location)
+            } else {
+                overview_pane
+            };
+            if let Some(pane) = target
                 && (Some(&pane) != app.preview_pane.as_ref()
                     || app.preview_time.elapsed() >= preview_interval)
             {
@@ -3879,7 +3914,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 app.interaction = None;
                 app.error = "Preview is hidden; returned to navigation.".into();
             }
-            let wait = if preview_visible {
+            let wait = if capturing {
                 preview_interval
                     .saturating_sub(app.preview_time.elapsed())
                     .min(Duration::from_millis(100))

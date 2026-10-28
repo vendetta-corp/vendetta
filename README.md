@@ -419,6 +419,11 @@ or **Alt+w** in tmux to open it in a popup. It shows:
 - **Today**: personal tasks that are overdue, due today, or started and still open.
 - **Projects**: each project's agents by state.
 
+Each live OMP, Codex, or Claude agent's row ends with what it last said, read
+from its own transcript. On a wide screen the selected agent's live terminal
+shows beside the list, or its newest prompts and replies when it runs outside
+tmux.
+
 Tab and Shift+Tab move between sections. Enter opens the selection: an agent's
 pane, an ended conversation in the history (Enter there restores it), a
 schedule, a task, or a project. Esc goes back, or closes the popup. The overview
