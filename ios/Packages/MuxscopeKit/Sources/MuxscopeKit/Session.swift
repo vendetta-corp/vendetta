@@ -49,6 +49,8 @@ public actor Session {
     var backoff = Backoff()
     /// The closed link is being replaced on purpose: connect again without waiting.
     var replacing = false
+    /// The next hello asks for the full state instead of resuming.
+    var fresh = false
     var wake: CheckedContinuation<Void, Never>?
     var sleeper = 0
     var lastFrame = Date()
@@ -102,6 +104,13 @@ public actor Session {
         } else {
             nudge()
         }
+    }
+
+    /// Reconnect for the full state, as when the app may have missed
+    /// something: the server answers a hello without a cursor with a snapshot.
+    public func resync() {
+        fresh = true
+        reconnect()
     }
 
     func set(_ state: LinkState) async {
@@ -174,7 +183,8 @@ public actor Session {
         case .pairing(let code, let name):
             try await socket.send(JSON.object(["type": "pair", "code": .string(code), "device_name": .string(name)]).serialized())
         case .token(let token):
-            let point = await resume()
+            let point = fresh ? (epoch: "", seq: UInt64(0)) : await resume()
+            fresh = false
             try await socket.send(
                 JSON.object([
                     "type": "hello", "token": .string(token), "epoch": .string(point.epoch),

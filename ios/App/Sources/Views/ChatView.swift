@@ -121,6 +121,7 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .onAppear { settle(proxy) }
             .scrollDismissesKeyboard(.interactively)
+            .modifier(PullUpToRefresh { await model.refreshAll() })
             .onChange(of: found) { _, found in
                 // A new search starts at the newest match.
                 match = max(0, found.count - 1)
@@ -237,6 +238,16 @@ struct ChatView: View {
                     }
                     QuickActions(topic: topic, state: info?.state ?? .unknown)
                     Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
+                    Button {
+                        Task {
+                            let ok = await model.refreshAll()
+                            model.toast = ok
+                                ? AppModel.Toast(text: "Up to date")
+                                : AppModel.Toast(text: "Couldn't reach Muxscope", isError: true)
+                        }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
                     Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
                     Toggle(isOn: $foldResponses) {
                         Label("Collapse In-Between Responses", systemImage: "rectangle.compress.vertical")
@@ -433,6 +444,108 @@ struct DayHeader: View {
             .padding(.vertical, 4)
             .background(.thinMaterial, in: Capsule())
             .padding(.vertical, 8)
+    }
+}
+
+/// Pulling up past the newest message reloads the chat from the server, for
+/// a reply the app may have missed: a ring fills as it is pulled, a tick says
+/// letting go refreshes, and the arrow spins until the server answered.
+struct PullUpToRefresh: ViewModifier {
+    var action: () async -> Bool
+    @State private var pull: CGFloat = 0
+    @State private var interacting = false
+    @State private var phase = Phase.idle
+    static let distance: CGFloat = 72
+
+    enum Phase: Equatable {
+        case idle, refreshing, done(Bool)
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    // How far the content is pulled up past its end.
+                    let end = max(
+                        geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height,
+                        -geometry.contentInsets.top)
+                    return max(0, geometry.contentOffset.y - end)
+                } action: { previous, pulled in
+                    if interacting, phase == .idle, previous < Self.distance, pulled >= Self.distance {
+                        Haptics.select()
+                    }
+                    pull = pulled
+                }
+                .onScrollPhaseChange { old, new in
+                    interacting = new == .interacting
+                    if old == .interacting, new != .interacting, pull >= Self.distance, phase == .idle {
+                        refresh()
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    indicator
+                        .allowsHitTesting(false)
+                        .animation(.snappy, value: phase)
+                }
+        } else {
+            content
+        }
+    }
+
+    private func refresh() {
+        Haptics.send()
+        phase = .refreshing
+        Task {
+            let ok = await action()
+            if ok { Haptics.success() } else { Haptics.error() }
+            phase = .done(ok)
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            phase = .idle
+        }
+    }
+
+    @available(iOS 18, *)
+    @ViewBuilder private var indicator: some View {
+        let progress = min(pull / Self.distance, 1)
+        switch phase {
+        case .idle where pull > 6:
+            ZStack {
+                Circle().stroke(.quaternary, lineWidth: 3)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(progress >= 1 ? Color.app : .secondary, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: "arrow.clockwise")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(progress >= 1 ? Color.app : .secondary)
+                    .rotationEffect(.degrees(progress * 270))
+            }
+            .frame(width: 30, height: 30)
+            .scaleEffect(0.6 + 0.4 * progress)
+            .opacity(progress)
+            // In the middle of the space the pull opens below the last message.
+            .padding(.bottom, max(6, (pull - 30) / 2))
+            .accessibilityHidden(true)
+        case .refreshing:
+            pill(Label("Refreshing", systemImage: "arrow.clockwise")
+                .symbolEffect(.rotate, options: .repeat(.continuous)))
+        case .done(let ok):
+            pill(Label(ok ? "Up to date" : "Couldn't reach Muxscope",
+                       systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .symbolEffect(.bounce, value: phase))
+        default:
+            EmptyView()
+        }
+    }
+
+    private func pill(_ label: some View) -> some View {
+        label
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .padding(.bottom, 10)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 
