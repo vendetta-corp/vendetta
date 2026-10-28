@@ -391,7 +391,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
 }
 
 function snippet(text: string, query: string): string {
-  const flat = text.replace(/\s+/g, " ");
+  // Plain, as the chat list previews a message.
+  const flat = text.replaceAll("**", "").replaceAll("`", "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ");
   const at = flat.toLowerCase().indexOf(query.trim().toLowerCase());
   if (at < 40) return flat.slice(0, 140);
   return "…" + flat.slice(at - 30, at + 110);

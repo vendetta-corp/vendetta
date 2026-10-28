@@ -225,6 +225,10 @@ test("searches titles, messages, and exited conversations", async ({ page }) => 
   const search = page.getByLabel("Search chats and messages");
   await search.fill("anchor");
   await expect(page.locator(".hit", { hasText: "Where should the HUD anchor" })).toBeVisible();
+  // A match shows as plain text, as the chat list previews it.
+  const master = page.locator(".hit", { hasText: "Release notes needs an approval" });
+  await expect(master).toBeVisible();
+  await expect(master).not.toContainText("**");
   await page.getByRole("radio", { name: "Titles" }).click();
   await expect(page.locator(".hit")).toHaveCount(0);
   await search.fill("coach");
