@@ -763,3 +763,16 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   await overview.getByRole("region", { name: "Coming up" }).getByText("Check the cluster and report anything unusual.").click();
   await expect(page).toHaveURL(/#\/schedule\/daily-health-check$/);
 });
+
+test("fills a new schedule's folder from its project, until one is typed", async ({ page }) => {
+  await open(page, "#/schedules/muxscope");
+  await page.getByRole("button", { name: "New schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Project")).toHaveValue("muxscope");
+  await expect(dialog.getByLabel("Folder")).toHaveValue("/home/me/projects/muxscope");
+  await dialog.getByLabel("Project").fill("dot");
+  await expect(dialog.getByLabel("Folder")).toHaveValue("/home/me/projects/dot");
+  await dialog.getByLabel("Folder").fill("/srv/elsewhere");
+  await dialog.getByLabel("Project").fill("muxscope");
+  await expect(dialog.getByLabel("Folder")).toHaveValue("/srv/elsewhere");
+});

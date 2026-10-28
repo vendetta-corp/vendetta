@@ -274,11 +274,15 @@ type Repeat = "daily" | "weekdays" | "weekly" | "hourly" | "custom";
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** Creates a schedule or replaces one's configuration. */
-export function ScheduleEditor({ original, onClose }: { original?: Schedule; onClose: () => void }) {
+export function ScheduleEditor({ original, project, onClose }: { original?: Schedule; project?: string; onClose: () => void }) {
   const groups = useApp((s) => s.state.groups);
-  const projects = Object.values(groups)
-    .map((g) => g.name)
-    .sort();
+  // Projects the server can start in carry their folders.
+  const sessions = useApp((s) => s.projects);
+  useEffect(() => {
+    if (!store.projects) store.refreshProjects();
+  }, []);
+  const projects = [...new Set([...Object.values(groups).map((g) => g.name), ...(sessions ?? []).map((p) => p.name)])].sort();
+  const folderOf = (name: string) => sessions?.find((p) => p.name === name)?.cwd;
   const pinned = !!original?.recoveryNeeded;
   const initial = (() => {
     const base = { repeat: "daily" as Repeat, time: "09:00", weekday: 1, cron: "0 9 * * *" };
@@ -311,7 +315,13 @@ export function ScheduleEditor({ original, onClose }: { original?: Schedule; onC
   const [provider, setProvider] = useState(original?.provider ?? "");
   const [sessionId, setSessionId] = useState(original?.sessionId ?? "");
   const [cwd, setCwd] = useState(original?.cwd ?? "");
-  const [tmuxSession, setTmux] = useState(original?.tmuxSession ?? projects[0] ?? "");
+  const [tmuxSession, setTmux] = useState(original?.tmuxSession ?? project ?? projects[0] ?? "");
+  // A folder the form filled in follows the project; one typed by hand stays.
+  const [filled, setFilled] = useState(!original);
+  useEffect(() => {
+    const folder = folderOf(tmuxSession.trim());
+    if (filled && folder && folder !== cwd) setCwd(folder);
+  }, [tmuxSession, sessions, filled]);
   const [prompt, setPrompt] = useState(original?.prompt ?? "");
   const [saving, setSaving] = useState(false);
   const [h, mi] = time.split(":").map(Number);
@@ -462,7 +472,17 @@ export function ScheduleEditor({ original, onClose }: { original?: Schedule; onC
                 <option key={p} value={p} />
               ))}
             </datalist>
-            <input className="mono" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="Folder, e.g. /home/you/projects/app" aria-label="Folder" spellCheck={false} />
+            <input
+              className="mono"
+              value={cwd}
+              onChange={(e) => {
+                setCwd(e.target.value);
+                setFilled(false);
+              }}
+              placeholder="Folder, e.g. /home/you/projects/app"
+              aria-label="Folder"
+              spellCheck={false}
+            />
             <span className="field__help">
               {pinned ? "The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation." : "New and resumed agents open in the project’s Agents window. Approvals still need you at the terminal."}
             </span>
@@ -577,7 +597,7 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
         </div>
         <div className="schedules__detail">{selected ? <Detail id={selected} project={project} /> : schedules.length ? <Empty title="Choose a schedule">Its timing, agent, prompt, and runs show here.</Empty> : null}</div>
       </div>
-      {creating && <ScheduleEditor onClose={() => setCreating(false)} />}
+      {creating && <ScheduleEditor project={project} onClose={() => setCreating(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
   );
