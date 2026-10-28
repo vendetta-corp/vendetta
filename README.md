@@ -31,6 +31,7 @@ The chooser itself needs no service, network, or credentials.
 - [Without tmux](#without-tmux)
 - [Managed agents](#managed-agents)
 - [Activity history](#activity-history)
+- [Overview](#overview)
 - [Floating panel and tab labels](#floating-panel-and-tab-labels)
 - [Notifications](#notifications)
 - [Scheduling](#scheduling)
@@ -133,9 +134,10 @@ Add the bindings to `~/.tmux.conf` or `~/.config/tmux/tmux.conf`, or source
 [integrations/tmux.conf](integrations/tmux.conf):
 
 ```tmux
-# Alt+s: chooser.  Alt+d: chooser with history focused.
+# Alt+s: chooser.  Alt+d: chooser with history focused.  Alt+w: overview.
 bind-key -n M-s run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name}'
 bind-key -n M-d run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --focus history'
+bind-key -n M-w run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Overview " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --overview'
 # Alt+Shift+A: Master agent.  Alt+Shift+D: previous agent.  Alt+a: this project's Agents tab.
 bind-key -n M-A run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} master-focus'
 bind-key -n M-D run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} last-agent'
@@ -150,6 +152,7 @@ and socket, so the right terminal switches when several clients are attached.
 If Alt+S does nothing, check `tmux list-keys -T root | grep M-s` for another binding.
 For a prefix binding, use `bind-key s` with the same command.
 
+- **Alt+w** opens the [overview](#overview); Esc closes it.
 - **Alt+Shift+A** selects the running Master inside an open chooser. Otherwise it
   switches to the Master's pane. It never launches anything.
 - **Alt+Shift+D** toggles between the current and previously focused agent. The
@@ -231,6 +234,7 @@ stay live and searchable. `?` shows the legend.
 | n / N | New agent / new ordinary tmux session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
+| w, Alt+w | [Overview](#overview) |
 | v | Toggle the preview |
 | Shift+Enter, Alt+Q | Type into the previewed terminal / back to navigation |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
@@ -400,6 +404,24 @@ events = ["started", "working", "input", "approval", "completed", "interrupted",
 Journals live in `~/.local/state/muxscope/history`, kept for seven days. They hold
 states and target metadata, never prompts, messages, or tool arguments. Delete the
 directory to clear history.
+
+## Overview
+
+The overview is one screen for everything at once. Press **w** in the chooser,
+or **Alt+w** in tmux to open it in a popup. It shows:
+
+- **Needs you**: agents with a question or an approval, the longest waiting first.
+- **Working** and **Ready**: running agents and those waiting for a prompt, the
+  most recent first.
+- **Ended today**: conversations that exited in the last day.
+- **Coming up**: the next scheduled runs, and schedules that failed, are
+  uncertain, or need recovery.
+- **Today**: personal tasks that are overdue, due, or starting today.
+- **Projects**: each project's agents by state.
+
+Enter opens the selection: an agent's pane, an ended conversation in the history
+(Enter there restores it), a schedule, a task, or a project. Esc goes back, or
+closes the popup. The overview refreshes as agents change.
 
 ## Floating panel and tab labels
 
@@ -1299,6 +1321,7 @@ tag = ["t"]
 tag_all = ["T"]
 clear_tags = ["Ctrl+t"]
 clear_input = ["Ctrl+u"]
+overview = ["w", "Alt+w"]
 close = ["x"]
 close_tagged = ["X"]
 rename = ["R"]

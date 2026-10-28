@@ -239,6 +239,16 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         print("PASS history focus, relative hints, previews, project navigation, needs-you filter, and exact pane jump")
 
         open_history()
+        key("w")
+        wait_for(lambda: "Needs you" in screen() and "Coming up" in screen() and "History task" in screen(),
+                 "w did not open the overview with the live agents")
+        key("Escape")
+        wait_for(lambda: "Activity history" in screen() and "Needs you" not in screen(),
+                 "Esc did not return from the overview to the chooser")
+        key("q")
+        print("PASS the overview lists live agents, opens with w, and returns with Esc")
+
+        open_history()
         key("g")
         key("1")
         history_selected(2)

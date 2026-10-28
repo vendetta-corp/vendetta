@@ -355,6 +355,7 @@ struct App {
     hub: crate::tasks_ui::Hub,
     hub_refresh: Option<mpsc::SyncSender<()>>,
     tasks_screen: Option<crate::tasks_ui::Screen>,
+    overview: Option<crate::overview_ui::Screen>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
     session_dialog: Option<crate::session_ui::Dialog>,
     launched_target: Option<TerminalRef>,
@@ -567,6 +568,7 @@ impl App {
             hub: crate::tasks_ui::Hub::Off,
             hub_refresh: None,
             tasks_screen: None,
+            overview: None,
             launch_dialog: None,
             session_dialog: None,
             launched_target: None,
@@ -642,6 +644,7 @@ impl App {
         self.launch_dialog = None;
         self.schedule_manager = None;
         self.tasks_screen = None;
+        self.overview = None;
         self.launched_target = None;
         self.query.clear();
         self.agent_filter = View::All;
@@ -935,6 +938,97 @@ impl App {
             Ok(target) => Some(target),
             Err(error) => {
                 self.error = error.to_string();
+                None
+            }
+        }
+    }
+
+    /// Opens what an overview entry names: an agent's pane, an ended
+    /// conversation in the history, a schedule, a task, or a project.
+    fn open_overview(
+        &mut self,
+        entry: crate::overview_ui::Entry,
+        tmux: &Tmux,
+    ) -> Option<TerminalRef> {
+        use crate::overview_ui::Entry;
+        self.overview = None;
+        match entry {
+            Entry::Agent {
+                pid,
+                provider,
+                pane,
+                exited,
+            } => {
+                if !exited
+                    && let Some(index) = self.panes.iter().position(|candidate| {
+                        candidate.id == pane && candidate.agents.iter().any(|a| a.pid == pid)
+                    })
+                {
+                    self.focus = Focus::Tree;
+                    if self.reveal(index) {
+                        return self.open_selected(tmux);
+                    }
+                }
+                let row = self.history_rows.iter().position(|index| {
+                    let entry = &self.history[*index];
+                    entry.pid == pid && entry.provider == provider && entry.exited == exited
+                });
+                match row {
+                    Some(row) => {
+                        self.focus = Focus::History;
+                        self.history_selected = row;
+                        self.keep_visible();
+                        if !exited {
+                            return self.open_selected(tmux);
+                        }
+                        self.notice = format!(
+                            "{} restores this conversation.",
+                            self.config.keys.label(Action::Confirm)
+                        );
+                    }
+                    None => {
+                        self.error = "That conversation is not visible in the activity history; clear the filters.".into()
+                    }
+                }
+                None
+            }
+            Entry::Schedule(id) => {
+                match self
+                    .schedules
+                    .iter()
+                    .find(|record| record.schedule.id == id)
+                {
+                    Some(record) => {
+                        self.schedule_manager = Some(crate::scheduling_ui::Manager::new(
+                            record.schedule.clone(),
+                            true,
+                            &tmux.socket,
+                        ));
+                    }
+                    None => self.error = format!("Schedule {id} no longer exists."),
+                }
+                None
+            }
+            Entry::Task(id) => {
+                self.open_tasks(&tmux.socket, false);
+                if let Some(screen) = &mut self.tasks_screen {
+                    screen.select_task(&id);
+                }
+                None
+            }
+            Entry::Project(name) => {
+                self.focus = Focus::Tree;
+                match self
+                    .rows
+                    .iter()
+                    .position(|row| row.kind == Kind::Session && row.label == name)
+                {
+                    Some(row) => {
+                        self.selected = row;
+                        self.keep_visible();
+                    }
+                    None => self.error = format!("{name} is hidden by the current filters."),
+                }
                 None
             }
         }
@@ -2291,6 +2385,10 @@ impl App {
             screen.draw(frame, &self.config.keys, &self.hub);
             return;
         }
+        if let Some(screen) = &self.overview {
+            screen.draw(frame, &self.config.keys, &self.icons);
+            return;
+        }
         if let Some(manager) = &self.schedule_manager {
             manager.draw(
                 frame,
@@ -3350,7 +3448,7 @@ fn chooser_ancestor(pid: u32) -> bool {
     false
 }
 
-pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
+pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -> Result<()> {
     // Capture the invoking context before asynchronous discovery or navigation.
     // An explicit popup client takes precedence over inherited pane variables.
     // The origin is its session name plus the exact active pane, which selects
@@ -3478,6 +3576,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
     let hub_config = config.clone();
     let mut hub_receiver = None;
     let mut app = App::new(config);
+    if overview {
+        app.overview = Some(crate::overview_ui::Screen::new(&tmux.socket, true));
+    }
     // Personal tasks come from the worker, reread when it reports a change. The
     // worker serves the Master's tmux server, so other servers never read them.
     if crate::personal_hub::configured(&hub_config) {
@@ -3587,6 +3688,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             if let Some(screen) = &mut app.tasks_screen {
                 screen.poll();
             }
+            if let Some(screen) = &mut app.overview {
+                screen.poll();
+            }
             if let Some((clean, message)) = app.stopping.as_ref().and_then(|r| r.try_recv().ok()) {
                 if clean {
                     app.notice = message;
@@ -3680,6 +3784,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
             let size = terminal.size()?;
             let preview_visible = app.schedule_manager.is_none()
                 && app.tasks_screen.is_none()
+                && app.overview.is_none()
                 && app.preview_visible(size.width, size.height)
                 && app.selected_pane().is_some()
                 && !matches!(app.mode, Mode::Help);
@@ -3779,6 +3884,28 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                     }
                     Event::Paste(text) => screen.paste(&text),
                     _ => {}
+                }
+                continue;
+            }
+            if let Some(screen) = &mut app.overview
+                && app.schedule_manager.is_none()
+            {
+                if let Event::Key(key) = event
+                    && key.kind != KeyEventKind::Release
+                {
+                    if app.config.keys.action(key) == Some(Action::Abort) {
+                        return Ok(None);
+                    }
+                    match screen.key(key, &app.config.keys) {
+                        crate::overview_ui::Outcome::Stay => {}
+                        crate::overview_ui::Outcome::Close if screen.standalone => return Ok(None),
+                        crate::overview_ui::Outcome::Close => app.overview = None,
+                        crate::overview_ui::Outcome::Open(entry) => {
+                            if let Some(target) = app.open_overview(entry, &tmux) {
+                                return Ok(Some(target));
+                            }
+                        }
+                    }
                 }
                 continue;
             }
@@ -4340,6 +4467,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config) -> Result<()> {
                 Some(Action::Native) => {
                     native = true;
                     return Ok(None);
+                }
+                Some(Action::Overview) => {
+                    app.overview = Some(crate::overview_ui::Screen::new(&tmux.socket, false));
                 }
                 Some(Action::Confirm) => {
                     if let Some(target) = app.open_selected(&tmux) {

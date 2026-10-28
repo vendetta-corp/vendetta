@@ -828,6 +828,11 @@ impl Screen {
         self
     }
 
+    /// Selects one task, as when opened from the overview.
+    pub(crate) fn select_task(&mut self, id: &str) {
+        self.selected = Some(id.to_owned());
+    }
+
     /// Selects the first task of a project, as when opened from its header.
     pub(crate) fn select_project(&mut self, hub: &Hub, project: &str) {
         if let Some(list) = hub.list()
