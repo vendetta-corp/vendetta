@@ -393,6 +393,32 @@ test("takes long frames deflated and shows what they carry", async ({ page }) =>
   await expect(row(page, "Checkout copy")).toBeVisible();
 });
 
+test("refreshes with what it holds, so a snapshot leaves out history it has", async ({ page }) => {
+  await page.addInitScript(() => {
+    const sent = window.WebSocket.prototype.send;
+    const hellos: Record<string, unknown>[] = [];
+    (window as unknown as { hellos: typeof hellos }).hellos = hellos;
+    window.WebSocket.prototype.send = function (data) {
+      try {
+        const frame = JSON.parse(String(data));
+        if (frame.type === "hello") hellos.push(frame);
+      } catch {}
+      return sent.call(this, data);
+    };
+  });
+  await open(page, "#/topic/master");
+  const chat = page.getByRole("main", { name: "Master" });
+  await expect(chat.getByText("What needs my attention today?")).toBeVisible();
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Refresh" }).click();
+  await expect(page.locator(".toast")).toHaveText("Up to date");
+  const hello = await page.evaluate(() => (window as unknown as { hellos: { epoch: string; known?: string[] }[] }).hellos.at(-1));
+  expect(hello?.epoch).toBe("");
+  expect(hello?.known?.length).toBeGreaterThan(0);
+  // Left out of the snapshot, the history it held is still shown.
+  await expect(chat.getByText("What needs my attention today?")).toBeVisible();
+});
+
 test("previews a chat's end beside its menu", async ({ page }) => {
   await open(page);
   await row(page, "Checkout copy").click({ button: "right" });

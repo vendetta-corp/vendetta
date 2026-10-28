@@ -100,7 +100,6 @@ final class ParsingTests: XCTestCase {
         var progress = Message(
             id: "9", topic: "t", from: .agent, ts: 0, text: "", format: .progress, footer: Styled(text: "Todo", bold: []))
         progress.responses = ["First look", "Then a fix\n\nwith detail"]
-        progress.spoken = ["First look.", "Then a fix. with detail."]
         let shown = progress.displayed
         XCTAssertEqual(shown.map(\.id), ["9~0", "9~1", "9"])
         XCTAssertEqual(shown.map(\.text), ["First look", "Then a fix\n\nwith detail", ""])

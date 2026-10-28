@@ -92,9 +92,6 @@
           "same": [
             "6fd23223f8ec321f"
           ],
-          "spoken": [
-            "Looking."
-          ],
           "text": "Looking",
           "topic": "t1",
           "ts": 1700000000102
@@ -107,9 +104,6 @@
           "same": [
             "5ae4f2d53107e26c"
           ],
-          "spoken": [
-            "Muxscope is ready."
-          ],
           "text": "Muxscope is ready",
           "ts": 1700000000103
         },
@@ -120,9 +114,6 @@
           "kind": "text",
           "same": [
             "956328bc9e2592a2"
-          ],
-          "spoken": [
-            "Reviewed."
           ],
           "text": "Reviewed",
           "topic": "t2",
@@ -184,9 +175,6 @@
         "same": [
           "61275bd02df591b5"
         ],
-        "spoken": [
-          "Found it."
-        ],
         "text": "Found it",
         "topic": "t1",
         "ts": 1700000000104
@@ -203,9 +191,6 @@
         "kind": "text",
         "same": [
           "40d599049bc4d9f9"
-        ],
-        "spoken": [
-          "Looking again."
         ],
         "text": "Looking **again**",
         "topic": "t1",
@@ -257,9 +242,6 @@
         "kind": "text",
         "same": [
           "d836538983727b76"
-        ],
-        "spoken": [
-          "Replayed."
         ],
         "text": "Replayed",
         "topic": "t1",

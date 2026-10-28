@@ -191,6 +191,7 @@ final class AppModel {
             resume: { [weak self] in
                 await MainActor.run { (self?.state.epoch ?? "", self?.state.seq ?? 0) }
             },
+            known: { [weak self] in await MainActor.run { self?.state.knownKeys() ?? [] } },
             onFrame: { [weak self] frame in await self?.handle(frame) },
             onState: { [weak self] state in await self?.linkChanged(state) })
         self.session = session

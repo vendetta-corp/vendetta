@@ -144,7 +144,8 @@ fn messages_carry_what_clients_show() {
     );
     assert_eq!(message["links"], json!(["https://a.dev/x"]));
     assert_eq!(message["same"].as_array().unwrap().len(), 3);
-    assert_eq!(message["spoken"], json!(["", "See link.", "Done."]));
+    // Clients derive what it reads aloud when they need it.
+    assert!(message.get("spoken").is_none());
     assert_eq!(message["plan"]["phases"][0]["items"][1]["status"], "active");
     assert!(message.get("footer").is_none());
     let id = app
@@ -525,6 +526,46 @@ fn replies_carry_linked_pages_from_the_pages_folder_only() {
             .get("pages")
             .is_none()
     );
+}
+
+#[test]
+fn a_snapshot_leaves_out_history_the_device_already_holds() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let entry = |owner: bool, text: &str, key: u64| crate::HistoryEntry {
+        owner,
+        text: text.into(),
+        ts_ms: 1_700_000_000_000 + key as i64,
+        key,
+        response: false,
+    };
+    app.show_history(
+        &destination,
+        &[entry(true, "Fix it", 1), entry(false, "Fixed", 2)],
+    )
+    .unwrap();
+    let rendered = app.render("Live reply", Format::Plain).unwrap();
+    app.send(&destination, rendered.last().unwrap()).unwrap();
+    let state = hub.lock();
+    let texts = |known: &HashSet<String>| -> Vec<String> {
+        state
+            .snapshot("d", wire::Features::default(), known)
+            .messages
+            .iter()
+            .map(|message| message.text.clone())
+            .collect()
+    };
+    assert_eq!(texts(&HashSet::new()), ["Fix it", "Fixed", "Live reply"]);
+    // The device holds "Fixed" and "Live reply": only history it lacks comes,
+    // and live messages always do.
+    let held: HashSet<String> = state
+        .messages
+        .values()
+        .flatten()
+        .filter(|message| message.text != "Fix it")
+        .flat_map(|message| message.same.clone())
+        .collect();
+    assert_eq!(texts(&held), ["Fix it", "Live reply"]);
 }
 
 #[test]

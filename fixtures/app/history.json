@@ -86,10 +86,6 @@
             "02df2871ce30ae96",
             "92f0f00c964071f5"
           ],
-          "spoken": [
-            "First look.",
-            "Then a fix."
-          ],
           "text": "",
           "topic": "t1",
           "ts": 1700000000202
@@ -101,9 +97,6 @@
           "kind": "text",
           "same": [
             "6bbfee665c93a5f6"
-          ],
-          "spoken": [
-            "Done."
           ],
           "text": "Done",
           "topic": "t1",
@@ -150,9 +143,6 @@
           "same": [
             "7775c9c383161dff"
           ],
-          "spoken": [
-            "Earlier answer."
-          ],
           "text": "Earlier answer",
           "topic": "t1",
           "ts": 1700000000150
@@ -182,9 +172,6 @@
           "same": [
             "02df2871ce30ae96"
           ],
-          "spoken": [
-            "First look."
-          ],
           "text": "",
           "topic": "t1",
           "ts": 1700000000152
@@ -201,9 +188,6 @@
           "same": [
             "92f0f00c964071f5"
           ],
-          "spoken": [
-            "Then a fix."
-          ],
           "text": "",
           "topic": "t1",
           "ts": 1700000000153
@@ -216,9 +200,6 @@
           "kind": "text",
           "same": [
             "6bbfee665c93a5f6"
-          ],
-          "spoken": [
-            "Done."
           ],
           "text": "Done",
           "topic": "t1",
@@ -249,9 +230,6 @@
         "kind": "text",
         "same": [
           "7775c9c383161dff"
-        ],
-        "spoken": [
-          "Earlier answer."
         ],
         "text": "Earlier answer",
         "topic": "t1",

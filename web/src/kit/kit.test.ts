@@ -298,7 +298,7 @@ describe("messages", () => {
 
   it("shows each progress response as its own message, reading its prose", () => {
     const progress: Message = fromWire(
-      wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"], spoken: ["First look.", "Then a fix. with detail."], footer: { text: "Todo" } }),
+      wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"], footer: { text: "Todo" } }),
     );
     const shown = displayed(progress);
     expect(shown.map((m) => m.id)).toEqual(["9~0", "9~1", "9"]);

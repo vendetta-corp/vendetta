@@ -1,0 +1,50 @@
+[
+  {
+    "spoken": "Done, and the bug is fixed in app.rs.",
+    "text": "Done, and **the bug** is fixed in `app.rs`."
+  },
+  {
+    "spoken": "Done. I fixed the bug in app.rs; see the PR or link. All green.",
+    "text": "# Done\n\nI fixed **the bug** in `app.rs`; see [the PR](https://x.dev/1) or https://x.dev/2\n\n> thinking\n\n```\ncode\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAll green"
+  },
+  {
+    "spoken": "Steps: Read the logs. Fix the race in the scheduler. tests pass. ship it.",
+    "text": "Steps:\n\n1. Read the logs\n2. Fix the *race*\n   in the scheduler\n- [x] tests pass\n- [ ] ship it"
+  },
+  {
+    "spoken": "Summary. The cache is warm! Next I check the deploy?",
+    "text": "## Summary\nThe cache is warm!\nNext I check the deploy?"
+  },
+  {
+    "spoken": "",
+    "text": "⏺ Read(src/app.rs)\n⏺ Edit(src/app.rs)"
+  },
+  {
+    "spoken": "Found it. ⏺ Bash(cargo test).",
+    "text": "Found it.\n⏺ Bash(cargo test)"
+  },
+  {
+    "spoken": "First look. Then a fix.",
+    "text": "First look Then a fix"
+  },
+  {
+    "spoken": "Visit link and old new text. Bold italic wins.",
+    "text": "Visit <https://example.com/a> and ~~old~~ new text\n\n---\n\n***Bold italic*** wins"
+  },
+  {
+    "spoken": "After the fence.",
+    "text": "~~~rust\nfn main() {}\n~~~\nAfter the fence"
+  },
+  {
+    "spoken": "Path snake_case_name stays; a*star* escaped.",
+    "text": "Path snake_case_name stays; a\\*star\\* escaped."
+  },
+  {
+    "spoken": "diagram shows it.",
+    "text": "![diagram](https://x.dev/d.png) shows it"
+  },
+  {
+    "spoken": "",
+    "text": ""
+  }
+]

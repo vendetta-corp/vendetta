@@ -336,6 +336,13 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
 
 // MARK: Messages
 
+/** Content keys of the messages held, newest first: a snapshot leaves out
+ *  transcript history the client already has. */
+export function knownKeys(state: ChatState, limit = 8000): string[] {
+  const all = Object.values(state.messages).flat().sort((a, b) => b.ts - a.ts);
+  return all.flatMap((m) => m.same ?? []).slice(0, limit);
+}
+
 export function find(state: ChatState, topic: string | undefined, messageId: string): Message | undefined {
   return state.messages[key(topic)]?.find((m) => m.id === messageId);
 }

@@ -1,5 +1,6 @@
 // Local views of the app protocol's generated wire types (wire.ts).
 import type * as Wire from "./wire";
+import { speakable } from "./speakable";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -153,7 +154,6 @@ export interface Message {
   /** Content keys: a history message sharing one with a live message is the same message. */
   same?: string[];
   /** What it reads aloud: the prose of its text, or of each response. */
-  spoken?: string[];
   /** One response of a running turn, as `displayed` shows it. */
   step?: boolean;
 }
@@ -184,7 +184,6 @@ export function fromWire(message: Wire.Message): Message {
     transcript: message.transcript,
     links: message.links,
     same: message.same,
-    spoken: message.spoken,
   };
 }
 
@@ -229,10 +228,9 @@ export function displayed(message: Message): Message[] {
     plan: undefined,
     footer: undefined,
     buttons: [],
-    spoken: message.spoken?.[index] ? [message.spoken[index]] : undefined,
     step: true,
   }));
-  shown.push({ ...message, text: "", responses: undefined, spoken: undefined });
+  shown.push({ ...message, text: "", responses: undefined });
   return shown;
 }
 
@@ -275,9 +273,12 @@ export function latestLine(message: Message): string {
   return line.replaceAll("**", "").replaceAll("`", "").trim();
 }
 
-/** The prose a message reads aloud, if any. */
+/** The prose an agent's text reads aloud, if any, derived when it is read:
+ *  of its text, or of each response of a running turn. */
 export function spoken(message: Message): string {
-  return (message.spoken ?? []).join(" ").trim();
+  if (message.from !== "agent" || message.kind !== "text") return "";
+  const parts = message.format === "progress" ? (message.responses ?? []) : [message.text];
+  return parts.map(speakable).filter(Boolean).join(" ");
 }
 
 /**

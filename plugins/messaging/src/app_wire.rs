@@ -237,10 +237,6 @@ pub struct Message {
     /// the same message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same: Vec<String>,
-    /// What an agent message reads aloud: the prose of its text, or of each
-    /// response. Empty when there is nothing to read.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spoken: Vec<String>,
 }
 
 #[typeshare]
@@ -631,7 +627,6 @@ impl Message {
             history: false,
             links: Vec::new(),
             same: Vec::new(),
-            spoken: Vec::new(),
         }
     }
 
@@ -643,19 +638,6 @@ impl Message {
         };
         let parts: Vec<String> = shown(self).into_iter().map(str::to_owned).collect();
         self.links = links(&parts.join("\n\n"));
-        self.spoken = if self.from == Sender::Agent && self.kind == Kind::Text {
-            let spoken: Vec<String> = parts
-                .iter()
-                .map(|part| crate::narration::speakable(part))
-                .collect();
-            if spoken.iter().all(String::is_empty) {
-                Vec::new()
-            } else {
-                spoken
-            }
-        } else {
-            Vec::new()
-        };
         self.same = parts
             .iter()
             .map(|text| text.trim())
