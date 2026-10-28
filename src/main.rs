@@ -26,6 +26,7 @@ mod navigation;
 use muxscope_media as media;
 mod notifications;
 mod overview;
+mod overview_ui;
 mod personal_hub;
 mod plugins;
 mod preview;
@@ -77,6 +78,9 @@ struct Cli {
     /// Initially focus the tree or activity history (overrides TOML).
     #[arg(long, value_enum, global = true)]
     focus: Option<config::Focus>,
+    /// Open on the overview dashboard; leaving it closes the chooser.
+    #[arg(long)]
+    overview: bool,
     #[command(subcommand)]
     command: Option<Action>,
 }
@@ -250,7 +254,7 @@ fn main() -> Result<()> {
             if let Some(focus) = cli.focus {
                 config.focus = focus;
             }
-            ui::run(tmux, cli.client, config)
+            ui::run(tmux, cli.client, config, cli.overview)
         }
     }
 }

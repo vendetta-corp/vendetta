@@ -40,6 +40,7 @@ actions! {
     Schedule: "Schedules; new for the selection" => ["s"],
     Tasks: "Personal tasks" => ["p"],
     Calendar: "Personal tasks on a week calendar" => ["C"],
+    Overview: "Overview: what needs you, runs, ended, and comes up" => ["w", "Alt+w"],
     NewAgent: "Launch a new agent in its project's Agents tab" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
     Preview: "Toggle right preview" => ["v"],
@@ -368,6 +369,7 @@ impl Keys {
             (
                 "View",
                 &[
+                    Overview,
                     CycleView,
                     Attention,
                     Sort,
