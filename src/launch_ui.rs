@@ -72,7 +72,12 @@ impl Dialog {
         );
         anyhow::ensure!(
             std::path::Path::new(&self.cwd).is_absolute(),
-            "Cwd must be absolute"
+            "Give the folder's full path, starting with /"
+        );
+        anyhow::ensure!(
+            std::path::Path::new(&self.cwd).is_dir(),
+            "{} is not an existing folder",
+            self.cwd
         );
         let mut value = if self.terminal {
             serde_json::json!({"provider": PROVIDERS[self.provider], "cwd": self.cwd, "placement": "terminal"})
@@ -416,7 +421,18 @@ mod tests {
             &tmux,
         );
         assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
-        assert_eq!(dialog.error, "Cwd must be absolute");
+        assert_eq!(dialog.error, "Give the folder's full path, starting with /");
+        dialog.cwd = "/nonexistent-muxscope-folder".into();
+        dialog.key(
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+            &keys,
+            &tmux,
+        );
+        assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+        assert_eq!(
+            dialog.error,
+            "/nonexistent-muxscope-folder is not an existing folder"
+        );
         dialog.cwd = "/tmp".into();
         dialog.project = "  ".into();
         dialog.key(
