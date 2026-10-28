@@ -363,6 +363,16 @@ test("replaces the connection when the page returns after a while hidden", async
   await expect(page.locator(".link-dot.link-online")).toBeVisible();
 });
 
+test("refreshes a chat to bring back a reply it missed", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/missed?topic=t4&text=${encodeURIComponent("The reply that got lost")}`);
+  await expect(page.getByText("The reply that got lost")).toHaveCount(0);
+  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Refresh" }).click();
+  await expect(page.getByRole("main", { name: "Checkout copy" }).getByText("The reply that got lost")).toBeVisible();
+  await expect(page.locator(".toast")).toHaveText("Up to date");
+});
+
 test("previews a chat's end beside its menu", async ({ page }) => {
   await open(page);
   await row(page, "Checkout copy").click({ button: "right" });

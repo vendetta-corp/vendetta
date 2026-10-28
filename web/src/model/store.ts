@@ -178,6 +178,9 @@ export class AppStore {
   private requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
   private localUploads = new Map<string, Outgoing[]>();
+  /** Callers waiting for the full state a refresh asked for. */
+  private refreshing: ((ok: boolean) => void)[] = [];
+  private refreshes = 0;
   private suppressed = new Set<string>();
   private foreground = document.visibilityState === "visible" && document.hasFocus();
 
@@ -329,6 +332,22 @@ export class AppStore {
     session.start();
   }
 
+  /** Reloads everything from the server, for a reply the app may have
+   *  missed; local history stays. True once the full state arrived. */
+  refreshAll(): Promise<boolean> {
+    const session = this.session;
+    if (!session) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      this.refreshing.push(resolve);
+      if (this.refreshing.length > 1) return;
+      const refresh = ++this.refreshes;
+      session.resync();
+      setTimeout(() => {
+        if (refresh === this.refreshes) for (const done of this.refreshing.splice(0)) done(false);
+      }, 10_000);
+    });
+  }
+
   reconnectNow() {
     if (!this.session) this.start();
     else this.session.nudge();
@@ -405,6 +424,9 @@ export class AppStore {
     }
     for (const effect of effects) {
       switch (effect.type) {
+        case "resynced":
+          for (const done of this.refreshing.splice(0)) done(true);
+          break;
         case "paired":
           if (this.server) {
             credentials.save({ server: this.server, token: effect.token, device: effect.device });

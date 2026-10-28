@@ -663,6 +663,11 @@ Bun.serve({
       }
       return new Response("added");
     }
+    if (url.pathname === "/missed") {
+      // A reply the client never received, as if its event were lost.
+      add({ topic: url.searchParams.get("topic"), from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Missed reply" });
+      return new Response("added");
+    }
     if (url.pathname === "/exit") {
       // An agent exits on its own.
       const topic = topics[url.searchParams.get("topic") ?? ""];

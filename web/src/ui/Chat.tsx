@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, displayed, foldingResponses, groupingImages, images, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
@@ -174,6 +174,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) },
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: "/" },
     { label: "Photos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
+    { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => void store.refreshAll().then((ok) => store.showToast(ok ? "Up to date" : "Couldn’t reach Muxscope", !ok)) },
     { label: "Collapse in-between responses", icon: <FoldVertical size={15} />, checked: foldResponses, onSelect: () => store.setFoldResponses(!foldResponses) },
     ...(topic
       ? [

@@ -28,6 +28,8 @@ export class Session {
   private stopped = false;
   private lastFrame = Date.now();
   private authenticated = false;
+  /** The next hello asks for the full state instead of resuming. */
+  private fresh = false;
   state: LinkState = { kind: "idle" };
   private credentials: Credentials;
 
@@ -78,6 +80,13 @@ export class Session {
     this.connect();
   }
 
+  /** Reconnect for the full state, as when the app may have missed
+   *  something: the server answers a hello without a cursor with a snapshot. */
+  resync() {
+    this.fresh = true;
+    this.reconnect();
+  }
+
   /** Send a request on the live connection; false when offline. */
   send(frame: unknown): boolean {
     if (this.state.kind !== "online" || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
@@ -114,7 +123,8 @@ export class Session {
       if (this.credentials.kind === "pairing") {
         socket.send(JSON.stringify({ type: "pair", code: this.credentials.code, device_name: this.credentials.deviceName }));
       } else {
-        const point = this.options.resume();
+        const point = this.fresh ? { epoch: "", seq: 0 } : this.options.resume();
+        this.fresh = false;
         socket.send(JSON.stringify({ type: "hello", token: this.credentials.token, epoch: point.epoch, cursor: String(point.seq) }));
       }
       const interval = (this.options.pingInterval ?? 25) * 1000;

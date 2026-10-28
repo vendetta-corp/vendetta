@@ -144,6 +144,9 @@ final class AppModel {
     @ObservationIgnored private(set) var foreground = true
     /// When the app last left the foreground.
     @ObservationIgnored private var backgrounded: Date?
+    /// Callers waiting for the full state a refresh asked for.
+    @ObservationIgnored private var refreshing: [CheckedContinuation<Bool, Never>] = []
+    @ObservationIgnored private var refreshes = 0
     @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
 
     struct Toast: Equatable, Identifiable {
@@ -192,6 +195,26 @@ final class AppModel {
             onState: { [weak self] state in await self?.linkChanged(state) })
         self.session = session
         Task { await session.start() }
+    }
+
+    /// Reloads everything from the server, for a reply the app may have
+    /// missed; local history stays. True once the full state arrived.
+    func refreshAll() async -> Bool {
+        guard let session else { return false }
+        return await withCheckedContinuation { continuation in
+            let first = refreshing.isEmpty
+            refreshing.append(continuation)
+            guard first else { return }
+            refreshes += 1
+            let refresh = refreshes
+            Task { await session.resync() }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard let self, refresh == self.refreshes, !self.refreshing.isEmpty else { return }
+                self.refreshing.forEach { $0.resume(returning: false) }
+                self.refreshing = []
+            }
+        }
     }
 
     func reconnectNow() {
@@ -314,7 +337,10 @@ final class AppModel {
                 settle(
                     result.request,
                     result.ok ? .done(result.value) : result.uncertain ? .uncertain(message) : .failed(message))
-            case .sent, .pushRegistered, .resynced:
+            case .resynced:
+                refreshing.forEach { $0.resume(returning: true) }
+                refreshing = []
+            case .sent, .pushRegistered:
                 break
             }
         }

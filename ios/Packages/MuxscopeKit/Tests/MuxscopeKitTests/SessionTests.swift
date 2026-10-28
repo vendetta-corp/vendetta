@@ -186,6 +186,26 @@ final class SessionTests: XCTestCase {
         await session.stop()
     }
 
+    func testResyncAsksForTheFullStateOnce() async throws {
+        let welcome = #"{"type":"welcome","epoch":"e","seq":4}"#
+        let factory = ScriptedFactory([[welcome], [welcome], [welcome]])
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 4) }, onFrame: { _ in }, onState: { _ in })
+        await session.start()
+        _ = await eventually { await session.state == .online }
+        await session.resync()
+        _ = await eventually { factory.sent.count == 2 && !factory.sent[1].isEmpty }
+        let hello = try JSON.parse(factory.sent[1][0])
+        XCTAssertEqual(hello["epoch"], "")
+        XCTAssertEqual(hello["cursor"], "0")
+        // Later connections resume as usual.
+        factory.connections[1].drop()
+        _ = await eventually(3) { factory.sent.count == 3 && !factory.sent[2].isEmpty }
+        XCTAssertEqual(try JSON.parse(factory.sent[2][0])["epoch"], "e")
+        await session.stop()
+    }
+
     func testSendRequiresAnOnlineConnection() async throws {
         let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
         let session = Session(
