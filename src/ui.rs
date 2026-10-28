@@ -1122,6 +1122,12 @@ impl App {
                         return self.open_selected(tmux);
                     }
                 }
+                // Asked for by name, an ended conversation shows while this
+                // chooser is open, though exited ones are hidden.
+                if exited && self.hide_exited {
+                    self.hide_exited = false;
+                    self.rebuild();
+                }
                 let row = self.history_rows.iter().position(|index| {
                     let entry = &self.history[*index];
                     entry.pid == pid && entry.provider == provider && entry.exited == exited
@@ -5686,6 +5692,23 @@ mod tests {
         app.rebuild();
         assert!(app.history_rows.is_empty());
         assert_eq!(archives(&app), 0);
+        // Opened from the overview by name, it shows again for this chooser.
+        let entry = app.history[0].clone();
+        let tmux = Tmux {
+            socket: "/unused".into(),
+        };
+        let opened = app.open_overview(
+            crate::overview_ui::Entry::Agent {
+                pid: entry.pid,
+                provider: entry.provider.clone(),
+                pane: String::new(),
+                exited: true,
+            },
+            &tmux,
+        );
+        assert!(opened.is_none() && !app.hide_exited);
+        assert_eq!(app.history_rows[app.history_selected], 0);
+        assert!(app.notice.ends_with("(exited)."), "{}", app.notice);
     }
 
     #[test]
