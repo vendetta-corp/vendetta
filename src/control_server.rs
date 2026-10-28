@@ -185,13 +185,13 @@ impl Server {
         self.hub.lock().unwrap().transcription = Some((transcriber.into(), provider));
     }
 
-    /// Offer a notification to the HUD: the newest of the last
-    /// [`NOTIFICATIONS`], read through `notifications`.
-    pub(crate) fn notify(&self, title: &str, body: &str) {
+    /// Offer a notification to the HUD, numbered and timed: the newest of
+    /// the last [`NOTIFICATIONS`], read through `notifications`.
+    pub(crate) fn notify(&self, mut notice: Value) {
         let mut hub = self.hub.lock().unwrap();
         hub.notified += 1;
-        let notice = json!({"id": hub.notified, "title": title, "body": body,
-            "at_ms": chrono::Utc::now().timestamp_millis()});
+        notice["id"] = json!(hub.notified);
+        notice["at_ms"] = json!(chrono::Utc::now().timestamp_millis());
         hub.notifications.push_front(notice);
         hub.notifications.truncate(NOTIFICATIONS);
         hub.publish(&Event::Notifications);
@@ -1286,21 +1286,21 @@ mod tests {
             display.call("notifications", json!({})).unwrap(),
             json!({"notifications": []})
         );
-        server.notify("Fix the build", "Done.");
+        server.notify(json!({"agent": "Fix the build", "text": "Done."}));
         assert_eq!(
             display.next_event(Duration::from_secs(5)).unwrap(),
             Some(Event::Notifications)
         );
         for index in 0..NOTIFICATIONS {
-            server.notify(&format!("Agent {index}"), "needs input");
+            server.notify(json!({"agent": format!("Agent {index}"), "text": "needs input"}));
         }
         let read = display.call("notifications", json!({})).unwrap();
         let list = read["notifications"].as_array().unwrap();
         assert_eq!(list.len(), NOTIFICATIONS);
-        assert_eq!(list[0]["title"], format!("Agent {}", NOTIFICATIONS - 1));
+        assert_eq!(list[0]["agent"], format!("Agent {}", NOTIFICATIONS - 1));
         assert!(list[0]["id"].as_u64() > list[1]["id"].as_u64());
         assert!(list[0]["at_ms"].as_i64().unwrap() > 0);
-        assert!(list.iter().all(|notice| notice["title"] != "Fix the build"));
+        assert!(list.iter().all(|notice| notice["agent"] != "Fix the build"));
     }
 
     #[test]

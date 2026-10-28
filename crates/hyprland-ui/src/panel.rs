@@ -40,6 +40,8 @@ const GAP: f64 = 10.0;
 const ROOM: f64 = 14.0;
 /// How far the pointer moves before a press on a header becomes a drag.
 const THRESHOLD: f64 = 4.0;
+/// The card's padding and border on each side, before Noctalia's scale.
+const INSET: f64 = 13.5;
 /// How long a card that opens on hover stays open after the pointer leaves.
 const GRACE: Duration = Duration::from_millis(400);
 
@@ -131,6 +133,8 @@ pub struct Card {
     hover: Option<Rc<std::cell::Cell<Pointer>>>,
     /// Where the layer is now.
     shown: Position,
+    /// The width the body's content gets while shown.
+    content: i32,
     /// The monitor the layer was put on. Moving remaps the surface.
     placed: Option<String>,
     applied: Option<(u64, bool, bool, bool)>,
@@ -150,6 +154,11 @@ impl Card {
 
     pub fn minimized(&self) -> bool {
         cards::minimized(&self.key, self.hover.is_some())
+    }
+
+    /// The width the body's rows get, for laying out wrapped text.
+    pub fn width(&self) -> i32 {
+        self.content
     }
 
     /// Whether the pointer is over it, or left only a moment ago.
@@ -320,6 +329,7 @@ impl Panel {
             key,
             hover,
             shown: Position::default(),
+            content: self.width as i32 - 2 * INSET.round() as i32,
             placed,
             applied: None,
             input: None,
@@ -388,6 +398,7 @@ impl Panel {
             // Rows that show while folded keep the card's width.
             let peeking = folded && card.peek.first_child().is_some();
             let applied = (theme.scale.to_bits(), folded, minimized, peeking);
+            card.content = width - 2 * theme.px(INSET).round() as i32;
             if card.applied != Some(applied) {
                 card.body.set_visible(!folded);
                 card.peek.set_visible(peeking);

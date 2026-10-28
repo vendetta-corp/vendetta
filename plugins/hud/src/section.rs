@@ -6,6 +6,8 @@ const MAX_ROWS: usize = 50;
 const MAX_ICONS: usize = 4;
 const MAX_SPANS: usize = 16;
 const MAX_TEXT: usize = 300;
+/// A row's note keeps its lines and may be long, such as all an agent said.
+const MAX_NOTE: usize = 4096;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT: usize = 4096;
 
@@ -53,6 +55,31 @@ pub struct Row {
     /// program never sets it.
     #[serde(skip_deserializing)]
     pub agent: Option<String>,
+    /// Shown whole under the row's line, wrapped, in its own lines.
+    #[serde(skip_serializing_if = "Text::is_empty")]
+    pub note: Text,
+    /// A bar under the row that shrinks until it ends; built-in sections only.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<Timer>,
+}
+
+/// From full at `start_ms` to empty at `end_ms`, in Unix milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Timer {
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+impl Timer {
+    /// How much is left at `now_ms`, from 1 to 0.
+    // Drawn here on Hyprland; the macOS app draws its own.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn remaining(self, now_ms: i64) -> f64 {
+        if self.end_ms <= self.start_ms {
+            return 0.0;
+        }
+        ((self.end_ms - now_ms) as f64 / (self.end_ms - self.start_ms) as f64).clamp(0.0, 1.0)
+    }
 }
 
 /// Text in one color, or spans of several.
@@ -104,6 +131,29 @@ impl Text {
             Self::Spans(spans) => {
                 Self::Spans(spans.into_iter().take(MAX_SPANS).map(Span::clean).collect())
             }
+        }
+    }
+
+    /// Bounded and printable, keeping its lines.
+    fn clean_lines(self) -> Self {
+        let lines = |text: &str| -> String {
+            text.chars()
+                .filter(|ch| *ch == '\n' || !ch.is_control())
+                .take(MAX_NOTE)
+                .collect()
+        };
+        match self {
+            Self::Plain(text) => Self::Plain(lines(&text)),
+            Self::Spans(spans) => Self::Spans(
+                spans
+                    .into_iter()
+                    .take(MAX_SPANS)
+                    .map(|span| Span {
+                        text: lines(&span.text),
+                        ..span
+                    })
+                    .collect(),
+            ),
         }
     }
 }
@@ -253,6 +303,8 @@ impl Row {
                 .collect(),
             command,
             agent: self.agent,
+            note: self.note.clean_lines(),
+            timer: self.timer,
         }
     }
 }
