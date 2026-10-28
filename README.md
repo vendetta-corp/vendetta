@@ -422,7 +422,7 @@ or **Alt+w** in tmux to open it in a popup. It shows:
 Each live OMP, Codex, or Claude agent's row ends with what it last said, read
 from its own transcript. On a wide screen the selected agent's live terminal
 shows beside the list, or its newest prompts and replies when it runs outside
-tmux.
+tmux; on a narrow one its row lists those messages.
 
 Tab and Shift+Tab move between sections. Enter opens the selection: an agent's
 pane, an ended conversation in the history (Enter there restores it), a
