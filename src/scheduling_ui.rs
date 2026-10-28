@@ -1263,6 +1263,7 @@ impl Manager {
                 let (cron, at, zone) = split_timing(&self.fields[1]);
                 let reading = if let Some(at) = at {
                     match scheduling::parse_at(&at) {
+                        Ok(at) if at <= Utc::now() => Err(format!("{} has passed", when(at))),
                         Ok(at) => Ok(format!("Once, {}", when(at))),
                         Err(error) => Err(error.to_string()),
                     }
@@ -1289,7 +1290,13 @@ impl Manager {
                             zone.as_deref().unwrap_or("UTC"),
                             when(next)
                         )),
-                        None => Err("Not a valid cron and zone".into()),
+                        // The reason the cron or zone is refused.
+                        None => Err(scheduling::preview(Some(&cron), None, zone.as_deref())
+                            .err()
+                            .map_or_else(
+                                || "Not a valid cron and zone".into(),
+                                |error| error.to_string(),
+                            )),
                     }
                 };
                 vec![
