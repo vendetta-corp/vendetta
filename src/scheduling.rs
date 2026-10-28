@@ -1789,6 +1789,24 @@ impl Cron {
     }
 }
 
+/// This machine's IANA time zone, which new schedules start in so that a
+/// typed hour is local: `TZ` when it names one, else where `/etc/localtime`
+/// links, on Linux and macOS alike.
+pub(crate) fn local_zone() -> Option<String> {
+    std::env::var("TZ")
+        .ok()
+        .map(|zone| zone.trim_start_matches(':').to_owned())
+        .filter(|zone| zone.parse::<chrono_tz::Tz>().is_ok())
+        .or_else(|| zone_of_link(&fs::read_link("/etc/localtime").ok()?))
+}
+
+/// The zone a `/etc/localtime` link names, from the path after `zoneinfo/`.
+fn zone_of_link(target: &Path) -> Option<String> {
+    let (_, zone) = target.to_str()?.split_once("zoneinfo/")?;
+    zone.parse::<chrono_tz::Tz>().ok()?;
+    Some(zone.to_owned())
+}
+
 /// When a schedule next runs by itself, for display. Paused, recovering, and
 /// consumed schedules have none; an overdue one-off runs at the worker's next tick.
 pub(crate) fn next_run(
@@ -2287,6 +2305,23 @@ mod tests {
         );
         assert_eq!(state.records[1].schedule.cron, None);
         assert!(state.records[1].schedule.enabled);
+    }
+
+    #[test]
+    fn the_local_zone_comes_from_the_localtime_link() {
+        assert_eq!(
+            zone_of_link(Path::new("/usr/share/zoneinfo/Europe/Athens")).as_deref(),
+            Some("Europe/Athens")
+        );
+        assert_eq!(
+            zone_of_link(Path::new("/var/db/timezone/zoneinfo/America/New_York")).as_deref(),
+            Some("America/New_York")
+        );
+        assert_eq!(
+            zone_of_link(Path::new("/usr/share/zoneinfo/Nowhere/Else")),
+            None
+        );
+        assert_eq!(zone_of_link(Path::new("/etc/localtime.local")), None);
     }
 
     #[test]
