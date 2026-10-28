@@ -416,7 +416,7 @@ or **Alt+w** in tmux to open it in a popup. It shows:
 - **Recently ended**: conversations that exited in the last day.
 - **Coming up**: the next scheduled runs, schedules that failed, are uncertain,
   or need recovery, and how many are paused.
-- **Today**: personal tasks that are overdue, due, or starting today.
+- **Today**: personal tasks that are overdue, due today, or started and still open.
 - **Projects**: each project's agents by state.
 
 Tab and Shift+Tab move between sections. Enter opens the selection: an agent's

@@ -61,9 +61,22 @@ public struct Overview: Equatable, Sendable {
         return "\(day)\(time)\(soon)"
     }
 
-    /// When a task of today is due: overdue, a time, or the whole day.
-    public static func due(_ task: WireOverviewTask, zone: TimeZone = .current) -> String {
+    /// When a task of today is due: overdue, since its passed start, a time,
+    /// or the whole day.
+    public static func due(_ task: WireOverviewTask, zone: TimeZone = .current, now: Date = Date()) -> String {
         if task.overdue { return "overdue" }
+        if !task.deadline, let ms = task.due_ms {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let start = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+            if calendar.startOfDay(for: start) < calendar.startOfDay(for: now) {
+                let format = DateFormatter()
+                format.locale = Locale(identifier: "en_GB")
+                format.timeZone = zone
+                format.dateFormat = "d MMM"
+                return "since \(format.string(from: start))"
+            }
+        }
         guard !task.all_day, let ms = task.due_ms else { return "today" }
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_GB")

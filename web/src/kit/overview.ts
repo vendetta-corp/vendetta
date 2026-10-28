@@ -53,9 +53,12 @@ export function when(ms: number, now = Date.now(), zone?: string): string {
   return `${day}${time}${soon}`;
 }
 
-/** When a task of today is due: overdue, a time, or the whole day. */
-export function taskDue(task: Wire.OverviewTask, zone?: string): string {
+/** When a task of today is due: overdue, since its passed start, a time, or the whole day. */
+export function taskDue(task: Wire.OverviewTask, zone?: string, now = Date.now()): string {
   if (task.overdue) return "overdue";
+  if (!task.deadline && task.due_ms !== undefined && dayKey(new Date(task.due_ms), zone) < dayKey(new Date(now), zone)) {
+    return `since ${new Date(task.due_ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })}`;
+  }
   if (task.all_day || task.due_ms === undefined) return "today";
   return new Date(task.due_ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
 }

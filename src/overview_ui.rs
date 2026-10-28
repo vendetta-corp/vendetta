@@ -736,8 +736,20 @@ fn plan_sections(
     for task in list(&tasks["items"]) {
         mark(lines, index);
         let due = task["due_ms"].as_i64();
+        // A start that has passed carries on today, as the task list says.
+        let started = due
+            .and_then(DateTime::from_timestamp_millis)
+            .map(|at| at.with_timezone(&Local).date_naive())
+            .filter(|day| {
+                task["deadline"] != true && *day < now.with_timezone(&Local).date_naive()
+            });
         let label = if task["overdue"] == true {
             Span::styled("overdue", Style::default().fg(RED).bold())
+        } else if let Some(day) = started {
+            Span::styled(
+                day.format("since %-d %b").to_string(),
+                Style::default().fg(MUTED),
+            )
         } else if task["all_day"] == true || due.is_none() {
             Span::styled("today", Style::default().fg(MUTED))
         } else {

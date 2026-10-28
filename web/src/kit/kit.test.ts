@@ -515,5 +515,7 @@ describe("overview", () => {
     expect(taskDue(task, "UTC")).toBe("14:00");
     expect(taskDue({ ...task, overdue: true }, "UTC")).toBe("overdue");
     expect(taskDue({ ...task, all_day: true }, "UTC")).toBe("today");
+    const started = { ...task, deadline: false, all_day: true, due_ms: Date.parse("2026-10-22T00:00:00Z") };
+    expect(taskDue(started, "UTC", now)).toBe("since 22 Oct");
   });
 });
