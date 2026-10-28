@@ -54,6 +54,8 @@ pub enum Event {
     Tasks,
     /// A dictation session started, changed, or ended.
     Dictation,
+    /// A notification for the HUD arrived.
+    Notifications,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -67,6 +69,7 @@ impl Event {
             Self::Deletions => Topic::Deletions,
             Self::Tasks => Topic::Tasks,
             Self::Dictation => Topic::Dictation,
+            Self::Notifications => Topic::Notifications,
             Self::Resync => Topic::Resync,
         }
     }
@@ -81,6 +84,7 @@ pub enum Topic {
     Deletions,
     Tasks,
     Dictation,
+    Notifications,
     Resync,
 }
 
