@@ -418,6 +418,11 @@ fn summary(overview: &Value, icons: &IconSet, now: DateTime<Utc>) -> Vec<Line<'s
     vec![Line::from(spans)]
 }
 
+/// A row's project, at most a third of it so the title keeps its room.
+fn side(text: &str, width: usize) -> String {
+    dialog::head(text, (width / 3).max(6))
+}
+
 fn heading(title: &str, count: Option<usize>) -> Line<'static> {
     let mut spans = vec![Span::styled(
         title.to_owned(),
@@ -497,7 +502,7 @@ fn agent_sections(
             let (badge, badge_color) = icons.provider(provider);
             let detail = vec![
                 Span::styled(
-                    format!("{} ", text(&agent["project"])),
+                    format!("{} ", side(text(&agent["project"]), width)),
                     Style::default().fg(MUTED),
                 ),
                 Span::styled(format!("{badge} "), badge_color),
@@ -580,7 +585,7 @@ fn plan_sections(
             text(&schedule["prompt"]),
             vec![
                 Span::styled(
-                    format!(" {} ", text(&schedule["project"])),
+                    format!(" {} ", side(text(&schedule["project"]), width)),
                     Style::default().fg(MUTED),
                 ),
                 Span::styled(badge.to_owned(), badge_color),
@@ -599,7 +604,7 @@ fn plan_sections(
             Span::styled(format!("{} {label} ", icons.get(Icon::Approval)), tone),
             &format!("{}: {}", text(&problem["id"]), text(&problem["prompt"])),
             vec![Span::styled(
-                format!(" {}", text(&problem["project"])),
+                format!(" {}", side(text(&problem["project"]), width)),
                 Style::default().fg(MUTED),
             )],
             width,
@@ -633,7 +638,7 @@ fn plan_sections(
         let mut detail = Vec::new();
         if let Some(project) = task["project"].as_str() {
             detail.push(Span::styled(
-                format!("{project} "),
+                format!("{} ", side(project, width)),
                 Style::default().fg(MUTED),
             ));
         }
