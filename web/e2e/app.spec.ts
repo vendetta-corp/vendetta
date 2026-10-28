@@ -778,6 +778,25 @@ test("peeks at what each live agent last said in the overview", async ({ page })
   await expect(page).toHaveURL(/#\/topic\/t1$/);
 });
 
+test("acts on an agent from the overview as from its chat row", async ({ page }) => {
+  await open(page);
+  const overview = page.getByRole("main", { name: "Overview" });
+  // A voice note goes to the agent without leaving the overview.
+  await overview.getByRole("button", { name: "Voice note to Release notes" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
+  await page.waitForTimeout(1200);
+  await dialog.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Voice note sent to Release notes")).toBeVisible();
+  await expect(overview).toBeVisible();
+  // Its actions menu stops it after confirming.
+  await overview.getByRole("button", { name: "Actions for Web client parity" }).click();
+  await expect(page.getByRole("menuitem", { name: "Delete agent and chat" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Stop agent" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
+  await expect(overview.getByRole("region", { name: "Working" }).getByText("No agent is working.")).toBeVisible();
+});
+
 test("opens the overview on a phone, where home is the chat list", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

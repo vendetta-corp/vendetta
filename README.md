@@ -434,8 +434,9 @@ refreshes as agents change.
 
 The apps show the same overview from a grid button: the web client also shows it
 with no chat open. There, each live agent shows its newest messages beneath it,
-a ready one only its last reply, and an ended conversation resumes after a
-confirmation.
+a ready one only its last reply, and has its chat's own controls: a voice note
+and the actions menu, with stop and delete. An ended conversation resumes after
+a confirmation.
 
 ## Floating panel and tab labels
 
