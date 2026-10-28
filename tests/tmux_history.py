@@ -238,15 +238,35 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: current().endswith(second), "history jump did not open its exact pane")
         print("PASS history focus, relative hints, previews, project navigation, needs-you filter, and exact pane jump")
 
-        open_history()
+        open_history('[keys]\npreview_enter = ["F4"]\n')
         key("w")
         wait_for(lambda: "Needs you" in screen() and "Coming up" in screen() and "History task" in screen(),
                  "w did not open the overview with the live agents")
+        # The selected agent takes the tree's keys, confirmed over the overview.
+        key("S")
+        wait_for(lambda: "Stop this agent?" in screen(), "S did not confirm stopping the overview's agent")
+        key("Escape")
+        wait_for(lambda: "Stop this agent?" not in screen() and "Needs you" in screen(),
+                 "Esc did not return from the stop to the overview")
+        key("x")
+        wait_for(lambda: "Close 1 terminal" in screen(), "x did not confirm closing the overview's agent")
+        key("Escape")
+        wait_for(lambda: "Close 1 terminal" not in screen() and "Needs you" in screen(),
+                 "Esc did not return from the close to the overview")
+        # Its terminal beside the list takes typing, pinned to its own pane.
+        key("F4")
+        wait_for(lambda: "· typing" in screen(), "the preview key did not type into the overview's agent")
+        text("echo overview-typed")
+        wait_for(lambda: any("overview-typed" in tmux("capture-pane", "-p", "-t", pane) for pane in (first, second)),
+                 "typing did not reach the agent's own pane")
+        key("C-u")
+        key("F4")
+        wait_for(lambda: "· typing" not in screen() and "Needs you" in screen(), "the preview key did not stop typing")
         key("Escape")
         wait_for(lambda: "Activity history" in screen() and "Needs you" not in screen(),
                  "Esc did not return from the overview to the chooser")
         key("q")
-        print("PASS the overview lists live agents, opens with w, and returns with Esc")
+        print("PASS the overview lists live agents, stops, closes, and types into one, and returns with Esc")
 
         open_history()
         key("g")
