@@ -8,8 +8,6 @@ struct ChatView: View {
     @State private var replyTo: Message?
     /// How many of the newest messages are laid out; earlier ones load on request.
     @State private var shown = ChatView.page
-    /// The message at the bottom edge of the viewport.
-    @State private var position: String?
     static let page = 60
     @State private var confirmStop = false
     @State private var confirmDelete = false
@@ -35,9 +33,9 @@ struct ChatView: View {
     private var messages: [Message] { model.state.messages[ChatState.key(topic)] ?? [] }
     private var chatImages: [Blob] { messages.flatMap(\.images) }
 
-    private var atBottom: Bool {
-        position == nil || position == "bottom" || position == messages.last?.id
-    }
+    /// At the newest message, as the chat's UIKit scroll view has it; a chat
+    /// opens there. Reading earlier messages never follows new ones.
+    private var atBottom: Bool { puller.nearEnd }
 
     var body: some View {
         let all = messages
@@ -122,8 +120,7 @@ struct ChatView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
-            .scrollPosition(id: $position, anchor: .bottom)
-            .defaultScrollAnchor(.bottom)
+            .chatAnchor()
             .onAppear { settle(proxy) }
             .scrollDismissesKeyboard(.interactively)
             .modifier(PullUpToRefresh(trigger: refreshes, tracker: puller) { await model.refreshAll() })
@@ -135,8 +132,8 @@ struct ChatView: View {
                 }
             }
             .onChange(of: messages.last?.id) { previous, _ in
-                // The position still names the old last message when a new one arrives.
-                let wasAtBottom = position == nil || position == "bottom" || position == previous
+                // Measured before the new message is laid out.
+                let wasAtBottom = atBottom
                 if previous == nil || messages.last?.isHistory == true {
                     // History fills in at once, already at the end, rather than scrolling past.
                     if wasAtBottom { settle(proxy) }
@@ -583,6 +580,8 @@ final class PullTracker {
     /// How far the content is pulled up past where it rests.
     private(set) var pull: CGFloat = 0
     private(set) var attached = false
+    /// Within a short scroll of the newest message.
+    private(set) var nearEnd = true
     /// Called each time a drag pulls past `distance`.
     @ObservationIgnored var crossed: (() -> Void)?
     @ObservationIgnored var distance: CGFloat = 50
@@ -608,6 +607,20 @@ final class PullTracker {
         let pulled = max(0, beyond - resting)
         if scroll.isDragging, pull < distance, pulled >= distance { crossed?() }
         if pulled != pull { pull = pulled }
+        let near = beyond > -48
+        if near != nearEnd { nearEnd = near }
+    }
+}
+
+extension View {
+    /// Opens a chat at its newest message and keeps a short one at the bottom,
+    /// but never moves someone reading earlier messages as new ones arrive.
+    @ViewBuilder func chatAnchor() -> some View {
+        if #available(iOS 18, *) {
+            defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment)
+        } else {
+            defaultScrollAnchor(.bottom)
+        }
     }
 }
 
