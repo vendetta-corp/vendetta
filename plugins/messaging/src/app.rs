@@ -220,6 +220,51 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
     Ok(persisted)
 }
 
+/// Several events as one `events` frame, which a client applies in one pass.
+/// An event a later one replaces is left out: a message, topic, group, queue,
+/// read marker, or task list keeps its first event's place, `type`, and `seq`
+/// with its last content, so a new message stays new.
+pub(crate) fn batch(events: &[Arc<String>], seq: u64) -> Value {
+    let mut batch: Vec<Value> = Vec::with_capacity(events.len());
+    let mut places = HashMap::new();
+    for text in events {
+        let Ok(mut event) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        let Some(subject) = subject(&event) else {
+            batch.push(event);
+            continue;
+        };
+        match places.get(&subject) {
+            Some(&place) => {
+                let first: &mut Value = &mut batch[place];
+                event["type"] = first["type"].take();
+                event["seq"] = first["seq"].take();
+                *first = event;
+            }
+            None => {
+                places.insert(subject, batch.len());
+                batch.push(event);
+            }
+        }
+    }
+    json!({"type": "events", "seq": seq, "events": batch})
+}
+
+/// What an event carries whole, so a later event about it replaces it.
+fn subject(event: &Value) -> Option<String> {
+    let (family, id) = match event["type"].as_str()? {
+        "message" | "edit" => ("message", &event["message"]["id"]),
+        "topic" => ("topic", &event["topic"]["id"]),
+        "group" => ("group", &event["group"]["id"]),
+        "queue" => ("queue", &event["topic"]),
+        "read" => ("read", &event["topic"]),
+        "tasks" => return Some("tasks".into()),
+        _ => return None,
+    };
+    Some(format!("{family} {id}"))
+}
+
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }

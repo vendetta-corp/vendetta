@@ -3,7 +3,11 @@ use crate::Transport;
 use std::os::unix::fs::PermissionsExt;
 use tungstenite::stream::MaybeTlsStream;
 
-type Client = WebSocket<MaybeTlsStream<TcpStream>>;
+struct Client {
+    ws: WebSocket<MaybeTlsStream<TcpStream>>,
+    /// The rest of an `events` batch, handed out one by one as clients apply them.
+    pending: VecDeque<Value>,
+}
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -65,27 +69,47 @@ fn fs_private(path: &std::path::Path) {
 }
 
 fn connect(fixture: &Fixture) -> Client {
-    let (socket, _) = tungstenite::connect(format!("ws://{}{PATH}", fixture.address)).unwrap();
-    if let MaybeTlsStream::Plain(stream) = socket.get_ref() {
+    let (ws, _) = tungstenite::connect(format!("ws://{}{PATH}", fixture.address)).unwrap();
+    if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
     }
-    socket
+    Client {
+        ws,
+        pending: VecDeque::new(),
+    }
 }
 
 fn write(socket: &mut Client, value: Value) {
-    socket.send(Message::text(value.to_string())).unwrap();
+    socket.ws.send(Message::text(value.to_string())).unwrap();
 }
 
-fn next(socket: &mut Client) -> Value {
+/// The next frame as the server sent it.
+fn frame(socket: &mut Client) -> Value {
     loop {
-        match socket.read().unwrap() {
+        match socket.ws.read().unwrap() {
             Message::Text(text) => return serde_json::from_str(text.as_str()).unwrap(),
             Message::Close(_) => return json!({"type":"closed"}),
             _ => {}
         }
     }
+}
+
+/// The next frame, with a batch's events one by one.
+fn next(socket: &mut Client) -> Value {
+    while socket.pending.is_empty() {
+        let value = frame(socket);
+        if value["type"] != "events" {
+            return value;
+        }
+        socket.pending = value["events"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into();
+    }
+    socket.pending.pop_front().unwrap()
 }
 
 fn next_of(socket: &mut Client, kind: &str) -> Value {
@@ -209,13 +233,20 @@ fn paired_devices_resume_send_and_receive() {
         json!({"type":"hello","token":token,"epoch":epoch,"cursor":seq.to_string()}),
     );
     assert_eq!(next(&mut socket)["type"], "welcome");
-    let mut texts = Vec::new();
-    for _ in 0..2 {
-        texts.push(next_of(&mut socket, "message")["message"]["text"].clone());
-    }
+    // They arrive together, so a client catches up in one pass.
+    let batch = frame(&mut socket);
+    assert_eq!(batch["type"], "events", "{batch}");
+    assert_eq!(batch["seq"], fixture.hub.lock().seq);
+    let texts: Vec<&Value> = batch["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["type"] == "message")
+        .map(|event| &event["message"]["text"])
+        .collect();
     assert_eq!(
         texts,
-        vec![json!("hello agent"), json!("while you were away")]
+        [&json!("hello agent"), &json!("while you were away")]
     );
 
     write(&mut socket, json!({"type":"ping"}));

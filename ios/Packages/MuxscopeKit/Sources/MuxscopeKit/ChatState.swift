@@ -188,6 +188,12 @@ public struct ChatState: Codable, Equatable, Sendable {
             return [.pushRegistered]
         case "pong":
             return []
+        case "events":
+            // Several events at once, such as the missed ones after a reconnect.
+            var effects: [Effect] = []
+            for event in frame["events"].array ?? [] { effects += apply(event) }
+            if let seq = frame["seq"].number.map({ UInt64($0) }) { self.seq = max(self.seq, seq) }
+            return effects
         default:
             guard let seq = frame["seq"].number.map({ UInt64($0) }) else { return [] }
             if seq <= self.seq { return [] }

@@ -239,14 +239,17 @@ final class AppModel {
     }
 
     private func handle(_ frame: JSON) {
-        observeInspection(frame)
+        // A batch's events are applied in one pass, so views redraw once.
+        let events = frame["type"] == "events" ? frame["events"].array ?? [] : [frame]
+        for event in events { observeInspection(event) }
         let effects = state.apply(frame)
         applySuppression()
-        if frame["type"] == "message", frame["message"]["from"] == "owner",
-            let client = frame["message"]["client_id"].string, let uploads = localUploads[client]
-        {
+        for event in events {
+            guard event["type"] == "message", event["message"]["from"] == "owner",
+                let client = event["message"]["client_id"].string, let uploads = localUploads[client]
+            else { continue }
             // Our own uploads are cached under their server IDs without a download.
-            let ids = (frame["message"]["blobs"].array ?? [frame["message"]["blob"]]).compactMap { $0["id"].string }
+            let ids = (event["message"]["blobs"].array ?? [event["message"]["blob"]]).compactMap { $0["id"].string }
             for (id, upload) in zip(ids, uploads) {
                 blobs.store(id: id, data: upload.data, mime: upload.mime)
             }

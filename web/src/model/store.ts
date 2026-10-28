@@ -367,12 +367,15 @@ export class AppStore {
   }
 
   private handle(frame: Record<string, unknown>) {
-    this.observeInspection(frame);
+    // A batch's events are applied in one pass, so views redraw once.
+    const events = frame.type === "events" && Array.isArray(frame.events) ? (frame.events as Record<string, unknown>[]) : [frame];
+    for (const event of events) this.observeInspection(event);
     const [next, effects] = chat.apply(this.state, frame);
     this.state = next;
     this.applySuppression();
-    if (frame.type === "message") {
-      const message = frame.message as Record<string, unknown>;
+    for (const event of events) {
+      if (event.type !== "message") continue;
+      const message = event.message as Record<string, unknown>;
       const client = typeof message?.client_id === "string" ? message.client_id : undefined;
       const uploads = client ? this.localUploads.get(client) : undefined;
       if (message?.from === "owner" && client && uploads) {

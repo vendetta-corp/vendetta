@@ -249,6 +249,76 @@ fn backfill() -> Value {
     })
 }
 
+fn catch_up() -> Value {
+    let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
+    let mut ready = chat.clone();
+    ready.state = TopicState::Idle;
+    let progress = |responses: &[&str]| {
+        let mut message = message("102", Some("t1"), Sender::Agent, "");
+        message.format = TextFormat::Progress;
+        message.responses = responses.iter().map(|text| text.to_string()).collect();
+        message.derive();
+        message
+    };
+    let missed: Vec<Arc<String>> = [
+        event(11, json!({"type": "message", "message": progress(&["Looking"])})),
+        event(12, json!({"type": "delivered", "id": "101"})),
+        event(13, json!({"type": "edit", "message": progress(&["Looking", "Found it"])})),
+        event(14, json!({"type": "topic", "topic": ready})),
+        event(
+            15,
+            json!({"type": "message", "message": message("103", Some("t1"), Sender::Agent, "Fixing")}),
+        ),
+        event(16, json!({"type": "read", "topic": "t1", "upto": "103"})),
+        event(
+            17,
+            json!({"type": "edit", "message": message("103", Some("t1"), Sender::Agent, "Fixed")}),
+        ),
+    ]
+    .iter()
+    .map(|event| Arc::new(event.to_string()))
+    .collect();
+    let frames = vec![
+        snapshot(
+            "a",
+            10,
+            vec![chat],
+            vec![message("101", Some("t1"), Sender::Owner, "fix it")],
+        ),
+        wire::frame(
+            "welcome",
+            &wire::Welcome {
+                epoch: "a".into(),
+                seq: 17,
+                device: "d1".into(),
+                features: Features::default(),
+            },
+        ),
+        batch(&missed, 17),
+        // The batch covers everything up to its own `seq`.
+        event(
+            17,
+            json!({"type": "message", "message": message("104", Some("t1"), Sender::Agent, "Replayed")}),
+        ),
+    ];
+    json!({
+        "description": "Missed events arrive after the welcome as one `events` batch holding each message's and topic's latest copy in its first place; the client applies them in one pass and takes the batch's `seq`.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 103}],
+            "messages": {
+                "t1": [
+                    {"id": "101", "from": "owner", "text": "fix it", "history": false, "delivery": "delivered"},
+                    {"id": "102", "from": "agent", "text": "", "history": false},
+                    {"id": "103", "from": "agent", "text": "Fixed", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 0},
+        },
+    })
+}
+
 #[test]
 fn client_fixtures_are_current() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app");
@@ -257,6 +327,7 @@ fn client_fixtures_are_current() {
         ("sync", sync()),
         ("history", history_matching()),
         ("backfill", backfill()),
+        ("catch-up", catch_up()),
     ] {
         let path = directory.join(format!("{name}.json"));
         let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";

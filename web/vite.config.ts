@@ -37,5 +37,6 @@ export default defineConfig({
   },
   // Fonts and icons inline, so the plugin serves only the page, one script, and one stylesheet.
   build: { outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 900, assetsInlineLimit: 100_000 },
-  test: { include: ["src/**/*.test.ts"] },
+  // The module cache keeps a test's old glob, which would skip new server fixtures.
+  test: { include: ["src/**/*.test.ts"], fsModuleCache: false },
 });

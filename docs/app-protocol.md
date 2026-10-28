@@ -19,7 +19,7 @@ The first client frame must arrive within 10 seconds and is one of:
 | Frame | Reply |
 |---|---|
 | `{"type":"pair","code":"…","device_name":"…"}` | `{"type":"paired","device":"…","token":"…"}`, then a snapshot |
-| `{"type":"hello","token":"…","epoch":"…","cursor":"…"}` | `welcome` plus missed events, or a `snapshot` |
+| `{"type":"hello","token":"…","epoch":"…","cursor":"…"}` | `welcome` then the missed events, or a `snapshot` |
 
 `muxscope-messaging app pair` creates a single-use code valid for 10 minutes;
 five wrong codes discard it. The token is shown once and stored by the server
@@ -37,6 +37,12 @@ Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages and media in memory only.
+
+Several events sent at once, such as the missed ones, come as one
+`events` `{seq,events}` frame, which clients apply in one pass before taking its
+`seq`. An event that a later one replaces is left out of it: a message, topic,
+group, queue, read marker, or task list keeps its first event's place, `type`,
+and `seq` with the content of its last, so a new message is still a `message`.
 
 Events (`type`):
 

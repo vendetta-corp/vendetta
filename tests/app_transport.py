@@ -5,8 +5,8 @@ After cargo build --release --locked:
     python3 tests/app_transport.py
 Uses isolated state, a loopback port, and no credentials, tmux server, or
 network. Pairs with the CLI, resumes with the issued token, sends a root
-command through the router, checks that message text never reaches disk, and
-revokes the device.
+command through the router, catches up on missed events in one batch, checks
+that message text never reaches disk, and revokes the device.
 """
 import argparse
 import base64
@@ -49,6 +49,7 @@ class Client:
             response += chunk
         head, self.buffer = response.split(b'\r\n\r\n', 1)
         assert head.startswith(b'HTTP/1.1 101'), head
+        self.pending = []
 
     def send(self, value):
         payload = json.dumps(value).encode()
@@ -73,6 +74,13 @@ class Client:
         return data
 
     def receive(self):
+        """The next frame, with an `events` batch's events one by one, as clients apply them."""
+        if not self.pending:
+            frame = self.frame()
+            self.pending = frame['events'] if frame.get('type') == 'events' else [frame]
+        return self.pending.pop(0)
+
+    def frame(self):
         while True:
             first, second = self.read_exact(2)
             opcode = first & 0x0F
@@ -182,6 +190,19 @@ def main():
             assert 'No unique Master' in reply['message']['text'], reply
             client.send({'type': 'ping'})
             client.until(lambda f: f['type'] == 'pong', 'pong')
+
+            # Missed events arrive as one batch after the welcome.
+            behind = Client(port)
+            behind.send({'type': 'hello', 'token': token, 'epoch': snapshot['epoch'],
+                         'cursor': str(snapshot['seq'])})
+            assert behind.frame()['type'] == 'welcome'
+            batch = behind.frame()
+            assert batch['type'] == 'events', batch
+            assert batch['seq'] >= max(event['seq'] for event in batch['events'])
+            texts = [event['message']['text'] for event in batch['events'] if event['type'] == 'message']
+            assert any(text.startswith('Live agents') for text in texts), texts
+            assert sentinel in texts, texts
+            behind.close()
 
             state = Path(env['XDG_STATE_HOME'])
             for path in state.rglob('*'):
