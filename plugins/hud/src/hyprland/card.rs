@@ -71,8 +71,28 @@ pub fn show(card: &Card, index: usize, section: &Section, theme: &Theme, clicks:
         empty.set_xalign(0.0);
         card.body.append(&empty);
     }
+    // The leading rows also show while the card is folded.
+    for row in section.rows.iter().take(section.peek) {
+        card.peek.append(&self::row(row, index, theme, clicks));
+    }
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
     for row in &section.rows {
-        card.body.append(&self::row(row, index, theme, clicks));
+        list.append(&self::row(row, index, theme, clicks));
+    }
+    match list.first_child() {
+        // Past `visible` rows the rest scroll, each as tall as the first.
+        Some(first) if section.visible > 0 && section.rows.len() > section.visible => {
+            let (_, height, _, _) = first.measure(gtk::Orientation::Vertical, -1);
+            let rows = i32::try_from(section.visible).unwrap_or(i32::MAX);
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            scroller.set_propagate_natural_height(true);
+            scroller.set_max_content_height((height + 2).saturating_mul(rows));
+            scroller.set_child(Some(&list));
+            card.body.append(&scroller);
+        }
+        Some(_) => card.body.append(&list),
+        None => {}
     }
     if !section.footer.is_empty() {
         let footer = label(&section.footer, theme);

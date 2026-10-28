@@ -36,10 +36,11 @@ pub enum Icon {
     Active,
     Task,
     Microphone,
+    Bell,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 21] = [
+const GLYPHS: [(&str, &str); 22] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{f185}", "Claude"),   // nf-fa-sun_o
@@ -61,6 +62,7 @@ const GLYPHS: [(&str, &str); 21] = [
     ("\u{f069}", "*"),        // nf-fa-asterisk
     ("\u{f0ae}", "☐"),        // nf-fa-tasks
     ("\u{f130}", "●"),        // nf-fa-microphone
+    ("\u{f0f3}", "◉"),        // nf-fa-bell
 ];
 
 pub struct IconSet {

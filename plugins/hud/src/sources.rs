@@ -1,6 +1,6 @@
-//! Where each section's content comes from: the worker's agents, the
-//! hub's tasks, or a program's own lines.
-use crate::{agents, command, config, section::Section, todo};
+//! Where each section's content comes from: the worker's agents and
+//! alerts, the hub's tasks, or a program's own lines.
+use crate::{agents, command, config, notifications, section::Section, todo};
 use anyhow::{Result, bail};
 use chrono::Utc;
 use muxscope_protocol::AgentInfo;
@@ -12,6 +12,8 @@ use std::{
 
 /// Dates read "today" and snoozes end without a change in the hub.
 const RECOUNT: Duration = Duration::from_secs(30);
+/// Alerts age and time out without a new one.
+const AGE: Duration = Duration::from_secs(1);
 
 /// Where a section's content comes from.
 pub enum Source {
@@ -30,6 +32,12 @@ pub enum Source {
         name: String,
         runner: command::Runner,
         last: Section,
+    },
+    Notifications {
+        settings: config::Notifications,
+        feed: Receiver<Result<Vec<notifications::Notice>, String>>,
+        notices: Option<Vec<notifications::Notice>>,
+        built: Option<Instant>,
     },
 }
 
@@ -60,6 +68,12 @@ impl Source {
                 snapshot: None,
                 built: None,
             },
+            config::Section::Notifications(settings) => Self::Notifications {
+                settings: settings.clone(),
+                feed: notifications::feed()?,
+                notices: None,
+                built: None,
+            },
             config::Section::Dictation(_) => {
                 anyhow::bail!("The dictation's place in the HUD is not a section")
             }
@@ -81,6 +95,7 @@ impl Source {
             Self::Agents { .. } => (agents::TITLE, icons.get(agents::ICON)),
             Self::Todo { .. } => (todo::TITLE, icons.get(todo::ICON)),
             Self::Command { name, .. } => (name.as_str(), ""),
+            Self::Notifications { .. } => (notifications::TITLE, icons.get(notifications::ICON)),
         };
         Section {
             title: title.into(),
@@ -120,6 +135,33 @@ impl Source {
                 }
                 *built = Some(Instant::now());
                 Ok(Some(todo::section(current, *max, Utc::now(), icons)))
+            }
+            Self::Notifications {
+                settings,
+                feed,
+                notices,
+                built,
+            } => {
+                let next = newest(feed, "notifications")?;
+                let changed = next.is_some();
+                if let Some(next) = next {
+                    *notices = Some(next);
+                }
+                let Some(current) = notices else {
+                    return Ok(None);
+                };
+                if !changed && built.is_some_and(|at| at.elapsed() < AGE) {
+                    return Ok(None);
+                }
+                *built = Some(Instant::now());
+                Ok(Some(notifications::section(
+                    current,
+                    settings.seconds,
+                    settings.max,
+                    settings.visible,
+                    Utc::now().timestamp_millis(),
+                    icons,
+                )))
             }
             Self::Command { name, runner, last } => Ok(runner.poll().map(|printed| {
                 match printed {

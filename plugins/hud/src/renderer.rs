@@ -75,6 +75,8 @@ pub struct Card {
     pub id: String,
     pub section: Section,
     pub minimized: bool,
+    /// Whether it opens while hovered.
+    pub hover: bool,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -245,6 +247,7 @@ fn cards(
                 id: id.clone(),
                 section,
                 minimized: cards::minimized(&cards::key(NAMESPACE, id), hud.hovers(id)),
+                hover: hud.hovers(id),
             }
         })
         .collect()
@@ -368,6 +371,7 @@ mod tests {
                     id: "agents".into(),
                     section,
                     minimized: false,
+                    hover: false,
                 }],
                 position: Some(Position { right: 4, top: 8 }),
             },

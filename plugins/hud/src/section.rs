@@ -24,6 +24,18 @@ pub struct Section {
     pub footer: Text,
     /// Shown instead of the rows.
     pub error: String,
+    /// How many leading rows still show while the card is folded, such as
+    /// fresh notifications; built-in sections only.
+    #[serde(skip_deserializing, skip_serializing_if = "is_zero")]
+    pub peek: usize,
+    /// How many rows show before the rest scroll; all when 0. Built-in
+    /// sections only.
+    #[serde(skip_deserializing, skip_serializing_if = "is_zero")]
+    pub visible: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -202,6 +214,8 @@ impl Section {
             empty: line(&self.empty, MAX_TEXT),
             footer: self.footer.clean(),
             error: line(&self.error, 1000),
+            peek: self.peek.min(MAX_ROWS),
+            visible: self.visible.min(MAX_ROWS),
         }
     }
 }

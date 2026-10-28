@@ -28,15 +28,16 @@ final class HUDProtocolTests: XCTestCase {
         "summary":[{"text":"1","color":"#a6e3a1"},{"text":" running","color":"muted"}],
         "rows":[{"icons":[{"text":"▶","color":"primary"}],"text":"Fix the bug","detail":"muxscope:0",
         "tooltip":"","command":[],"agent":"%12"},{"text":"note","command":[],"agent":null}],
-        "empty":"","footer":"","error":""},"minimized":false},
-        {"id":"todo","section":{"title":"To-do","rows":[]},"minimized":true}],"position":{"right":4,"top":8}}
+        "empty":"","footer":"","error":""},"minimized":false,"hover":false},
+        {"id":"notifications","section":{"title":"Notifications","rows":[],"peek":2,"visible":8},"minimized":true,
+        "hover":true}],"position":{"right":4,"top":8}}
         """#.replacingOccurrences(of: "\n", with: "").utf8
       )
     )
     guard case .cards(let decoded, let position) = cards else {
       return XCTFail("Expected cards, got \(cards)")
     }
-    XCTAssertEqual(decoded.map(\.id), ["agents", "todo"])
+    XCTAssertEqual(decoded.map(\.id), ["agents", "notifications"])
     let agents = decoded[0]
     XCTAssertEqual(
       agents.section.summary,
@@ -47,6 +48,10 @@ final class HUDProtocolTests: XCTestCase {
     XCTAssertFalse(agents.section.rows[1].clickable)
     XCTAssertEqual(position, HUDPosition(right: 4, top: 8))
     XCTAssertTrue(decoded[1].minimized)
+    XCTAssertTrue(decoded[1].hover)
+    XCTAssertEqual(decoded[1].section.peek, 2)
+    XCTAssertEqual(decoded[1].section.visible, 8)
+    XCTAssertEqual(agents.section.peek, 0)
 
     XCTAssertEqual(
       try HUDMessage.decode(line: Data(#"{"type":"activate","pids":[42,7]}"#.utf8)),

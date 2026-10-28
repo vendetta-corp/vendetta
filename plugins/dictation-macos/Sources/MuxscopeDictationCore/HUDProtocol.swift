@@ -182,11 +182,15 @@ public struct HUDSection: Equatable, Sendable {
   public var footer: HUDText
   /// Shown instead of the rows.
   public var error: String
+  /// How many leading rows still show while the card is folded.
+  public var peek: Int
+  /// How many rows show before the rest scroll; all when 0.
+  public var visible: Int
 }
 
 extension HUDSection: Decodable {
   private enum CodingKeys: String, CodingKey {
-    case title, icon, summary, rows, empty, footer, error
+    case title, icon, summary, rows, empty, footer, error, peek, visible
   }
 
   public init(from decoder: Decoder) throws {
@@ -198,6 +202,8 @@ extension HUDSection: Decodable {
     empty = try container.decodeIfPresent(String.self, forKey: .empty) ?? ""
     footer = try container.decodeIfPresent(HUDText.self, forKey: .footer) ?? .plain("")
     error = try container.decodeIfPresent(String.self, forKey: .error) ?? ""
+    peek = try container.decodeIfPresent(Int.self, forKey: .peek) ?? 0
+    visible = try container.decodeIfPresent(Int.self, forKey: .visible) ?? 0
   }
 }
 
@@ -225,6 +231,8 @@ public struct HUDCard: Decodable, Equatable, Sendable {
   public var id: String
   public var section: HUDSection
   public var minimized: Bool
+  /// Whether it opens while hovered.
+  public var hover: Bool
 }
 
 public enum HUDMessage: Equatable, Sendable {
