@@ -77,8 +77,10 @@ mcp` lists their schemas): `list_tmux_sessions`, `list_agents`, `read_agent`,
 
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
-`list_history`, and everything built on them show it as `title`, and an empty
-`name` removes it. Changing it publishes `agents` and `history`.
+`list_history`, and everything built on them show it as `title` (`list_history`
+marks such entries `named`), and an empty `name` removes it. Changing it
+publishes `agents` and `history`; messaging retitles live topics and named
+exited ones.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`), its presentation (`title`,
