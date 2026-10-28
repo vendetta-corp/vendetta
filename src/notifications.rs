@@ -528,6 +528,13 @@ fn status(paths: &Paths) -> Result<()> {
                     .join(", ")
             }
         );
+        if state.plugins.values().any(|health| health == "unavailable") {
+            println!(
+                "A plugin that stays unavailable logs why: see {}, or under a service \
+                 manager its journal",
+                paths.dir.join("worker.log").display()
+            );
+        }
     } else {
         println!("Notification worker starting (process lock held)");
     }
