@@ -26,12 +26,12 @@ final class HUDProtocolTests: XCTestCase {
         #"""
         {"type":"cards","cards":[{"id":"agents","section":{"title":"Agents","icon":"*",
         "summary":[{"text":"1","color":"#a6e3a1"},{"text":" running","color":"muted"}],
-        "rows":[{"icons":[{"text":"▶","color":"primary"}],"text":"Fix the bug","detail":"muxscope:0",
+        "rows":[{"icons":[{"text":"▶","color":"primary","bold":true}],"text":"Fix the bug","detail":"muxscope:0",
         "tooltip":"","command":[],"agent":"%12"},{"text":"note","command":[],"agent":null},
         {"text":"Done","note":[{"text":"All of it\nkept","color":"muted"},{"text":" here"}],
         "timer":{"start_ms":1793197000000,"end_ms":1793197010000}}],
         "empty":"","footer":"","error":""},"minimized":false,"hover":false},
-        {"id":"notifications","section":{"title":"Notifications","rows":[],"peek":2,"visible":8},"minimized":true,
+        {"id":"notifications","section":{"title":"Notifications","rows":[],"peek":2,"visible":8,"lines":6},"minimized":true,
         "hover":true}],"position":{"right":4,"top":8}}
         """#.replacingOccurrences(of: "\n", with: "").utf8
       )
@@ -45,7 +45,9 @@ final class HUDProtocolTests: XCTestCase {
       agents.section.summary,
       .spans([HUDSpan(text: "1", color: .rgb(0xa6, 0xe3, 0xa1)), HUDSpan(text: " running", color: .muted)])
     )
-    XCTAssertEqual(agents.section.rows[0].icons, [HUDSpan(text: "▶", color: .primary)])
+    XCTAssertEqual(agents.section.rows[0].icons, [HUDSpan(text: "▶", color: .primary, bold: true)])
+    // A span is bold only when it says so.
+    XCTAssertFalse(agents.section.summary.spans[0].bold)
     XCTAssertTrue(agents.section.rows[0].clickable)
     XCTAssertFalse(agents.section.rows[1].clickable)
     XCTAssertEqual(agents.section.rows[0].note, .plain(""))
@@ -63,7 +65,9 @@ final class HUDProtocolTests: XCTestCase {
     XCTAssertTrue(decoded[1].hover)
     XCTAssertEqual(decoded[1].section.peek, 2)
     XCTAssertEqual(decoded[1].section.visible, 8)
+    XCTAssertEqual(decoded[1].section.lines, 6)
     XCTAssertEqual(agents.section.peek, 0)
+    XCTAssertEqual(agents.section.lines, 0)
 
     XCTAssertEqual(
       try HUDMessage.decode(line: Data(#"{"type":"activate","pids":[42,7]}"#.utf8)),

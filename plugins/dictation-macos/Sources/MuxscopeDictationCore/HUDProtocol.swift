@@ -107,13 +107,28 @@ extension HUDColor: Decodable {
   }
 }
 
-public struct HUDSpan: Decodable, Equatable, Sendable {
+public struct HUDSpan: Equatable, Sendable {
   public var text: String
   public var color: HUDColor?
+  public var bold: Bool
 
-  public init(text: String, color: HUDColor? = nil) {
+  public init(text: String, color: HUDColor? = nil, bold: Bool = false) {
     self.text = text
     self.color = color
+    self.bold = bold
+  }
+}
+
+extension HUDSpan: Decodable {
+  private enum CodingKeys: String, CodingKey {
+    case text, color, bold
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    text = try container.decode(String.self, forKey: .text)
+    color = try container.decodeIfPresent(HUDColor.self, forKey: .color)
+    bold = try container.decodeIfPresent(Bool.self, forKey: .bold) ?? false
   }
 }
 
@@ -173,7 +188,7 @@ public struct HUDRow: Equatable, Sendable {
   public var icons: [HUDSpan]
   public var text: HUDText
   public var detail: HUDText
-  /// Wrapped under the row, all of it.
+  /// Wrapped under the row, up to the section's `lines`.
   public var note: HUDText
   /// A bar under the row that runs down until it ends.
   public var timer: HUDTimer?
@@ -216,11 +231,14 @@ public struct HUDSection: Equatable, Sendable {
   public var peek: Int
   /// How many rows show before the rest scroll; all when 0.
   public var visible: Int
+  /// How many lines of a row's note show, ending with an ellipsis; all
+  /// when 0.
+  public var lines: Int
 }
 
 extension HUDSection: Decodable {
   private enum CodingKeys: String, CodingKey {
-    case title, icon, summary, rows, empty, footer, error, peek, visible
+    case title, icon, summary, rows, empty, footer, error, peek, visible, lines
   }
 
   public init(from decoder: Decoder) throws {
@@ -234,6 +252,7 @@ extension HUDSection: Decodable {
     error = try container.decodeIfPresent(String.self, forKey: .error) ?? ""
     peek = try container.decodeIfPresent(Int.self, forKey: .peek) ?? 0
     visible = try container.decodeIfPresent(Int.self, forKey: .visible) ?? 0
+    lines = try container.decodeIfPresent(Int.self, forKey: .lines) ?? 0
   }
 }
 

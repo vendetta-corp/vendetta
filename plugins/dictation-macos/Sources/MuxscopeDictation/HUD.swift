@@ -510,7 +510,7 @@
             .foregroundColor(Color(nsColor: palette.onSurfaceVariant))
         }
         ForEach(Array(section.rows.prefix(count).enumerated()), id: \.offset) { index, row in
-          item(row, at: index)
+          item(row, at: index, lines: section.lines)
         }
         if scrolls && !section.footer.isEmpty {
           spans(section.footer)
@@ -531,9 +531,9 @@
       }
     }
 
-    /// A row's line, its note wrapped under it, and its timer's bar until
-    /// the timer ends.
-    private func item(_ row: HUDRow, at index: Int) -> some View {
+    /// A row's line, its note wrapped under it in up to `lines` lines (all
+    /// when 0), and its timer's bar until the timer ends.
+    private func item(_ row: HUDRow, at index: Int, lines: Int) -> some View {
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 6) {
           ForEach(Array(row.icons.enumerated()), id: \.offset) { _, icon in
@@ -553,6 +553,8 @@
         }
         if !row.note.isEmpty {
           spans(row.note)
+            .lineLimit(lines > 0 ? lines : nil)
+            .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -578,7 +580,8 @@
 
     private func spans(_ text: HUDText) -> Text {
       text.spans.reduce(Text(verbatim: "")) { joined, span in
-        joined + Text(verbatim: span.text).foregroundColor(color(span.color))
+        let part = Text(verbatim: span.text).foregroundColor(color(span.color))
+        return joined + (span.bold ? part.bold() : part)
       }
     }
 
