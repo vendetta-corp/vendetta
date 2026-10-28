@@ -2,11 +2,11 @@
 // scheduled next, and today's tasks, as the server prepares them.
 import { RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { stateLabel } from "../kit/models";
+import { type Topic, stateLabel } from "../kit/models";
 import { type OverviewAgent, type OverviewMessage, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Kbd, Spinner, cx, mod } from "./common";
-import { resumeConfirmation } from "./Sidebar";
+import { resumeConfirmation, useChatActions } from "./Sidebar";
 
 const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
 
@@ -41,7 +41,32 @@ function Peek({ messages }: { messages: OverviewMessage[] }) {
   );
 }
 
-function Agent({ agent, now, onResume, latest }: { agent: OverviewAgent; now: number; onResume: Resume; latest?: boolean }) {
+type Confirm = (confirmation: Confirmation) => void;
+
+/** A live agent with an app chat: its row's link and peek, with the chat list's own actions. */
+function LiveAgent({ topic, title, href, body, peek, onConfirm }: { topic: Topic; title: string; href: string; body: ReactNode; peek: ReactNode; onConfirm: Confirm }) {
+  const actions = useChatActions(topic, title, onConfirm);
+  return (
+    <li onContextMenu={actions.onContextMenu}>
+      <div className="overview__item">
+        <a className="overview__link" href={href}>
+          {body}
+        </a>
+        {actions.voice("overview__control")}
+        {actions.more("overview__control")}
+        {peek && (
+          <a className="overview__peek-link" href={href} tabIndex={-1}>
+            {peek}
+          </a>
+        )}
+        {actions.layers}
+      </div>
+    </li>
+  );
+}
+
+function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAgent; now: number; onResume: Resume; onConfirm: Confirm; latest?: boolean }) {
+  const topic = useApp((s) => (agent.topic && agent.state !== "exited" ? s.state.topics[agent.topic] : undefined));
   // Ready agents show only their last reply, so a long list stays short.
   const said = latest ? agent.peek?.slice(-1) : agent.peek;
   const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
@@ -61,6 +86,7 @@ function Agent({ agent, now, onResume, latest }: { agent: OverviewAgent; now: nu
   const chat = agent.topic && `#/topic/${encodeURIComponent(agent.topic)}`;
   const resume = agent.state === "exited" && agent.id;
   const peek = said?.length ? <Peek messages={said} /> : null;
+  if (topic && chat) return <LiveAgent topic={topic} title={agent.title} href={chat} body={body} peek={peek} onConfirm={onConfirm} />;
   if (chat && !resume) {
     return (
       <li>
@@ -88,12 +114,12 @@ function Agent({ agent, now, onResume, latest }: { agent: OverviewAgent; now: nu
   );
 }
 
-function Agents({ agents, now, empty, onResume, latest }: { agents: OverviewAgent[]; now: number; empty: string; onResume: Resume; latest?: boolean }) {
+function Agents({ agents, now, empty, onResume, onConfirm, latest }: { agents: OverviewAgent[]; now: number; empty: string; onResume: Resume; onConfirm: Confirm; latest?: boolean }) {
   if (!agents.length) return <Nothing>{empty}</Nothing>;
   return (
     <ul className="overview__list">
       {agents.map((agent) => (
-        <Agent key={agent.conversation_key || agent.id} agent={agent} now={now} onResume={onResume} latest={latest} />
+        <Agent key={agent.conversation_key || agent.id} agent={agent} now={now} onResume={onResume} onConfirm={onConfirm} latest={latest} />
       ))}
     </ul>
   );
@@ -147,16 +173,16 @@ export function Overview() {
           <div className="overview__grid">
             <div className="overview__column">
               <Section title="Needs you" count={overview.attention.length}>
-                <Agents agents={overview.attention} now={now} onResume={onResume} empty="Nothing needs you." />
+                <Agents agents={overview.attention} now={now} onResume={onResume} onConfirm={setConfirm} empty="Nothing needs you." />
               </Section>
               <Section title="Working" count={overview.running.length}>
-                <Agents agents={overview.running} now={now} onResume={onResume} empty="No agent is working." />
+                <Agents agents={overview.running} now={now} onResume={onResume} onConfirm={setConfirm} empty="No agent is working." />
               </Section>
               <Section title="Ready" count={overview.ready.length}>
-                <Agents agents={overview.ready} now={now} onResume={onResume} latest empty="No agent is waiting for a prompt." />
+                <Agents agents={overview.ready} now={now} onResume={onResume} onConfirm={setConfirm} latest empty="No agent is waiting for a prompt." />
               </Section>
               <Section title="Recently ended" count={overview.ended.length}>
-                <Agents agents={overview.ended} now={now} onResume={onResume} empty="No conversation ended in the last day." />
+                <Agents agents={overview.ended} now={now} onResume={onResume} onConfirm={setConfirm} empty="No conversation ended in the last day." />
               </Section>
             </div>
             <div className="overview__column">

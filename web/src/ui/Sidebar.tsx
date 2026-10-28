@@ -83,6 +83,51 @@ export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   onConfirm: () => store.resumeAgent(entry),
 });
 
+/**
+ * A chat's actions wherever it is listed: a voice note button, the actions
+ * menu (also on right click), and the note being recorded, all as its row in
+ * the chat list offers them.
+ */
+export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void) {
+  const pinned = useApp((s) => s.pins.chats.includes(topic.id));
+  const count = useApp((s) => chat.unread(s.state, topic.id));
+  const menu = useMenu();
+  /** Recording a voice note for this chat, without opening it. */
+  const [recording, setRecording] = useState(false);
+  const closeRecording = useCallback(() => setRecording(false), []);
+  const items: MenuItem[] = [
+    { label: "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) },
+    { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) },
+    ...(count ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) }] : []),
+    separator,
+    { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) },
+    { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
+    { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
+    ...(topic.master ? [] : [separator]),
+    ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
+    ...(topic.master ? [] : [{ label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) }]),
+  ];
+  return {
+    onContextMenu: menu.fromContext,
+    voice: (className: string) => (
+      <button type="button" className={cx(className, "icon-button")} onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
+        <Mic size={16} />
+      </button>
+    ),
+    more: (className: string) => (
+      <button type="button" className={cx(className, "icon-button")} onClick={menu.fromButton} aria-label={`Actions for ${title}`} aria-haspopup="menu">
+        <MoreHorizontal size={16} />
+      </button>
+    ),
+    layers: (
+      <>
+        {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} side={<ChatPreview topic={topic.id} />} />}
+        {recording && <QuickVoiceNote topic={topic.id} title={title} onClose={closeRecording} />}
+      </>
+    ),
+  };
+}
+
 export const TopicRow = memo(function TopicRow({
   topic,
   title,
@@ -101,25 +146,10 @@ export const TopicRow = memo(function TopicRow({
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const count = useApp((s) => chat.unread(s.state, topic.id));
   const draft = useApp((s) => s.drafts[topic.id]);
-  const menu = useMenu();
-  /** Recording a voice note for this chat, without opening it. */
-  const [recording, setRecording] = useState(false);
-  const items: MenuItem[] = [
-    { label: "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) },
-    { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) },
-    ...(count ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) }] : []),
-    separator,
-    { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) },
-    { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
-    { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
-    ...(topic.master ? [] : [separator]),
-    ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
-    ...(topic.master ? [] : [{ label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) }]),
-  ];
-  const closeRecording = useCallback(() => setRecording(false), []);
+  const actions = useChatActions(topic, title, onConfirm);
   const subtitle = needsAttention(topic.state) ? undefined : draft ? undefined : latest ? preview(latest) : stateLabel[topic.state];
   return (
-    <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={menu.fromContext}>
+    <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={actions.onContextMenu}>
       <a className="row__link" href={`#/topic/${encodeURIComponent(topic.id)}`} aria-current={selected ? "page" : undefined}>
         <Avatar name={title} state={topic.state} master={topic.master} size={44} />
         <span className="row__body">
@@ -145,14 +175,9 @@ export const TopicRow = memo(function TopicRow({
           </span>
         </span>
       </a>
-      <button type="button" className="row__voice icon-button" onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
-        <Mic size={16} />
-      </button>
-      <button type="button" className="row__more icon-button" onClick={menu.fromButton} aria-label={`Actions for ${title}`} aria-haspopup="menu">
-        <MoreHorizontal size={16} />
-      </button>
-      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} side={<ChatPreview topic={topic.id} />} />}
-      {recording && <QuickVoiceNote topic={topic.id} title={title} onClose={closeRecording} />}
+      {actions.voice("row__voice")}
+      {actions.more("row__more")}
+      {actions.layers}
     </div>
   );
 });
