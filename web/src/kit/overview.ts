@@ -1,0 +1,58 @@
+// The overview the server prepares: agents by what they need, recent ends,
+// the next scheduled runs, and today's tasks. The client only formats times.
+import { obj } from "./models";
+import type * as Wire from "./wire";
+
+export type Overview = Wire.Overview;
+export type OverviewAgent = Wire.OverviewAgent;
+
+export function parseOverview(value: unknown): Overview | undefined {
+  const overview = obj(value);
+  const lists = ["attention", "running", "ready", "ended", "projects"].every((key) => Array.isArray(overview[key]));
+  return lists && overview.schedules && overview.tasks ? (overview as unknown as Overview) : undefined;
+}
+
+/** The overview's one-line verdict. */
+export function headline(overview: Overview): string {
+  if (overview.attention.length) return overview.attention.length === 1 ? "one agent needs you" : `${overview.attention.length} agents need you`;
+  if (overview.running.length) return "agents at work";
+  return "all quiet";
+}
+
+/** How long ago, briefly; nothing when the time is unknown. */
+export function ago(ms: number, now = Date.now()): string {
+  if (ms <= 0) return "";
+  const seconds = Math.max(0, Math.floor((now - ms) / 1000));
+  if (seconds < 60) return "now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h`;
+  return `${Math.floor(seconds / 86_400)}d`;
+}
+
+function dayKey(date: Date, zone?: string): string {
+  return date.toLocaleDateString("en-CA", { timeZone: zone });
+}
+
+/** A coming time: the hour today, else its day too, and how soon. */
+export function when(ms: number, now = Date.now(), zone?: string): string {
+  const at = new Date(ms);
+  const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
+  const days = Math.round((Date.parse(dayKey(at, zone)) - Date.parse(dayKey(new Date(now), zone))) / 86_400_000);
+  const day = days === 0 ? "" : days === 1 ? "tomorrow " : at.toLocaleDateString("en-GB", { weekday: "short", timeZone: zone }) + " ";
+  const minutes = Math.max(0, Math.floor((ms - now) / 60_000));
+  const soon = minutes === 0 ? " · now" : minutes < 60 ? ` · in ${minutes}m` : minutes < 1440 ? ` · in ${Math.floor(minutes / 60)}h` : "";
+  return `${day}${time}${soon}`;
+}
+
+/** When a task of today is due: overdue, a time, or the whole day. */
+export function taskDue(task: Wire.OverviewTask, zone?: string): string {
+  if (task.overdue) return "overdue";
+  if (task.all_day || task.due_ms === undefined) return "today";
+  return new Date(task.due_ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
+}
+
+export const problemLabel: Record<Wire.ScheduleProblem, string> = {
+  failed: "Last run failed",
+  uncertain: "Last run uncertain",
+  recovery: "Needs recovery",
+};

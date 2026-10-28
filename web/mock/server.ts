@@ -243,6 +243,45 @@ const historyEntries = (): J[] => [
   { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
 ];
 
+/** The overview as the server derives it from the same agents, schedules, and tasks. */
+function overview(): J {
+  const entries = historyEntries();
+  const details: Record<string, string> = { question: "Which breakpoint should the HUD use?", approval: "Run git push origin main", running: "Editing src/ui/Overview.tsx" };
+  const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key });
+  const live = entries.filter((e) => e.state !== "exited");
+  const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map(agent);
+  const count = (name: string, states: string[]) => live.filter((e) => e.project === name && states.includes(e.state)).length;
+  const today = day(0);
+  const items = tasks
+    .filter((t) => t.status !== "done" && t.status !== "canceled" && !(t.snoozed_until && Date.parse(t.snoozed_until) > Date.now()))
+    .map((t) => {
+      const time = t.deadline ?? t.scheduled;
+      const date = time?.date ?? (time?.instant ? new Date(time.instant).toLocaleDateString("en-CA", { timeZone: tasksZone }) : undefined);
+      return { t, time, date };
+    })
+    .filter(({ date }) => date && date <= today)
+    .map(({ t, time, date }) => ({ id: t.id, title: t.title, project: t.project_ids?.[0], due_ms: time.instant ? Date.parse(time.instant) : Date.parse(`${date}T23:59:00Z`), all_day: !!time.date, deadline: !!t.deadline, overdue: !!t.deadline && date! < today }))
+    .sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.due_ms - b.due_ms);
+  const schedule = (r: J) => ({ id: r.schedule.id, provider: r.schedule.provider ?? "codex", project: r.schedule.tmux_session, prompt: r.schedule.prompt, reminder: false });
+  return {
+    as_of_ms: Date.now(),
+    attention: pick(["question", "approval"]).sort((a, b) => a.updated_ms - b.updated_ms),
+    running: pick(["running"]),
+    ready: pick(["idle", "unknown"]),
+    ended: entries.filter((e) => e.id === "history-coach").map((e) => ({ ...agent(e), updated_ms: now - 3 * 3_600_000 })),
+    projects: [...new Set(live.map((e) => e.project))].map((name) => ({ name, attention: count(name, ["question", "approval"]), running: count(name, ["running"]), ready: count(name, ["idle", "unknown"]) })),
+    schedules: {
+      available: true,
+      worker_running: schedulerRunning,
+      next: schedules.filter((r) => timing(r).next_run).map((r) => ({ ...schedule(r), next_ms: Date.parse(timing(r).next_run) })),
+      problems: schedules
+        .filter((r) => r.recovery_needed || ["failed", "uncertain"].includes(r.last_outcome?.status))
+        .map((r) => ({ ...schedule(r), problem: r.recovery_needed ? "recovery" : r.last_outcome.status, at_ms: r.last_outcome?.at_ms })),
+    },
+    tasks: { available: true, timezone: tasksZone, pending: 0, items },
+  };
+}
+
 const sockets = new Set<any>();
 
 function emit(frame: J) {
@@ -538,6 +577,8 @@ function handle(ws: any, frame: J) {
           });
         case "history":
           return ok({ entries: historyEntries() });
+        case "overview":
+          return ok(overview());
         case "create": {
           const project = frame.args?.project ?? "project";
           const g = groups.find((x) => x.name === project) ?? { id: "g-" + newId(), name: project };
