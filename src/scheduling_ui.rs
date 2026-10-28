@@ -887,6 +887,9 @@ impl Manager {
                     Some(Action::Backspace) if !self.locked(field) && !Self::choice(field) => {
                         self.fields[field].pop();
                     }
+                    Some(Action::ClearInput) if !self.locked(field) && !Self::choice(field) => {
+                        self.fields[field].clear();
+                    }
                     Some(Action::Confirm) => self.save(),
                     _ => {}
                 }

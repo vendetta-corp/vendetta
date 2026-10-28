@@ -1159,6 +1159,11 @@ impl Screen {
                         value.pop();
                     }
                 }
+                Some(Action::ClearInput) => {
+                    if let Some(value) = editor.text(field) {
+                        value.clear();
+                    }
+                }
                 Some(Action::Confirm) => match editor.patch(list.zone) {
                     Ok(patch) => {
                         let task = editor.task.clone();
