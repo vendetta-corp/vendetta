@@ -2182,7 +2182,11 @@ mod tests {
             provider: "omp".into(),
             session_id: Some("exact-id".into()),
             session_file: None,
-            cwd: "/tmp".into(),
+            // Canonical, as updates store it: macOS's /tmp is a symlink.
+            cwd: fs::canonicalize("/tmp")
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
             tmux_session: "placement".into(),
             prompt: "private prompt".into(),
             hub: None,
