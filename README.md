@@ -1135,8 +1135,9 @@ never stored.
 ## Dictation
 
 Press a shortcut and talk; press it again and the transcript goes to the agent
-in the window you were in, submitted as a prompt. A window without an agent gets
-it pasted. Either way it is also on the clipboard. The `dictation` plugin records
+in the window you were in, submitted as a prompt, or with no terminal focused, to
+the agent you used last. A terminal without an agent gets it pasted. Either way it
+is also on the clipboard. The `dictation` plugin records
 the microphone, transcribes through the worker's [transcription](#transcription),
 and submits through the worker with the same input checks as messaging; a desktop
 frontend copies and pastes. Muxscope ships a Hyprland frontend, and
@@ -1148,8 +1149,10 @@ transcribed in parts, each ending at a pause, while you keep talking, so the tex
 is ready soon after you stop.
 
 The agent is the one in the active pane of the terminal's tmux client, or running
-in the terminal directly, as recording starts. When several panes or agents could
-be it, the transcript is pasted. `muxscope-dictation toggle --master` sends to
+in the terminal directly, as recording starts. With another app focused, such as
+a browser, it is the one in the active pane of the tmux client used most recently.
+When several panes or agents could be it, or that pane has none, the transcript
+is pasted; `delivery = "paste"` always pastes. `muxscope-dictation toggle --master` sends to
 Master instead, whatever has focus.
 
 ### Hyprland
