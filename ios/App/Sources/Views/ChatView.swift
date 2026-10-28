@@ -1,5 +1,6 @@
 import MuxscopeKit
 import SwiftUI
+import UIKit
 
 struct ChatView: View {
     @Environment(AppModel.self) private var model
@@ -15,6 +16,7 @@ struct ChatView: View {
     @State private var renaming = false
     /// The menu's Refresh, shown like a pull.
     @State private var refreshes = 0
+    @State private var puller = PullTracker()
     @State private var reading: Message?
     @State private var photos = false
     /// Searching inside this chat: the query and which match is shown.
@@ -114,6 +116,7 @@ struct ChatView: View {
                         }
                     }
                     Color.clear.frame(height: 1).id("bottom")
+                        .background(ScrollViewProbe { puller.attach($0) })
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, 12)
@@ -123,7 +126,7 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .onAppear { settle(proxy) }
             .scrollDismissesKeyboard(.interactively)
-            .modifier(PullUpToRefresh(trigger: refreshes) { await model.refreshAll() })
+            .modifier(PullUpToRefresh(trigger: refreshes, tracker: puller) { await model.refreshAll() })
             .onChange(of: found) { _, found in
                 // A new search starts at the newest match.
                 match = max(0, found.count - 1)
@@ -447,6 +450,8 @@ struct DayHeader: View {
 struct PullUpToRefresh: ViewModifier {
     /// Changed by the chat's menu: refresh as if pulled.
     var trigger: Int
+    /// The chat's UIKit scroll view, once its content found it.
+    var tracker: PullTracker
     var action: () async -> Bool
     @State private var pull: CGFloat = 0
     /// How far the content's end sits above the bottom while nothing scrolls,
@@ -463,20 +468,29 @@ struct PullUpToRefresh: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        pulling(content).onChange(of: trigger) { _, _ in
-            if phase == .idle { refresh() }
-        }
+        pulling(content.scrollBounceBehavior(.always, axes: .vertical))
+            .onChange(of: trigger) { _, _ in
+                if phase == .idle { refresh() }
+            }
+            .onAppear {
+                tracker.distance = Self.distance
+                tracker.crossed = {
+                    if phase == .idle { refresh() }
+                }
+            }
     }
 
-    @ViewBuilder private func pulling(_ content: Content) -> some View {
+    @ViewBuilder private func pulling(_ content: some View) -> some View {
         if #available(iOS 18, *) {
+            // Without the UIKit scroll view, as on a simulator, SwiftUI's own
+            // scroll callbacks stand in.
             content
-                .scrollBounceBehavior(.always, axes: .vertical)
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     // How far the content's end is above the bottom of what shows.
                     geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
                         - geometry.contentSize.height
                 } action: { _, beyond in
+                    guard !tracker.attached else { return }
                     if !scrolling { resting = max(0, beyond) }
                     let pulled = max(0, beyond - resting)
                     if interacting, phase == .idle, pull < Self.distance, pulled >= Self.distance {
@@ -512,6 +526,7 @@ struct PullUpToRefresh: ViewModifier {
 
     @available(iOS 18, *)
     @ViewBuilder private var indicator: some View {
+        let pull = tracker.attached ? tracker.pull : pull
         let progress = min(pull / Self.distance, 1)
         switch phase {
         case .idle where pull > 6:
@@ -557,6 +572,75 @@ struct PullUpToRefresh: ViewModifier {
         .background(.regularMaterial, in: Capsule())
         .padding(.bottom, 10)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// A chat's scroll view as UIKit drives it, watched for a pull past the end.
+/// Its offsets and dragging state are what the system's own pull to refresh
+/// reads; on a phone SwiftUI's scroll callbacks never reported a pull here.
+@MainActor @Observable
+final class PullTracker {
+    /// How far the content is pulled up past where it rests.
+    private(set) var pull: CGFloat = 0
+    private(set) var attached = false
+    /// Called each time a drag pulls past `distance`.
+    @ObservationIgnored var crossed: (() -> Void)?
+    @ObservationIgnored var distance: CGFloat = 50
+    @ObservationIgnored private weak var scrollView: UIScrollView?
+    @ObservationIgnored private var observation: NSKeyValueObservation?
+    /// How far the content's end sits above the bottom at rest, as in a chat
+    /// too short to fill the screen; only a pull past it counts.
+    @ObservationIgnored private var resting: CGFloat = 0
+
+    func attach(_ scroll: UIScrollView) {
+        guard scroll !== scrollView else { return }
+        scrollView = scroll
+        attached = true
+        observation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
+            MainActor.assumeIsolated { self?.update(scroll) }
+        }
+    }
+
+    private func update(_ scroll: UIScrollView) {
+        let beyond = scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
+            - scroll.contentSize.height
+        if !scroll.isDragging && !scroll.isDecelerating { resting = max(0, beyond) }
+        let pulled = max(0, beyond - resting)
+        if scroll.isDragging, pull < distance, pulled >= distance { crossed?() }
+        if pulled != pull { pull = pulled }
+    }
+}
+
+/// Finds, from inside a ScrollView's content, the UIKit scroll view it draws with.
+struct ScrollViewProbe: UIViewRepresentable {
+    var found: (UIScrollView) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe(found: found) }
+    func updateUIView(_ view: Probe, context: Context) { view.found = found }
+
+    final class Probe: UIView {
+        var found: (UIScrollView) -> Void
+
+        init(found: @escaping (UIScrollView) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var view = superview
+            while let current = view {
+                if let scroll = current as? UIScrollView {
+                    found(scroll)
+                    return
+                }
+                view = current.superview
+            }
+        }
     }
 }
 
