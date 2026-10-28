@@ -317,14 +317,15 @@ mod tests {
             &[pid_file.to_str().unwrap()],
         );
         let started = Instant::now();
-        let deadline = started + Duration::from_millis(500);
+        // Room for macOS to check a new script before it first runs.
+        let deadline = started + Duration::from_secs(2);
         assert!(
             source
                 .load_with_limits(&AtomicBool::new(false), deadline, 16 * 1024)
                 .is_err()
         );
         assert!(Instant::now() >= deadline);
-        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(5));
         let pid = fs::read_to_string(&pid_file).unwrap();
         assert!(unsafe { libc::kill(pid.trim().parse().unwrap(), 0) } != 0);
     }

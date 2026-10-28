@@ -896,6 +896,8 @@ impl Host {
         }
     }
     fn external(&mut self, mut stream: UnixStream) -> Result<()> {
+        // macOS hands on the listener's nonblocking mode.
+        stream.set_nonblocking(false)?;
         ensure!(peer(&stream)?.1 == uid(), "External owner mismatch");
         stream.set_read_timeout(Some(IO_TIME))?;
         let bytes = read_line(
@@ -1179,6 +1181,8 @@ pub(crate) fn run() -> Result<()> {
         match control.listener.accept() {
             Ok((mut stream, _)) => {
                 let result = (|| {
+                    // macOS hands on the listener's nonblocking mode.
+                    stream.set_nonblocking(false)?;
                     ensure!(peer(&stream)? == (root, uid()), "Control peer mismatch");
                     root_valid(root, &start)?;
                     let (path, body) = http(&mut stream)?;

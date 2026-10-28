@@ -186,7 +186,8 @@ pub fn boot_id() -> Option<String> {
         .ok()?
         .to_str()
         .ok()?;
-    (!text.is_empty()).then(|| text.to_owned())
+    // Lowercase, as Linux writes it and as process keys require.
+    (!text.is_empty()).then(|| text.to_ascii_lowercase())
 }
 
 fn text(chars: &[libc::c_char]) -> Vec<u8> {
