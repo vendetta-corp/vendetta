@@ -165,6 +165,11 @@ impl Screen {
         })
     }
 
+    /// The selected entry, for the chooser's own actions on it.
+    pub(crate) fn selected_entry(&self) -> Option<Entry> {
+        self.entries().get(self.selected).cloned()
+    }
+
     /// Every selectable entry, in drawing order.
     fn entries(&self) -> Vec<Entry> {
         let Some(overview) = &self.overview else {
@@ -261,13 +266,15 @@ impl Screen {
         Outcome::Stay
     }
 
-    /// Draws the overview; `live` is the selected agent's captured terminal.
+    /// Draws the overview; `live` is the selected agent's captured terminal,
+    /// and `status` the chooser's latest outcome, an error when `true`.
     pub(crate) fn draw(
         &self,
         frame: &mut Frame,
         keys: &Keys,
         icons: &IconSet,
         live: Option<(&Preview, &mut Scroll)>,
+        status: Option<(&str, bool)>,
     ) {
         let area = frame.area();
         let inner = dialog::modal(frame, "Overview", area.width, area.height);
@@ -278,18 +285,40 @@ impl Screen {
         ])
         .split(inner);
         let close = if self.standalone { "close" } else { "back" };
+        // An agent offers what its tree row does; an ended one, deletion.
+        let mut hints = vec![(Action::Confirm, "open")];
+        match self.selected_entry() {
+            Some(Entry::Agent { exited: false, .. }) => hints.extend([
+                (Action::Stop, "stop"),
+                (Action::Close, "close"),
+                (Action::Schedule, "schedule"),
+            ]),
+            Some(Entry::Agent { exited: true, .. }) => hints.push((Action::Close, "delete")),
+            _ => {}
+        }
+        hints.extend([
+            (Action::Down, "move"),
+            (Action::NextProject, "section"),
+            (Action::Cancel, close),
+        ]);
         frame.render_widget(
-            Paragraph::new(dialog::action_hints(
-                keys,
-                &[
-                    (Action::Confirm, "open"),
-                    (Action::Down, "move"),
-                    (Action::NextProject, "section"),
-                    (Action::Cancel, close),
-                ],
-            )),
+            Paragraph::new(dialog::action_hints(keys, &hints)),
             regions[2],
         );
+        let footer = Rect {
+            height: 1,
+            ..regions[2]
+        };
+        // A message replaces the hints, never mixes with them.
+        if let Some((text, bad)) = status {
+            let tone = if bad {
+                dialog::Tone::Bad
+            } else {
+                dialog::Tone::Info
+            };
+            frame.render_widget(ratatui::widgets::Clear, footer);
+            frame.render_widget(dialog::status(text, tone), footer);
+        }
         let Some(overview) = &self.overview else {
             let (text, tone) = match &self.error {
                 Some(error) => (
@@ -364,14 +393,11 @@ impl Screen {
             drawn.push(column(frame, plans, right, right_places, self.selected));
         }
         *self.drawn.borrow_mut() = drawn;
-        if let Some(error) = &self.error {
-            let line = Rect {
-                height: 1,
-                ..regions[2]
-            };
+        if let Some(error) = self.error.as_ref().filter(|_| status.is_none()) {
+            frame.render_widget(ratatui::widgets::Clear, footer);
             frame.render_widget(
                 dialog::status(&format!("Not current: {error}"), dialog::Tone::Bad),
-                line,
+                footer,
             );
         }
     }
@@ -1085,7 +1111,7 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
         let icons = IconSet::detect(crate::config::Icons::Text);
         terminal
-            .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None))
+            .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None, None))
             .unwrap();
         let buffer = terminal.backend().buffer().clone();
         let (column, row) = (0..buffer.area.height)
@@ -1138,7 +1164,7 @@ mod tests {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
             terminal
-                .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None))
+                .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None, None))
                 .unwrap();
             let buffer = terminal.backend().buffer().clone();
             (0..buffer.area.height)

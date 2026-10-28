@@ -952,6 +952,93 @@ impl App {
             .map(Pane::location)
     }
 
+    /// The tree's stop, close, or schedule for the overview's selected agent,
+    /// selected in the tree and confirmed over the overview; an ended
+    /// conversation's close deletes it from the history, as there.
+    fn overview_action(
+        &mut self,
+        action: Action,
+        entry: crate::overview_ui::Entry,
+        socket: &std::path::Path,
+    ) {
+        let crate::overview_ui::Entry::Agent {
+            pid,
+            provider,
+            pane,
+            exited,
+        } = entry
+        else {
+            return;
+        };
+        if exited {
+            if action != Action::Close {
+                self.error = format!(
+                    "That conversation has ended; {} restores it.",
+                    self.config.keys.label(Action::Confirm)
+                );
+                return;
+            }
+            let Some(found) = self
+                .history
+                .iter()
+                .find(|entry| entry.pid == pid && entry.provider == provider && entry.exited)
+                .cloned()
+            else {
+                self.error = "That conversation is no longer in the history.".into();
+                return;
+            };
+            match Deletion::new(&self.server, Vec::new(), &self.panes, vec![found]) {
+                Ok(deletion) => {
+                    self.help_scroll = 0;
+                    self.mode = Mode::Kill { deletion };
+                }
+                Err(error) => self.error = error.to_string(),
+            }
+            return;
+        }
+        let placed = self.panes.iter().position(|candidate| {
+            candidate.id == pane && candidate.agents.iter().any(|agent| agent.pid == pid)
+        });
+        let selected = match placed {
+            Some(index) => self.reveal(index),
+            None => match self
+                .unplaced
+                .iter()
+                .position(|found| found.agent.pid == pid)
+                .and_then(|index| self.rows.iter().position(|row| row.agents.contains(&index)))
+            {
+                Some(row) => {
+                    self.selected = row;
+                    self.keep_visible();
+                    true
+                }
+                None => false,
+            },
+        };
+        if !selected {
+            self.error = "That agent is gone or hidden by the chooser's filters.".into();
+            return;
+        }
+        self.focus = Focus::Tree;
+        match action {
+            Action::Close if placed.is_none() => {
+                self.error = format!(
+                    "It runs outside tmux, with no terminal here to close; {} stops it.",
+                    self.config.keys.label(Action::Stop)
+                );
+            }
+            Action::Close => self.kill_mode(false),
+            Action::Stop => {
+                // Only this agent, whatever rows are tagged.
+                let tags = std::mem::take(&mut self.tags);
+                self.stop_mode();
+                self.tags = tags;
+            }
+            Action::Schedule => self.open_schedules(socket),
+            _ => {}
+        }
+    }
+
     /// Opens what an overview entry names: an agent's pane, an ended
     /// conversation in the history, a schedule, a task, or a project.
     fn open_overview(
@@ -2442,12 +2529,32 @@ impl App {
                 .preview
                 .as_ref()
                 .filter(|_| pane.is_some() && self.preview_pane == pane);
+            let status = if !self.error.is_empty() {
+                Some((self.error.as_str(), true))
+            } else if !self.notice.is_empty() {
+                Some((self.notice.as_str(), false))
+            } else {
+                None
+            };
             screen.draw(
                 frame,
                 &self.config.keys,
                 &self.icons,
                 live.map(|preview| (preview, &mut self.preview_scroll)),
+                status,
             );
+            // Its agents' close and stop confirm over it.
+            match &self.mode {
+                Mode::Kill { deletion } => {
+                    let deletion = deletion.clone();
+                    self.draw_deletion(frame, &deletion);
+                }
+                Mode::Stop(targets) => {
+                    let targets = targets.clone();
+                    self.draw_stop(frame, &targets);
+                }
+                _ => {}
+            }
             return;
         }
         let compact = self.config.compact.active(area.width, area.height);
@@ -3982,16 +4089,27 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 }
                 continue;
             }
+            // A close or stop confirmation over the overview takes its keys.
             if let Some(screen) = &mut app.overview
                 && app.schedule_manager.is_none()
+                && !matches!(app.mode, Mode::Kill { .. } | Mode::Stop(_))
             {
                 if let Event::Mouse(mouse) = event {
                     screen.mouse(mouse);
                 } else if let Event::Key(key) = event
                     && key.kind != KeyEventKind::Release
                 {
-                    if app.config.keys.action(key) == Some(Action::Abort) {
+                    let action = app.config.keys.action(key);
+                    if action == Some(Action::Abort) {
                         return Ok(None);
+                    }
+                    app.error.clear();
+                    app.notice.clear();
+                    if let Some(action @ (Action::Close | Action::Stop | Action::Schedule)) = action
+                        && let Some(entry) = screen.selected_entry()
+                    {
+                        app.overview_action(action, entry, &tmux.socket);
+                        continue;
                     }
                     match screen.key(key, &app.config.keys) {
                         crate::overview_ui::Outcome::Stay => {}
@@ -5042,6 +5160,61 @@ mod tests {
         app.panes.iter_mut().for_each(|pane| pane.agents.clear());
         app.rebuild();
         app.stop_mode();
+        assert!(matches!(app.mode, Mode::Normal) && !app.error.is_empty());
+    }
+
+    #[test]
+    fn the_overview_stops_or_closes_only_its_selected_agent() {
+        let live = [std::process::id(), std::os::unix::process::parent_id()];
+        let mut app = App::new(Config {
+            view: View::All,
+            ..Config::default()
+        });
+        app.panes = tracked_panes();
+        for (index, pane) in app.panes.iter_mut().enumerate() {
+            pane.agents[0].pid = live[index % 2];
+        }
+        app.rebuild();
+        // Tagged rows are not what the overview acts on.
+        app.tags = app.rows.iter().map(|row| row.key.clone()).collect();
+        let tagged = app.tags.clone();
+        let pane = app.panes[1].clone();
+        let entry = crate::overview_ui::Entry::Agent {
+            pid: pane.agents[0].pid,
+            provider: pane.agents[0].provider.as_str().into(),
+            pane: pane.id.clone(),
+            exited: false,
+        };
+        let socket = std::path::Path::new("/nonexistent");
+        app.overview_action(Action::Stop, entry.clone(), socket);
+        let Mode::Stop(targets) = &app.mode else {
+            panic!("no stop confirmation: {}", app.error)
+        };
+        assert_eq!(
+            targets.iter().map(|t| t.pid).collect::<Vec<_>>(),
+            [pane.agents[0].pid]
+        );
+        assert_eq!(app.tags, tagged, "tags are kept");
+        app.mode = Mode::Normal;
+        app.overview_action(Action::Close, entry, socket);
+        let Mode::Kill { deletion } = &app.mode else {
+            panic!("no close confirmation: {}", app.error)
+        };
+        assert!(Deletion::contains(&deletion.targets, &pane));
+        assert!(
+            app.panes
+                .iter()
+                .filter(|other| other.id != pane.id)
+                .all(|other| !Deletion::contains(&deletion.targets, other))
+        );
+        app.mode = Mode::Normal;
+        let gone = crate::overview_ui::Entry::Agent {
+            pid: 1,
+            provider: "codex".into(),
+            pane: "%404".into(),
+            exited: false,
+        };
+        app.overview_action(Action::Stop, gone, socket);
         assert!(matches!(app.mode, Mode::Normal) && !app.error.is_empty());
     }
 
