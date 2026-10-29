@@ -560,3 +560,145 @@ fn an_agent_stopped_from_the_app_exits_its_chat_quietly_and_a_prompt_resumes_it(
         )]
     );
 }
+
+fn app_reply(hub: &crate::app::Hub, topic: &str, reply_to: &str, text: &str) -> String {
+    hub.submit(crate::app::OwnerInput {
+        client_id: format!("reply-{text}"),
+        topic: Some(topic.into()),
+        text: Some(text.into()),
+        reply_to: Some(reply_to.into()),
+        attachments: Vec::new(),
+    })
+    .unwrap()
+}
+
+fn sent_prompts(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "send_message")
+        .map(|(_, args)| args["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Every file under `directory`, for checking nothing of a conversation persists.
+fn files_containing(directory: &Path, needle: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
+        } else if String::from_utf8_lossy(&fs::read(&path).unwrap()).contains(needle) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[test]
+fn app_text_replies_quote_owner_messages_agent_replies_and_responses() {
+    const ORIGINAL: &str = "Opening a chat isn't as snappy as I'd like it to be";
+    for state in ["idle", "running"] {
+        let (directory, harness, hub, mut router) = app_fixture(state);
+        harness.lock().transcript_history = vec![json!({
+            "owner": false, "text": "Looking at the chat list first",
+            "ts_ms": 1_700_000_000_000_i64, "key": 7, "response": true,
+        })];
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Chats now open from a cached snapshot.")], false),
+        );
+        router.tick().unwrap();
+        let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+        let agent: Agent = serde_json::from_value(harness.lock().agents[0].clone()).unwrap();
+        while !router.drain(0, &agent).unwrap() {}
+        let messages = app_messages(&hub);
+        let id = |message: Option<&Value>| message.unwrap()["id"].as_str().unwrap().to_owned();
+        let response = id(messages
+            .iter()
+            .find(|message| message["history"] == true && message["format"] == "progress"));
+        let answer = id(messages
+            .iter()
+            .find(|message| message["format"] == "markdown" && message["history"].is_null()));
+        let original = app_text(&hub, &topic, ORIGINAL);
+        router.tick().unwrap();
+        let replies = [
+            (original, "Did you see this?"),
+            (answer, "Since when?"),
+            (format!("{response}~0"), "Why there?"),
+        ];
+        for (target, text) in &replies {
+            app_reply(&hub, &topic, target, text);
+            router.tick().unwrap();
+        }
+        assert_eq!(
+            sent_prompts(&harness),
+            [
+                ORIGINAL.to_owned(),
+                format!("Replied-to message from the user (quoted context):\n\"{ORIGINAL}\"\n\nCurrent message:\nDid you see this?"),
+                "Replied-to message from the agent (quoted context):\n\"Chats now open from a cached snapshot.\"\n\nCurrent message:\nSince when?".to_owned(),
+                "Replied-to message from the agent (quoted context):\n\"Looking at the chat list first\"\n\nCurrent message:\nWhy there?".to_owned(),
+            ],
+            "{state}"
+        );
+        // Devices show each reply as written, bound to the message it answers.
+        let shown = app_messages(&hub);
+        for (target, text) in &replies {
+            let reply = shown.iter().find(|message| message["text"] == *text).unwrap();
+            assert_eq!((reply["reply_to"].as_str(), reply["outcome"].as_str()), (Some(target.as_str()), Some("accepted")));
+        }
+        assert!(!files_containing(directory.path(), "Worker").is_empty());
+        for needle in ["snappy", "cached snapshot", "chat list first", "see this"] {
+            assert!(files_containing(directory.path(), needle).is_empty(), "{needle}");
+        }
+    }
+}
+
+#[test]
+fn app_replies_to_unavailable_messages_or_responses_are_refused_not_sent_bare() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let original = app_text(&hub, &topic, "first");
+    router.tick().unwrap();
+    for target in ["999".to_owned(), format!("{original}~0"), format!("{original}~x"), "~".to_owned()] {
+        let error = hub
+            .submit(crate::app::OwnerInput {
+                client_id: target.clone(),
+                topic: Some(topic.clone()),
+                text: Some("Did you see this?".into()),
+                reply_to: Some(target.clone()),
+                attachments: Vec::new(),
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("no longer available"), "{target}: {error}");
+        router.tick().unwrap();
+    }
+    assert_eq!(sent_prompts(&harness), ["first"]);
+}
+
+#[test]
+fn app_a_text_reply_restores_an_exited_conversation_with_its_quote() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let original = app_text(&hub, &topic, "Profile the chat list");
+    router.tick().unwrap();
+    prepare_dead_resume(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(app_topic(&hub)["state"], "exited");
+    app_reply(&hub, &topic, &original, "Any results?");
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(resume_calls(&harness), [json!({"id":"archive-a"})]);
+    assert_eq!(
+        mutations(&harness).last().unwrap(),
+        &(
+            "send_message".to_owned(),
+            json!({"id": "resumed", "text": "Replied-to message from the user (quoted context):\n\"Profile the chat list\"\n\nCurrent message:\nAny results?"})
+        )
+    );
+}

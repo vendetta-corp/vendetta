@@ -1,7 +1,7 @@
 use super::{
     Callback, Destination, Format, Incoming, InputOutcome, MAX_DOCUMENT_BYTES, RemoteDocument,
-    RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto, TelegramSettings,
-    Transport, inbox::Inbox,
+    RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto, ReplyText,
+    TelegramSettings, Transport, inbox::Inbox,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use muxscope_media::{Image, MAX_IMAGE_BYTES};
@@ -1005,6 +1005,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         reply_voice: None,
         reply_photo: None,
         reply_document: None,
+        reply_text: None,
         callback: None,
         media_group_id: None,
         album_invalid: false,
@@ -1190,6 +1191,37 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
                 return Ok(incoming);
             }
             incoming.reply_to = id.map(|id| id.to_string());
+        }
+        // Any other replied-to text message is quoted context, or the part of
+        // it the owner selected. A topic's service root is not a text message.
+        if incoming.reply_to.is_none()
+            && let Some(quoted) = reply["text"].as_str()
+        {
+            let bot = reply["from"]["is_bot"] == true
+                && reply["from"]["id"]
+                    .as_i64()
+                    .map(|id| id.to_string())
+                    .as_deref()
+                    == Some(account);
+            let owner =
+                reply["from"]["id"].as_i64() == Some(owner) && reply["from"]["is_bot"] == false;
+            if (!owner && !bot)
+                || reply["chat"]["id"] != message["chat"]["id"]
+                || reply["chat"]["type"] != "private"
+                || reply.get("message_thread_id") != message.get("message_thread_id")
+                || (reply["is_topic_message"] == true && incoming.destination.thread.is_none())
+                || !reply["message_id"].as_i64().is_some_and(|id| id > 0)
+                || !reply["date"].as_i64().is_some_and(|date| date > 0)
+            {
+                return Ok(incoming);
+            }
+            let selected = message["quote"]["text"]
+                .as_str()
+                .filter(|part| !part.trim().is_empty() && quoted.contains(*part));
+            incoming.reply_text = Some(ReplyText {
+                text: selected.unwrap_or(quoted).to_owned(),
+                owner,
+            });
         }
         incoming.authorized = true;
         incoming.message_id = Some(message["message_id"].as_i64().unwrap().to_string());
@@ -3145,6 +3177,89 @@ mod tests {
         }
     }
 
+    #[test]
+    fn text_replies_carry_the_replied_to_text_or_the_owners_selection() {
+        const ORIGINAL: &str = "Opening a chat isn't as snappy as I'd like it to be";
+        let decode =
+            |message: Value| decode_update(&json!({"update_id":1,"message":message}), 42, "123");
+        let mut original = message();
+        original["message_id"] = json!(5);
+        original["text"] = json!(ORIGINAL);
+        original["edit_date"] = json!(3);
+        let mut reply = message();
+        reply["text"] = json!("Did you see this?");
+        reply["reply_to_message"] = original.clone();
+        let incoming = decode(reply.clone()).unwrap();
+        assert!(incoming.authorized && incoming.reply_to.is_none());
+        assert_eq!(incoming.text.as_deref(), Some("Did you see this?"));
+        let quoted = incoming.reply_text.unwrap();
+        assert_eq!((quoted.text.as_str(), quoted.owner), (ORIGINAL, true));
+        // Only the part the owner selected, when it is part of the message.
+        reply["quote"] = json!({"text": "snappy", "position": 26, "is_manual": true});
+        assert_eq!(
+            decode(reply.clone()).unwrap().reply_text.unwrap().text,
+            "snappy"
+        );
+        reply["quote"]["text"] = json!("not in the message");
+        assert_eq!(decode(reply).unwrap().reply_text.unwrap().text, ORIGINAL);
+
+        let mut answer = message();
+        answer["from"] = json!({"id":123,"is_bot":true});
+        answer["text"] = json!("Chats now open from a cached snapshot.");
+        answer["reply_markup"] =
+            json!({"inline_keyboard":[[{"text":"Stop","callback_data":"s:nonce:stop"}]]});
+        let mut reply = message();
+        reply["reply_to_message"] = answer;
+        let incoming = decode(reply).unwrap();
+        assert!(incoming.authorized && incoming.reply_to.is_none());
+        let quoted = incoming.reply_text.unwrap();
+        assert_eq!(
+            (quoted.text.as_str(), quoted.owner),
+            ("Chats now open from a cached snapshot.", false)
+        );
+
+        // A voice note replying to text carries the text as well.
+        let mut voice = voice_message();
+        voice["reply_to_message"] = original.clone();
+        let incoming = decode(voice).unwrap();
+        assert!(incoming.authorized && incoming.voice.is_some());
+        assert_eq!(incoming.reply_text.unwrap().text, ORIGINAL);
+
+        // A topic's service root is no reply at all.
+        let mut created = message();
+        created.as_object_mut().unwrap().remove("text");
+        created["message_id"] = json!(7);
+        created["forum_topic_created"] = json!({"name":"Owned topic","icon_color":1});
+        let mut reply = message();
+        reply["reply_to_message"] = created;
+        let incoming = decode(reply).unwrap();
+        assert!(incoming.authorized && incoming.reply_text.is_none());
+
+        // Foreign or malformed context fails closed rather than going out bare.
+        for boundary in ["sender", "bot", "chat", "topic", "id", "date"] {
+            let mut foreign = original.clone();
+            match boundary {
+                "sender" => foreign["from"]["id"] = json!(43),
+                "bot" => foreign["from"] = json!({"id":124,"is_bot":true}),
+                "chat" => foreign["chat"]["id"] = json!(43),
+                "topic" => foreign["message_thread_id"] = json!(99),
+                "id" => foreign["message_id"] = json!(0),
+                "date" => {
+                    foreign.as_object_mut().unwrap().remove("date");
+                }
+                _ => unreachable!(),
+            }
+            let mut reply = message();
+            reply["reply_to_message"] = foreign;
+            let incoming = decode(reply).unwrap();
+            assert!(!incoming.authorized, "{boundary}");
+            assert!(
+                incoming.text.is_none() && incoming.reply_text.is_none(),
+                "{boundary}"
+            );
+        }
+    }
+
     fn voice_file_info() -> Value {
         json!({
             "file_id": "rotated-voice-file", "file_unique_id": "voice-unique",
@@ -3571,14 +3686,22 @@ mod tests {
         for index in [0, 7] {
             assert!(updates[index].authorized);
             assert_eq!(updates[index].reply_to.as_deref(), Some("8"));
+            assert!(updates[index].reply_text.is_none());
         }
         for update in &updates[1..4] {
             assert!(!update.authorized);
             assert!(update.text.is_none() && update.reply_to.is_none());
         }
-        for update in &updates[4..7] {
-            assert!(update.authorized);
-            assert!(update.reply_to.is_none());
+        // Other text is quoted context, verified as this bot's or the owner's.
+        assert!(updates[4].authorized && updates[4].reply_to.is_none());
+        let quoted = updates[4].reply_text.as_ref().unwrap();
+        assert_eq!(
+            (quoted.text.as_str(), quoted.owner),
+            ("Ordinary assistant answer", false)
+        );
+        for update in &updates[5..7] {
+            assert!(!update.authorized);
+            assert!(update.text.is_none() && update.reply_text.is_none());
         }
     }
 

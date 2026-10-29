@@ -131,9 +131,12 @@ still names; a queued message takes `mentions` the same way.
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
 notes are AAC `.m4a`, WAV, MP3, or Ogg Opus up to 5 minutes and must be sent alone;
 documents are up to 20 MiB. Several attachments form one album. A `press` is
-accepted only for a button currently on that exact message. Replies bind to
-question prompts and to media in the same topic. The app never approves
-provider dialogs: approvals appear only as topic state and a notice.
+accepted only for a button currently on that exact message. `reply_to` names a
+message in the same topic, or one response of a running turn as `{id}~{index}`.
+A reply to a question prompt answers it, one to media sends that media along,
+and one to any other text gives the agent up to 2,000 characters of that text as
+quoted context. A `reply_to` the server no longer holds fails the send. The app
+never approves provider dialogs: approvals appear only as topic state and a notice.
 
 ### Tasks
 

@@ -990,6 +990,9 @@ Other slash commands go to the provider literally. Optional: register `queue` an
 - **Voice**: with transcription enabled, a voice note becomes a prompt. After the
   agent accepts it, the transcript is posted back. Replying to a voice note includes
   its transcript as context.
+- **Replying** to an earlier text message, yours or the agent's, sends up to
+  2,000 characters of it (on Telegram, just the part you quote) as quoted context
+  before your message. Replying to a question's prompt answers it instead.
 
 Input is refused while the agent has a pending question or approval, is in an
 unknown state, or has been replaced by a new process. A refused message is never
@@ -1065,6 +1068,9 @@ private WebSocket, the same one for every client.
 Final replies are outlined. Settings can collapse what agents write between your
 prompt and their final reply into one row, which still shows the newest line
 while the agent works.
+
+Replying to a message, an in-between response included, works as in
+[Talking to agents](#talking-to-agents): the agent gets its text as quoted context.
 
 <p align="center">
   <img src="docs/images/ios-list.png" width="260" alt="iOS chat list with Master, projects, and agent states">
