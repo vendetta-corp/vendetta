@@ -225,6 +225,13 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         return parts.map(Speakable.text).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    /// Whether it may have prose to read aloud, without deriving it as
+    /// `spokenText` does, for views that ask on every redraw.
+    public var mayBeSpoken: Bool {
+        guard from == .agent, kind == .text else { return false }
+        return format == .progress ? (responses ?? []).contains { !$0.isEmpty } : !text.isEmpty
+    }
+
     public var webLinks: [URL] { (links ?? []).compactMap(URL.init(string:)) }
 
     /// The newest line it says, as plain text: what a working agent is on.

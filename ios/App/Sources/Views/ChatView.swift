@@ -318,6 +318,7 @@ struct ChatView: View {
             lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
             toggle: { toggleCollapsed(message.id, proxy) }
         )
+        .equatable()
         .padding(.top, first ? 8 : 0)
         .overlay {
             if found.indices.contains(match), found[match] == message.id {

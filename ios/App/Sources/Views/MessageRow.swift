@@ -2,7 +2,7 @@ import MuxscopeKit
 import SwiftUI
 import UIKit
 
-struct MessageRow: View {
+struct MessageRow: View, Equatable {
     @Environment(AppModel.self) private var model
     let message: Message
     /// The message this one replies to, when it is still in the chat.
@@ -16,6 +16,14 @@ struct MessageRow: View {
     var toggle: (() -> Void)? = nil
 
     var owner: Bool { message.from == .owner }
+
+    /// A row redraws when what it shows changes, not whenever its chat does;
+    /// its actions belong to the chat and change nothing it shows.
+    nonisolated static func == (lhs: MessageRow, rhs: MessageRow) -> Bool {
+        lhs.message == rhs.message && lhs.target == rhs.target && lhs.latest == rhs.latest
+            && lhs.running == rhs.running && lhs.lastInRun == rhs.lastInRun
+            && (lhs.toggle == nil) == (rhs.toggle == nil)
+    }
 
     /// Question menus render as their own card, without a text bubble.
     private var cardOnly: Bool { message.format == .question && QuestionCard(message: message) != nil }
@@ -70,8 +78,13 @@ struct MessageRow: View {
         }
         .contextMenu {
             Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-            if message.from == .agent, !message.spokenText.isEmpty {
-                Button { model.speaker.speak(message) } label: { Label("Listen", systemImage: "speaker.wave.2") }
+            // The menu is built with the row, so it must not derive the spoken text.
+            if message.mayBeSpoken {
+                Button {
+                    if !model.speaker.speak(message) { model.toast = .init(text: "Nothing to read aloud") }
+                } label: {
+                    Label("Listen", systemImage: "speaker.wave.2")
+                }
             }
             if !message.text.isEmpty {
                 Button { open(message) } label: { Label("Open in Reader", systemImage: "doc.text.magnifyingglass") }

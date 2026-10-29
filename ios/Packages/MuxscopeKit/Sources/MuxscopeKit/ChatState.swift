@@ -546,18 +546,30 @@ public struct ChatState: Codable, Equatable, Sendable {
         }
     }
 
-    /// Mark everything read and return the server marker to send, if it advanced.
-    public mutating func markAllRead(_ topic: String?) -> UInt64? {
+    /// The marker that would mark everything read, if it is past the current one.
+    public func unreadUpto(_ topic: String?) -> UInt64? {
         guard let newest = messages[Self.key(topic)]?.last(where: { $0.from == .agent && $0.numericId > 0 })
         else { return nil }
-        guard newest.numericId > readMarker(topic) else { return nil }
-        markRead(topic, upto: newest.numericId)
-        return newest.numericId
+        return newest.numericId > readMarker(topic) ? newest.numericId : nil
+    }
+
+    /// Mark everything read and return the server marker to send, if it advanced.
+    public mutating func markAllRead(_ topic: String?) -> UInt64? {
+        guard let upto = unreadUpto(topic) else { return nil }
+        markRead(topic, upto: upto)
+        return upto
     }
 
     public func unread(_ topic: String?) -> Int {
         let read = readMarker(topic)
-        return messages[Self.key(topic)]?.filter { $0.from == .agent && !$0.isHistory && $0.numericId > read }.count ?? 0
+        var count = 0
+        // Lists are in ID order: everything before the first read message is read.
+        for message in (messages[Self.key(topic)] ?? []).reversed() {
+            let id = message.numericId
+            if id > 0 && id <= read { break }
+            if message.from == .agent && !message.isHistory && id > read { count += 1 }
+        }
+        return count
     }
 
     /// Unread across agent chats and Master; the root command chat is not shown.
