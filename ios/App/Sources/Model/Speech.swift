@@ -33,8 +33,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     var holdsSession = false
     @ObservationIgnored var onFinish: (() -> Void)?
     /// Asks the server to read text aloud, handing over each piece's audio as
-    /// it arrives; true once every piece arrived. Nil without a voice service.
-    @ObservationIgnored var narrate: ((String, @escaping @MainActor (Data) -> Void) async -> Bool)?
+    /// it arrives with the whole reading's estimated length; true once every
+    /// piece arrived. Nil without a voice service.
+    @ObservationIgnored var narrate: ((String, @escaping @MainActor (Data, TimeInterval?) -> Void) async -> Bool)?
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     /// The server's reading, one player per piece in order, as they arrive.
     @ObservationIgnored private var players: [AVAudioPlayer] = []
@@ -43,6 +44,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     @ObservationIgnored private var index = 0
     /// No more pieces will arrive.
     @ObservationIgnored private var complete = false
+    /// The whole reading's length as the server last estimated it; the player
+    /// shows it until every piece arrived.
+    @ObservationIgnored private var estimate: TimeInterval?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var spoken = ""
     @ObservationIgnored private var generation = 0
@@ -87,18 +91,19 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         }
         loading = true
         if let cached = Self.cached(server) {
-            cached.forEach(received)
             complete = true
+            cached.forEach { received($0) }
             if players.isEmpty { fallBack(text) }
             return
         }
         Task {
-            let whole = await narrate(server) { [weak self] piece in
+            let whole = await narrate(server) { [weak self] piece, length in
                 guard let self, attempt == self.generation else { return }
-                self.received(piece)
+                self.received(piece, length: length)
             }
             guard attempt == generation, current?.id == id else { return }
             complete = true
+            tick()
             if whole {
                 Self.store(pieces, for: server)
             }
@@ -119,7 +124,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     /// A piece of the server's reading: plays at once when it is the first, or
     /// when playback was waiting for it.
-    private func received(_ piece: Data) {
+    private func received(_ piece: Data, length: TimeInterval? = nil) {
+        if let length { estimate = length }
         guard let player = try? AVAudioPlayer(data: piece, fileTypeHint: AVFileType.mp3.rawValue) else { return }
         player.delegate = self
         player.enableRate = true
@@ -157,9 +163,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     private func tick() {
         guard !players.isEmpty else { return }
         let starts = starts
-        let total = starts.last ?? 0
+        let loaded = starts.last ?? 0
+        // Until every piece arrived, the estimate stands for the whole reading.
+        let total = complete ? loaded : max(loaded, estimate ?? loaded)
         duration = total
-        elapsed = index < players.count ? starts[index] + players[index].currentTime : total
+        elapsed = index < players.count ? starts[index] + players[index].currentTime : loaded
         progress = total > 0 ? elapsed / total : 0
     }
 
@@ -203,11 +211,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
 
     func seek(to fraction: Double) {
-        guard let total = starts.last else { return }
-        seek(seconds: total * min(max(fraction, 0), 1))
+        guard let duration else { return }
+        seek(seconds: duration * min(max(fraction, 0), 1))
     }
 
-    /// Moves to a time in the whole reading, across pieces.
+    /// Moves to a time in the whole reading, across pieces; no further than
+    /// the audio arrived so far.
     private func seek(seconds: TimeInterval) {
         guard !players.isEmpty else { return }
         let starts = starts
@@ -253,6 +262,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         pieces = []
         index = 0
         complete = false
+        estimate = nil
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         if wasSpeaking { finished(notify: notify) }
     }

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import MuxscopeKit
 import UIKit
@@ -213,7 +214,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true, "value": value])
         case "narrate":
             // MUX_NARRATION names MP3s, separated by colons, for the mock voice
-            // service to return as pieces, a second apart.
+            // service to return as pieces, a second apart, each estimating the
+            // whole a little long until the last, as the server does.
             let request = frame["request"]
             let pieces = (ProcessInfo.processInfo.environment["MUX_NARRATION"] ?? "").split(separator: ":")
                 .compactMap { FileManager.default.contents(atPath: String($0)) }
@@ -221,12 +223,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "narration_result", "request": request, "ok": false, "message": "No voice service"])
                 return
             }
+            let total = pieces.compactMap { try? AVAudioPlayer(data: $0).duration }.reduce(0, +)
             Task {
                 for (index, piece) in pieces.enumerated() {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     self.push([
                         "type": "narration_part", "request": request, "index": .number(Double(index)),
                         "mime": "audio/mpeg", "data": .string(piece.base64EncodedString()),
+                        "length": .number(index == pieces.count - 1 ? total : total + 2),
                     ])
                 }
                 self.push(["type": "narration_result", "request": request, "ok": true, "parts": .number(Double(pieces.count))])

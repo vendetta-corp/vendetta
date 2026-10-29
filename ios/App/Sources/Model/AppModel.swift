@@ -159,7 +159,7 @@ final class AppModel {
     @ObservationIgnored private var refreshes = 0
     @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
     /// Narrations being read, by request: where each piece's audio goes.
-    @ObservationIgnored private var narrations: [String: @MainActor (Data) -> Void] = [:]
+    @ObservationIgnored private var narrations: [String: @MainActor (Data, TimeInterval?) -> Void] = [:]
 
     struct Toast: Equatable, Identifiable {
         let id = UUID()
@@ -357,8 +357,8 @@ final class AppModel {
                 settle(
                     result.request,
                     result.ok ? .done(result.value) : result.uncertain ? .uncertain(message) : .failed(message))
-            case .narrationPart(let request, _, let data):
-                narrations[request]?(data)
+            case .narrationPart(let request, _, let data, let length):
+                narrations[request]?(data, length)
             case .resynced:
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
@@ -970,8 +970,9 @@ final class AppModel {
     // MARK: Narration
 
     /// The server's voice service reading text aloud, each piece's audio handed
-    /// over as it arrives; true once every piece arrived.
-    func narrate(_ text: String, piece: @escaping @MainActor (Data) -> Void) async -> Bool {
+    /// over as it arrives with the whole reading's estimated length; true once
+    /// every piece arrived.
+    func narrate(_ text: String, piece: @escaping @MainActor (Data, TimeInterval?) -> Void) async -> Bool {
         guard state.narration else { return false }
         let id = UUID().uuidString
         narrations[id] = piece
