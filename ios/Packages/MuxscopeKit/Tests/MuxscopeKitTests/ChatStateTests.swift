@@ -286,6 +286,18 @@ final class ChatStateTests: XCTestCase {
             [.requestFailed(request: "tasks", message: "no")])
     }
 
+    func testNarrationArrivesInPiecesThenItsResult() {
+        var state = ChatState()
+        XCTAssertEqual(
+            state.apply(frame(#"{"type":"narration_part","request":"r","index":0,"mime":"audio/mpeg","data":"AQI="}"#)),
+            [.narrationPart(request: "r", index: 0, data: Data([1, 2]))])
+        XCTAssertEqual(state.apply(frame(#"{"type":"narration_part","request":"r","index":1}"#)), [])
+        let done = state.apply(frame(#"{"type":"narration_result","request":"r","ok":true,"parts":1}"#))
+        guard case .result(let result) = done.first else { return XCTFail("\(done)") }
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(result.request, "r")
+    }
+
     func testBlobsDecodeForImagesAndAlbums() {
         let image = Message(
             json: wire([
