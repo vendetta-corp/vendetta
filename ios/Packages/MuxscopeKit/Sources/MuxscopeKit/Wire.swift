@@ -254,6 +254,8 @@ public enum WireTopicState: String, Codable, Equatable, Sendable {
 	case question
 	case running
 	case idle
+	/// Started, and its provider has yet to report anything.
+	case starting
 	case unknown
 	case exited
 }

@@ -82,6 +82,7 @@ fn sync() -> Value {
     let master = topic("t0", "✓ Master", None, 0);
     let fixing = topic("t1", "▶ muxscope / ✳ Fix it", Some("g1"), 0);
     let review = topic("t2", "✓ muxscope / \u{f121} Review", Some("g1"), 0);
+    let resuming = topic("t3", "◌ muxscope / Resumed", Some("g1"), 0);
     let mut renamed = fixing.clone();
     renamed.state = TopicState::Idle;
     let mut edited = message("102", Some("t1"), Sender::Agent, "Looking **again**");
@@ -90,7 +91,7 @@ fn sync() -> Value {
         snapshot(
             "a",
             10,
-            vec![master, fixing, review],
+            vec![master, fixing, review, resuming],
             vec![
                 message("101", Some("t1"), Sender::Owner, "hello"),
                 message("102", Some("t1"), Sender::Agent, "Looking"),
@@ -133,12 +134,13 @@ fn sync() -> Value {
         ),
     ];
     json!({
-        "description": "A snapshot, then renames, new and edited messages, delivery, outcomes, read markers, deletion, and a queue; replays are ignored.",
+        "description": "A snapshot with a starting agent, then renames, new and edited messages, delivery, outcomes, read markers, deletion, and a queue; replays are ignored.",
         "frames": frames,
         "expect": {
             "topics": [
                 {"id": "t0", "title": "Master", "state": "idle", "read": 0},
                 {"id": "t1", "title": "Fix it", "state": "idle", "read": 102},
+                {"id": "t3", "title": "Resumed", "state": "starting", "read": 0},
             ],
             "messages": {
                 "": [{"id": "103", "from": "agent", "text": "Muxscope is ready", "history": false}],
@@ -149,7 +151,7 @@ fn sync() -> Value {
                 ],
             },
             "queues": {"t1": ["q1"]},
-            "unread": {"t0": 0, "t1": 1},
+            "unread": {"t0": 0, "t1": 1, "t3": 0},
         },
     })
 }

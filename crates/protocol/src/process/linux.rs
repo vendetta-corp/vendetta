@@ -81,6 +81,21 @@ pub fn start(pid: u32) -> Option<String> {
     stat(pid)?.into_iter().nth(19)
 }
 
+/// The boot time in `/proc/stat` plus the start's clock ticks.
+pub fn started_ms(start: &str) -> Option<i64> {
+    static BOOT: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
+    let boot = (*BOOT.get_or_init(|| {
+        fs::read_to_string("/proc/stat")
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("btime ")?.trim().parse().ok())
+    }))?;
+    // SAFETY: sysconf only reads a configuration value.
+    let hertz: i64 = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let ticks: i64 = start.parse().ok()?;
+    (hertz > 0).then(|| boot * 1000 + ticks * 1000 / hertz)
+}
+
 /// The fields after the command name in `stat`.
 fn stat(pid: u32) -> Option<Vec<String>> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;

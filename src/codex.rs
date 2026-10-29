@@ -27,6 +27,18 @@ pub struct Agent {
     pub cwd: String,
 }
 
+/// How long after its process started an agent whose provider has said
+/// nothing yet counts as starting rather than unknown.
+const STARTING_MS: i64 = 5 * 60 * 1000;
+
+/// Whether an agent is still starting: its provider has reported nothing
+/// since its process started, at most a few minutes ago.
+pub fn starting(updated_ms: i64, process_start: &str) -> bool {
+    updated_ms == 0
+        && muxscope_protocol::process::started_ms(process_start)
+            .is_some_and(|started| chrono::Utc::now().timestamp_millis() - started < STARTING_MS)
+}
+
 pub struct RankedAgent<'a> {
     pub pane: &'a Pane,
     pub agent: &'a Agent,
@@ -621,6 +633,21 @@ mod tests {
         let plain = dir.path().join("plain");
         fs::create_dir(&plain).unwrap();
         assert_eq!(project(plain.to_str().unwrap()), "plain");
+    }
+
+    #[test]
+    fn an_agent_is_starting_until_its_provider_reports_for_a_few_minutes() {
+        let start = process_start(std::process::id());
+        assert!(starting(0, &start));
+        assert!(!starting(1, &start));
+        // A process started at boot, or one the clock cannot place.
+        let old = if cfg!(target_os = "macos") {
+            "1000000"
+        } else {
+            "1"
+        };
+        assert!(!starting(0, old));
+        assert!(!starting(0, ""));
     }
 
     #[test]

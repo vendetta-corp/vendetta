@@ -57,7 +57,7 @@ pub(crate) fn build(
             .collect()
     };
     let mut attention = section(&["question", "approval"]);
-    let mut running = section(&["running"]);
+    let mut running = section(&["running", "starting"]);
     let mut ready = section(&["idle", "unknown"]);
     // The longest wait first; the newest activity first otherwise.
     attention.sort_by_key(|agent| agent["updated_ms"].as_i64().unwrap_or_default());
@@ -135,6 +135,7 @@ fn agent(entry: &Value) -> Value {
         "input" => "question",
         "approval" => "approval",
         _ if entry["question_pending"] == true => "question",
+        _ if entry["starting"] == true => "starting",
         _ => "unknown",
     };
     // The Claude bridge's detail marks its own records; it says nothing about the work.
@@ -262,10 +263,12 @@ mod tests {
         let now = DateTime::from_timestamp_millis(10_000_000_000).unwrap();
         let mut working = live("running", "running", "alpha", 3);
         working["detail"] = json!("claude-native-running");
+        let mut loading = live("loading", "unknown", "alpha", 0);
+        loading["starting"] = json!(true);
         let agents = json!({"agents":[
             live("ready-old","idle","beta",1), live("ready-new","idle","beta",5),
             working, live("asked-late","input","alpha",9),
-            live("approval-early","approval","gamma",2),
+            live("approval-early","approval","gamma",2), loading,
         ]});
         let ended = |id: &str, ago_ms: i64| {
             json!({"id":id,"title":"","tab":"1: agent","provider":"omp","project":"",
@@ -291,8 +294,9 @@ mod tests {
         assert_eq!(overview["attention"][0]["title"], "Master");
         assert_eq!(overview["attention"][1]["title"], "asked-late");
         assert_eq!(overview["attention"][1]["state"], "question");
-        assert_eq!(ids("running"), ["running"]);
+        assert_eq!(ids("running"), ["running", "loading"]);
         assert_eq!(overview["running"][0]["detail"], "");
+        assert_eq!(overview["running"][1]["state"], "starting");
         assert_eq!(ids("ready"), ["ready-old", "ready-new"]);
         assert_eq!(overview["ready"][0]["updated_ms"], 7);
         assert_eq!(ids("ended"), ["recent", "claude"]);

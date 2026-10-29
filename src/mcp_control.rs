@@ -529,7 +529,7 @@ impl Control {
             "tmux_session_name":"","managed":false,"launch_token":launch_token,
             "server_key":identity.server,"source":agent.source,
             "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
-            "window_name":""});
+            "window_name":"","starting":codex::starting(agent.updated_ms, &identity.start)});
         if let Some(pane) = pane {
             for (key, value) in [
                 ("project", json!(pane.project())),
@@ -2117,6 +2117,9 @@ impl Control {
                     let mut value = serde_json::to_value(&entry)?;
                     value["id"] = json!(id);
                     value["exited"] = json!(entry.exited);
+                    value["starting"] = json!(
+                        !entry.exited && codex::starting(entry.updated_ms, &entry.process_start)
+                    );
                     value["resumed"] = json!(self.resumed.contains(&id));
                     let conversation = conversation_key(
                         &entry.boot,
