@@ -213,7 +213,7 @@ def main():
             devices = json.loads(subprocess.run([str(plugin), 'app', 'devices'], env=env,
                                                 capture_output=True, text=True, check=True).stdout)
             assert [device['name'] for device in devices] == ['Smoke iPhone'], devices
-            subprocess.run([str(plugin), 'app', 'revoke', devices[0]['id']], env=env,
+            subprocess.run([str(plugin), 'app', 'revoke', '--', devices[0]['id']], env=env,
                            capture_output=True, check=True)
             assert client.until(lambda f: f['type'] == 'error', 'revocation')['code'] == 'unauthorized'
             client.close()
