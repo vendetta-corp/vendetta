@@ -769,7 +769,7 @@ automatically, and the Claude Master Mod reconnects it while idle.
 | `interrupt_agent` | Send Ctrl+C. |
 | `close_agent` | SIGTERM the exact agent once, with owner authorization. |
 | `create_agent`, `resume_agent`, `bind_session_profile` | Launch or restore managed agents, optionally with an omp/Claude profile; `name` titles a new Claude session from the start. |
-| `rename_agent` | Name a live or exited conversation; every client shows the name instead of its title. Empty removes it. |
+| `rename_agent` | Name a live or exited conversation; every client shows the name instead of its title. Empty removes it. The Master is always "Master". |
 | `wait_for_agent` | Wait up to 30 s for a state change. |
 | `*_schedule`, `scheduler_status`, `start_scheduler`, `stop_scheduler`, `schedule_history` | Same rules as the CLI. Schedules take exact provider conversation IDs and project names, never handles. |
 

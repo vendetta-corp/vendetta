@@ -80,7 +80,8 @@ recorded conversation in the state directory's `names.json`; `list_agents`,
 `list_history`, and everything built on them show it as `title` (`list_history`
 marks such entries `named`), and an empty `name` removes it. Changing it
 publishes `agents` and `history`; messaging retitles live topics and named
-exited ones.
+exited ones. The Master, live or exited, is always titled `Master` and refuses
+a name.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`), its presentation (`title`,
