@@ -12,6 +12,7 @@ struct ChatView: View {
     @State private var confirmStop = false
     @State private var confirmDelete = false
     @State private var renaming = false
+    @State private var picturing = false
     /// The menu's Refresh, shown like a pull.
     @State private var refreshes = 0
     @State private var puller = PullTracker()
@@ -278,6 +279,7 @@ struct ChatView: View {
                         if info?.master != true {
                             Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                         }
+                        Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
                         Button(role: .destructive) { confirmStop = true } label: {
                             Label("Stop agent", systemImage: "stop.circle")
                         }
@@ -292,6 +294,9 @@ struct ChatView: View {
             }
         }
         .modifier(RenameAlert(topic: topic ?? "", title: title, isPresented: $renaming))
+        .sheet(isPresented: $picturing) {
+            if let topic { ChatPictureSheet(topic: topic).environment(model) }
+        }
         .confirmationDialog("Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop agent", role: .destructive) {
                 if let topic { Task { await model.stop(topic: topic) } }

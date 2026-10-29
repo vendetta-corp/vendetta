@@ -52,6 +52,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var names: [String: String] = [:]
     /// Chats whose agent the stop action ended.
     nonisolated(unsafe) static var stopped: Set<String> = []
+    /// Chat pictures as the avatar action set them, and uploaded images by blob ID.
+    nonisolated(unsafe) static var pictures: [String: JSON] = [:]
+    nonisolated(unsafe) static var pictureData: [String: Data] = [:]
     /// History entries deleted in this run.
     nonisolated(unsafe) static var deleted: Set<String> = []
 
@@ -139,6 +142,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(html.utf8).base64EncodedString())])
         case "fetch":
             let blob = frame["blob"].string ?? ""
+            if let picture = Self.pictureData[blob] {
+                push(["type": "blob", "blob": .string(blob), "mime": "image/jpeg", "data": .string(picture.base64EncodedString())])
+                return
+            }
             // Larger than the screen, like a phone photo, with a marker to judge the fit.
             let size = CGSize(width: 3000, height: 2000)
             let format = UIGraphicsImageRendererFormat()
@@ -204,6 +211,20 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     ["name": "peak-coach", "cwd": "/home/me/projects/peak-coach"],
                     ["name": "shop", "cwd": "/home/me/projects/shop"],
                 ]]
+            case "avatar":
+                // As the server: the chat's picture follows the answer as its topic event.
+                let topic = frame["args"]["topic"].string ?? ""
+                if let emoji = frame["args"]["emoji"].string {
+                    Self.pictures[topic] = ["emoji": .string(emoji)]
+                } else if let image = frame["args"]["image"].string, let data = Data(base64Encoded: image) {
+                    let id = "avatar-" + SHA256Hex.of(data)
+                    Self.pictureData[id] = data
+                    Self.pictures[topic] = ["image": .string(id)]
+                } else {
+                    Self.pictures[topic] = nil
+                }
+                value = [:]
+                renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "stop":
                 // As the server: the agent exits and its chat says so; nothing is added to it.
                 let topic = frame["args"]["topic"].string ?? ""
@@ -323,11 +344,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
 
     static func topic(_ id: String, _ title: String, _ state: String, group: String, master: Bool = false) -> JSON {
-        [
+        var topic: [String: JSON] = [
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
             "group": .string(group),
             "master": .bool(master), "read": "0", "created_ms": 0,
         ]
+        topic["avatar"] = pictures[id]
+        return .object(topic)
     }
 
     /// Fixed for the app's run, so every snapshot names the same messages.

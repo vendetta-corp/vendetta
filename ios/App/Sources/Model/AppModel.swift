@@ -923,6 +923,29 @@ final class AppModel {
         }
     }
 
+    /// Gives a chat a picture for every app: an emoji, a square JPEG, or
+    /// neither to remove it. The chat's topic event brings it back.
+    @discardableResult
+    func setPicture(topic: String, emoji: String? = nil, image: Data? = nil) async -> Bool {
+        var args: [String: JSON] = ["topic": .string(topic)]
+        if let emoji { args["emoji"] = .string(emoji) }
+        if let image {
+            args["image"] = .string(image.base64EncodedString())
+            args["mime"] = "image/jpeg"
+            // Named by its content, as the server names it, so it shows without a download.
+            blobs.store(id: "avatar-" + SHA256Hex.of(image), data: image, mime: "image/jpeg")
+        }
+        switch await request("agents", "avatar", .object(args)) {
+        case .done:
+            Haptics.success()
+            return true
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return false
+        }
+    }
+
     /// Resumes an exited conversation from history; nothing is retried.
     @discardableResult
     func resume(_ entry: HistoryEntry) async -> Bool {

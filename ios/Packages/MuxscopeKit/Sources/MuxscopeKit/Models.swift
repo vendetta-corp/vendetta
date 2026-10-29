@@ -35,6 +35,23 @@ public struct ProjectGroup: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// The picture the owner gave a chat, shown in place of its initials.
+public enum ChatPicture: Codable, Equatable, Sendable {
+    case emoji(String)
+    /// A blob ID: a square image the server keeps.
+    case image(String)
+
+    public init?(wire: WireAvatar?) {
+        if let emoji = wire?.emoji {
+            self = .emoji(emoji)
+        } else if let image = wire?.image {
+            self = .image(image)
+        } else {
+            return nil
+        }
+    }
+}
+
 public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     /// The agent's name, without status symbols, icons, or the project.
@@ -45,10 +62,11 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// The newest message read on any device.
     public var read: UInt64
     public var createdMs: Int64
+    public var picture: ChatPicture?
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
-        master: Bool = false, read: UInt64 = 0, createdMs: Int64 = 0
+        master: Bool = false, read: UInt64 = 0, createdMs: Int64 = 0, picture: ChatPicture? = nil
     ) {
         self.id = id
         self.title = title
@@ -57,12 +75,14 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.master = master
         self.read = read
         self.createdMs = createdMs
+        self.picture = picture
     }
 
     public init(wire: WireTopic) {
         self.init(
             id: wire.id, title: wire.title, state: AgentState(wire.state), group: wire.group,
-            master: wire.master, read: UInt64(wire.read) ?? 0, createdMs: wire.created_ms)
+            master: wire.master, read: UInt64(wire.read) ?? 0, createdMs: wire.created_ms,
+            picture: ChatPicture(wire: wire.avatar))
     }
 }
 

@@ -34,12 +34,14 @@ func initials(_ name: String) -> String {
     return letters.isEmpty ? "?" : letters.joined()
 }
 
-/// A round avatar with initials or a symbol, and the agent's state in a corner dot.
+/// A round avatar with the chat's picture, else initials or a symbol, and the
+/// agent's state in a corner dot.
 struct AgentAvatar: View {
     var name: String
     var state: AgentState?
     var symbol: String? = nil
     var colors: (Color, Color)? = nil
+    var picture: ChatPicture? = nil
     var size: CGFloat = 44
     /// Grows with the text size, up to twice the base size.
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
@@ -51,15 +53,15 @@ struct AgentAvatar: View {
             Circle()
                 .fill(LinearGradient(colors: [colors.0, colors.1], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .overlay {
-                    if let symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: size * 0.42, weight: .semibold))
-                            .foregroundStyle(.white)
-                    } else {
-                        Text(initials(name))
-                            .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .minimumScaleFactor(0.6)
+                    switch picture {
+                    case .emoji(let emoji):
+                        Circle().fill(Color(uiColor: .secondarySystemBackground))
+                            .overlay { Text(emoji).font(.system(size: size * 0.55)) }
+                    case .image(let id):
+                        PictureImage(id: id) { mark(size) }
+                            .clipShape(Circle())
+                    case nil:
+                        mark(size)
                     }
                 }
                 .frame(width: size, height: size)
@@ -69,6 +71,37 @@ struct AgentAvatar: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func mark(_ size: CGFloat) -> some View {
+        if let symbol {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(.white)
+        } else {
+            Text(initials(name))
+                .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .minimumScaleFactor(0.6)
+        }
+    }
+}
+
+/// A chat's picture filling its circle, with `placeholder` until it loads.
+struct PictureImage<Placeholder: View>: View {
+    let id: String
+    @ViewBuilder var placeholder: Placeholder
+    /// Avatars are at most about a hundred points across, at three pixels a point.
+    static var pixels: Int { 320 }
+
+    var body: some View {
+        BlobLoader(blob: Blob(id: id, mime: "image/jpeg", size: 0), thumbnail: Self.pixels) { url, _ in
+            if let url, let image = Thumbnails.image(url, pixels: Self.pixels) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                placeholder
+            }
+        }
     }
 }
 

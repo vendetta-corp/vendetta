@@ -219,6 +219,26 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(ids, ids.sorted())
     }
 
+    func testTopicsCarryTheirPicture() {
+        var state = loaded()
+        var emoji = topic("t1", "tests", "running", group: "g1")
+        if case .object(var fields) = emoji {
+            fields["avatar"] = ["emoji": "🦊"]
+            emoji = .object(fields)
+        }
+        _ = state.apply(["type": "topic", "seq": 6, "topic": emoji])
+        XCTAssertEqual(state.topics["t1"]?.picture, .emoji("🦊"))
+        var image = topic("t1", "tests", "running", group: "g1")
+        if case .object(var fields) = image {
+            fields["avatar"] = ["image": "avatar-ab"]
+            image = .object(fields)
+        }
+        _ = state.apply(["type": "topic", "seq": 7, "topic": image])
+        XCTAssertEqual(state.topics["t1"]?.picture, .image("avatar-ab"))
+        _ = state.apply(["type": "topic", "seq": 8, "topic": topic("t1", "tests", "running", group: "g1")])
+        XCTAssertNil(state.topics["t1"]?.picture)
+    }
+
     func testEchoBeforeSentReplacesThePlaceholder() {
         var state = loaded()
         state.addOutgoing(clientId: "c2", topic: "t1", text: "fast")
