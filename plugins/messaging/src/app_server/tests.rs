@@ -681,6 +681,17 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         json!({"type":"agents","request":"u","action":"rename","args":{"topic":"t-unknown","name":"Coach"}}),
     );
     assert_eq!(next_of(&mut socket, "error")["id"], "u");
+    // A chat's info reads the conversation behind it.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"i","action":"info","args":{"topic":thread}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"v","action":"info","args":{"topic":"t-unknown"}}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["id"], "v");
     let calls = calls.lock().unwrap();
     let methods: Vec<&str> = calls.iter().map(|(method, _)| method.as_str()).collect();
     assert_eq!(
@@ -690,13 +701,15 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
             "list_tmux_sessions",
             "create_agent",
             "resume_agent",
-            "rename_agent"
+            "rename_agent",
+            "agent_info"
         ]
     );
     assert_eq!(
         calls[4].1,
         json!({"conversation_key":"conv-coach","name":"Coach"})
     );
+    assert_eq!(calls[5].1, json!({"conversation_key":"conv-coach"}));
 }
 
 #[test]

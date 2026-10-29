@@ -792,6 +792,8 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     schedule_call(action, &value["args"])?
                 } else if kind == "agents" && action == "rename" {
                     ("rename_agent", rename_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "info" {
+                    ("agent_info", info_args(shared, &value["args"])?)
                 } else if kind == "agents" {
                     agents_call(action, &value["args"])?
                 } else {
@@ -974,6 +976,17 @@ fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
             .to_owned(),
     };
     Ok(json!({"conversation_key": conversation, "name": name}))
+}
+
+/// The conversation behind a chat, for `agent_info`.
+fn info_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let topic = args["topic"].as_str().context("Missing chat")?;
+    let conversation = bindings(shared)
+        .get(topic)
+        .and_then(|binding| binding["conversation_key"].as_str())
+        .map(str::to_owned)
+        .context("That chat has no conversation")?;
+    Ok(json!({ "conversation_key": conversation }))
 }
 
 /// Runs one scheduler or hub call off the connection thread and answers that
