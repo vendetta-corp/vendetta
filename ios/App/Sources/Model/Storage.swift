@@ -85,10 +85,16 @@ final class StatePersistence: @unchecked Sendable {
                 try? FileManager.default.removeItem(at: directory)
                 return nil
             }
-            for file in files {
-                guard let key = Self.key(of: file), let data = try? Data(contentsOf: file),
-                    let messages = try? JSONDecoder().decode([Message].self, from: data)
-                else {
+            // Each chat decodes on its own core.
+            var lists = [[Message]?](repeating: nil, count: files.count)
+            lists.withUnsafeMutableBufferPointer { lists in
+                DispatchQueue.concurrentPerform(iterations: files.count) { index in
+                    lists[index] = (try? Data(contentsOf: files[index]))
+                        .flatMap { try? JSONDecoder().decode([Message].self, from: $0) }
+                }
+            }
+            for (file, messages) in zip(files, lists) {
+                guard let key = Self.key(of: file), let messages else {
                     try? FileManager.default.removeItem(at: file)
                     continue
                 }
