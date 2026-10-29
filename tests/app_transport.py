@@ -191,6 +191,14 @@ def delete_history(client, env, root):
         assert refused['type'] == 'agents_result' and not refused['ok'], refused
         assert 'still running' in refused['message'], refused
         chat = wait_for(lambda: (entry(conversation) or {}).get('topic'), 'the fixture agent got no app chat')
+        # A rename retitles the chat for every connected app within a second or so.
+        retitled = lambda f: f['type'] == 'topic' and f['topic']['id'] == chat and f['topic']['title'] == 'Smoke name'
+        started = time.monotonic()
+        renamed = agents('rename', {'topic': chat, 'name': 'Smoke name'})
+        assert renamed['ok'], renamed
+        if not any(retitled(f) for f in seen):
+            client.until(retitled, 'the renamed chat was not retitled', timeout=3)
+        print(f'PASS a rename retitles the chat in {time.monotonic() - started:.2f}s')
     finally:
         os.kill(pid, signal.SIGTERM)
     wait_for(lambda: not Path(f'/proc/{pid}').exists(), 'the fixture agent did not exit')
