@@ -6,11 +6,13 @@ After cargo build --release --locked:
 Uses isolated state, a loopback port, and no credentials, tmux server, or
 network. Pairs with the CLI, resumes with the issued token, sends a root
 command through the router, catches up on missed events in one batch, checks
-that message text never reaches disk, deletes an owned exited conversation from
-history with its app chat, and revokes the device.
+that message text never reaches disk, gives an owned agent's chat an emoji and
+an image picture, stops that agent through the app, deletes the exited
+conversation from history with its app chat and picture, and revokes the device.
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -55,6 +57,15 @@ while True:
     except OSError:
         break
 '''
+
+
+def png(size):
+    """A real square PNG of one color."""
+    def chunk(kind, data):
+        return struct.pack('!I', len(data)) + kind + data + struct.pack('!I', zlib.crc32(kind + data))
+    rows = b''.join(b'\0' + bytes([200, 80, 40]) * size for _ in range(size))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!IIBBBBB', size, size, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
 
 
 def wait_for(predicate, description, timeout=20):
@@ -199,9 +210,14 @@ def delete_history(client, env, root):
         if not any(retitled(f) for f in seen):
             client.until(retitled, 'the renamed chat was not retitled', timeout=3)
         print(f'PASS a rename retitles the chat in {time.monotonic() - started:.2f}s')
-    finally:
-        os.kill(pid, signal.SIGTERM)
-    wait_for(lambda: not Path(f'/proc/{pid}').exists(), 'the fixture agent did not exit')
+        picture = chat_pictures(agents, client, seen, env, chat)
+        stop_agent(agents, client, seen, chat, pid)
+    except BaseException:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        raise
     exited = wait_for(lambda: (item := entry(conversation)) and item['state'] == 'exited' and item,
                       'the exited conversation left history')
 
@@ -222,9 +238,56 @@ def delete_history(client, env, root):
                                  and receipt['state'] == 'deleted'],
                         'the app router did not settle its deletion')
     assert receipts[0]['topics'][0]['destination']['thread'] == chat, receipts
+    wait_for(lambda: not picture.exists(), "the deleted chat's picture file was kept")
     replayed = agents('delete', {'plan': plan['plan']})
     assert not replayed['ok'] and 'no longer in the history' in replayed['message'], replayed
     print('PASS history deletes an exited conversation with its app chat, and refuses live agents and replays')
+
+
+def chat_pictures(agents, client, seen, env, chat):
+    """An emoji and then an image picture reach the chat's topic event; the image fetches back whole."""
+    def shown(avatar):
+        matches = lambda f: f['type'] == 'topic' and f['topic']['id'] == chat and f['topic'].get('avatar') == avatar
+        if not any(matches(f) for f in seen):
+            client.until(matches, f'the chat did not show {avatar}', timeout=5)
+
+    reply = agents('avatar', {'topic': chat, 'emoji': '🦀'})
+    assert reply['type'] == 'agents_result' and reply['ok'] and reply['value'] == {}, reply
+    shown({'emoji': '🦀'})
+    image = png(64)
+    reply = agents('avatar', {'topic': chat, 'image': base64.b64encode(image).decode(), 'mime': 'image/png'})
+    assert reply['type'] == 'agents_result' and reply['ok'], reply
+    digest = hashlib.sha256(image).hexdigest()
+    shown({'image': f'avatar-{digest}'})
+    client.send({'type': 'fetch', 'blob': f'avatar-{digest}', 'request': 'picture'})
+    blob = client.until(lambda f: f['type'] in ('blob', 'error'), 'the picture fetch')
+    assert blob['type'] == 'blob' and blob['mime'] == 'image/png', blob
+    assert base64.b64decode(blob['data']) == image, 'the fetched picture differs'
+    files = list(Path(env['XDG_STATE_HOME']).rglob(f'app-avatars/{digest}'))
+    assert len(files) == 1, files
+    assert files[0].stat().st_mode & 0o777 == 0o600 and files[0].parent.stat().st_mode & 0o777 == 0o700
+    refused = agents('avatar', {'topic': chat, 'image': base64.b64encode(b'not an image').decode(),
+                                'mime': 'image/png'})
+    assert refused['type'] == 'error', refused
+    print('PASS a chat shows an emoji, then an image picture fetched back whole from a private file')
+    return files[0]
+
+
+def stop_agent(agents, client, seen, chat, pid):
+    """Stop ends the exact process; the chat turns exited without any message."""
+    start = len(seen)
+    reply = agents('stop', {'topic': chat})
+    assert reply['type'] == 'agents_result' and reply['ok'] and reply['value'] == {}, reply
+    wait_for(lambda: not Path(f'/proc/{pid}').exists(), 'the stopped agent did not exit')
+    exited = lambda f: f['type'] == 'topic' and f['topic']['id'] == chat and f['topic']['state'] == 'exited'
+    if not any(exited(f) for f in seen[start:]):
+        client.until(lambda f: seen.append(f) or exited(f), 'the stopped chat did not turn exited')
+    client.send({'type': 'ping'})
+    client.until(lambda f: seen.append(f) or f['type'] == 'pong', 'pong after the stop')
+    added = [f for f in seen[start:] if f['type'] in ('message', 'messages', 'edit')
+             and chat in (f.get('message', {}).get('topic'), *(m.get('topic') for m in f.get('messages', [])))]
+    assert not added, f'the stop added chat messages: {added}'
+    print('PASS stop ends the exact agent and its chat turns exited without a message')
 
 
 def free_port():
