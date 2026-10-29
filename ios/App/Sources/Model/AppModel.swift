@@ -305,7 +305,7 @@ final class AppModel {
         var next = state
         let effects = next.apply(frame)
         if next != before { state = next }
-        applySuppression()
+        applySuppression(events)
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string, let uploads = localUploads[client]
@@ -598,15 +598,29 @@ final class AppModel {
         inspection = request
     }
 
-    private func applySuppression() {
+    private func applySuppression(_ events: [JSON]) {
         guard !suppressed.isEmpty else { return }
+        // Only chats a frame brought messages to can hold a hidden one again;
+        // a snapshot can bring any.
+        var chats: Set<String>? = []
+        for event in events {
+            switch event["type"].string {
+            case "message", "edit": chats?.insert(ChatState.key(event["message"]["topic"].string))
+            case "messages": (event["messages"].array ?? []).forEach { chats?.insert(ChatState.key($0["topic"].string)) }
+            case "snapshot": chats = nil
+            default: break
+            }
+        }
+        if chats?.isEmpty == true { return }
         let hidden = suppressed
         let matches = { (message: Message) in
             hidden.contains(message.id) || (message.clientId.map(hidden.contains) ?? false)
         }
         // Mutate only topics that hold one, so other frames do not redraw every view.
         for key in [nil] + Array(state.topics.keys)
-        where state.messages[ChatState.key(key)]?.contains(where: matches) == true {
+        where chats?.contains(ChatState.key(key)) ?? true
+            && state.messages[ChatState.key(key)]?.contains(where: matches) == true
+        {
             state.remove(key, where: matches)
         }
     }
