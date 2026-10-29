@@ -290,6 +290,21 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(projects, [ProjectSession(name: "alpha", cwd: "/a"), ProjectSession(name: "zeta", cwd: "/z")])
     }
 
+    func testADeletionPlanNamesEachTopicAndKeepsThePlanAsSent() {
+        let entry = HistoryEntry.list([
+            "entries": [["id": "h1", "title": "Coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 1, "conversation_key": "k"]]
+        ])[0]
+        let plan = HistoryDeletion(
+            ["plan": #"{"entries":[1]}"#, "title": "Personal coach",
+             "topics": [["platform": "telegram", "name": "Coach"], ["platform": "app", "name": "Coach"], ["platform": "discord"]]],
+            entry: entry)
+        XCTAssertEqual(plan?.plan, #"{"entries":[1]}"#)
+        XCTAssertEqual(plan?.title, "Personal coach")
+        XCTAssertEqual(plan?.places.map(\.label), ["Telegram topic “Coach”", "App chat “Coach”"])
+        XCTAssertNil(HistoryDeletion(["title": "Coach"], entry: entry), "nothing to confirm without a plan")
+        XCTAssertEqual(HistoryDeletion(["plan": "p", "topics": []], entry: entry)?.title, "Coach")
+    }
+
     func testPinsPutPinnedProjectsAndChatsFirstInPinOrder() {
         let topic = { (id: String) in Topic(id: id, title: id) }
         let tree = Tree(master: nil, sections: [

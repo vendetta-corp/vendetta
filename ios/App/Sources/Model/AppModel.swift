@@ -119,6 +119,8 @@ final class AppModel {
     /// shown as starting until the server lists them live or a minute passes.
     private(set) var resumingConversations: Set<String> = []
     private(set) var resumingTopics: Set<String> = []
+    /// History entries being planned for deletion or deleted, by history ID.
+    private(set) var deletingHistory: Set<String> = []
     /// Agents started from this device whose chats have yet to appear.
     private(set) var pendingAgents: [PendingAgent] = []
     /// Chats being renamed, until the server answers.
@@ -892,6 +894,46 @@ final class AppModel {
             toast = Toast(text: "\(message) It may have resumed; check before trying again.", isError: true)
         }
         resumed(entry)
+        await refreshHistory()
+        return false
+    }
+
+    /// What deleting an exited conversation deletes, for the owner to confirm.
+    func planDeletion(_ entry: HistoryEntry) async -> HistoryDeletion? {
+        deletingHistory.insert(entry.id)
+        defer { deletingHistory.remove(entry.id) }
+        switch await request("agents", "delete_plan", ["id": .string(entry.id)]) {
+        case .done(let value):
+            if let plan = HistoryDeletion(value, entry: entry) { return plan }
+            toast = Toast(text: "The server sent a deletion this app cannot read", isError: true)
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            await refreshHistory()
+        }
+        return nil
+    }
+
+    /// Deletes an exited conversation as confirmed: its topics and chats go,
+    /// its files stay. Nothing is retried.
+    @discardableResult
+    func delete(_ deletion: HistoryDeletion) async -> Bool {
+        deletingHistory.insert(deletion.id)
+        defer { deletingHistory.remove(deletion.id) }
+        switch await request("agents", "delete", ["plan": .string(deletion.plan)], timeout: 60) {
+        case .done:
+            Haptics.success()
+            history.removeAll { $0.id == deletion.id }
+            toast = Toast(text: "Deleted \(deletion.title)")
+            await refreshHistory()
+            return true
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have been deleted; check before trying again.", isError: true)
+        }
         await refreshHistory()
         return false
     }

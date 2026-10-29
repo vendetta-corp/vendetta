@@ -39,6 +39,45 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     }
 }
 
+/// What deleting an exited conversation deletes, for the owner to confirm,
+/// and the plan to send back unchanged.
+public struct HistoryDeletion: Equatable, Sendable, Identifiable {
+    /// A topic or chat the deletion removes.
+    public struct Place: Equatable, Sendable, Hashable {
+        public var platform: String
+        public var name: String
+
+        /// As a confirmation names it, such as Telegram topic “Coach”.
+        public var label: String {
+            let kind =
+                switch platform {
+                case "telegram": "Telegram topic"
+                case "discord": "Discord channel"
+                case "app": "App chat"
+                default: platform.capitalized
+                }
+            return "\(kind) “\(name)”"
+        }
+    }
+
+    public var entry: HistoryEntry
+    public var plan: String
+    public var title: String
+    public var places: [Place]
+    public var id: String { entry.id }
+
+    public init?(_ value: JSON, entry: HistoryEntry) {
+        guard let plan = value["plan"].string, !plan.isEmpty else { return nil }
+        self.entry = entry
+        self.plan = plan
+        title = value["title"].string.flatMap { $0.isEmpty ? nil : $0 } ?? entry.title
+        places = (value["topics"].array ?? []).compactMap { topic in
+            guard let platform = topic["platform"].string, let name = topic["name"].string else { return nil }
+            return Place(platform: platform, name: name)
+        }
+    }
+}
+
 /// A project a new agent can start in: a real tmux session and its folder.
 public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public var name: String
