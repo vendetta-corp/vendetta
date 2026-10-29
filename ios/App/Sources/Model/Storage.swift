@@ -54,9 +54,22 @@ final class MemoryCredentialStore: CredentialStore {
     func clear() { credentials = nil }
 }
 
-/// Local conversation history, protected and excluded from backups.
-struct StatePersistence {
-    var url: URL
+/// Local conversation history, protected and excluded from backups: the
+/// state without its messages in one file, and each chat's messages in one
+/// of their own, so a save writes only the chats that changed. Saving
+/// encodes and writes on a queue of its own, never on the main thread.
+final class StatePersistence: @unchecked Sendable {
+    let url: URL
+    /// Where each chat's messages are kept.
+    let directory: URL
+    private let queue = DispatchQueue(label: "dev.gngeorgiev.muxscope.state", qos: .utility)
+    /// Each chat's messages as last written; touched only on `queue`.
+    private var written: [String: [Message]] = [:]
+
+    init(url: URL) {
+        self.url = url
+        directory = url.deletingPathExtension().appendingPathExtension("chats")
+    }
 
     static func standard() -> StatePersistence {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -64,21 +77,89 @@ struct StatePersistence {
     }
 
     func load() -> ChatState? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(ChatState.self, from: data)
+        queue.sync {
+            let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+            guard let data = try? Data(contentsOf: url), var state = try? JSONDecoder().decode(ChatState.self, from: data)
+            else {
+                // Chats of a state that cannot be read would mix into the next one.
+                try? FileManager.default.removeItem(at: directory)
+                return nil
+            }
+            for file in files {
+                guard let key = Self.key(of: file), let data = try? Data(contentsOf: file),
+                    let messages = try? JSONDecoder().decode([Message].self, from: data)
+                else {
+                    try? FileManager.default.removeItem(at: file)
+                    continue
+                }
+                state.messages[key] = messages
+                written[key] = messages
+            }
+            return state
+        }
     }
 
+    /// Saves in the background and returns at once; saves run in order.
     func save(_ state: ChatState) {
-        guard let data = try? JSONEncoder().encode(state) else { return }
+        queue.async { self.write(state) }
+    }
+
+    /// Saves before returning, as when the app leaves the foreground.
+    func saveNow(_ state: ChatState) {
+        queue.sync { write(state) }
+    }
+
+    func clear() {
+        queue.sync {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: directory)
+            written = [:]
+        }
+    }
+
+    private func write(_ state: ChatState) {
+        var rest = state
+        rest.messages = [:]
+        guard Self.store(rest, at: url) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Unchanged lists share storage with what was written, so comparing them is quick.
+        for (key, messages) in state.messages where written[key] != messages {
+            if Self.store(messages, at: file(key)) { written[key] = messages }
+        }
+        for key in written.keys where state.messages[key] == nil {
+            try? FileManager.default.removeItem(at: file(key))
+            written[key] = nil
+        }
+    }
+
+    private func file(_ key: String) -> URL {
+        directory.appendingPathComponent("chat-" + key.utf8.map { String(format: "%02x", $0) }.joined() + ".json")
+    }
+
+    private static func key(of file: URL) -> String? {
+        let name = file.deletingPathExtension().lastPathComponent
+        guard name.hasPrefix("chat-"), file.pathExtension == "json" else { return nil }
+        let hex = Array(name.dropFirst(5).utf8)
+        guard hex.count % 2 == 0 else { return nil }
+        var bytes: [UInt8] = []
+        for index in stride(from: 0, to: hex.count, by: 2) {
+            guard let byte = UInt8(String(decoding: hex[index..<index + 2], as: UTF8.self), radix: 16) else { return nil }
+            bytes.append(byte)
+        }
+        return String(bytes: bytes, encoding: .utf8)
+    }
+
+    private static func store(_ value: some Encodable, at url: URL) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else { return false }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+        else { return false }
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var url = url
         try? url.setResourceValues(values)
+        return true
     }
-
-    func clear() { try? FileManager.default.removeItem(at: url) }
 }
 
 /// Downloaded and uploaded attachments by blob ID.

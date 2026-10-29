@@ -384,7 +384,7 @@ final class AppModel {
 
     func flush() {
         saveTask?.cancel()
-        persistence.save(state)
+        persistence.saveNow(state)
     }
 
     @discardableResult
