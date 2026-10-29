@@ -8,6 +8,9 @@ struct Composer: View {
     let topic: String?
     @Binding var replyTo: Message?
     @State private var text = ""
+    /// Saves the draft once typing pauses: every chat row shows drafts, so a
+    /// save per keystroke would redraw them all.
+    @State private var drafting: Task<Void, Never>?
     @State private var attachments: [OutgoingAttachment] = []
     @State private var picked: [PhotosPickerItem] = []
     @State private var showPhotos = false
@@ -158,7 +161,17 @@ struct Composer: View {
         }
         .onChange(of: replyTo?.id) { _, id in if id != nil { focused = true } }
         .onAppear { if text.isEmpty { text = model.draft(topic) } }
-        .onChange(of: text) { _, text in model.setDraft(text, for: topic) }
+        .onChange(of: text) { _, text in
+            drafting?.cancel()
+            drafting = Task {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if !Task.isCancelled { model.setDraft(text, for: topic) }
+            }
+        }
+        .onDisappear {
+            drafting?.cancel()
+            model.setDraft(text, for: topic)
+        }
     }
 
     private var placeholder: String {
