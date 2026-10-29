@@ -612,6 +612,13 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                         "-F", "#{window_id}").splitlines())
             os.kill(launch["pid"], 0)
             physical(launch, "select-pane", "-t", launch["target"], "-T", title)
+            # Before its provider reports, the process Muxscope resumed is
+            # already that conversation: one live row, no exited one beside it.
+            open_history('focus = "history"\n')
+            search_history(title)
+            wait_for(lambda: "(exited)" not in screen() and f'Preview · {launch["pane"]}' in screen(),
+                     "the resumed process was not its conversation before the provider reported")
+            key("q")
 
             # Hook metadata may be sparse after restore. The same conversation
             # must have one live row, rather than the old PID plus the new PID.
