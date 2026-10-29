@@ -215,6 +215,12 @@ with an app chat carries it as `topic`), `create` (`create_agent`), `resume`
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
+`info {topic}` (`agent_info` for the conversation behind the chat) replies with
+what the agent's own records say about it, each part `null` when its provider
+does not record it: `model {id,name,provider,effort,detail}`, `context
+{used,window}` in tokens, `session {input,output,cache_read,cache_write,reasoning,cost_usd,responses}`,
+`limits [{name,scope,used_percent,window_minutes,resets_at_ms,as_of_ms}]`,
+`plan`, `credits`, `supported`, and `as_of_ms`, when its newest record was written.
 
 `stop {topic}` ends the live agent behind a chat with the core's guarded
 shutdown (`close_agent`): one SIGTERM to its exact process, refused while a
