@@ -334,6 +334,15 @@ struct TopicListChrome: ViewModifier {
             }
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
+                    if state.personalHub {
+                        Button {
+                            // Tasks opens in its calendar view.
+                            UserDefaults.standard.set(true, forKey: "tasksCalendar")
+                            model.show(.tasks)
+                        } label: {
+                            Label("Calendar", systemImage: "calendar")
+                        }
+                    }
                     Button { model.show(.schedules) } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
                     Toggle(isOn: $showExited) { Label("Show Exited Agents", systemImage: "eye") }
                     Button(action: editPins) { Label("Edit Pins", systemImage: "pin") }
@@ -365,18 +374,6 @@ struct TopicListChrome: ViewModifier {
                     }
                     .accessibilityLabel("Tasks")
                     .accessibilityIdentifier("tasks")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Haptics.select()
-                        // Tasks opens in its calendar view.
-                        UserDefaults.standard.set(true, forKey: "tasksCalendar")
-                        model.show(.tasks)
-                    } label: {
-                        Image(systemName: "calendar")
-                    }
-                    .accessibilityLabel("Calendar")
-                    .accessibilityIdentifier("calendar")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
