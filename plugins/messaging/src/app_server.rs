@@ -253,19 +253,19 @@ fn fail(shared: &Shared) {
     failures.push_back(Instant::now());
 }
 
-/// Frames at least this long go deflated to a client that asked for it.
+/// Frames at least this long go deflated.
 const DEFLATE_FROM: usize = 2048;
 /// The most content keys a client lists as already held.
 const MAX_KNOWN: usize = 10_000;
 
 fn send(socket: &mut WebSocket<TcpStream>, value: &Value) -> Result<()> {
-    send_text(socket, value.to_string(), false)
+    send_text(socket, value.to_string())
 }
 
-/// A frame as JSON text, or, to a client that asked and when it is long
-/// enough to gain, that text deflated (RFC 1951) in a binary frame.
-fn send_text(socket: &mut WebSocket<TcpStream>, text: String, deflate: bool) -> Result<()> {
-    if deflate && text.len() >= DEFLATE_FROM {
+/// A frame as JSON text, or, when it is long enough to gain, that text
+/// deflated (RFC 1951) in a binary frame.
+fn send_text(socket: &mut WebSocket<TcpStream>, text: String) -> Result<()> {
+    if text.len() >= DEFLATE_FROM {
         use flate2::{Compression, write::DeflateEncoder};
         use std::io::Write;
         let mut encoder =
@@ -279,16 +279,11 @@ fn send_text(socket: &mut WebSocket<TcpStream>, text: String, deflate: bool) -> 
 }
 
 /// One event goes as it is; several go as one `events` frame up to `seq`.
-fn send_events(
-    socket: &mut WebSocket<TcpStream>,
-    events: &[Arc<String>],
-    seq: u64,
-    deflate: bool,
-) -> Result<()> {
+fn send_events(socket: &mut WebSocket<TcpStream>, events: &[Arc<String>], seq: u64) -> Result<()> {
     match events {
         [] => Ok(()),
-        [event] => send_text(socket, event.as_str().to_owned(), deflate),
-        _ => send_text(socket, crate::app::batch(events, seq).to_string(), deflate),
+        [event] => send_text(socket, event.as_str().to_owned()),
+        _ => send_text(socket, crate::app::batch(events, seq).to_string()),
     }
 }
 
@@ -413,7 +408,6 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     let handshake = Handshake {
         epoch,
         cursor,
-        deflate: hello["compress"] == "deflate",
         known: hello["known"]
             .as_array()
             .into_iter()
@@ -438,8 +432,6 @@ struct Handshake {
     /// Where it resumes from.
     epoch: String,
     cursor: u64,
-    /// It takes long frames deflated.
-    deflate: bool,
     /// Content keys of messages it holds, for a snapshot to leave out.
     known: HashSet<String>,
 }
@@ -454,13 +446,9 @@ fn session(
     let Handshake {
         epoch,
         cursor,
-        deflate,
         known,
     } = handshake;
-    let (cursor, deflate) = (*cursor, *deflate);
-    let send = |socket: &mut WebSocket<TcpStream>, value: &Value| {
-        send_text(socket, value.to_string(), deflate)
-    };
+    let cursor = *cursor;
     socket.get_ref().set_read_timeout(Some(SLICE))?;
     let (first, missed, mut cursor) = {
         let state = shared.hub.lock();
@@ -481,7 +469,7 @@ fn session(
         }
     };
     send(socket, &first)?;
-    send_events(socket, &missed, cursor, deflate)?;
+    send_events(socket, &missed, cursor)?;
     let mut epoch = shared.hub.lock().epoch.clone();
     let mut last_frame = Instant::now();
     let mut last_ping = Instant::now();
@@ -568,7 +556,7 @@ fn session(
         if let Some(snapshot) = resync {
             send(socket, &snapshot)?;
         }
-        send_events(socket, &events, cursor, deflate)?;
+        send_events(socket, &events, cursor)?;
         for payload in direct {
             send(socket, &payload)?;
         }

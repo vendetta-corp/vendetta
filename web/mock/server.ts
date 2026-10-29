@@ -11,9 +11,9 @@ import { deflateRawSync } from "node:zlib";
 
 type J = Record<string, any>;
 
-/** Long frames go deflated to a client that asked, as the server sends them. */
+/** Long frames go deflated, as the server sends them. */
 function out(ws: any, text: string | Uint8Array) {
-  if (ws.data.compress && typeof text === "string" && text.length >= 2048) return ws.send(deflateRawSync(text));
+  if (typeof text === "string" && text.length >= 2048) return ws.send(deflateRawSync(text));
   return ws.send(text);
 }
 const now = Date.now();
@@ -754,7 +754,6 @@ Bun.serve({
         return out(ws, JSON.stringify({ type: "error", code: "invalid", message: "Invalid message" }));
       }
       if (!ws.data.authed) {
-        ws.data.compress = frame.compress === "deflate";
         if (frame.type === "pair") {
           if (String(frame.code).toUpperCase() !== CODE) {
             out(ws, JSON.stringify({ type: "error", code: "pairing", message: "That pairing code is not valid" }));

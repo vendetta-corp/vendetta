@@ -32,10 +32,9 @@ holds, newest first, at most 10,000: a snapshot then leaves out transcript
 history whose keys it all knows, since the client keeps its own copy. After a
 plugin restart, or a refresh, that is most of a snapshot.
 
-Either frame may add `"compress":"deflate"`: the server then sends each frame
-of 2 KiB or more, such as a snapshot or a batch, as a binary frame holding that
-frame's JSON deflated (RFC 1951, no header), about a fifth of its size. Shorter
-frames stay text.
+The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
+as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
+about a fifth of its size. Shorter frames are text.
 
 ## Synchronization
 
