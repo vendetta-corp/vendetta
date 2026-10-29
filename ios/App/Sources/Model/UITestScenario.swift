@@ -192,14 +192,24 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true, "value": value])
         case "narrate":
-            // MUX_NARRATION names an MP3 for the mock voice service to return.
-            if let path = ProcessInfo.processInfo.environment["MUX_NARRATION"],
-                let audio = FileManager.default.contents(atPath: path)
-            {
-                push(["type": "narration_result", "request": frame["request"], "ok": true, "mime": "audio/mpeg",
-                      "data": .string(audio.base64EncodedString())])
-            } else {
-                push(["type": "narration_result", "request": frame["request"], "ok": false, "message": "No voice service"])
+            // MUX_NARRATION names MP3s, separated by colons, for the mock voice
+            // service to return as pieces, a second apart.
+            let request = frame["request"]
+            let pieces = (ProcessInfo.processInfo.environment["MUX_NARRATION"] ?? "").split(separator: ":")
+                .compactMap { FileManager.default.contents(atPath: String($0)) }
+            guard !pieces.isEmpty else {
+                push(["type": "narration_result", "request": request, "ok": false, "message": "No voice service"])
+                return
+            }
+            Task {
+                for (index, piece) in pieces.enumerated() {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    self.push([
+                        "type": "narration_part", "request": request, "index": .number(Double(index)),
+                        "mime": "audio/mpeg", "data": .string(piece.base64EncodedString()),
+                    ])
+                }
+                self.push(["type": "narration_result", "request": request, "ok": true, "parts": .number(Double(pieces.count))])
             }
         case "queue":
             let topic = frame["topic"].string ?? ""

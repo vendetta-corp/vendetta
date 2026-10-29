@@ -25,18 +25,24 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     var rate: Float = 1 {
         didSet {
             UserDefaults.standard.set(rate, forKey: "speechRate")
-            player?.rate = rate
+            players.forEach { $0.rate = rate }
         }
     }
     /// Voice mode keeps the audio session between turns, so other audio does
     /// not resume in the gaps.
     var holdsSession = false
     @ObservationIgnored var onFinish: (() -> Void)?
-    /// Asks the server to read text aloud; nil when it has no voice service.
-    @ObservationIgnored var narrate: ((String) async -> Data?)?
-    /// The server rewrites replies for listening and wants them whole.
+    /// Asks the server to read text aloud, handing over each piece's audio as
+    /// it arrives; true once every piece arrived. Nil without a voice service.
+    @ObservationIgnored var narrate: ((String, @escaping @MainActor (Data) -> Void) async -> Bool)?
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
-    @ObservationIgnored private var player: AVAudioPlayer?
+    /// The server's reading, one player per piece in order, as they arrive.
+    @ObservationIgnored private var players: [AVAudioPlayer] = []
+    @ObservationIgnored private var pieces: [Data] = []
+    /// The piece playing; past the last while the next has yet to arrive.
+    @ObservationIgnored private var index = 0
+    /// No more pieces will arrive.
+    @ObservationIgnored private var complete = false
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var spoken = ""
     @ObservationIgnored private var generation = 0
@@ -53,7 +59,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     var speaking: Bool { current != nil }
     /// Server audio can be scrubbed; the phone's voice cannot.
-    var seekable: Bool { player != nil }
+    var seekable: Bool { !players.isEmpty }
 
     func isSpeaking(_ id: String) -> Bool { current?.id == id }
 
@@ -80,17 +86,58 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
             return
         }
         loading = true
+        if let cached = Self.cached(server) {
+            cached.forEach(received)
+            complete = true
+            if players.isEmpty { fallBack(text) }
+            return
+        }
         Task {
-            var audio = await Self.cached(server)
-            if audio == nil, let data = await narrate(server) {
-                audio = Self.store(data, for: server)
+            let whole = await narrate(server) { [weak self] piece in
+                guard let self, attempt == self.generation else { return }
+                self.received(piece)
             }
             guard attempt == generation, current?.id == id else { return }
-            loading = false
-            if let audio, play(audio) { return }
-            // The voice service failed: the phone's voice still reads it.
-            speakOnDevice(text)
+            complete = true
+            if whole {
+                Self.store(pieces, for: server)
+            }
+            if players.isEmpty {
+                fallBack(text)
+            } else if index == players.count {
+                // Playback waited for a piece that will not come.
+                ended()
+            }
         }
+    }
+
+    /// The voice service failed: the phone's voice still reads it.
+    private func fallBack(_ text: String) {
+        loading = false
+        speakOnDevice(text)
+    }
+
+    /// A piece of the server's reading: plays at once when it is the first, or
+    /// when playback was waiting for it.
+    private func received(_ piece: Data) {
+        guard let player = try? AVAudioPlayer(data: piece, fileTypeHint: AVFileType.mp3.rawValue) else { return }
+        player.delegate = self
+        player.enableRate = true
+        player.rate = rate
+        player.prepareToPlay()
+        pieces.append(piece)
+        players.append(player)
+        if players.count == 1 {
+            loading = false
+            paused = false
+            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.tick() }
+            }
+        }
+        if index == players.count - 1, !paused {
+            player.play()
+        }
+        tick()
     }
 
     private func activate() {
@@ -102,25 +149,18 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         try? audio.setActive(true)
     }
 
-    private func play(_ url: URL) -> Bool {
-        guard let player = try? AVAudioPlayer(contentsOf: url) else { return false }
-        player.delegate = self
-        player.enableRate = true
-        player.rate = rate
-        guard player.play() else { return false }
-        self.player = player
-        duration = player.duration
-        paused = false
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        return true
+    /// Where each piece starts in the whole reading.
+    private var starts: [TimeInterval] {
+        players.reduce(into: [0]) { $0.append($0.last! + $1.duration) }
     }
 
     private func tick() {
-        guard let player else { return }
-        elapsed = player.currentTime
-        progress = player.duration > 0 ? player.currentTime / player.duration : 0
+        guard !players.isEmpty else { return }
+        let starts = starts
+        let total = starts.last ?? 0
+        duration = total
+        elapsed = index < players.count ? starts[index] + players[index].currentTime : total
+        progress = total > 0 ? elapsed / total : 0
     }
 
     private func speakOnDevice(_ text: String) {
@@ -135,8 +175,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
 
     func togglePause() {
-        if let player {
-            if paused { player.play() } else { player.pause() }
+        if !players.isEmpty {
+            if index < players.count {
+                if paused { players[index].play() } else { players[index].pause() }
+            }
         } else if paused {
             synthesizer.continueSpeaking()
         } else {
@@ -147,24 +189,36 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     /// From the start again.
     func replay() {
-        if let player {
-            player.currentTime = 0
-            if paused { togglePause() }
-            tick()
+        if !players.isEmpty {
+            if paused { paused = false }
+            seek(seconds: 0)
         } else if let current {
             speak(id: current.id, topic: current.topic, text: current.text)
         }
     }
 
     func skip(_ seconds: TimeInterval) {
-        guard let player else { return }
-        player.currentTime = min(max(0, player.currentTime + seconds), player.duration)
-        tick()
+        guard !players.isEmpty else { return }
+        seek(seconds: elapsed + seconds)
     }
 
     func seek(to fraction: Double) {
-        guard let player else { return }
-        player.currentTime = player.duration * min(max(fraction, 0), 1)
+        guard let total = starts.last else { return }
+        seek(seconds: total * min(max(fraction, 0), 1))
+    }
+
+    /// Moves to a time in the whole reading, across pieces.
+    private func seek(seconds: TimeInterval) {
+        guard !players.isEmpty else { return }
+        let starts = starts
+        let target = min(max(seconds, 0), starts.last ?? 0)
+        let piece = min(starts.lastIndex { $0 <= target } ?? 0, players.count - 1)
+        if piece != index, index < players.count {
+            players[index].pause()
+        }
+        index = piece
+        players[piece].currentTime = target - starts[piece]
+        if !paused { players[piece].play() }
         tick()
     }
 
@@ -172,7 +226,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let index = Self.rates.firstIndex(of: rate) ?? 0
         rate = Self.rates[(index + 1) % Self.rates.count]
         // The phone's voice applies a new rate from the current word.
-        if player == nil, let current, !paused {
+        if players.isEmpty, !loading, let current, !paused {
             let offset = spoken.index(spoken.startIndex, offsetBy: Int(Double(spoken.count) * progress))
             let start = progress
             synthesizer.stopSpeaking(at: .immediate)
@@ -194,10 +248,25 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         duration = nil
         timer?.invalidate()
         timer = nil
-        player?.stop()
-        player = nil
+        players.forEach { $0.stop() }
+        players = []
+        pieces = []
+        index = 0
+        complete = false
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         if wasSpeaking { finished(notify: notify) }
+    }
+
+    /// The whole reading was heard.
+    private func ended() {
+        timer?.invalidate()
+        timer = nil
+        players = []
+        pieces = []
+        index = 0
+        current = nil
+        progress = 0
+        finished(notify: true)
     }
 
     private func finished(notify: Bool) {
@@ -209,23 +278,36 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     // MARK: Narration cache
 
-    /// Narrated audio on this device by text, so a replay never asks again.
-    static func file(for text: String) -> URL {
-        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    /// Narrated audio on this device by text, one file per piece, so a replay
+    /// never asks again.
+    static func directory(for text: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("narration", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let name = SHA256Hex.of(text)
-        return directory.appendingPathComponent("\(name).mp3")
+            .appendingPathComponent(SHA256Hex.of(text), isDirectory: true)
     }
 
-    static func cached(_ text: String) async -> URL? {
-        let url = file(for: text)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    static func cached(_ text: String) -> [Data]? {
+        let directory = directory(for: text)
+        guard let count = try? FileManager.default.contentsOfDirectory(atPath: directory.path).count, count > 0
+        else { return nil }
+        let pieces = (0..<count).compactMap { try? Data(contentsOf: directory.appendingPathComponent("\($0).mp3")) }
+        return pieces.count == count ? pieces : nil
     }
 
-    static func store(_ audio: Data, for text: String) -> URL? {
-        let url = file(for: text)
-        return (try? audio.write(to: url, options: .atomic)) == nil ? nil : url
+    /// Written aside and moved in whole, so a cached reading is never partial.
+    static func store(_ pieces: [Data], for text: String) {
+        let directory = directory(for: text)
+        let staging = directory.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            for (index, piece) in pieces.enumerated() {
+                try piece.write(to: staging.appendingPathComponent("\(index).mp3"))
+            }
+            try? FileManager.default.removeItem(at: directory)
+            try FileManager.default.moveItem(at: staging, to: directory)
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+        }
     }
 
     /// The best installed voice for the text's language; enhanced and premium
@@ -238,15 +320,17 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
             ?? AVSpeechSynthesisVoice(language: language)
     }
 
+    /// A piece ended: the next plays, or the reading waits for it, or ends.
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
-            guard self.player === player else { return }
-            self.timer?.invalidate()
-            self.timer = nil
-            self.player = nil
-            self.current = nil
-            self.progress = 0
-            self.finished(notify: true)
+            guard self.index < self.players.count, self.players[self.index] === player else { return }
+            self.index += 1
+            if self.index < self.players.count {
+                self.players[self.index].play()
+                self.tick()
+            } else if self.complete {
+                self.ended()
+            }
         }
     }
 
@@ -265,7 +349,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            guard self.current != nil, self.player == nil, !synthesizer.isSpeaking else { return }
+            guard self.current != nil, self.players.isEmpty, !synthesizer.isSpeaking else { return }
             self.current = nil
             self.progress = 0
             self.finished(notify: true)

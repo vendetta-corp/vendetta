@@ -12,6 +12,8 @@ public enum Effect: Equatable, Sendable {
     case tasks(TaskList)
     case requestFailed(request: String, message: String)
     case result(RequestResult)
+    /// One piece of a narration, in order; its `narration_result` follows the last.
+    case narrationPart(request: String, index: Int, data: Data)
     case pushRegistered
     case resynced
 }
@@ -200,6 +202,11 @@ public struct ChatState: Codable, Equatable, Sendable {
                 self.seq = seq
             }
             return [.tasks(TaskList(frame: frame))]
+        case "narration_part":
+            guard let request = frame["request"].string, let index = frame["index"].number,
+                let data = frame["data"].string.flatMap({ Data(base64Encoded: $0) })
+            else { return [] }
+            return [.narrationPart(request: request, index: Int(index), data: data)]
         case "narration_result":
             guard let request = frame["request"].string else { return [] }
             let ok = frame["ok"].bool == true

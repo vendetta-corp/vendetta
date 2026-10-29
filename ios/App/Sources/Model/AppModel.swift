@@ -156,6 +156,8 @@ final class AppModel {
     @ObservationIgnored private var refreshing: [CheckedContinuation<Bool, Never>] = []
     @ObservationIgnored private var refreshes = 0
     @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
+    /// Narrations being read, by request: where each piece's audio goes.
+    @ObservationIgnored private var narrations: [String: @MainActor (Data) -> Void] = [:]
 
     struct Toast: Equatable, Identifiable {
         let id = UUID()
@@ -178,7 +180,7 @@ final class AppModel {
         self.persistence = persistence
         self.blobs = blobs
         state = persistence.load() ?? ChatState()
-        speaker.narrate = { [weak self] text in await self?.narrate(text) }
+        speaker.narrate = { [weak self] text, piece in await self?.narrate(text, piece: piece) ?? false }
         if let credentials = keychain.load() {
             server = credentials.server
             hasCredentials = true
@@ -353,6 +355,8 @@ final class AppModel {
                 settle(
                     result.request,
                     result.ok ? .done(result.value) : result.uncertain ? .uncertain(message) : .failed(message))
+            case .narrationPart(let request, _, let data):
+                narrations[request]?(data)
             case .resynced:
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
@@ -923,13 +927,18 @@ final class AppModel {
 
     // MARK: Narration
 
-    /// The server's voice service reading text aloud; nil without one, or on failure.
-    func narrate(_ text: String) async -> Data? {
-        guard state.narration else { return nil }
-        guard case .done(let value) = await request(["type": "narrate", "text": .string(text)], timeout: 90),
-            let data = value["data"].string.flatMap({ Data(base64Encoded: $0) })
-        else { return nil }
-        return data
+    /// The server's voice service reading text aloud, each piece's audio handed
+    /// over as it arrives; true once every piece arrived.
+    func narrate(_ text: String, piece: @escaping @MainActor (Data) -> Void) async -> Bool {
+        guard state.narration else { return false }
+        let id = UUID().uuidString
+        narrations[id] = piece
+        defer { narrations[id] = nil }
+        // The server bounds each step; this only ends a reading it never finishes.
+        guard case .done = await request(["type": "narrate", "text": .string(text)], id: id, timeout: 300) else {
+            return false
+        }
+        return true
     }
 
     // MARK: Voice mode
@@ -964,8 +973,7 @@ final class AppModel {
     }
 
     /// Sends a frame under a fresh request ID and waits for its own reply.
-    func request(_ fields: [String: JSON], timeout: Double = 45) async -> RequestOutcome {
-        let id = UUID().uuidString
+    func request(_ fields: [String: JSON], id: String = UUID().uuidString, timeout: Double = 45) async -> RequestOutcome {
         var frame = fields
         frame["request"] = .string(id)
         return await withCheckedContinuation { continuation in
