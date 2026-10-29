@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, ChevronDown, FoldVertical, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, displayed, foldingResponses, groupingImages, images, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
@@ -8,6 +8,7 @@ import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, W
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
+import { ChatPictureDialog } from "./ChatPicture";
 import { ChatPhotos } from "./Media";
 import { MessageRow } from "./MessageRow";
 import { renameConfirmation } from "./Sidebar";
@@ -78,6 +79,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [shown, setShown] = useState(PAGE);
   const [reading, setReading] = useState<Message>();
   const [photos, setPhotos] = useState(false);
+  const [picture, setPicture] = useState(false);
   const [queueMode, setQueueMode] = useState(false);
   const [finding, setFinding] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
@@ -171,6 +173,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const onReply = useCallback((m: Message) => setReplyTo(m), []);
   const onRead = useCallback((m: Message) => setReading(m), []);
   const clearPending = useCallback(() => setPending([]), []);
+  const closePicture = useCallback(() => setPicture(false), []);
 
   const menuItems = [
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) },
@@ -183,6 +186,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic) },
           { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic) },
           ...(info?.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
+          { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) },
           separator,
           {
             label: "Stop agent",
@@ -265,7 +269,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       }}
     >
       <header className="chat__head">
-        <Avatar name={name} master={info?.master} state={info?.state} size={38} />
+        <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={38} />
         <div className="chat__title">
           <div className="chat__name">
             <h1>{name}</h1>
@@ -422,6 +426,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       {dropping && <div className="drop-hint">Drop files to attach</div>}
       {reading && <Reader message={reading} onClose={() => setReading(undefined)} />}
       {photos && <ChatPhotos images={gallery} onClose={() => setPhotos(false)} />}
+      {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
   );

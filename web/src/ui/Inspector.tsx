@@ -128,7 +128,7 @@ export function Inspector({ topic }: { topic?: string }) {
   return (
     <aside className="inspector" aria-label={`About ${name}`}>
       <div className="inspector__card">
-        <Avatar name={name} master={info.master} state={info.state} size={48} />
+        <Avatar name={name} master={info.master} state={info.state} avatar={info.avatar} size={48} />
         <div className="inspector__who">
           <h2>{name}</h2>
           <p className="muted small">{project ?? (info.master ? "Your personal agent" : "No project")}</p>

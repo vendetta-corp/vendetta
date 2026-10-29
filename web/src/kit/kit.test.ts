@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { COMMON_EMOJI, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
 import { blocks } from "./markdown";
-import { type Message, displayed, foldingResponses, fromWire, groupingImages, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken } from "./models";
+import { type Message, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken } from "./models";
 import { questionCard } from "./question";
 import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
 import { parseRuns, parseStatus } from "./schedules";
@@ -631,5 +632,56 @@ describe("starting agents", () => {
       ["muxscope", 2, []],
     ]);
     expect(placed.master).toBe(tree.master);
+  });
+});
+
+describe("chat pictures", () => {
+  it("reads exactly one of an emoji or an image, and nothing else", () => {
+    const base = topic("t1", "tests", "idle", "g1");
+    expect(fromWireTopic({ ...base, avatar: { emoji: "🦊" } }).avatar).toEqual({ emoji: "🦊" });
+    expect(fromWireTopic({ ...base, avatar: { image: "avatar-ab12" } }).avatar).toEqual({ image: "avatar-ab12" });
+    expect(fromWireTopic({ ...base, avatar: { emoji: "🦊", image: "avatar-ab12" } }).avatar).toBeUndefined();
+    expect(fromWireTopic({ ...base, avatar: {} }).avatar).toBeUndefined();
+    expect("avatar" in fromWireTopic(base)).toBe(false);
+  });
+
+  it("follows a chat's picture through snapshots and topic events", () => {
+    let state = step(chat.emptyState(), { ...snapshot, topics: [{ ...topic("t1", "tests", "running", "g1"), avatar: { emoji: "🚀" } }, topic("t3", "cart", "idle", "g2")] });
+    expect(state.topics.t1.avatar).toEqual({ emoji: "🚀" });
+    state = step(state, { type: "topic", seq: 6, topic: { ...topic("t3", "cart", "idle", "g2"), avatar: { image: "avatar-01" } } });
+    expect(state.topics.t3.avatar).toEqual({ image: "avatar-01" });
+    // Removed, the next topic event has none.
+    state = step(state, { type: "topic", seq: 7, topic: topic("t1", "tests", "exited", "g1") });
+    expect(state.topics.t1.avatar).toBeUndefined();
+    // Reading as starting keeps it.
+    expect(chat.starting(state, ["t3"]).topics.t3.avatar).toEqual({ image: "avatar-01" });
+  });
+
+  it("keeps only the last emoji typed or pasted, whole", () => {
+    expect(lastEmoji("hi 🦊 there 🚀")).toBe("🚀");
+    expect(lastEmoji("👍🏽")).toBe("👍🏽");
+    expect(lastEmoji("🇧🇬")).toBe("🇧🇬");
+    expect(lastEmoji("👨‍👩‍👧‍👦 ok")).toBe("👨‍👩‍👧‍👦");
+    expect(lastEmoji("#️⃣")).toBe("#️⃣");
+    expect(lastEmoji("❤️")).toBe("❤️");
+    expect(lastEmoji("abc 123")).toBeUndefined();
+    expect(lastEmoji("")).toBeUndefined();
+    expect(COMMON_EMOJI.every((emoji) => lastEmoji(emoji) === emoji)).toBe(true);
+  });
+
+  it("sends an emoji, an image in base64 without a data URL's prefix, or nothing to remove it", () => {
+    expect(avatarArgs("t1", { emoji: "🦊" })).toEqual({ topic: "t1", emoji: "🦊" });
+    expect(avatarArgs("t1", { image: "data:image/jpeg;base64,/9j/4AAQ" })).toEqual({ topic: "t1", image: "/9j/4AAQ", mime: "image/jpeg" });
+    expect(avatarArgs("t1", { image: "data:image/png;base64,iVBORw0K", mime: "image/jpeg" })).toEqual({ topic: "t1", image: "iVBORw0K", mime: "image/png" });
+    expect(avatarArgs("t1", { image: "/9j/4AAQ" })).toEqual({ topic: "t1", image: "/9j/4AAQ", mime: "image/jpeg" });
+    expect(avatarArgs("t1", { image: "UklGRg==", mime: "image/webp" })).toEqual({ topic: "t1", image: "UklGRg==", mime: "image/webp" });
+    expect(avatarArgs("t1", null)).toEqual({ topic: "t1" });
+    expect(base64Payload("data:image/jpeg;charset=x;base64,AAAA")).toEqual({ data: "AAAA", mime: "image/jpeg" });
+  });
+
+  it("crops the centered square and draws it at most 512 a side", () => {
+    expect(squareCrop(900, 600)).toEqual({ sx: 150, sy: 0, side: 600, size: 512 });
+    expect(squareCrop(300, 401)).toEqual({ sx: 0, sy: 50, side: 300, size: 300 });
+    expect(squareCrop(4000, 4000)).toEqual({ sx: 0, sy: 0, side: 4000, size: 512 });
   });
 });

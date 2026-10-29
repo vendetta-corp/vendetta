@@ -68,3 +68,33 @@ describe("stopping an agent", () => {
     expect(store.stopping.size).toBe(0);
   });
 });
+
+describe("chat pictures", () => {
+  it("sets an emoji, an image as plain base64, or removes the picture, through the agents request", async () => {
+    const { store, sent, receive } = connected();
+    const answer = (index: number) => receive({ type: "agents_result", request: sent[index].request, action: "avatar", ok: true, value: {} });
+    const emoji = store.setAvatar("t1", { emoji: "🦊" });
+    answer(0);
+    expect(await emoji).toBe(true);
+    const image = store.setAvatar("t1", { image: "data:image/jpeg;base64,/9j/4AAQ", mime: "image/jpeg" });
+    answer(1);
+    expect(await image).toBe(true);
+    const removed = store.setAvatar("master", null);
+    answer(2);
+    expect(await removed).toBe(true);
+    expect(sent.map(({ type, action, args }) => ({ type, action, args }))).toEqual([
+      { type: "agents", action: "avatar", args: { topic: "t1", emoji: "🦊" } },
+      { type: "agents", action: "avatar", args: { topic: "t1", image: "/9j/4AAQ", mime: "image/jpeg" } },
+      { type: "agents", action: "avatar", args: { topic: "master" } },
+    ]);
+    expect(store.toast).toBeUndefined();
+  });
+
+  it("shows a refused picture as an error", async () => {
+    const { store, sent, receive } = connected();
+    const refused = store.setAvatar("t1", { emoji: "🦊" });
+    receive({ type: "error", code: "request", request: "agents", id: sent[0].request, message: "A chat picture must be at most 512 KiB" });
+    expect(await refused).toBe(false);
+    expect(store.toast).toMatchObject({ text: "A chat picture must be at most 512 KiB", error: true });
+  });
+});

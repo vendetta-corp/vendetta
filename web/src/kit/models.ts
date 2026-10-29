@@ -64,9 +64,25 @@ export interface Topic {
   /** The newest message read on any device. */
   read: number;
   createdMs: number;
+  /** The picture the owner chose, shown in place of the chat's initials. */
+  avatar?: Avatar;
+}
+
+/** A chat's picture: an emoji, or an image blob `fetch` returns. */
+export type Avatar = { emoji: string } | { image: string };
+
+/** Exactly one of an emoji or an image; anything else is no picture. */
+export function parseAvatar(value: unknown): Avatar | undefined {
+  const fields = obj(value);
+  const emoji = str(fields.emoji);
+  const image = str(fields.image);
+  if (emoji && !image) return { emoji };
+  if (image && !emoji) return { image };
+  return undefined;
 }
 
 export function fromWireTopic(topic: Wire.Topic): Topic {
+  const avatar = parseAvatar(topic.avatar);
   return {
     id: topic.id,
     title: topic.title,
@@ -75,6 +91,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     master: topic.master,
     read: Number(topic.read) || 0,
     createdMs: topic.created_ms,
+    ...(avatar ? { avatar } : {}),
   };
 }
 

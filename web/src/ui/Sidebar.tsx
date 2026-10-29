@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
@@ -10,6 +10,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
 
@@ -113,6 +114,9 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
   const closeRecording = useCallback(() => setRecording(false), []);
+  /** Choosing the chat's picture. */
+  const [picture, setPicture] = useState(false);
+  const closePicture = useCallback(() => setPicture(false), []);
   const items: MenuItem[] = [
     { label: "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) },
     { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) },
@@ -121,7 +125,9 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) },
     { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
-    ...(topic.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) }, separator]),
+    ...(topic.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) }]),
+    { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) },
+    separator,
     ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
     ...(topic.master ? [] : [{ label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) }]),
   ];
@@ -141,6 +147,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       <>
         {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} side={<ChatPreview topic={topic.id} />} />}
         {recording && <QuickVoiceNote topic={topic.id} title={title} onClose={closeRecording} />}
+        {picture && <ChatPictureDialog topic={topic.id} onClose={closePicture} />}
       </>
     ),
   };
@@ -170,7 +177,7 @@ export const TopicRow = memo(function TopicRow({
   return (
     <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={actions.onContextMenu}>
       <a className="row__link" href={`#/topic/${encodeURIComponent(topic.id)}`} aria-current={selected ? "page" : undefined}>
-        <Avatar name={title} state={topic.state} master={topic.master} size={44} />
+        <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={44} />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(title, query)}</span>
@@ -287,6 +294,7 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
 
 export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void; query: string }) {
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
+  const avatar = useApp((s) => (entry.topic ? s.state.topics[entry.topic]?.avatar : undefined));
   const deleting = useApp((s) => s.deleting.get(resumeKey(entry)));
   const open = () => {
     if (entry.exited) onResume(entry);
@@ -300,7 +308,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   return (
     <div className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting")} aria-busy={deleting ? true : undefined}>
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
-        <Avatar name={entry.title} state={entry.state} size={40} dim={entry.exited} />
+        <Avatar name={entry.title} state={entry.state} avatar={avatar} size={40} dim={entry.exited} />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>

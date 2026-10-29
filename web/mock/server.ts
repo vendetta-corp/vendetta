@@ -7,6 +7,7 @@ const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
 const TOKEN = "mock-token";
 const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
+import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 
 type J = Record<string, any>;
@@ -72,6 +73,14 @@ function tone(seconds: number, freq = 220): string {
     buffer.writeInt16LE(Math.round(Math.sin((2 * Math.PI * freq * i) / rate) * 9000 * envelope), 44 + i * 2);
   }
   return buffer.toString("base64");
+}
+
+/** An image's type by its leading bytes, as the server checks a chat picture. */
+function imageType(bytes: Buffer): string | undefined {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  return undefined;
 }
 
 function blob(mime: string, data: string, extra: J = {}): J {
@@ -685,6 +694,31 @@ function handle(ws: any, frame: J) {
             setState(topic.id, "exited");
             ok({});
           }, 300);
+        }
+        case "avatar": {
+          // As the server: an emoji, a JPEG, PNG, or WebP in strict base64, or nothing to remove it.
+          const args = frame.args ?? {};
+          const topic = topics[args.topic];
+          if (!topic) return fail("Only agent chats have a picture");
+          if (typeof args.emoji === "string" && args.image === undefined) {
+            const emoji = args.emoji.trim();
+            if (!emoji || Buffer.byteLength(emoji) > 32 || /[\s\p{Cc}]/u.test(emoji)) return fail("A chat picture's emoji must be 1 to 32 bytes without spaces");
+            topic.avatar = { emoji };
+          } else if (typeof args.image === "string" && args.emoji === undefined) {
+            const bytes = Buffer.from(args.image, "base64");
+            if (bytes.toString("base64") !== args.image) return fail("Invalid picture encoding");
+            if (bytes.length > 512 * 1024) return fail("A chat picture must be at most 512 KiB");
+            const mime = imageType(bytes);
+            if (!mime) return fail("A chat picture must be a JPEG, PNG, or WebP image");
+            if (mime !== args.mime) return fail("The picture's type does not match its contents");
+            const id = "avatar-" + createHash("sha256").update(bytes).digest("hex");
+            blobs[id] = { mime, data: args.image };
+            topic.avatar = { image: id };
+          } else if (args.emoji === undefined && args.image === undefined) {
+            delete topic.avatar;
+          } else return fail("A chat picture is an emoji or an image");
+          emit({ type: "topic", topic });
+          return ok({});
         }
         case "overview":
           return ok(overview());
