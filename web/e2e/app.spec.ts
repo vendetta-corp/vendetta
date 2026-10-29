@@ -258,6 +258,10 @@ test("lists history and resumes an exited conversation", async ({ page }) => {
   await open(page);
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.locator(".list__label", { hasText: "Live" })).toBeVisible();
+  // An agent still starting shows no time rather than one from 1970.
+  const starting = page.locator(".row--history").filter({ has: page.locator(".row__title", { hasText: /^Claude$/ }) });
+  await expect(starting).toBeVisible();
+  await expect(starting.locator(".row__time")).toHaveCount(0);
   await page.locator(".row--history", { hasText: "Personal coach" }).getByRole("button").click();
   await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
   await expect(page.locator(".toast")).toContainText("Resuming Personal coach");
