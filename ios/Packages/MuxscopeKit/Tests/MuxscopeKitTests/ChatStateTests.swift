@@ -84,6 +84,16 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(live.master?.id, "tm")
     }
 
+    func testAChatBeingResumedShowsAsStartingWhileTheServerListsItExited() {
+        var state = loaded()
+        state.topics["t1"]?.state = .exited
+        let tree = state.tree(exited: false, starting: ["t1", "t2"])
+        let muxscope = tree.sections.first { $0.title == "muxscope" }
+        XCTAssertEqual(muxscope?.topics.map(\.id), ["t2", "t1"], "approval first, then starting")
+        XCTAssertEqual(muxscope?.topics.map(\.state), [.approval, .starting], "only an exited chat starts")
+        XCTAssertEqual(state.topics["t1"]?.state, .exited, "the chat itself is unchanged")
+    }
+
     func testEventsAdvanceSequenceAndIgnoreReplays() {
         var state = loaded()
         let event = messageEvent(6, ["id": "300", "topic": "t1", "from": "agent", "ts": 4000, "text": "next"])

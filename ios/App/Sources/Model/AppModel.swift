@@ -115,6 +115,14 @@ final class AppModel {
     private(set) var overviewError: String?
     /// Chats of just-resumed conversations, empty until their history arrives.
     private(set) var awaitingHistory: Set<String> = []
+    /// Conversations resumed from this device, by conversation key and chat,
+    /// shown as starting until the server lists them live or a minute passes.
+    private(set) var resumingConversations: Set<String> = []
+    private(set) var resumingTopics: Set<String> = []
+    /// Agents started from this device whose chats have yet to appear.
+    private(set) var pendingAgents: [PendingAgent] = []
+    /// Chats being renamed, until the server answers.
+    private(set) var renaming: Set<String> = []
     private(set) var projects: [ProjectSession] = []
     /// Pinned projects and chats, kept on this device.
     private(set) var pins: Pins = {
@@ -153,6 +161,13 @@ final class AppModel {
         let id = UUID()
         var text: String
         var isError = false
+    }
+
+    struct PendingAgent: Identifiable {
+        let id = UUID()
+        var project: String
+        var provider: String?
+        var since: Date
     }
 
     init(
@@ -810,6 +825,13 @@ final class AppModel {
         case .done:
             Haptics.success()
             toast = Toast(text: "Starting an agent in \(project.name)")
+            let pending = PendingAgent(project: project.name, provider: provider, since: Date())
+            pendingAgents.append(pending)
+            // Its chat appears once the agent names its conversation, if ever.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                self?.pendingAgents.removeAll { $0.id == pending.id }
+            }
             return true
         case .failed(let message):
             Haptics.error()
@@ -824,6 +846,8 @@ final class AppModel {
     /// Names a chat's agent for every app; an empty name restores its own
     /// title. The new title arrives with the chat's next topic event.
     func rename(topic: String, to name: String) async {
+        renaming.insert(topic)
+        defer { renaming.remove(topic) }
         switch await request("agents", "rename", ["topic": .string(topic), "name": .string(name)]) {
         case .done:
             Haptics.success()
@@ -836,6 +860,12 @@ final class AppModel {
     /// Resumes an exited conversation from history; nothing is retried.
     @discardableResult
     func resume(_ entry: HistoryEntry) async -> Bool {
+        resumingConversations.insert(entry.conversationKey)
+        if let topic = entry.topic { resumingTopics.insert(topic) }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            self?.resumed(entry)
+        }
         switch await request("agents", "resume", ["id": .string(entry.id)], timeout: 90) {
         case .done:
             Haptics.success()
@@ -857,8 +887,38 @@ final class AppModel {
             Haptics.error()
             toast = Toast(text: "\(message) It may have resumed; check before trying again.", isError: true)
         }
+        resumed(entry)
         await refreshHistory()
         return false
+    }
+
+    private func resumed(_ entry: HistoryEntry) {
+        resumingConversations.remove(entry.conversationKey)
+        if let topic = entry.topic { resumingTopics.remove(topic) }
+    }
+
+    /// A chat's state as this device shows it: one it just resumed is starting.
+    func shownState(_ topic: Topic) -> AgentState {
+        topic.state == .exited && resumingTopics.contains(topic.id) ? .starting : topic.state
+    }
+
+    func shownState(_ entry: HistoryEntry) -> AgentState {
+        entry.exited && resumingConversations.contains(entry.conversationKey) ? .starting : entry.state
+    }
+
+    /// New agents still without a chat, by project: one counts as arrived
+    /// when a chat in its project appears after it started.
+    func startingAgents(in project: String) -> [PendingAgent] {
+        let arrived = state.topics.values.filter { topic in
+            topic.group.flatMap { state.groups[$0]?.name } == project
+        }.map { Date(timeIntervalSince1970: TimeInterval($0.createdMs) / 1000) }
+        var pending = pendingAgents.filter { $0.project == project }
+        for created in arrived.sorted() {
+            if let index = pending.firstIndex(where: { $0.since.addingTimeInterval(-5) <= created }) {
+                pending.remove(at: index)
+            }
+        }
+        return pending
     }
 
     // MARK: Narration

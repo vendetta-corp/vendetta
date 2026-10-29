@@ -523,7 +523,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         switch state {
         case .approval: return 0
         case .question: return 1
-        case .running: return 2
+        case .running, .starting: return 2
         case .idle: return 3
         case .unknown: return 4
         case .exited: return 5
@@ -532,9 +532,17 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     /// Chats by project. Without `exited`, chats of exited agents are left out,
     /// and so are projects that only have those.
-    public func tree(filter: String = "", exited: Bool = true) -> Tree {
+    /// Chats in `starting` the server still lists as exited, as one this
+    /// device has just resumed, show as starting.
+    public func tree(filter: String = "", exited: Bool = true, starting: Set<String> = []) -> Tree {
         let query = filter.trimmingCharacters(in: .whitespaces).lowercased()
-        let visible = topics.values.filter { topic in
+        let shown = topics.values.map { topic in
+            guard topic.state == .exited, starting.contains(topic.id) else { return topic }
+            var resumed = topic
+            resumed.state = .starting
+            return resumed
+        }
+        let visible = shown.filter { topic in
             guard exited || topic.state != .exited || topic.master else { return false }
             return query.isEmpty || topic.title.lowercased().contains(query)
                 || (topic.group.flatMap { groups[$0]?.name.lowercased().contains(query) } ?? false)

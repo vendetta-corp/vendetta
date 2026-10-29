@@ -163,13 +163,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                      "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running"],
                     ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope",
                      "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor"],
-                    // An agent still starting: no state or activity yet.
-                    ["id": "h-5", "title": "Claude", "provider": "claude", "project": "muxscope",
-                     "state": "unknown", "updated_ms": 0, "conversation_key": "conv-starting"],
+                    // An agent still starting: no activity yet.
+                    ["id": "h-5", "title": "Index rebuild", "provider": "claude", "project": "muxscope",
+                     "state": "starting", "updated_ms": 0, "topic": "t-starting", "conversation_key": "conv-starting"],
                     ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
                      "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach"],
                     ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",
                      "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla"],
+                    ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
+                     "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs"],
                 ]]
             case "projects":
                 value = ["sessions": [
@@ -316,6 +318,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
         topics.append(Self.topic("t-running", "Fix flaky tests", "running", group: "g-mux"))
         topics.append(Self.topic("t-question", "Refactor", "question", group: "g-mux"))
+        topics.append(Self.topic("t-starting", "Index rebuild", "starting", group: "g-mux"))
+        topics.append(Self.topic("t-docs", "Docs pass", "exited", group: "g-mux"))
         topics.append(Self.topic("t-approval", "Deploy", "approval", group: "g-shop"))
         let plan: JSON = [
             "title": "Todo", "done": 1, "total": 3,

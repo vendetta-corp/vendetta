@@ -90,10 +90,12 @@ struct HistoryList: View {
     }
 
     private func row(_ entry: HistoryEntry) -> some View {
-        Button {
-            if let topic = entry.topic, model.state.topics[topic] != nil, !entry.exited {
+        // One this device is resuming opens its chat, if any, rather than resuming again.
+        let exited = model.shownState(entry) == .exited
+        return Button {
+            if let topic = entry.topic, model.state.topics[topic] != nil, !exited {
                 model.show(.topic(topic))
-            } else if entry.exited {
+            } else if exited {
                 resuming = entry
             } else if let topic = entry.topic, model.state.topics[topic] != nil {
                 model.show(.topic(topic))
@@ -104,12 +106,12 @@ struct HistoryList: View {
         .buttonStyle(.plain)
         .listRowInsets(TopicRow.insets)
         .swipeActions(edge: .trailing) {
-            if entry.exited {
+            if exited {
                 Button { resuming = entry } label: { Label("Resume", systemImage: "play.fill") }.tint(.green)
             }
         }
         .contextMenu {
-            if entry.exited {
+            if exited {
                 Button { resuming = entry } label: { Label("Resume", systemImage: "play.fill") }
             }
             if let topic = entry.topic, model.state.topics[topic] != nil {
@@ -120,16 +122,19 @@ struct HistoryList: View {
 }
 
 struct HistoryRow: View {
+    @Environment(AppModel.self) private var model
     let entry: HistoryEntry
 
     var body: some View {
+        let state = model.shownState(entry)
+        let exited = state == .exited
         HStack(spacing: 12) {
-            AgentAvatar(name: entry.title, state: entry.state, size: 44)
-                .opacity(entry.exited ? 0.55 : 1)
+            AgentAvatar(name: entry.title, state: state, size: 44)
+                .opacity(exited ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
-                        .foregroundStyle(entry.exited ? Color.secondary : Color.primary)
+                        .foregroundStyle(exited ? Color.secondary : Color.primary)
                     Spacer(minLength: 4)
                     // An agent still starting has no activity yet.
                     if entry.updated.timeIntervalSince1970 > 0 {
@@ -144,10 +149,10 @@ struct HistoryRow: View {
                         Text(entry.provider.capitalized)
                     }
                     Spacer(minLength: 4)
-                    if entry.exited {
+                    if exited {
                         Label("Resume", systemImage: "play.circle").labelStyle(.iconOnly).foregroundStyle(.green)
                     } else {
-                        StateIcon(state: entry.state)
+                        StateIcon(state: state)
                     }
                 }
                 .font(.subheadline).foregroundStyle(.secondary)
@@ -155,7 +160,8 @@ struct HistoryRow: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityHint(entry.exited ? "Resumes this conversation" : "Opens its chat")
+        .accessibilityValue(state.label)
+        .accessibilityHint(exited ? "Resumes this conversation" : "Opens its chat")
     }
 }
 
@@ -164,7 +170,14 @@ struct StateIcon: View {
     let state: AgentState
 
     var body: some View {
-        Circle().fill(state.color).frame(width: 8, height: 8).accessibilityLabel(state.label)
+        Group {
+            if state == .starting {
+                Spinner(color: state.color, lineWidth: 1.8).frame(width: 12, height: 12)
+            } else {
+                Circle().fill(state.color).frame(width: 8, height: 8)
+            }
+        }
+        .accessibilityLabel(state.label)
     }
 }
 
@@ -469,8 +482,9 @@ struct OverviewView: View {
     }
 
     private func agentRow(_ agent: WireOverviewAgent, latest: Bool = false) -> some View {
-        let state = AgentState(agent.state)
-        let exited = agent.state == .exited
+        let restarting = agent.state == .exited && model.resumingConversations.contains(agent.conversation_key)
+        let state = restarting ? .starting : AgentState(agent.state)
+        let exited = state == .exited
         let meta = [agent.project, agent.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
         return Button {
             if let topic = agent.topic, model.state.topics[topic] != nil, !exited {
@@ -492,6 +506,9 @@ struct OverviewView: View {
                         Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 4)
                         Text(Overview.ago(agent.updated_ms)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if state == .starting {
+                        StartingLabel()
                     }
                     Text(agent.detail.isEmpty || exited ? meta : agent.detail)
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
