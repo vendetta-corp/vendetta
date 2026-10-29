@@ -97,6 +97,8 @@ export interface Message {
 	bold?: [number, number][];
 	/** Each separate agent response of a running turn, in order. */
 	responses?: string[];
+	/** Which `responses` are the agent's thinking, by index, ascending. */
+	thinking?: number[];
 	plan?: Plan;
 	footer?: Styled;
 	buttons?: Button[][];

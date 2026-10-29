@@ -1203,6 +1203,7 @@ struct Content {
     format: TextFormat,
     bold: Vec<[u32; 2]>,
     responses: Vec<String>,
+    thinking: Vec<u32>,
     plan: Option<wire::Plan>,
     footer: Option<wire::Styled>,
     buttons: Vec<Vec<wire::Button>>,
@@ -1217,6 +1218,7 @@ impl Content {
         message.format = self.format;
         message.bold = self.bold;
         message.responses = self.responses;
+        message.thinking = self.thinking;
         message.plan = self.plan;
         message.footer = self.footer;
         message.buttons = self.buttons;
@@ -1238,10 +1240,12 @@ fn content(payload: &Value) -> Result<Content> {
         _ => bail!("Unknown app message format"),
     };
     // Each response of a running turn shows as its own message.
-    let responses = if format == TextFormat::Progress && text.contains('\u{2029}') {
+    let responses = if format == TextFormat::Progress
+        && text.contains(['\u{2029}', muxscope_protocol::THINKING])
+    {
         wire::responses(&std::mem::take(&mut text))
     } else {
-        Vec::new()
+        wire::Responses::default()
     };
     let parse = |key: &str| -> Result<Option<Value>> { Ok(payload.get(key).cloned()) };
     let mut buttons = Vec::new();
@@ -1277,7 +1281,8 @@ fn content(payload: &Value) -> Result<Content> {
             .transpose()
             .context("Invalid bold ranges")?
             .unwrap_or_default(),
-        responses,
+        responses: responses.responses,
+        thinking: responses.thinking,
         plan: parse("plan")?
             .map(serde_json::from_value)
             .transpose()
@@ -1314,7 +1319,17 @@ fn notify(state: &mut State, message: &wire::Message) {
     let body = match message.kind {
         Kind::Image => "Image".to_owned(),
         Kind::Audio => "Voice reply".to_owned(),
-        _ if !message.responses.is_empty() => message.responses.join("\n\n"),
+        _ if !message.responses.is_empty() => {
+            // Thinking is for the chat, which may hide it, never a notification.
+            let said: Vec<&str> = (0..message.responses.len() as u32)
+                .filter(|index| !message.thinking.contains(index))
+                .map(|index| message.responses[index as usize].as_str())
+                .collect();
+            if said.is_empty() {
+                return;
+            }
+            said.join("\n\n")
+        }
         _ => message.text.clone(),
     };
     let question = message.format == TextFormat::Question || message.has_buttons();
@@ -1928,6 +1943,9 @@ impl Transport for App {
                 // Text between steps shows as a turn's response, like live progress.
                 message.format = TextFormat::Progress;
                 message.responses = vec![std::mem::take(&mut message.text)];
+                if entry.thinking {
+                    message.thinking = vec![0];
+                }
             } else if !entry.owner {
                 message.format = TextFormat::Markdown;
             }

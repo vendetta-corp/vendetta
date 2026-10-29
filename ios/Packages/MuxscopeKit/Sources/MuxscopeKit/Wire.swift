@@ -190,6 +190,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let bold: [[UInt32]]?
 	/// Each separate agent response of a running turn, in order.
 	public let responses: [String]?
+	/// Which `responses` are the agent's thinking, by index, ascending.
+	public let thinking: [UInt32]?
 	public let plan: WirePlan?
 	public let footer: WireStyled?
 	public let buttons: [[WireButton]]?
@@ -211,7 +213,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// the same message.
 	public let same: [String]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -221,6 +223,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.format = format
 		self.bold = bold
 		self.responses = responses
+		self.thinking = thinking
 		self.plan = plan
 		self.footer = footer
 		self.buttons = buttons

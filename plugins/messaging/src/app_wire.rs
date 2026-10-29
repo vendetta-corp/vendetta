@@ -205,6 +205,9 @@ pub struct Message {
     /// Each separate agent response of a running turn, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub responses: Vec<String>,
+    /// Which `responses` are the agent's thinking, by index, ascending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -631,6 +634,7 @@ impl Message {
             format: TextFormat::Plain,
             bold: Vec::new(),
             responses: Vec::new(),
+            thinking: Vec::new(),
             plan: None,
             footer: None,
             buttons: Vec::new(),
@@ -682,13 +686,32 @@ impl Message {
     }
 }
 
-/// Splits running-turn text into its responses; U+2029 begins each one.
-pub(crate) fn responses(text: &str) -> Vec<String> {
-    text.split('\u{2029}')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_owned)
-        .collect()
+/// A running turn's responses and which of them are thinking.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Responses {
+    pub responses: Vec<String>,
+    pub thinking: Vec<u32>,
+}
+
+/// Splits running-turn text into its responses: U+2029 begins each one, and
+/// one beginning with the thinking marker is the agent's thinking.
+pub(crate) fn responses(text: &str) -> Responses {
+    use muxscope_protocol::THINKING;
+    let mut out = Responses::default();
+    for part in text.split('\u{2029}') {
+        let part = part.trim();
+        let thinking = part.starts_with(THINKING);
+        let part = part.replace(THINKING, "");
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if thinking {
+            out.thinking.push(out.responses.len() as u32);
+        }
+        out.responses.push(part.to_owned());
+    }
+    out
 }
 
 #[cfg(test)]
@@ -842,7 +865,7 @@ mod tests {
         prompt.derive();
         assert_eq!(voice.same, prompt.same);
         let mut progress = message(Sender::Agent, Kind::Text, TextFormat::Progress, "");
-        progress.responses = responses("\u{2029}First\u{2029} Second ");
+        progress.responses = responses("\u{2029}First\u{2029} Second ").responses;
         progress.derive();
         let mut second = message(Sender::Agent, Kind::Text, TextFormat::Markdown, "Second");
         second.derive();
@@ -851,5 +874,38 @@ mod tests {
         let mut agent = message(Sender::Agent, Kind::Text, TextFormat::Plain, "hello there");
         agent.derive();
         assert_ne!(agent.same, prompt.same);
+        // Thinking responses have content keys like any other.
+        let split = responses("\u{2029}\u{FDD0}Hmm\u{2029}\n\n\u{2029}Second");
+        progress.responses = split.responses;
+        progress.thinking = split.thinking;
+        progress.derive();
+        assert_eq!(progress.thinking, [0]);
+        assert_eq!(progress.same.len(), 2);
+        assert_eq!(progress.same[1], second.same[0]);
+    }
+
+    #[test]
+    fn responses_mark_thinking_by_index_without_the_marker() {
+        let split = responses(
+            "Before any\n\n\u{2029}\u{FDD0}Weigh it\n\n> carefully\u{2029}\n\n⏺ Bash(ls)\
+             \n\n\u{2029}Looking\n\n\u{2029}\u{FDD0}  \u{2029}\n\n\u{2029}\u{FDD0}Then\u{2029}",
+        );
+        assert_eq!(
+            split.responses,
+            [
+                "Before any",
+                "Weigh it\n\n> carefully",
+                "⏺ Bash(ls)",
+                "Looking",
+                "Then"
+            ]
+        );
+        assert_eq!(split.thinking, [1, 4]);
+        // A tail cut inside thinking starts with its marker, before or after the ellipsis.
+        let cut = responses("\u{FDD0}…\nrest of it\u{2029}\n\n\u{2029}Next");
+        assert_eq!(cut.responses, ["…\nrest of it", "Next"]);
+        assert_eq!(cut.thinking, [0]);
+        let plain = responses("\u{2029}No thinking here");
+        assert!(plain.thinking.is_empty());
     }
 }

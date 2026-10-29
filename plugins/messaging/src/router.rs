@@ -5753,7 +5753,8 @@ impl Router {
         let result = self
             .call(
                 "read_agent_history",
-                json!({"id": agent.id, "responses": true}),
+                // The app always shows thinking, marked for each device to show or hide.
+                json!({"id": agent.id, "responses": true, "reasoning": true}),
             )
             .and_then(|value| {
                 Ok(serde_json::from_value::<Vec<super::HistoryEntry>>(

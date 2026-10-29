@@ -141,7 +141,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Pausing is silent; a normal topic message resumes the same conversation.
 # [plugins.messaging.progress]
 # commentary = true # Include provider commentary in edited progress messages.
-# reasoning = true # Forward provider-recorded reasoning; may contain sensitive context.
+# reasoning = true # Forward provider-recorded reasoning; may contain sensitive context. The app always gets it, marked as thinking.
 # tool_calls = false # One line per tool call, like Claude Code: "⏺ Bash(cargo test)". Never output.
 # Commentary and reasoning default on. Disable both to hide edited progress; final replies/images stay unchanged.
 # A first message in an unbound Telegram chat/topic opens the session chooser.
