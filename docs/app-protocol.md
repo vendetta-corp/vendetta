@@ -116,7 +116,7 @@ with the state clients must reach.
 | `task {request, action:"mutate", args}` | later `task_result` |
 | `schedule {request, action, args?}` | later `schedule_result` |
 | `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
-| `narrate {request, text}` | later `narration_result {request, ok, mime?, data?, message?}` |
+| `narrate {request, text}` | `narration_part {request, index, mime, data}` per piece, then `narration_result {request, ok, parts?, message?}` |
 | `agents {request, action, args?}` | later `agents_result` |
 | `ping` | `pong` |
 
@@ -182,12 +182,18 @@ agent has run and stopped running again, however its turn ended. A refused messa
 
 `welcome` and `snapshot` carry `narration: true` when a voice service is
 configured (`[plugins.messaging.narration]`). `narrate` reads up to 20,000
-characters aloud and replies with base64 audio (`audio/mpeg`). Clients send the
-reply whole; without a rewrite the server reads only its prose, leaving out
-code, tables, quotes, and tool lines. Recent texts are
-cached in memory, so replaying one does not call the service again. With
-`narration_rewrite: true`, a small model first rewrites the text for listening, so
-clients send the reply whole, Markdown included.
+characters aloud in pieces, so playback starts after the first: a sentence or
+two, then longer ones. Each piece arrives as soon as it is ready as
+`narration_part` with its `index` from 0 and its own complete recording, base64
+`data` of type `mime` (`audio/mpeg`); clients play them in order. The
+`narration_result` after the last says `ok: true` with the number of `parts`, or
+`ok: false` with a `message`, possibly after some parts: those still play, but
+the reading is incomplete. Clients send the reply whole; without a rewrite the
+server reads only its prose, leaving out code, tables, quotes, and tool lines.
+Recent texts are cached in memory, so replaying one sends its parts at once
+without calling the service again. With `narration_rewrite: true`, a small
+model first rewrites the text for listening as it streams, so clients send the
+reply whole, Markdown included.
 
 ### Agents
 

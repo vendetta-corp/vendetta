@@ -55,7 +55,7 @@ pub(crate) struct Options {
 
 struct Shared {
     hub: Arc<Hub>,
-    narrator: Option<Box<dyn crate::narration::Narrator>>,
+    narrator: Option<crate::narration::Narrator>,
     /// Narration rewrites replies for listening, so the app sends them whole.
     rewrites: bool,
     directory: PathBuf,
@@ -420,8 +420,14 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
             })
             .collect(),
     };
+    shared.hub.lock().open.insert(id);
     let result = session(&mut socket, shared, id, &device, &handshake);
-    shared.hub.lock().foreground.remove(&id);
+    {
+        let mut state = shared.hub.lock();
+        state.foreground.remove(&id);
+        state.open.remove(&id);
+        state.direct.retain(|item| item.connection != id);
+    }
     let _ = socket.close(None);
     let _ = socket.flush();
     result
@@ -941,10 +947,7 @@ fn spawn_call(
                     payload["message"] = json!(error.to_string());
                 }
             }
-            worker.hub.lock().direct.push(crate::app::Direct {
-                connection,
-                payload,
-            });
+            worker.hub.lock().reply(connection, payload);
             worker.hub.changed.notify_all();
             worker.calls.fetch_sub(1, Ordering::AcqRel);
         });
@@ -1273,7 +1276,8 @@ fn projects(sessions: &Value) -> Vec<wire::Project> {
 }
 
 /// Reads text aloud with the configured voice service, off the connection
-/// thread, and answers that connection alone with the audio.
+/// thread, and answers that connection alone with each piece's audio as it
+/// is ready; a closed connection ends the reading.
 fn spawn_narration(
     shared: &Arc<Shared>,
     connection: u64,
@@ -1289,16 +1293,22 @@ fn spawn_narration(
         .name("app-narration".into())
         .spawn(move || {
             let narrator = worker.narrator.as_ref().expect("checked before spawning");
-            let payload = match narrator.narrate(&text, &worker.stop) {
-                Ok(audio) => json!({"type":"narration_result","request":request,"ok":true,
-                                    "mime":audio.mime,"data":STANDARD.encode(&audio.bytes)}),
+            let mut parts = 0;
+            let result = narrator.narrate(&text, &worker.stop, &mut |audio| {
+                let part = json!({"type":"narration_part","request":request,"index":parts,
+                                  "mime":audio.mime,"data":STANDARD.encode(&audio.bytes)});
+                ensure!(worker.hub.lock().reply(connection, part), "The app left");
+                worker.hub.changed.notify_all();
+                parts += 1;
+                Ok(())
+            });
+            let payload = match result {
+                Ok(()) => json!({"type":"narration_result","request":request,"ok":true,
+                                 "parts":parts}),
                 Err(error) => json!({"type":"narration_result","request":request,"ok":false,
                                      "message":error.to_string()}),
             };
-            worker.hub.lock().direct.push(crate::app::Direct {
-                connection,
-                payload,
-            });
+            worker.hub.lock().reply(connection, payload);
             worker.hub.changed.notify_all();
             worker.calls.fetch_sub(1, Ordering::AcqRel);
         });

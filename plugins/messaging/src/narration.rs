@@ -1,13 +1,20 @@
-//! Reading agent replies aloud for the app through a configured voice service.
-//! Each provider is an adapter behind [`Narrator`]; ElevenLabs is the first.
-//! Credentials come from their source on every request and are never stored.
-use anyhow::{Result, anyhow, ensure};
+//! Reading agent replies aloud for the app through a configured voice service,
+//! piece by piece, so playback starts after the first sentences. Each provider
+//! is an adapter behind [`Voice`]; ElevenLabs is the first. Credentials come
+//! from their source on every reading and are never stored.
+use anyhow::{Result, anyhow, bail, ensure};
 use muxscope_credentials::TokenSource;
 use serde::Deserialize;
 use std::{
     collections::VecDeque,
-    io::Read,
-    sync::{Mutex, atomic::AtomicBool},
+    io::{BufRead, BufReader, Read},
+    path::PathBuf,
+    process::{Child, ChildStdout},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
+    },
     time::{Duration, Instant},
 };
 
@@ -15,9 +22,14 @@ use std::{
 pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
 /// ElevenLabs accepts up to 5,000 characters per request with its multilingual model.
 const CHUNK_CHARS: usize = 4_500;
+/// The first piece is a sentence or two, voiced in about a second; each later
+/// one may grow four times longer and is still ready long before it is heard.
+const FIRST_PIECE_CHARS: usize = 250;
 const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TOKEN_BYTES: usize = 4 * 1024;
 const CACHE_ENTRIES: usize = 24;
+/// ElevenLabs carries a piece's intonation on from at most three before it.
+const STITCHED: usize = 3;
 const ENDPOINT: &str = "https://api.elevenlabs.io/v1/text-to-speech";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -106,6 +118,11 @@ impl RewriteSettings {
                     "",
                     "--strict-mcp-config",
                     "--disable-slash-commands",
+                    // Streamed, so reading starts with the first sentence.
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                    "--include-partial-messages",
                 ]);
                 model("--model", &mut args);
                 args.extend(["--effort".into(), self.effort.clone()]);
@@ -146,8 +163,13 @@ impl RewriteSettings {
                 Ok((args, Vec::new()))
             }
             (None, false) => Ok((self.command.clone(), Vec::new())),
-            _ => anyhow::bail!("Set either a rewrite provider or a rewrite command"),
+            _ => bail!("Set either a rewrite provider or a rewrite command"),
         }
+    }
+
+    /// The Claude preset prints stream-json events; the others print plain text.
+    fn events(&self) -> bool {
+        self.provider == Some(RewriteProvider::Claude) && self.command.is_empty()
     }
 }
 
@@ -234,32 +256,31 @@ pub(crate) fn without_links(text: &str) -> String {
     out
 }
 
-/// Turns a reply into text made for listening with a small model. Any failure
-/// leaves the reply as it was, so reading aloud still works.
-pub(crate) struct Rewritten<N> {
-    inner: N,
+/// Turns a reply into text made for listening with a small model, read out
+/// as the model writes it.
+struct Rewrite {
     argv: Vec<String>,
     env: Environment,
+    events: bool,
     timeout: Duration,
-    directory: std::path::PathBuf,
+    directory: PathBuf,
 }
 
-impl<N: Narrator> Rewritten<N> {
-    fn new(inner: N, settings: &RewriteSettings, directory: std::path::PathBuf) -> Result<Self> {
+impl Rewrite {
+    fn new(settings: &RewriteSettings, directory: PathBuf) -> Result<Self> {
         let (argv, env) = settings.argv()?;
         Ok(Self {
-            inner,
             argv,
             env,
+            events: settings.events(),
             timeout: Duration::from_secs(settings.timeout_seconds),
             directory,
         })
     }
 
-    fn rewrite(&self, text: &str, stop: &AtomicBool) -> Result<String> {
+    fn start(&self, text: &str) -> Result<Stream> {
         use std::io::Write;
         use std::process::{Command, Stdio};
-        const MAX_OUTPUT: u64 = 64 * 1024;
         std::fs::create_dir_all(&self.directory)?;
         let mut command = Command::new(&self.argv[0]);
         command
@@ -279,46 +300,104 @@ impl<N: Narrator> Rewritten<N> {
             .map_err(|_| anyhow!("The rewrite command could not start"))?;
         let mut stdin = child.stdin.take().expect("piped");
         let input = format!("{REWRITE_PROMPT}{}", without_links(text));
-        let writer = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let _ = stdin.write_all(input.as_bytes());
         });
         let stdout = child.stdout.take().expect("piped");
-        let reader = std::thread::spawn(move || {
-            let mut output = String::new();
-            let _ = stdout.take(MAX_OUTPUT).read_to_string(&mut output);
-            output
-        });
-        let deadline = Instant::now() + self.timeout;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline || stop.load(std::sync::atomic::Ordering::Acquire) {
-                let _ = child.kill();
-                let _ = child.wait();
-                anyhow::bail!("The rewrite took too long");
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        let _ = writer.join();
-        let output = reader.join().unwrap_or_default();
-        ensure!(status.success(), "The rewrite command failed");
-        let output = output.trim();
-        ensure!(!output.is_empty(), "The rewrite was empty");
-        Ok(output.to_owned())
+        let (sender, receiver) = mpsc::channel();
+        let events = self.events;
+        std::thread::spawn(move || read_rewrite(stdout, events, &sender));
+        Ok(Stream {
+            child,
+            receiver,
+            deadline: Instant::now() + self.timeout,
+        })
     }
 }
 
-impl<N: Narrator> Narrator for Rewritten<N> {
-    fn narrate(&self, text: &str, stop: &AtomicBool) -> Result<Audio> {
-        let spoken = match self.rewrite(text, stop) {
-            Ok(spoken) => spoken,
-            Err(error) => {
-                eprintln!("Listening rewrite skipped: {error}");
-                text.to_owned()
+/// What the rewrite's reader passes on: text as it is written, then its end.
+/// A reader that stops without the end could not read the output within limits.
+enum Output {
+    Text(String),
+    End,
+}
+
+fn read_rewrite(stdout: ChildStdout, events: bool, sender: &mpsc::Sender<Output>) {
+    const MAX_LINE: u64 = 256 * 1024;
+    const MAX_TEXT: usize = 64 * 1024;
+    let mut reader = BufReader::new(stdout);
+    let mut written = 0;
+    loop {
+        let mut line = Vec::new();
+        match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut line) {
+            Ok(0) => {
+                let _ = sender.send(Output::End);
+                return;
             }
+            Ok(count) if count < MAX_LINE as usize || line.ends_with(b"\n") => {}
+            _ => return,
+        }
+        let Ok(line) = String::from_utf8(line) else {
+            return;
         };
-        self.inner.narrate(&spoken, stop)
+        let text = if events { delta(&line) } else { Some(line) };
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
+            written += text.len();
+            if written > MAX_TEXT || sender.send(Output::Text(text)).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// The answer text a Claude stream-json event adds, if any.
+fn delta(line: &str) -> Option<String> {
+    let event: serde_json::Value = serde_json::from_str(line).ok()?;
+    let delta = &event["event"]["delta"];
+    (event["type"] == "stream_event" && delta["type"] == "text_delta")
+        .then(|| delta["text"].as_str().map(str::to_owned))
+        .flatten()
+}
+
+/// A rewrite being written; dropping it ends the command.
+struct Stream {
+    child: Child,
+    receiver: mpsc::Receiver<Output>,
+    deadline: Instant,
+}
+
+impl Stream {
+    /// The rewrite's next text, or None once it ended well. Text already
+    /// written counts even when reading earlier pieces took past the deadline.
+    fn next(&mut self, stop: &AtomicBool) -> Result<Option<String>> {
+        loop {
+            match self.receiver.recv_timeout(Duration::from_millis(50)) {
+                Ok(Output::Text(text)) => return Ok(Some(text)),
+                Ok(Output::End) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    bail!("The rewrite's output could not be read")
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    ensure!(!stop.load(Ordering::Acquire), "Reading aloud was cancelled");
+                    ensure!(Instant::now() < self.deadline, "The rewrite took too long");
+                }
+            }
+        }
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                ensure!(status.success(), "The rewrite command failed");
+                return Ok(None);
+            }
+            ensure!(Instant::now() < self.deadline, "The rewrite took too long");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -329,102 +408,242 @@ pub(crate) struct Audio {
 }
 
 /// A voice service adapter.
-pub(crate) trait Narrator: Send + Sync {
-    fn narrate(&self, text: &str, stop: &AtomicBool) -> Result<Audio>;
+pub(crate) trait Voice: Send + Sync {
+    /// Gets ready to read one reply, such as by loading the service's key.
+    fn start(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + '_>>;
 }
 
-/// The configured voice, behind the listening rewrite when there is one, and
-/// a cache keyed by the original reply so neither runs twice for it.
-pub(crate) fn create(
-    settings: &Settings,
-    directory: &std::path::Path,
-) -> Result<Box<dyn Narrator>> {
+/// One reply read aloud piece by piece, each continuing from those before it.
+pub(crate) trait Reading {
+    fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio>;
+}
+
+/// Reads replies aloud with the configured voice, after the listening rewrite
+/// when there is one, and keeps recent readings by the reply they read, so
+/// neither runs twice for it.
+pub(crate) struct Narrator {
+    voice: Box<dyn Voice>,
+    rewrite: Option<Rewrite>,
+    recent: Mutex<VecDeque<(String, Arc<Vec<Audio>>)>>,
+}
+
+pub(crate) fn create(settings: &Settings, directory: &std::path::Path) -> Result<Narrator> {
     validate(settings)?;
     let voice = match settings.provider {
-        Provider::ElevenLabs => ElevenLabs::new(settings, ENDPOINT),
+        Provider::ElevenLabs => Box::new(ElevenLabs::new(settings, ENDPOINT)),
     };
-    Ok(match &settings.rewrite {
-        Some(rewrite) => Box::new(Cached::new(Rewritten::new(
+    let rewrite = settings
+        .rewrite
+        .as_ref()
+        .map(|rewrite| Rewrite::new(rewrite, directory.join("narration-rewrite")))
+        .transpose()?;
+    Ok(Narrator::new(voice, rewrite))
+}
+
+impl Narrator {
+    fn new(voice: Box<dyn Voice>, rewrite: Option<Rewrite>) -> Self {
+        Self {
             voice,
             rewrite,
-            directory.join("narration-rewrite"),
-        )?)),
-        None => Box::new(Cached::new(voice)),
-    })
-}
-
-/// A narrated text, its audio type, and the audio.
-type Recent = (String, &'static str, std::sync::Arc<Vec<u8>>);
-
-/// Recent narrations by text, so replaying a reply costs nothing.
-struct Cached<N> {
-    inner: N,
-    recent: Mutex<VecDeque<Recent>>,
-}
-
-impl<N: Narrator> Cached<N> {
-    fn new(inner: N) -> Self {
-        Self {
-            inner,
             recent: Mutex::new(VecDeque::new()),
         }
     }
-}
 
-impl<N: Narrator> Narrator for Cached<N> {
-    fn narrate(&self, text: &str, stop: &AtomicBool) -> Result<Audio> {
+    /// Reads text aloud, handing each piece's audio to `part` in order as soon
+    /// as it is ready; an error from `part` ends the reading.
+    pub(crate) fn narrate(
+        &self,
+        text: &str,
+        stop: &AtomicBool,
+        part: &mut dyn FnMut(&Audio) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(
+            text.chars().count() <= MAX_TEXT_CHARS,
+            "This reply is too long to read aloud"
+        );
         let hit = self
             .recent
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .iter()
-            .find(|(cached, _, _)| cached == text)
-            .map(|(_, mime, bytes)| (*mime, bytes.clone()));
-        if let Some((mime, bytes)) = hit {
-            return Ok(Audio {
-                mime,
-                bytes: bytes.to_vec(),
-            });
+            .find(|(cached, _)| cached == text)
+            .map(|(_, parts)| parts.clone());
+        if let Some(parts) = hit {
+            return parts.iter().try_for_each(part);
         }
-        let audio = self.inner.narrate(text, stop)?;
+        let mut parts = Vec::new();
+        self.read(text, stop, &mut |audio| {
+            part(&audio)?;
+            parts.push(audio);
+            Ok(())
+        })?;
         let mut recent = self.recent.lock().unwrap_or_else(|p| p.into_inner());
-        recent.push_back((
-            text.to_owned(),
-            audio.mime,
-            std::sync::Arc::new(audio.bytes.clone()),
-        ));
+        recent.push_back((text.to_owned(), Arc::new(parts)));
         while recent.len() > CACHE_ENTRIES {
             recent.pop_front();
         }
-        Ok(audio)
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        text: &str,
+        stop: &AtomicBool,
+        deliver: &mut dyn FnMut(Audio) -> Result<()>,
+    ) -> Result<()> {
+        // The rewrite starts first, so its model loads while the voice gets ready.
+        let mut stream = self.rewrite.as_ref().and_then(|rewrite| {
+            rewrite
+                .start(text)
+                .inspect_err(|error| eprintln!("Listening rewrite skipped: {error}"))
+                .ok()
+        });
+        let mut reading = self.voice.start(stop)?;
+        let mut read = 0;
+        let mut say = |pieces: Vec<String>, read: &mut usize| -> Result<()> {
+            for piece in pieces {
+                deliver(reading.read(&piece, stop)?)?;
+                *read += 1;
+            }
+            Ok(())
+        };
+        let mut pieces = Pieces::default();
+        let rewritten = match stream.as_mut() {
+            Some(stream) => loop {
+                match stream.next(stop) {
+                    Ok(Some(text)) => say(pieces.push(&text), &mut read)?,
+                    Ok(None) if read > 0 || !pieces.is_empty() => break true,
+                    Ok(None) => {
+                        eprintln!("Listening rewrite skipped: The rewrite was empty");
+                        break false;
+                    }
+                    // Nothing read yet: the reply's own prose reads instead, below.
+                    Err(error) if read == 0 => {
+                        eprintln!("Listening rewrite skipped: {error}");
+                        break false;
+                    }
+                    Err(_) => bail!("The rewrite stopped partway"),
+                }
+            },
+            None => false,
+        };
+        drop(stream);
+        if !rewritten {
+            pieces = Pieces::default();
+            let plain = if self.rewrite.is_some() {
+                speakable(text)
+            } else {
+                text.to_owned()
+            };
+            say(pieces.push(&plain), &mut read)?;
+        }
+        say(pieces.finish(), &mut read)?;
+        ensure!(read > 0, "Nothing to read aloud");
+        Ok(())
     }
 }
 
-/// Splits text into request-sized pieces at sentence or line ends.
-pub(crate) fn chunks(text: &str, limit: usize) -> Vec<String> {
-    let mut pieces = Vec::new();
-    let mut current = String::new();
-    for sentence in text.split_inclusive(['.', '!', '?', '\n']) {
-        if current.chars().count() + sentence.chars().count() > limit && !current.trim().is_empty()
-        {
-            pieces.push(std::mem::take(&mut current).trim().to_owned());
+/// Text cut into pieces to read aloud as it is written: whole sentences, the
+/// first piece short so playback starts soon, later ones longer, none past
+/// what one request takes.
+#[derive(Default)]
+struct Pieces {
+    /// Finished sentences not yet handed out.
+    ready: String,
+    ready_chars: usize,
+    /// The sentence still being written.
+    partial: String,
+    given: u32,
+}
+
+impl Pieces {
+    fn target(&self) -> usize {
+        FIRST_PIECE_CHARS
+            .saturating_mul(4usize.saturating_pow(self.given))
+            .min(CHUNK_CHARS)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ready.trim().is_empty() && self.partial.trim().is_empty()
+    }
+
+    /// Adds written text; returns the pieces it completes.
+    fn push(&mut self, text: &str) -> Vec<String> {
+        self.partial.push_str(text);
+        let mut pieces = Vec::new();
+        while let Some(end) = sentence_end(&self.partial) {
+            let sentence: String = self.partial.drain(..end).collect();
+            self.sentence(&sentence, &mut pieces);
         }
-        if sentence.chars().count() > limit {
+        pieces
+    }
+
+    /// The rest, once all text is written.
+    fn finish(&mut self) -> Vec<String> {
+        let mut pieces = Vec::new();
+        let rest = std::mem::take(&mut self.partial);
+        self.sentence(&rest, &mut pieces);
+        self.flush(&mut pieces);
+        pieces
+    }
+
+    fn sentence(&mut self, sentence: &str, pieces: &mut Vec<String>) {
+        if sentence.chars().count() > CHUNK_CHARS {
             // One overlong sentence splits at spaces.
             for word in sentence.split_inclusive(' ') {
-                if current.chars().count() + word.chars().count() > limit && !current.is_empty() {
-                    pieces.push(std::mem::take(&mut current).trim().to_owned());
-                }
-                current.push_str(word);
+                self.append(word, pieces);
             }
         } else {
-            current.push_str(sentence);
+            self.append(sentence, pieces);
+        }
+        if self.ready_chars >= self.target() {
+            self.flush(pieces);
         }
     }
-    if !current.trim().is_empty() {
-        pieces.push(current.trim().to_owned());
+
+    fn append(&mut self, text: &str, pieces: &mut Vec<String>) {
+        let length = text.chars().count();
+        if self.ready_chars + length > CHUNK_CHARS {
+            self.flush(pieces);
+        }
+        self.ready.push_str(text);
+        self.ready_chars += length;
     }
-    pieces
+
+    fn flush(&mut self, pieces: &mut Vec<String>) {
+        let piece = self.ready.trim();
+        if !piece.is_empty() {
+            pieces.push(piece.to_owned());
+            self.given += 1;
+        }
+        self.ready.clear();
+        self.ready_chars = 0;
+    }
+}
+
+/// Where the first finished sentence ends: after a line end, or after its
+/// closing mark and any quotes or brackets once whitespace follows, so a
+/// version such as 1.1 never ends one.
+fn sentence_end(text: &str) -> Option<usize> {
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if c == '\n' {
+            return Some(index + 1);
+        }
+        if matches!(c, '.' | '!' | '?' | '…') {
+            let mut end = index + c.len_utf8();
+            while let Some(&(at, closer)) = chars.peek()
+                && matches!(closer, '"' | '\'' | ')' | ']' | '”' | '’' | '»')
+            {
+                end = at + closer.len_utf8();
+                chars.next();
+            }
+            if chars.peek().is_some_and(|(_, next)| next.is_whitespace()) {
+                return Some(end);
+            }
+        }
+    }
+    None
 }
 
 struct ElevenLabs {
@@ -451,14 +670,8 @@ impl ElevenLabs {
     }
 }
 
-impl Narrator for ElevenLabs {
-    fn narrate(&self, text: &str, stop: &AtomicBool) -> Result<Audio> {
-        let text = text.trim();
-        ensure!(!text.is_empty(), "Nothing to read aloud");
-        ensure!(
-            text.chars().count() <= MAX_TEXT_CHARS,
-            "This reply is too long to read aloud"
-        );
+impl Voice for ElevenLabs {
+    fn start(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
         let deadline = Instant::now() + Duration::from_secs(self.settings.timeout_seconds);
         let key = self
             .settings
@@ -467,43 +680,67 @@ impl Narrator for ElevenLabs {
         let mut key = ureq::http::HeaderValue::from_str(key.trim())
             .map_err(|_| anyhow!("The narration key is invalid"))?;
         key.set_sensitive(true);
+        Ok(Box::new(ElevenLabsReading {
+            voice: self,
+            key,
+            previous: VecDeque::new(),
+        }))
+    }
+}
+
+struct ElevenLabsReading<'a> {
+    voice: &'a ElevenLabs,
+    key: ureq::http::HeaderValue,
+    /// The latest pieces' request IDs, which carry their intonation on.
+    previous: VecDeque<String>,
+}
+
+impl Reading for ElevenLabsReading<'_> {
+    fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio> {
+        ensure!(!stop.load(Ordering::Acquire), "Reading aloud was cancelled");
         let url = format!(
             "{}/{}?output_format=mp3_44100_128",
-            self.endpoint, self.settings.voice
+            self.voice.endpoint, self.voice.settings.voice
         );
-        let mut audio = Vec::new();
-        // MP3 frames concatenate, so pieces play back as one recording.
-        for piece in chunks(text, CHUNK_CHARS) {
-            ensure!(Instant::now() < deadline, "Reading aloud took too long");
-            let body = serde_json::json!({"text": piece, "model_id": self.settings.model});
-            let mut response = self
-                .agent
-                .post(&url)
-                .header("xi-api-key", key.clone())
-                .header("Accept", "audio/mpeg")
-                .header("Content-Type", "application/json")
-                .send(body.to_string())
-                // Error sources can echo headers; report the failure only.
-                .map_err(|_| anyhow!("The voice service could not be reached"))?;
-            ensure!(
-                response.status().is_success(),
-                "The voice service refused the request (HTTP {})",
-                response.status().as_u16()
-            );
-            response
-                .body_mut()
-                .with_config()
-                .limit(MAX_AUDIO_BYTES)
-                .reader()
-                .read_to_end(&mut audio)
-                .map_err(|_| {
-                    anyhow!("The voice service's audio could not be read within limits")
-                })?;
-            ensure!(
-                audio.len() as u64 <= MAX_AUDIO_BYTES,
-                "The narration is too large"
-            );
+        let mut body = serde_json::json!({"text": piece, "model_id": self.voice.settings.model});
+        if !self.previous.is_empty() {
+            body["previous_request_ids"] = serde_json::json!(self.previous);
         }
+        let mut response = self
+            .voice
+            .agent
+            .post(&url)
+            .header("xi-api-key", self.key.clone())
+            .header("Accept", "audio/mpeg")
+            .header("Content-Type", "application/json")
+            .send(body.to_string())
+            // Error sources can echo headers; report the failure only.
+            .map_err(|_| anyhow!("The voice service could not be reached"))?;
+        ensure!(
+            response.status().is_success(),
+            "The voice service refused the request (HTTP {})",
+            response.status().as_u16()
+        );
+        if let Some(id) = response
+            .headers()
+            .get("request-id")
+            .and_then(|id| id.to_str().ok())
+            .filter(|id| !id.is_empty() && id.len() <= 128)
+        {
+            self.previous.push_back(id.to_owned());
+            if self.previous.len() > STITCHED {
+                self.previous.pop_front();
+            }
+        }
+        let mut audio = Vec::new();
+        response
+            .body_mut()
+            .with_config()
+            .limit(MAX_AUDIO_BYTES)
+            .reader()
+            .read_to_end(&mut audio)
+            .map_err(|_| anyhow!("The voice service's audio could not be read within limits"))?;
+        ensure!(!audio.is_empty(), "The voice service returned no audio");
         Ok(Audio {
             mime: "audio/mpeg",
             bytes: audio,
@@ -596,16 +833,40 @@ mod tests {
     /// Hands back what it was asked to read, to show what reached the voice.
     struct Echo;
 
-    impl Narrator for Echo {
-        fn narrate(&self, text: &str, _: &AtomicBool) -> Result<Audio> {
+    impl Voice for Echo {
+        fn start(&self, _: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
+            Ok(Box::new(Echo))
+        }
+    }
+
+    impl Reading for Echo {
+        fn read(&mut self, piece: &str, _: &AtomicBool) -> Result<Audio> {
             Ok(Audio {
                 mime: "text/plain",
-                bytes: text.as_bytes().to_vec(),
+                bytes: piece.as_bytes().to_vec(),
             })
         }
     }
 
-    fn rewriter(script: &str, timeout: u64) -> (tempfile::TempDir, Rewritten<Echo>) {
+    /// Each piece read, as text, and how long after the start it came.
+    fn parts(narrator: &Narrator, text: &str) -> (Vec<(String, Duration)>, Result<()>) {
+        let started = Instant::now();
+        let mut parts = Vec::new();
+        let result = narrator.narrate(text, &AtomicBool::new(false), &mut |audio| {
+            parts.push((
+                String::from_utf8(audio.bytes.clone()).unwrap(),
+                started.elapsed(),
+            ));
+            Ok(())
+        });
+        (parts, result)
+    }
+
+    fn texts(parts: &[(String, Duration)]) -> Vec<&str> {
+        parts.iter().map(|(text, _)| text.as_str()).collect()
+    }
+
+    fn rewriter(script: &str, timeout: u64) -> (tempfile::TempDir, Narrator) {
         let directory = tempfile::tempdir().unwrap();
         let settings = RewriteSettings {
             provider: None,
@@ -614,46 +875,119 @@ mod tests {
             command: vec!["/bin/sh".into(), "-c".into(), script.into()],
             timeout_seconds: timeout,
         };
-        let rewritten = Rewritten::new(Echo, &settings, directory.path().join("rewrite")).unwrap();
-        (directory, rewritten)
+        let rewrite = Rewrite::new(&settings, directory.path().join("rewrite")).unwrap();
+        (directory, Narrator::new(Box::new(Echo), Some(rewrite)))
     }
 
     #[test]
     fn replies_are_rewritten_for_listening_in_a_private_folder_never_as_agents() {
-        let (directory, rewritten) = rewriter(
+        let (directory, narrator) = rewriter(
             "input=$(cat); case \"$input\" in *'Reply:'*'**Done**'*) ;; *) exit 3;; esac; \
              printf '%s' \"$MUXSCOPE_INTERNAL\" > marker; echo '  Done, spoken.  '",
             10,
         );
-        let audio = rewritten
-            .narrate("**Done**", &AtomicBool::new(false))
-            .unwrap();
-        assert_eq!(audio.bytes, b"Done, spoken.");
+        let (parts, result) = parts(&narrator, "**Done**");
+        result.unwrap();
+        assert_eq!(texts(&parts), ["Done, spoken."]);
         let marker = directory.path().join("rewrite/marker");
         assert_eq!(std::fs::read_to_string(marker).unwrap(), "1");
     }
 
     #[test]
-    fn a_failed_or_slow_rewrite_reads_the_reply_as_it_was() {
+    fn pieces_are_read_while_the_rewrite_is_still_writing() {
+        let first = format!("First {}.", "a".repeat(300));
+        let (_directory, narrator) = rewriter(
+            &format!("cat >/dev/null; echo '{first}'; sleep 2; echo 'Second. Third.'"),
+            10,
+        );
+        let (parts, result) = parts(&narrator, "Reply.");
+        result.unwrap();
+        assert_eq!(texts(&parts), [first.as_str(), "Second. Third."]);
+        assert!(parts[0].1 < Duration::from_millis(1500), "{:?}", parts[0].1);
+        assert!(parts[1].1 >= Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_failed_or_slow_rewrite_reads_the_reply_prose_unless_some_was_read() {
+        let reply = "# As is\n\n```\ncode\n```\n";
         let (_failed, failing) = rewriter("cat >/dev/null; exit 1", 10);
-        assert_eq!(
-            failing
-                .narrate("As is.", &AtomicBool::new(false))
-                .unwrap()
-                .bytes,
-            b"As is."
-        );
-        let (_slow, slow) = rewriter("sleep 30", 5);
+        let (read, result) = parts(&failing, reply);
+        result.unwrap();
+        assert_eq!(texts(&read), ["As is."]);
+        let (_empty, empty) = rewriter("cat >/dev/null; echo '  '", 10);
+        assert_eq!(texts(&parts(&empty, reply).0), ["As is."]);
+        let (_slow, mut slow) = rewriter("sleep 30", 5);
+        slow.rewrite.as_mut().unwrap().timeout = Duration::from_millis(200);
         let started = Instant::now();
-        let mut slow = slow;
-        slow.timeout = Duration::from_millis(200);
-        assert_eq!(
-            slow.narrate("As is.", &AtomicBool::new(false))
-                .unwrap()
-                .bytes,
-            b"As is."
-        );
+        assert_eq!(texts(&parts(&slow, reply).0), ["As is."]);
         assert!(started.elapsed() < Duration::from_secs(5));
+        // Once a piece was heard, starting over would repeat it.
+        let first = format!("First {}.", "a".repeat(300));
+        let (_partway, partway) = rewriter(&format!("cat >/dev/null; echo '{first}'; exit 1"), 10);
+        let (read, result) = parts(&partway, reply);
+        assert_eq!(texts(&read), [first.as_str()]);
+        assert!(result.unwrap_err().to_string().contains("partway"));
+    }
+
+    #[test]
+    fn readings_are_cached_by_reply() {
+        let (_directory, narrator) = rewriter("cat >/dev/null; date +%s%N", 10);
+        let first = parts(&narrator, "Reply.").0;
+        assert_eq!(parts(&narrator, "Reply.").0[0].0, first[0].0);
+        assert_ne!(parts(&narrator, "Another.").0[0].0, first[0].0);
+    }
+
+    #[test]
+    fn claude_events_give_only_the_answer_text() {
+        let delta = |kind: &str, text: &str| {
+            serde_json::json!({"type":"stream_event","event":{"type":"content_block_delta",
+                "delta":{"type":kind,"text":text,"thinking":text}}})
+            .to_string()
+        };
+        assert_eq!(
+            super::delta(&delta("text_delta", "Hi.")).as_deref(),
+            Some("Hi.")
+        );
+        assert_eq!(super::delta(&delta("thinking_delta", "Hmm")), None);
+        assert_eq!(
+            super::delta(r#"{"type":"result","result":"Hi."}"#),
+            None,
+            "the final result repeats the text"
+        );
+        assert_eq!(super::delta("not json"), None);
+    }
+
+    #[test]
+    fn the_first_piece_is_short_and_later_ones_grow() {
+        let sentence = |n: usize| format!("Sentence {n} {}. ", "x".repeat(88));
+        let text: String = (0..80).map(sentence).collect();
+        let mut pieces = Pieces::default();
+        let mut all = Vec::new();
+        // Written a few characters at a time, as a model streams it.
+        for chunk in text.as_bytes().chunks(7) {
+            all.extend(pieces.push(std::str::from_utf8(chunk).unwrap()));
+        }
+        all.extend(pieces.finish());
+        let lengths: Vec<usize> = all.iter().map(|piece| piece.chars().count()).collect();
+        assert!((250..400).contains(&lengths[0]), "{lengths:?}");
+        assert!((1_000..1_200).contains(&lengths[1]), "{lengths:?}");
+        assert!(lengths.iter().all(|length| *length <= CHUNK_CHARS));
+        assert_eq!(all.join(" "), text.trim());
+        assert!(all.iter().all(|piece| piece.ends_with('.')));
+    }
+
+    #[test]
+    fn sentences_end_at_marks_followed_by_space_and_overlong_ones_split_at_words() {
+        assert_eq!(sentence_end("Version 1.1 is out. Next"), Some(19));
+        assert_eq!(sentence_end("He said \"done.\" Then"), Some(15));
+        assert_eq!(sentence_end("Line\nnext"), Some(5));
+        assert_eq!(sentence_end("Not yet."), None, "more may follow");
+        let mut pieces = Pieces::default();
+        let long = "word ".repeat(1_000);
+        let mut all = pieces.push(&long);
+        all.extend(pieces.finish());
+        assert!(all.len() == 2 && all.iter().all(|piece| piece.len() <= CHUNK_CHARS));
+        assert!(Pieces::default().finish().is_empty());
     }
 
     #[test]
@@ -681,6 +1015,12 @@ mod tests {
         assert!(
             claude
                 .windows(2)
+                .any(|pair| pair == ["--output-format", "stream-json"])
+        );
+        assert!(claude.contains(&"--include-partial-messages".to_owned()));
+        assert!(
+            claude
+                .windows(2)
                 .any(|pair| pair == ["--setting-sources", ""])
         );
         assert!(claude.contains(&"--strict-mcp-config".to_owned()));
@@ -695,18 +1035,11 @@ mod tests {
             omp.contains(&"--no-extensions".to_owned())
                 && omp.contains(&"--thinking=low".to_owned())
         );
+        assert!(preset(RewriteProvider::Claude, None).events());
+        assert!(!preset(RewriteProvider::Codex, None).events());
         let mut both = preset(RewriteProvider::Claude, None);
         both.command = vec!["x".into()];
         assert!(both.argv().is_err());
-    }
-
-    #[test]
-    fn long_text_splits_at_sentences_and_overlong_ones_at_words() {
-        let text = "One. Two is longer! Three?";
-        assert_eq!(chunks(text, 15), ["One.", "Two is longer!", "Three?"]);
-        assert_eq!(chunks("a b c d e f", 4), ["a b", "c d", "e f"]);
-        assert_eq!(chunks("Short.", 100), ["Short."]);
-        assert!(chunks("  ", 10).is_empty());
     }
 
     #[test]
@@ -724,12 +1057,12 @@ mod tests {
     }
 
     /// A loopback stand-in for the voice service: checks the key, voice, and
-    /// body, counts requests, and answers with fake MP3 bytes.
-    fn service(status: u16) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    /// model, answers with fake MP3 bytes and a request ID, and keeps each body.
+    fn service(status: u16) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let seen = count.clone();
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let seen = bodies.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
@@ -761,46 +1094,86 @@ mod tests {
                 );
                 assert_eq!(key, "secret-key");
                 assert_eq!(body["model_id"], "eleven_multilingual_v2");
-                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let audio = format!("MP3[{}]", body["text"].as_str().unwrap());
+                let mut bodies = seen.lock().unwrap();
+                bodies.push(body);
                 write!(
                     stream,
-                    "HTTP/1.1 {status} X\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{audio}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: audio/mpeg\r\nrequest-id: r{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{audio}",
+                    bodies.len(),
                     audio.len()
                 )
                 .unwrap();
             }
         });
-        (format!("http://{address}/v1/text-to-speech"), count)
+        (format!("http://{address}/v1/text-to-speech"), bodies)
     }
 
     #[test]
-    fn elevenlabs_narrates_each_piece_and_replays_from_cache() {
-        let (endpoint, count) = service(200);
-        let narrator = Cached::new(ElevenLabs::new(&settings("printf secret-key"), &endpoint));
-        let stop = AtomicBool::new(false);
-        let audio = narrator.narrate("Hello there.", &stop).unwrap();
-        assert_eq!(audio.mime, "audio/mpeg");
-        assert_eq!(audio.bytes, b"MP3[Hello there.]");
-        narrator.narrate("Hello there.", &stop).unwrap();
-        assert_eq!(
-            count.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "a replay is cached"
+    fn elevenlabs_reads_each_piece_after_the_ones_before_and_replays_from_cache() {
+        let (endpoint, seen) = service(200);
+        let narrator = Narrator::new(
+            Box::new(ElevenLabs::new(&settings("printf secret-key"), &endpoint)),
+            None,
         );
-        let long = format!("{}. {}.", "a".repeat(4_000), "b".repeat(4_000));
-        let audio = ElevenLabs::new(&settings("printf secret-key"), &endpoint)
-            .narrate(&long, &stop)
+        let text: String = (0..60)
+            .map(|n| format!("Sentence {n} {}. ", "x".repeat(88)))
+            .collect();
+        let mut read = Vec::new();
+        let mut collect = |audio: &Audio| {
+            assert_eq!(audio.mime, "audio/mpeg");
+            read.push(String::from_utf8(audio.bytes.clone()).unwrap());
+            Ok(())
+        };
+        narrator
+            .narrate(&text, &AtomicBool::new(false), &mut collect)
             .unwrap();
-        assert!(audio.bytes.starts_with(b"MP3[aaa") && audio.bytes.ends_with(b"bb.]"));
-        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 3);
+        let bodies = seen.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 4);
+        assert!(read[0].starts_with("MP3[Sentence 0 ") && read.len() == 4);
+        assert!(bodies[0].get("previous_request_ids").is_none());
+        assert_eq!(bodies[1]["previous_request_ids"], serde_json::json!(["r1"]));
+        assert_eq!(
+            bodies[3]["previous_request_ids"],
+            serde_json::json!(["r1", "r2", "r3"])
+        );
+        let mut replayed = Vec::new();
+        narrator
+            .narrate(&text, &AtomicBool::new(false), &mut |audio| {
+                replayed.push(String::from_utf8(audio.bytes.clone()).unwrap());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(replayed, read, "a replay sends every part again");
+        assert_eq!(seen.lock().unwrap().len(), 4, "a replay is cached");
+    }
+
+    #[test]
+    fn a_closed_listener_ends_the_reading() {
+        let (endpoint, bodies) = service(200);
+        let narrator = Narrator::new(
+            Box::new(ElevenLabs::new(&settings("printf secret-key"), &endpoint)),
+            None,
+        );
+        let text: String = (0..60).map(|n| format!("Sentence {n}. ")).collect();
+        let error = narrator
+            .narrate(&text, &AtomicBool::new(false), &mut |_| {
+                bail!("The app left")
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), "The app left");
+        assert_eq!(bodies.lock().unwrap().len(), 1);
     }
 
     #[test]
     fn refusals_report_status_without_the_key() {
         let (endpoint, _) = service(401);
-        let error = ElevenLabs::new(&settings("printf secret-key"), &endpoint)
-            .narrate("Hi.", &AtomicBool::new(false))
+        let narrator = Narrator::new(
+            Box::new(ElevenLabs::new(&settings("printf secret-key"), &endpoint)),
+            None,
+        );
+        let error = narrator
+            .narrate("Hi.", &AtomicBool::new(false), &mut |_| Ok(()))
             .unwrap_err()
             .to_string();
         assert!(
