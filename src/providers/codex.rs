@@ -1,3 +1,4 @@
+use super::info::{self, ContextUse, Credits, Info, Limit, Model, Records, Tokens};
 use super::{
     ProgressBlocks, SessionLayout, TurnEvent, complete_line, header_identity, safe_session_id,
 };
@@ -47,6 +48,227 @@ pub(super) fn session_header(reader: &mut impl BufRead, id: &str) -> Option<(Str
 
 pub(super) fn resume_arguments(id: &str) -> Vec<&str> {
     vec!["resume", id]
+}
+
+/// Codex's default limit, the one with no model or feature of its own.
+const DEFAULT_LIMIT: &str = "codex";
+/// The most limit IDs kept.
+const LIMIT_IDS: usize = 8;
+
+/// The rate limits Codex last reported for one limit ID.
+struct Bucket {
+    id: String,
+    scope: Option<String>,
+    windows: Vec<Limit>,
+}
+
+/// What a Codex rollout says about the model, context, and usage.
+#[derive(Default)]
+pub(super) struct Usage {
+    provider: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    summary: Option<String>,
+    mode: Option<String>,
+    at: Option<i64>,
+    context: Option<ContextUse>,
+    /// Totals of earlier process lifetimes: Codex counts each one from zero.
+    carried: Tokens,
+    lifetime: Tokens,
+    reported: Option<u64>,
+    responses: u64,
+    buckets: Vec<Bucket>,
+    plan: Option<String>,
+    credits: Option<Credits>,
+}
+
+impl Records for Usage {
+    const MARKERS: &'static [&'static str] = &[
+        "\"type\":\"session_meta\"",
+        "\"type\":\"turn_context\"",
+        "\"type\":\"token_count\"",
+    ];
+
+    fn observe(&mut self, record: &Value, session_id: &str) {
+        let payload = &record["payload"];
+        match record["type"].as_str() {
+            Some("session_meta") if payload["id"].as_str() == Some(session_id) => {
+                self.provider = info::label(&payload["model_provider"]);
+            }
+            Some("turn_context") => {
+                if let Some(model) = info::label(&payload["model"]) {
+                    self.model = Some(model);
+                }
+                self.effort = info::label(&payload["effort"]);
+                self.summary = info::label(&payload["summary"]);
+                self.mode = info::label(&payload["collaboration_mode"]["mode"]);
+                self.at = info::timestamp_ms(record).or(self.at);
+            }
+            Some("event_msg") if payload["type"] == "token_count" => {
+                let at = info::timestamp_ms(record);
+                if payload["info"].is_object() {
+                    self.token_count(&payload["info"]);
+                    self.at = at.or(self.at);
+                }
+                if payload["rate_limits"].is_object() {
+                    self.rate_limits(&payload["rate_limits"], at);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn info(&self, complete: bool, _: &Path) -> Info {
+        let model = self.model.as_deref().map(|id| {
+            let mut model = Model::new(id);
+            model.provider = self.provider.clone();
+            model.effort = self.effort.clone();
+            let mut detail = Vec::new();
+            match self.summary.as_deref() {
+                Some("none") => detail.push("no reasoning summaries".to_owned()),
+                Some(summary) if summary != "auto" => {
+                    detail.push(format!("{summary} reasoning summaries"));
+                }
+                _ => {}
+            }
+            if let Some(mode) = self.mode.as_deref().filter(|mode| *mode != "default") {
+                detail.push(format!("{mode} mode"));
+            }
+            model.detail = (!detail.is_empty()).then(|| detail.join(", "));
+            model
+        });
+        let mut totals = self.carried;
+        totals.add(self.lifetime);
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut buckets: Vec<&Bucket> = self.buckets.iter().collect();
+        buckets.sort_by_key(|bucket| bucket.id != DEFAULT_LIMIT);
+        let limits = buckets
+            .into_iter()
+            .flat_map(|bucket| {
+                bucket.windows.iter().map(|window| Limit {
+                    scope: bucket.scope.clone(),
+                    ..window.clone()
+                })
+            })
+            // Once a window resets, what it holds since is unknown.
+            .filter(|limit| limit.resets_at_ms.is_none_or(|resets| resets > now))
+            .collect();
+        Info {
+            as_of_ms: self.at,
+            model,
+            context: self.context,
+            session: (complete && self.reported.is_some())
+                .then(|| totals.session(self.responses, None)),
+            limits,
+            plan: self.plan.clone(),
+            credits: self.credits.clone(),
+            ..Info::default()
+        }
+    }
+}
+
+impl Usage {
+    fn token_count(&mut self, counted: &Value) {
+        let last = &counted["last_token_usage"];
+        let total = &counted["total_token_usage"];
+        if let Some(reported) = total["total_tokens"].as_u64() {
+            match self.reported {
+                Some(previous) if previous == reported => {}
+                // A resumed process starts again from its first response.
+                Some(previous)
+                    if reported < previous || last["total_tokens"].as_u64() == Some(reported) =>
+                {
+                    self.carried.add(self.lifetime);
+                    self.responses += 1;
+                }
+                _ => self.responses += 1,
+            }
+            self.lifetime = tokens(total);
+            self.reported = Some(reported);
+        }
+        if last.is_object() {
+            // Codex's own measure: reasoning leaves the context after its turn.
+            let used = last["total_tokens"]
+                .as_u64()
+                .unwrap_or_else(|| {
+                    info::count(&last["input_tokens"]) + info::count(&last["output_tokens"])
+                })
+                .saturating_sub(info::count(&last["reasoning_output_tokens"]));
+            self.context = Some(ContextUse {
+                used,
+                window: counted["model_context_window"]
+                    .as_u64()
+                    .filter(|window| *window > 0),
+            });
+        }
+    }
+
+    fn rate_limits(&mut self, limits: &Value, at: Option<i64>) {
+        if let Some(plan) = info::label(&limits["plan_type"]) {
+            self.plan = Some(plan);
+        }
+        let credits = &limits["credits"];
+        if credits.is_object() {
+            let unlimited = credits["unlimited"] == true;
+            self.credits = (unlimited || credits["has_credits"] == true).then(|| Credits {
+                balance: info::label(&credits["balance"]).or_else(|| {
+                    credits["balance"]
+                        .as_f64()
+                        .map(|balance| balance.to_string())
+                }),
+                unlimited,
+            });
+        }
+        let id = info::label(&limits["limit_id"]).unwrap_or_else(|| DEFAULT_LIMIT.to_owned());
+        let windows = ["primary", "secondary"]
+            .into_iter()
+            .filter_map(|key| {
+                let window = &limits[key];
+                let used = window["used_percent"]
+                    .as_f64()
+                    .filter(|used| used.is_finite())?;
+                let minutes = window["window_minutes"]
+                    .as_u64()
+                    .filter(|minutes| *minutes > 0);
+                Some(Limit {
+                    name: minutes.map_or_else(|| key.to_owned(), info::window_name),
+                    scope: None,
+                    used_percent: used,
+                    window_minutes: minutes,
+                    resets_at_ms: window["resets_at"]
+                        .as_i64()
+                        .map(|seconds| seconds.saturating_mul(1000)),
+                    as_of_ms: at,
+                })
+            })
+            .collect();
+        let bucket = Bucket {
+            scope: info::label(&limits["limit_name"])
+                .or_else(|| (id != DEFAULT_LIMIT).then(|| id.clone())),
+            id,
+            windows,
+        };
+        if let Some(existing) = self.buckets.iter_mut().find(|known| known.id == bucket.id) {
+            *existing = bucket;
+        } else if self.buckets.len() < LIMIT_IDS {
+            self.buckets.push(bucket);
+        }
+    }
+}
+
+/// Codex counts cached and cache-written tokens within the input.
+fn tokens(usage: &Value) -> Tokens {
+    let cached = info::count(&usage["cached_input_tokens"]);
+    let written = info::count(&usage["cache_write_input_tokens"]);
+    Tokens {
+        input: info::count(&usage["input_tokens"])
+            .saturating_sub(cached)
+            .saturating_sub(written),
+        output: info::count(&usage["output_tokens"]),
+        cache_read: cached,
+        cache_write: written,
+        reasoning: usage["reasoning_output_tokens"].as_u64(),
+    }
 }
 
 /// The Codex thread name for this exact ID, from the session index beside `sessions/`.

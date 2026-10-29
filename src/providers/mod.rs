@@ -4,6 +4,7 @@
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod detect;
+pub(crate) mod info;
 pub(crate) mod omp;
 pub(crate) mod opencode;
 pub(crate) mod sessions;

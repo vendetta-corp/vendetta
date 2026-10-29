@@ -1,3 +1,4 @@
+use super::info::{self, ContextUse, Info, Limit, Model, Records, Tokens};
 use super::{ProgressBlocks, SessionLayout, TurnEvent, complete_line, header_identity};
 use crate::mcp_messages::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_MESSAGE_ID_BYTES, Message,
@@ -463,9 +464,375 @@ pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
         .collect()
 }
 
+/// The beta that gave older models a million-token window.
+const LONG_CONTEXT_BETA: &str = "context-1m-2025-08-07";
+/// The model of responses Claude Code made up itself, such as API errors.
+const SYNTHETIC_MODEL: &str = "<synthetic>";
+/// Responses kept by message ID: Claude Code writes one response as
+/// consecutive records, one per content block, each with the same usage.
+const RECENT_RESPONSES: usize = 16;
+/// The most of Claude Code's cached model catalog and global configuration read.
+const CATALOG_BYTES: u64 = 1024 * 1024;
+const ACCOUNT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// What Claude Code's root records say about the model, context, and usage.
+#[derive(Default)]
+pub(super) struct Usage {
+    model: Option<String>,
+    requested: Option<String>,
+    effort: Option<String>,
+    turn_effort: Option<String>,
+    thinking: Option<String>,
+    fast: bool,
+    long_context: bool,
+    context: Option<u64>,
+    at: Option<i64>,
+    totals: Tokens,
+    responses: u64,
+    recent: std::collections::VecDeque<(String, Tokens)>,
+    /// Claude Code's own cost for the session, until a response follows it.
+    cost: Option<f64>,
+}
+
+impl Records for Usage {
+    const MARKERS: &'static [&'static str] = &[
+        "\"type\":\"assistant\"",
+        "\"type\":\"api-request\"",
+        "\"type\":\"cost-state\"",
+    ];
+
+    fn observe(&mut self, record: &Value, session_id: &str) {
+        if record["sessionId"].as_str() != Some(session_id) {
+            return;
+        }
+        match record["type"].as_str() {
+            Some("assistant") if record["isSidechain"] == false => self.response(record),
+            Some("api-request")
+                if record["querySource"]
+                    .as_str()
+                    .is_some_and(|source| source.starts_with("repl_main_thread")) =>
+            {
+                self.long_context = record["params"]["betas"]
+                    .as_array()
+                    .is_some_and(|betas| betas.iter().any(|beta| beta == LONG_CONTEXT_BETA));
+            }
+            // Written when a session stops: everything it cost, side models
+            // and subagents included.
+            Some("cost-state") => {
+                self.cost = record["totalCostUSD"]
+                    .as_f64()
+                    .filter(|cost| cost.is_finite() && *cost >= 0.0);
+            }
+            _ => {}
+        }
+    }
+
+    fn info(&self, complete: bool, transcript: &Path) -> Info {
+        let config = config_root(transcript);
+        let catalog = config.as_deref().map(catalog).unwrap_or_default();
+        let listed = self
+            .model
+            .as_deref()
+            .and_then(|id| catalog.iter().find(|entry| entry.id == id));
+        let model = self.model.as_deref().map(|id| {
+            let mut model = Model::new(id);
+            if let Some(name) = listed.and_then(|entry| entry.name.clone()) {
+                model.name = name;
+            }
+            model.effort = self.effort.clone();
+            let mut detail = Vec::new();
+            if self.fast {
+                detail.push("fast mode".to_owned());
+            }
+            if let Some(turn) = self
+                .turn_effort
+                .as_ref()
+                .filter(|turn| self.effort.as_ref() != Some(*turn))
+            {
+                detail.push(format!("{turn} effort this turn"));
+            }
+            if let Some(thinking) = &self.thinking {
+                detail.push(format!("thinking {thinking}"));
+            }
+            model.detail = (!detail.is_empty()).then(|| detail.join(", "));
+            model
+        });
+        // `[1m]` is Claude Code's documented suffix for the million-token window.
+        let long = self.long_context
+            || [&self.requested, &self.model]
+                .into_iter()
+                .flatten()
+                .any(|id| id.ends_with("[1m]"));
+        let window = if long {
+            Some(1_000_000)
+        } else {
+            listed.and_then(|entry| entry.window)
+        };
+        let account = config.as_deref().and_then(account);
+        Info {
+            as_of_ms: self.at,
+            model,
+            context: self.context.map(|used| ContextUse { used, window }),
+            session: complete.then(|| self.totals.session(self.responses, self.cost)),
+            limits: account
+                .as_ref()
+                .map(|account| account.limits.clone())
+                .unwrap_or_default(),
+            plan: account.and_then(|account| account.plan),
+            ..Info::default()
+        }
+    }
+}
+
+impl Usage {
+    fn response(&mut self, record: &Value) {
+        let message = &record["message"];
+        let usage = &message["usage"];
+        let Some(model) = info::label(&message["model"]).filter(|model| model != SYNTHETIC_MODEL)
+        else {
+            return;
+        };
+        if record["isUnmetered"] == true || !usage.is_object() {
+            return;
+        }
+        let tokens = Tokens {
+            input: info::count(&usage["input_tokens"]),
+            output: info::count(&usage["output_tokens"]),
+            cache_read: info::count(&usage["cache_read_input_tokens"]),
+            cache_write: info::count(&usage["cache_creation_input_tokens"]),
+            reasoning: usage["output_tokens_details"]["thinking_tokens"].as_u64(),
+        };
+        let id = message["id"]
+            .as_str()
+            .or_else(|| record["requestId"].as_str())
+            .unwrap_or_default();
+        match self
+            .recent
+            .iter_mut()
+            .find(|(seen, _)| !id.is_empty() && seen == id)
+        {
+            Some((_, counted)) => {
+                self.totals.subtract(*counted);
+                *counted = tokens;
+            }
+            None => {
+                self.responses += 1;
+                if self.recent.len() == RECENT_RESPONSES {
+                    self.recent.pop_front();
+                }
+                self.recent.push_back((id.to_owned(), tokens));
+            }
+        }
+        self.totals.add(tokens);
+        self.cost = None;
+        if self.model.as_deref() != Some(model.as_str()) {
+            self.thinking = None;
+        }
+        if let Some(display) = info::label(&record["thinkingDisplay"]) {
+            self.thinking = Some(display);
+        }
+        self.model = Some(model);
+        self.requested = info::label(&record["requestedModel"]);
+        self.effort = info::label(&record["effort"]);
+        self.turn_effort = info::label(&record["perTurnEffort"]);
+        self.fast = usage["speed"] == "fast";
+        self.context = Some(context_tokens(usage));
+        self.at = info::timestamp_ms(record).or(self.at);
+    }
+}
+
+/// The context a response leaves, as Claude Code counts it: the prompt and
+/// the reply of its last model iteration, advisor and compaction ones aside.
+fn context_tokens(usage: &Value) -> u64 {
+    let prompt = |usage: &Value| {
+        info::count(&usage["input_tokens"])
+            + info::count(&usage["cache_creation_input_tokens"])
+            + info::count(&usage["cache_read_input_tokens"])
+    };
+    let total = |usage: &Value| prompt(usage) + info::count(&usage["output_tokens"]);
+    if prompt(usage) == 0 {
+        return total(usage);
+    }
+    usage["iterations"]
+        .as_array()
+        .and_then(|iterations| {
+            iterations.iter().rev().find(|iteration| {
+                !matches!(
+                    iteration["type"].as_str(),
+                    Some("advisor_message" | "compaction")
+                )
+            })
+        })
+        .filter(|iteration| {
+            matches!(
+                iteration["type"].as_str(),
+                Some("message" | "fallback_message")
+            ) && [
+                "input_tokens",
+                "output_tokens",
+                "cache_creation_input_tokens",
+                "cache_read_input_tokens",
+            ]
+            .iter()
+            .all(|key| iteration[*key].is_u64())
+                && prompt(iteration) > 0
+        })
+        .map_or_else(|| total(usage), total)
+}
+
+/// Claude Code's configuration folder, holding the `projects` folder of a transcript.
+fn config_root(transcript: &Path) -> Option<PathBuf> {
+    let projects = transcript.parent()?.parent()?;
+    (projects.file_name()? == "projects")
+        .then(|| projects.parent().map(Path::to_path_buf))
+        .flatten()
+}
+
+/// One model of Claude Code's cached catalog.
+struct Listed {
+    id: String,
+    name: Option<String>,
+    window: Option<u64>,
+    fetched: i64,
+}
+
+/// The models Claude Code's cached catalogs list, the newest catalog first.
+fn catalog(config: &Path) -> Vec<Listed> {
+    let Ok(entries) = fs::read_dir(config.join("cache/model-catalog")) else {
+        return Vec::new();
+    };
+    let mut listed = Vec::new();
+    for entry in entries.flatten().take(32) {
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let Some(value) = info::read_json(&path, CATALOG_BYTES) else {
+            continue;
+        };
+        let fetched = value["fetchedAt"].as_i64().unwrap_or(0);
+        for models in [
+            &value["catalog"]["config"]["models"],
+            &value["document"]["surfaces"]["cc"]["model_selector_config"]["models"],
+        ] {
+            for model in models.as_array().into_iter().flatten() {
+                let Some(id) = info::label(&model["id"]) else {
+                    continue;
+                };
+                listed.push(Listed {
+                    id,
+                    name: info::label(&model["name"]),
+                    window: model["runtime"]["max_input_tokens"]
+                        .as_u64()
+                        .or_else(|| model["context_window"].as_u64())
+                        .filter(|window| *window > 0),
+                    fetched,
+                });
+            }
+        }
+    }
+    listed.sort_by_key(|entry| std::cmp::Reverse(entry.fetched));
+    listed
+}
+
+/// The plan and usage limits Claude Code last fetched for its signed-in account.
+struct Account {
+    plan: Option<String>,
+    limits: Vec<Limit>,
+}
+
+/// Claude Code keeps its account in `.claude.json`: inside its configuration
+/// folder when that is set, else in the home folder.
+fn account(config: &Path) -> Option<Account> {
+    let inside = config.join(".claude.json");
+    let path = if inside.is_file() {
+        inside
+    } else {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        (fs::canonicalize(home.join(".claude")).ok()? == config)
+            .then(|| home.join(".claude.json"))?
+    };
+    let value = info::read_json(&path, ACCOUNT_BYTES)?;
+    let account = &value["oauthAccount"];
+    let plan = info::label(&account["organizationType"]).map(|kind| {
+        plan_name(
+            &kind,
+            account["organizationRateLimitTier"]
+                .as_str()
+                .unwrap_or_default(),
+        )
+    });
+    // Claude Code drops a cache another account fetched.
+    let cached = &value["cachedUsageUtilization"];
+    let mut limits = Vec::new();
+    if account["accountUuid"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty() && cached["accountUuid"] == id)
+    {
+        let as_of = cached["fetchedAtMs"].as_i64();
+        let now = chrono::Utc::now().timestamp_millis();
+        for (key, minutes, scope) in [
+            ("five_hour", 300, None),
+            ("seven_day", 10080, None),
+            ("seven_day_opus", 10080, Some("Opus")),
+            ("seven_day_sonnet", 10080, Some("Sonnet")),
+        ] {
+            let window = &cached["utilization"][key];
+            let Some(used) = window["utilization"]
+                .as_f64()
+                .filter(|used| used.is_finite())
+            else {
+                continue;
+            };
+            let resets = window["resets_at"]
+                .as_str()
+                .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+                .map(|stamp| stamp.timestamp_millis());
+            // Once a window resets, what it holds since is unknown.
+            if resets.is_some_and(|resets| resets <= now) {
+                continue;
+            }
+            limits.push(Limit {
+                name: info::window_name(minutes),
+                scope: scope.map(str::to_owned),
+                used_percent: used,
+                window_minutes: Some(minutes),
+                resets_at_ms: resets,
+                as_of_ms: as_of,
+            });
+        }
+    }
+    Some(Account { plan, limits })
+}
+
+/// `claude_max` with tier `default_claude_max_20x` is `max 20x`.
+fn plan_name(kind: &str, tier: &str) -> String {
+    let kind = kind.strip_prefix("claude_").unwrap_or(kind);
+    let multiple = tier.rsplit('_').next().filter(|multiple| {
+        multiple.len() >= 2
+            && multiple.ends_with('x')
+            && multiple[..multiple.len() - 1]
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+    });
+    match multiple {
+        Some(multiple) if tier.contains(kind) => format!("{kind} {multiple}"),
+        _ => kind.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plans_read_as_claude_code_names_them() {
+        assert_eq!(plan_name("claude_max", "default_claude_max_20x"), "max 20x");
+        assert_eq!(plan_name("claude_max", "default_claude_max_5x"), "max 5x");
+        assert_eq!(plan_name("claude_pro", "default_claude_pro"), "pro");
+        assert_eq!(plan_name("claude_team", ""), "team");
+        assert_eq!(plan_name("claude_pro", "default_claude_max_20x"), "pro");
+    }
 
     #[test]
     fn launches_detects_claude_past_env_prefixes() {
