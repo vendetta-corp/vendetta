@@ -131,8 +131,11 @@ struct HistoryRow: View {
                     Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
                         .foregroundStyle(entry.exited ? Color.secondary : Color.primary)
                     Spacer(minLength: 4)
-                    Text(entry.updated, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                        .font(.caption).foregroundStyle(.secondary)
+                    // An agent still starting has no activity yet.
+                    if entry.updated.timeIntervalSince1970 > 0 {
+                        Text(entry.updated, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 HStack(spacing: 6) {
                     Text(entry.project).lineLimit(1)

@@ -163,6 +163,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                      "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running"],
                     ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope",
                      "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor"],
+                    // An agent still starting: no state or activity yet.
+                    ["id": "h-5", "title": "Claude", "provider": "claude", "project": "muxscope",
+                     "state": "unknown", "updated_ms": 0, "conversation_key": "conv-starting"],
                     ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
                      "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach"],
                     ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",

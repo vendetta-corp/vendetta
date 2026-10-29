@@ -248,6 +248,8 @@ const historyEntries = (): J[] => [
     .filter((t) => !t.master)
     .map((t, i) => ({ id: `history-live-${t.id}`, provider: ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: now - i * 7 * minute, conversation_key: `k-${t.id}`, topic: t.id }))
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running")),
+  // An agent still starting: no state or activity yet.
+  { id: "history-starting", provider: "claude", project: "muxscope", title: "Claude", state: "unknown", updated_ms: 0, conversation_key: "k-starting" },
   { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
   { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
 ];

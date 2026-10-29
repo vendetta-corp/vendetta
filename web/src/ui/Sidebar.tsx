@@ -266,7 +266,7 @@ export function HistoryRow({ entry, onResume, query }: { entry: HistoryEntry; on
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
-            <span className="row__time num">{relative(entry.updatedMs)}</span>
+            {entry.updatedMs > 0 && <span className="row__time num">{relative(entry.updatedMs)}</span>}
           </span>
           <span className="row__bottom">
             <span className="row__subtitle">
