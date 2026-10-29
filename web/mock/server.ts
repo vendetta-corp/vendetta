@@ -223,6 +223,8 @@ const delays: Record<string, number> = {};
 const failures: Record<string, { message: string; after: number }> = {};
 /** Conversations resumed into new chats, by chat. */
 const resumed: Record<string, string> = {};
+/** Conversations deleted from history, by conversation key. */
+const deletedHistory = new Set<string>();
 /** Bumped by every reset, so timers of an earlier test do nothing. */
 let generation = 0;
 function later(fn: () => void, ms: number) {
@@ -254,6 +256,7 @@ function reset() {
   for (const k of Object.keys(delays)) delete delays[k];
   for (const k of Object.keys(failures)) delete failures[k];
   for (const k of Object.keys(resumed)) delete resumed[k];
+  deletedHistory.clear();
   generation += 1;
   epoch = "mock-" + Date.now().toString(36);
   log.length = 0;
@@ -273,7 +276,7 @@ const historyEntries = (): J[] => {
     { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
     { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
   ];
-  return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))];
+  return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))].filter((e) => !deletedHistory.has(e.conversation_key));
 };
 
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
@@ -621,7 +624,34 @@ function handle(ws: any, frame: J) {
     }
     case "agents": {
       const ok = (value: J) => setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value })), 400);
+      const fail = (message: string) => setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message })), 400);
       switch (frame.action) {
+        case "delete_plan": {
+          const entry = historyEntries().find((e) => e.id === frame.args?.id);
+          if (!entry) return fail("Unknown history handle; call list_history first");
+          if (entry.state !== "exited") return fail("This agent is still running; stop it, or delete it from its chat");
+          // A chat in the app has a Telegram topic too, as on a server with both.
+          const places = entry.topic ? [{ platform: "telegram", name: entry.title }, { platform: "app", name: entry.title }] : [];
+          return ok({ plan: JSON.stringify({ key: entry.conversation_key, topic: entry.topic ?? null }), title: entry.title, topics: places });
+        }
+        case "delete": {
+          let plan: J = {};
+          try {
+            plan = JSON.parse(frame.args?.plan);
+          } catch {
+            return fail("Invalid deletion plan");
+          }
+          const entry = historyEntries().find((e) => e.conversation_key === plan.key);
+          if (!entry) return fail("This conversation is no longer in the history");
+          if (entry.state !== "exited") return fail("This agent is still running; stop it, or delete it from its chat");
+          if ((entry.topic ?? null) !== plan.topic) return fail("This conversation or its chats changed; review the deletion again");
+          deletedHistory.add(entry.conversation_key);
+          if (entry.topic) {
+            delete topics[entry.topic];
+            emit({ type: "topic_deleted", topic: entry.topic });
+          }
+          return ok({});
+        }
         case "projects":
           return ok({
             sessions: [

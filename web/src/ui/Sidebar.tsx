@@ -4,7 +4,7 @@ import { AudioLines, CalendarClock, Eye, EyeOff, Layers, LayoutGrid, CalendarDay
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
-import { type HistoryEntry, type Launch, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, historyMatches, shownEntry, withLaunches } from "../kit/support";
+import { type DeletionPlan, type HistoryEntry, type Launch, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
@@ -89,6 +89,15 @@ export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   message: `Restores the conversation in a new pane of ${entry.project || "its project"}'s Agents window.`,
   confirm: "Resume",
   onConfirm: () => store.resumeAgent(entry),
+});
+
+export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionPlan): Confirmation => ({
+  title: `Delete ${plan.title || entry.title}?`,
+  items: deletionTargets(plan),
+  message: "The conversation’s files stay on the computer.",
+  confirm: "Delete",
+  danger: true,
+  onConfirm: () => store.deleteConversation(entry, plan),
 });
 
 /**
@@ -275,15 +284,21 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
   );
 }
 
-export function HistoryRow({ entry, onResume, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; query: string }) {
+export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void; query: string }) {
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
+  const deleting = useApp((s) => s.deleting.get(resumeKey(entry)));
   const open = () => {
     if (entry.exited) onResume(entry);
     else if (entry.topic && live) store.show({ kind: "topic", topic: entry.topic });
   };
+  /** The server first says what the deletion removes, for the owner to confirm. */
+  const remove = async () => {
+    const plan = await store.planDeletion(entry);
+    if (plan) onConfirm(historyDeletionConfirmation(entry, plan));
+  };
   return (
-    <div className={cx("row", "row--history", entry.exited && "is-exited")}>
-      <button type="button" className="row__link" onClick={open} disabled={!entry.exited && !live} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
+    <div className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting")} aria-busy={deleting ? true : undefined}>
+      <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
         <Avatar name={entry.title} state={entry.state} size={40} dim={entry.exited} />
         <span className="row__body">
           <span className="row__top">
@@ -299,11 +314,22 @@ export function HistoryRow({ entry, onResume, query }: { entry: HistoryEntry; on
           </span>
         </span>
       </button>
+      {deleting ? (
+        <span className="row__delete">
+          <Spinner size={15} label={deleting === "planning" ? `Preparing to delete ${entry.title}` : `Deleting ${entry.title}`} />
+        </span>
+      ) : (
+        entry.exited && (
+          <button type="button" className="row__delete icon-button icon-button--danger" onClick={remove} aria-label={`Delete ${entry.title}`} title="Delete this conversation">
+            <Trash2 size={15} />
+          </button>
+        )
+      )}
     </div>
   );
 }
 
-function HistoryList({ query, onResume }: { query: string; onResume: (e: HistoryEntry) => void }) {
+function HistoryList({ query, onResume, onConfirm }: { query: string; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
   const history = useApp((s) => s.history);
   const error = useApp((s) => s.historyError);
   const loading = useApp((s) => s.historyLoading);
@@ -322,11 +348,11 @@ function HistoryList({ query, onResume }: { query: string; onResume: (e: History
       {!entries.length && <Empty title={query ? "No matches" : "No history yet"}>{query ? `Nothing in history matches "${query}".` : "Conversations appear here once Muxscope sees them."}</Empty>}
       {live.length > 0 && <div className="list__label">Live</div>}
       {live.map((e) => (
-        <HistoryRow key={e.id} entry={e} onResume={onResume} query={query} />
+        <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
       ))}
       {exited.length > 0 && <div className="list__label">Exited</div>}
       {exited.map((e) => (
-        <HistoryRow key={e.id} entry={e} onResume={onResume} query={query} />
+        <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
       ))}
     </div>
   );
@@ -405,7 +431,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
         <>
           <div className="list__label">Exited</div>
           {exited.map((e) => (
-            <HistoryRow key={e.id} entry={e} onResume={onResume} query={query} />
+            <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
           ))}
         </>
       )}
@@ -690,7 +716,7 @@ export function Sidebar() {
         />
       </div>
       <div className="sidebar__list" ref={list}>
-        {tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} /> : <HistoryList query={query} onResume={onResume} />}
+        {tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} /> : <HistoryList query={query} onResume={onResume} onConfirm={setConfirm} />}
       </div>
       {newAgent && <NewAgentDialog project={newAgent.project} onClose={() => setNewAgent(null)} />}
       {pins && <PinsDialog onClose={() => setPins(false)} />}

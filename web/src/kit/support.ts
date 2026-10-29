@@ -1,5 +1,5 @@
 // Pairing links, reconnect timing, and the agents tools' results.
-import type { AgentState } from "./models";
+import { type AgentState, arr, obj, str } from "./models";
 import type * as Wire from "./wire";
 import type { ChatState, Tree } from "./chatState";
 
@@ -101,6 +101,32 @@ export function parseHistory(value: unknown): HistoryEntry[] {
     conversationKey: entry.conversation_key,
     topic: entry.topic,
   }));
+}
+
+/** What deleting an exited conversation removes; `plan` goes back unchanged once the owner confirms. */
+export interface DeletionPlan {
+  plan: string;
+  title: string;
+  /** Each Telegram topic, Discord channel, and app chat it deletes. */
+  topics: { platform: string; name: string }[];
+}
+
+/** A plan whose topics cannot all be read is no plan: unknown is not none. */
+export function parseDeletionPlan(value: unknown): DeletionPlan | undefined {
+  const fields = obj(value);
+  const plan = str(fields.plan);
+  if (!plan || !Array.isArray(fields.topics)) return undefined;
+  const topics = arr(fields.topics).map((topic) => ({ platform: str(obj(topic).platform), name: str(obj(topic).name) }));
+  if (topics.some((t) => t.platform === undefined || t.name === undefined)) return undefined;
+  return { plan, title: str(fields.title) ?? "", topics: topics as DeletionPlan["topics"] };
+}
+
+const PLACES: Record<string, string> = { telegram: "Telegram topic", discord: "Discord channel", app: "App chat" };
+
+/** What a deletion removes, as its confirmation lists it. */
+export function deletionTargets(plan: DeletionPlan): string[] {
+  if (!plan.topics.length) return ["No chats or topics"];
+  return plan.topics.map((t) => `${PLACES[t.platform] ?? t.platform} “${t.name}”`);
 }
 
 /** A conversation resumed from this app, which reads as starting until the server shows it live. */

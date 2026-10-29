@@ -208,6 +208,8 @@ function CloseGlyph() {
 export interface Confirmation {
   title: string;
   message?: ReactNode;
+  /** What the action affects, listed above the message. */
+  items?: string[];
   confirm: string;
   danger?: boolean;
   /** A text field whose value the confirmation passes on, such as a new name. */
@@ -240,6 +242,13 @@ export function ConfirmDialog({ confirmation, onClose }: { confirmation: Confirm
           <span className="field__label">{confirmation.field.label}</span>
           <input value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && confirm()} autoFocus spellCheck={false} autoComplete="off" />
         </label>
+      )}
+      {confirmation.items && (
+        <ul className="confirm__items">
+          {confirmation.items.map((item, index) => (
+            <li key={index}>{item}</li>
+          ))}
+        </ul>
       )}
       {confirmation.message && <p className="muted">{confirmation.message}</p>}
     </Dialog>

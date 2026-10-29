@@ -817,6 +817,19 @@ input[type="range"] {
 .dialog--confirm {
   width: min(440px, calc(100% - 32px));
 }
+.confirm__items {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.confirm__items li {
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+  overflow-wrap: anywhere;
+}
 .dialog::backdrop {
   background: var(--color-scrim);
 }
@@ -1188,6 +1201,30 @@ input[type="range"] {
 .row__resume {
   color: var(--color-live);
   flex: none;
+}
+.row__delete {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--color-paper-3);
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+span.row__delete {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-control);
+  color: var(--color-muted);
+}
+:root.js .row__delete {
+  opacity: 0;
+}
+.row:hover .row__delete,
+.row.is-deleting .row__delete,
+.row .row__delete:focus-visible {
+  opacity: 1;
 }
 .row__more,
 .row__voice {
@@ -4537,12 +4574,18 @@ button.task__body:hover {
   .message__actions {
     opacity: 1;
   }
+  :root.js .row__delete {
+    opacity: 1;
+  }
 }
 @media (pointer: coarse) {
   .row__more,
   .row__voice,
   .project__more,
   .message__actions {
+    opacity: 1;
+  }
+  :root.js .row__delete {
     opacity: 1;
   }
 }
