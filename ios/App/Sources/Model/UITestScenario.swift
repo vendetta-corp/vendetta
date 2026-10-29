@@ -50,6 +50,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var queueId = 2
     /// Names given with the agents rename action, by chat.
     nonisolated(unsafe) static var names: [String: String] = [:]
+    /// Chats whose agent the stop action ended.
+    nonisolated(unsafe) static var stopped: Set<String> = []
     /// History entries deleted in this run.
     nonisolated(unsafe) static var deleted: Set<String> = []
 
@@ -202,6 +204,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     ["name": "peak-coach", "cwd": "/home/me/projects/peak-coach"],
                     ["name": "shop", "cwd": "/home/me/projects/shop"],
                 ]]
+            case "stop":
+                // As the server: the agent exits and its chat says so; nothing is added to it.
+                let topic = frame["args"]["topic"].string ?? ""
+                Self.stopped.insert(topic)
+                value = [:]
+                renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "rename":
                 // As the server: the chat's new title follows the answer as its topic event.
                 let topic = frame["args"]["topic"].string ?? ""
@@ -316,7 +324,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     static func topic(_ id: String, _ title: String, _ state: String, group: String, master: Bool = false) -> JSON {
         [
-            "id": .string(id), "title": .string(names[id] ?? title), "state": .string(state), "group": .string(group),
+            "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
+            "group": .string(group),
             "master": .bool(master), "read": "0", "created_ms": 0,
         ]
     }

@@ -128,6 +128,8 @@ final class AppModel {
     private(set) var pendingAgents: [PendingAgent] = []
     /// Chats being renamed, until the server answers.
     private(set) var renaming: Set<String> = []
+    /// Chats whose agent is being stopped, until the server answers.
+    private(set) var stopping: Set<String> = []
     private(set) var projects: [ProjectSession] = []
     /// Pinned projects and chats, kept on this device.
     private(set) var pins: Pins = {
@@ -898,6 +900,21 @@ final class AppModel {
         renaming.insert(topic)
         defer { renaming.remove(topic) }
         switch await request("agents", "rename", ["topic": .string(topic), "name": .string(name)]) {
+        case .done:
+            Haptics.success()
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        }
+    }
+
+    /// Ends a chat's agent process with the provider's signal; nothing is typed
+    /// to the agent or added to the chat. Its conversation stays and resumes
+    /// with the next prompt.
+    func stop(topic: String) async {
+        stopping.insert(topic)
+        defer { stopping.remove(topic) }
+        switch await request("agents", "stop", ["topic": .string(topic)]) {
         case .done:
             Haptics.success()
         case .failed(let message), .uncertain(let message):
