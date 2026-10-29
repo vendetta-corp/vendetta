@@ -607,17 +607,19 @@ function handle(ws: any, frame: J) {
       return;
     }
     case "narrate": {
-      // Pieces as the server streams them: a short one first, longer ones while it plays.
+      // Pieces as the server streams them: a short one first, longer ones while it plays. Each
+      // carries the server's estimate of the whole reading's seconds, rough at first and exact with
+      // the last (the pieces last 6 seconds).
       const gap = delays.narration ?? 800;
       const pieces = [
-        { at: 400, seconds: 1.5, freq: 180 },
-        { at: 400 + gap, seconds: 2, freq: 200 },
-        { at: 400 + 2 * gap, seconds: 2.5, freq: 220 },
+        { at: 400, seconds: 1.5, freq: 180, length: 9 },
+        { at: 400 + gap, seconds: 2, freq: 200, length: 7.5 },
+        { at: 400 + 2 * gap, seconds: 2.5, freq: 220, length: 6 },
       ];
       const failure = failures.narrate;
       const sent = pieces.slice(0, failure ? failure.after : pieces.length);
-      sent.forEach(({ at, seconds, freq }, index) =>
-        later(() => out(ws, JSON.stringify({ type: "narration_part", request: frame.request, index, mime: "audio/wav", data: tone(seconds, freq) })), at),
+      sent.forEach(({ at, seconds, freq, length }, index) =>
+        later(() => out(ws, JSON.stringify({ type: "narration_part", request: frame.request, index, mime: "audio/wav", data: tone(seconds, freq), length })), at),
       );
       const result = failure ? { ok: false, message: failure.message } : { ok: true, parts: pieces.length };
       return later(() => out(ws, JSON.stringify({ type: "narration_result", request: frame.request, ...result })), (sent.at(-1)?.at ?? 300) + 100);

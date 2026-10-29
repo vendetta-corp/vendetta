@@ -114,8 +114,8 @@ export interface Outgoing {
   duration?: number;
 }
 
-/** A narration's piece of audio, base64. */
-type NarrationPart = { index: number; mime: string; data: string };
+/** A narration's piece of audio, base64, with the server's estimate of the whole reading's seconds. */
+type NarrationPart = { index: number; mime: string; data: string; length?: number };
 
 export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string } | { kind: "uncertain"; message: string };
 
@@ -946,11 +946,11 @@ export class AppStore {
 
   // MARK: Narration and voice mode
 
-  /** Reads text with the server's voice, handing each piece to `part` as it arrives; resolves with their number once all came. */
-  async narrate(text: string, part: (index: number, audio: Blob) => void): Promise<number | undefined> {
+  /** Reads text with the server's voice, handing each piece to `part` as it arrives with the server's estimate of the whole reading's seconds; resolves with their number once all came. */
+  async narrate(text: string, part: (index: number, audio: Blob, length?: number) => void): Promise<number | undefined> {
     if (!this.state.narration) return undefined;
     // The server bounds a reading itself; long ones take minutes.
-    const outcome = await this.request({ type: "narrate", text }, 300, (p) => part(p.index, base64ToBlob(p.data, p.mime)));
+    const outcome = await this.request({ type: "narrate", text }, 300, (p) => part(p.index, base64ToBlob(p.data, p.mime), p.length));
     if (outcome.kind !== "done") return undefined;
     const parts = (outcome.value as { parts?: unknown }).parts;
     return typeof parts === "number" ? parts : undefined;

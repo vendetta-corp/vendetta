@@ -22,18 +22,20 @@ export class Speaker {
   paused = false;
   progress = 0;
   elapsed = 0;
-  /** The pieces received so far; it grows as more arrive. */
+  /** The reading's length: while pieces are still coming, the server's estimate when it is longer than those received. */
   duration?: number;
   rate: number;
   onChange?: () => void;
   onFinish?: () => void;
-  /** Reads text with the server's voice, handing each piece to `part` as it arrives; resolves with their number once all came. */
-  narrate?: (text: string, part: (index: number, audio: Blob) => void) => Promise<number | undefined>;
+  /** Reads text with the server's voice, handing each piece to `part` as it arrives with the server's estimate of the whole reading's seconds; resolves with their number once all came. */
+  narrate?: (text: string, part: (index: number, audio: Blob, length?: number) => void) => Promise<number | undefined>;
 
   private pieces: Piece[] = [];
   private piece = 0;
   /** The server is still sending pieces. */
   private more = false;
+  /** The latest piece's estimate of the whole reading's seconds. */
+  private estimate?: number;
   /** Played every piece received while more are coming. */
   private stalled = false;
   private generation = 0;
@@ -91,10 +93,12 @@ export class Speaker {
       // Pieces play as they arrive; only a complete reading is kept.
       this.more = true;
       const received: Blob[] = [];
-      const parts = await this.narrate?.(server, (index, audio) => {
+      const parts = await this.narrate?.(server, (index, audio, length) => {
         if (index !== received.length) return;
         received.push(audio);
-        if (live()) this.add(audio, attempt);
+        if (!live()) return;
+        this.estimate = length;
+        this.add(audio, attempt);
       });
       if (parts && parts === received.length) narrationCache.put(server, received);
       if (!live()) return;
@@ -104,6 +108,8 @@ export class Speaker {
         this.loading = false;
         this.speakOnDevice(text);
       } else if (this.stalled) this.finish();
+      // Every piece has come: the length is theirs.
+      else this.measure();
     })();
   }
 
@@ -128,6 +134,7 @@ export class Speaker {
     this.pieces.push(piece);
     if (this.pieces.length === 1) this.begin(attempt);
     else if (this.stalled) this.next();
+    else this.measure();
   }
 
   private async begin(attempt: number) {
@@ -181,12 +188,15 @@ export class Speaker {
 
   private measure() {
     this.elapsed = this.before(this.piece) + (this.audio?.currentTime ?? 0);
-    this.duration = this.before(this.pieces.length) || undefined;
+    const received = this.before(this.pieces.length);
+    // Until every piece has come and been measured, the server's estimate stands for the rest.
+    const exact = !this.more && this.pieces.every((p) => p.duration !== undefined);
+    this.duration = (exact ? received : Math.max(received, this.estimate ?? 0)) || undefined;
     this.progress = this.duration ? Math.min(1, this.elapsed / this.duration) : 0;
     this.changed();
   }
 
-  /** Goes to a time across the pieces received. */
+  /** Goes to a time across the pieces received; past them while more are coming, it waits at their end for the next. */
   private seekTo(time: number) {
     const target = Math.min(Math.max(0, time), this.duration ?? Infinity);
     let index = 0;
@@ -197,12 +207,18 @@ export class Speaker {
       start += length;
       index++;
     }
-    const to = this.pieces[index].audio;
+    const { audio: to, duration } = this.pieces[index];
     if (this.audio !== to) this.audio?.pause();
     this.piece = index;
-    this.stalled = false;
-    to.currentTime = target - start;
-    if (!this.paused) to.play().catch(() => {});
+    if (this.more && duration !== undefined && target - start >= duration) {
+      to.pause();
+      to.currentTime = duration;
+      this.stalled = true;
+    } else {
+      this.stalled = false;
+      to.currentTime = target - start;
+      if (!this.paused) to.play().catch(() => {});
+    }
     this.measure();
   }
 
@@ -311,6 +327,7 @@ export class Speaker {
     this.pieces = [];
     this.piece = 0;
     this.more = false;
+    this.estimate = undefined;
     this.stalled = false;
   }
 
