@@ -1067,7 +1067,7 @@ mod tests {
             .collect();
         let (head, rest) = (sentences[..3].join(" "), sentences[3..].join(" "));
         let (_directory, narrator) = rewriter(
-            &format!("cat >/dev/null; echo '{head}'; sleep 1; echo '{rest}'"),
+            &format!("cat >/dev/null; echo '{head}'; sleep 2; echo '{rest}'"),
             10,
         );
         *narrator.pace.lock().unwrap() = ECHO_PACE;
@@ -1078,7 +1078,7 @@ mod tests {
             .map(|(text, _, _)| text.chars().count() as f64 * ECHO_PACE)
             .sum();
         assert!(
-            parts[0].1 < Duration::from_millis(900),
+            parts[0].1 < Duration::from_millis(1500),
             "read before the rewrite ended"
         );
         assert!(
@@ -1105,7 +1105,10 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         // Once a piece was heard, starting over would repeat it.
         let first = format!("First {}.", "a".repeat(300));
-        let (_partway, partway) = rewriter(&format!("cat >/dev/null; echo '{first}'; exit 1"), 10);
+        let (_partway, partway) = rewriter(
+            &format!("cat >/dev/null; echo '{first}'; sleep 1; exit 1"),
+            10,
+        );
         let (read, result) = parts(&partway, reply);
         assert_eq!(texts(&read), [first.as_str()]);
         assert!(result.unwrap_err().to_string().contains("partway"));
