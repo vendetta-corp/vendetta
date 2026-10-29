@@ -170,6 +170,7 @@ mod tests {
             reply_voice: None,
             reply_photo: None,
             reply_document: None,
+            reply_text: None,
             callback: None,
             media_group_id: Some("PRIVATE_MEDIA".into()),
             album_invalid: false,

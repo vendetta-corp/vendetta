@@ -1359,7 +1359,8 @@ fn owner_text(prompt: &str) -> Option<String> {
             } else if !(line.starts_with("Member ")
                 && line.contains(" replied-to image caption (quoted): ")
                 || line.starts_with("Album member ")
-                    && line.contains(" replied-to voice (transcribed"))
+                    && (line.contains(" replied-to voice (transcribed")
+                        || line.contains(" replied-to message from ")))
             {
                 lines.push(line.to_owned());
             }
@@ -2115,24 +2116,50 @@ impl Hub {
                 "Invalid message text"
             );
         }
-        // Replies resolve to exact messages in the same topic.
+        // Replies resolve to exact messages in the same topic: a question
+        // prompt takes the reply as its answer, a single attachment goes with it,
+        // and a text message is quoted. Clients show each response of a running
+        // turn as its own message, `{id}~{index}`.
         let mut reply_to = None;
         let mut reply_photo = None;
         let mut reply_document = None;
         let mut reply_voice = None;
+        let mut reply_text = None;
         if let Some(target) = &input.reply_to {
-            let message = state
-                .message(&input.topic, target)
-                .context("The replied-to message is no longer available")?
-                .clone();
-            if message.from == Sender::Agent
+            const GONE: &str = "The replied-to message is no longer available";
+            let (id, response) = match target.split_once('~') {
+                Some((id, index)) => (id, Some(index.parse::<usize>().ok().context(GONE)?)),
+                None => (target.as_str(), None),
+            };
+            let message = state.message(&input.topic, id).context(GONE)?.clone();
+            let question = message.from == Sender::Agent
                 && (message.reply_prompt
                     || message.format == TextFormat::Question
                     || message.buttons.iter().flatten().any(|button| {
                         button.data.starts_with("q:") || button.data.starts_with("w:")
-                    }))
-            {
+                    }));
+            if let Some(index) = response {
+                let text = message
+                    .responses
+                    .get(index)
+                    .filter(|_| {
+                        message.from == Sender::Agent && message.format == TextFormat::Progress
+                    })
+                    .context(GONE)?;
+                reply_text = Some(crate::ReplyText {
+                    text: text.clone(),
+                    owner: false,
+                });
+            } else if question {
                 reply_to = Some(target.clone());
+            } else if message.kind == Kind::Text
+                && message.blobs.is_empty()
+                && !message.text.trim().is_empty()
+            {
+                reply_text = Some(crate::ReplyText {
+                    text: message.text.clone(),
+                    owner: message.from == Sender::Owner,
+                });
             }
             // Only a single attachment can be replied to, not an album.
             if let [blob] = message.blobs.as_slice() {
@@ -2253,6 +2280,7 @@ impl Hub {
         first.reply_photo = reply_photo;
         first.reply_document = reply_document;
         first.reply_voice = reply_voice;
+        first.reply_text = reply_text;
         let kind = match blobs.as_slice() {
             [] => Kind::Text,
             [(AttachmentKind::Photo, _)] => Kind::Image,
@@ -2324,6 +2352,7 @@ fn incoming(destination: Destination) -> crate::Incoming {
         reply_voice: None,
         reply_photo: None,
         reply_document: None,
+        reply_text: None,
         callback: None,
         media_group_id: None,
         album_invalid: false,

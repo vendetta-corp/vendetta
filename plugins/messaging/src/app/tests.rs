@@ -210,6 +210,8 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
         .unwrap();
         let update = hub.lock().incoming.pop_front().unwrap();
         assert_eq!(update.reply_to.is_some(), bound);
+        // A prompt takes the reply as its answer; other text is only quoted.
+        assert_eq!(update.reply_text.is_none(), bound);
         assert!(update.authorized && update.message_id.is_some());
     }
     assert!(
@@ -222,6 +224,89 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
         })
         .is_err()
     );
+}
+
+#[test]
+fn text_replies_quote_owner_and_agent_text_and_single_responses() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let submit = |text: Option<&str>, reply_to: &str| {
+        hub.submit(OwnerInput {
+            client_id: "c".into(),
+            topic: topic.clone(),
+            text: text.map(str::to_owned),
+            reply_to: Some(reply_to.into()),
+            attachments: Vec::new(),
+        })
+        .map(|_| hub.lock().incoming.pop_front().unwrap())
+    };
+    let quoted = |update: &crate::Incoming| {
+        update
+            .reply_text
+            .as_ref()
+            .map(|reply| (reply.text.clone(), reply.owner))
+    };
+    let owner = submit(Some("Opening a chat is slow"), "missing")
+        .err()
+        .unwrap();
+    assert!(owner.to_string().contains("no longer available"));
+    let owner = hub
+        .submit(OwnerInput {
+            client_id: "c".into(),
+            topic: topic.clone(),
+            text: Some("Opening a chat is slow".into()),
+            reply_to: None,
+            attachments: Vec::new(),
+        })
+        .unwrap();
+    hub.lock().incoming.clear();
+    let answer = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Fixed **it**","format":"markdown"})),
+        )
+        .unwrap();
+    let progress = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"First step\u{2029}Second step","format":"progress"})),
+        )
+        .unwrap();
+    let update = submit(Some("Did you see this?"), &owner).unwrap();
+    assert_eq!(
+        quoted(&update),
+        Some(("Opening a chat is slow".into(), true))
+    );
+    assert!(update.reply_to.is_none() && update.reply_photo.is_none());
+    assert_eq!(
+        quoted(&submit(Some("Why?"), &answer).unwrap()),
+        Some(("Fixed **it**".into(), false))
+    );
+    assert_eq!(
+        quoted(&submit(Some("Why?"), &format!("{progress}~1")).unwrap()),
+        Some(("Second step".into(), false))
+    );
+    // The status left once a turn's responses show alone has nothing to quote.
+    assert!(
+        submit(Some("Why?"), &progress)
+            .unwrap()
+            .reply_text
+            .is_none()
+    );
+    for target in [
+        format!("{progress}~2"),
+        format!("{progress}~-1"),
+        format!("{answer}~0"),
+        format!("{owner}~0"),
+    ] {
+        let error = submit(Some("Why?"), &target).err().unwrap();
+        assert!(
+            error.to_string().contains("no longer available"),
+            "{target}"
+        );
+        assert!(hub.lock().incoming.is_empty());
+    }
 }
 
 #[test]
@@ -627,6 +712,10 @@ fn history_shows_owner_prompts_as_written() {
     assert_eq!(owner_text(&captioned).as_deref(), Some("What is this?"));
     let reply = "Replied-to voice message (transcribed, quoted context):\n\"call me\"\n\nCurrent message:\nDone?";
     assert_eq!(owner_text(reply).as_deref(), Some("Done?"));
+    let quoted = "Replied-to message from the agent (quoted context):\n\"Fixed\\nit\"\n\nCurrent message:\nWhy?";
+    assert_eq!(owner_text(quoted).as_deref(), Some("Why?"));
+    let album = "Album member 1 caption (quoted): \"First\"\nAlbum member 2 caption (quoted): \"\"\n\nAlbum member 2 replied-to message from the user (quoted context): \"Earlier\"\n";
+    assert_eq!(owner_text(album).as_deref(), Some("First"));
     assert_eq!(
         owner_text("Plain\n\nprompt").as_deref(),
         Some("Plain\n\nprompt")

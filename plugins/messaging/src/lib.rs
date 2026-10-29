@@ -319,6 +319,9 @@ pub(crate) struct Incoming {
     pub reply_photo: Option<ReplyPhoto>,
     /// Replied-to file and caption, verified as owner- or this-bot-authored in the same chat/topic.
     pub reply_document: Option<ReplyDocument>,
+    /// Replied-to text message, verified as owner- or this-bot-authored in the
+    /// same chat/topic; never a question prompt, which sets `reply_to` instead.
+    pub reply_text: Option<ReplyText>,
     pub callback: Option<Callback>,
     /// Authorized Telegram album identity, retained even when its media is malformed.
     pub media_group_id: Option<String>,
@@ -354,6 +357,14 @@ pub(crate) struct RemoteDocument {
 pub(crate) struct ReplyDocument {
     pub document: RemoteDocument,
     pub caption: Option<String>,
+}
+
+/// Quoted prompt context only, held in memory: never persisted or a command.
+#[derive(Clone)]
+pub(crate) struct ReplyText {
+    pub text: String,
+    /// The owner wrote it; otherwise this bot did, for the agent.
+    pub owner: bool,
 }
 
 #[derive(Clone)]

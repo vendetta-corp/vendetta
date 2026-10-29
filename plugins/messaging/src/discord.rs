@@ -1,6 +1,6 @@
 use super::{
     Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, RemotePhoto,
-    RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, StatusCreateOutcome, Transport,
+    RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, ReplyText, StatusCreateOutcome, Transport,
 };
 use super::{discord_components as components, presentation};
 use anyhow::{Result, anyhow, bail, ensure};
@@ -1047,6 +1047,7 @@ impl Discord {
             reply_voice: None,
             reply_photo: None,
             reply_document: None,
+            reply_text: None,
             callback: None,
             history: None,
             media_group_id: None,
@@ -1226,8 +1227,16 @@ impl Discord {
                         || question_controls(reply))
                 {
                     incoming.reply_to = Some(id.to_owned());
+                } else if incoming.reply_photo.is_none()
+                    && incoming.reply_voice.is_none()
+                    && let Some(text) = replied.text
+                {
+                    // Any other replied-to text message is quoted context.
+                    incoming.reply_text = Some(ReplyText {
+                        text: if bot { literal_caption(&text) } else { text },
+                        owner,
+                    });
                 }
-                // Other text-only replies follow Telegram's ordinary-input behavior.
             } else if data.get("referenced_message").is_some() {
                 return Ok(None);
             }
@@ -1263,6 +1272,7 @@ impl Discord {
             reply_voice: None,
             reply_photo: None,
             reply_document: None,
+            reply_text: None,
             callback: None,
             media_group_id: None,
             album_invalid: false,
@@ -4826,6 +4836,36 @@ mod tests {
                 .to_ascii_lowercase()
                 .contains("authorization:")
         }));
+    }
+
+    #[test]
+    fn text_replies_carry_the_owners_or_this_bots_replied_to_text() {
+        const ORIGINAL: &str = "Opening a chat isn't as snappy as I'd like it to be";
+        let server = Server::new(ordinary_reply);
+        let mut client = server.connect();
+        let owner = message("401", "300", "42", ORIGINAL);
+        let current = message("402", "300", "42", "Did you see this?");
+        server.push(&mut client, dispatch(reply_to(current, owner)));
+        let bot = message("403", "300", "123", "Fixed \\*it\\* in `chat.rs`");
+        let current = message("404", "300", "42", "Since when?");
+        server.push(&mut client, dispatch(reply_to(current, bot)));
+        let current = message("405", "300", "42", "my answer");
+        server.push(&mut client, dispatch(reply_to(current, menu())));
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
+        assert_eq!(incoming.len(), 3);
+        assert!(incoming.iter().all(|item| item.authorized));
+        let quoted = |index: usize| {
+            incoming[index]
+                .reply_text
+                .as_ref()
+                .map(|reply| (reply.text.as_str(), reply.owner))
+        };
+        assert_eq!(quoted(0), Some((ORIGINAL, true)));
+        assert_eq!(incoming[0].text.as_deref(), Some("Did you see this?"));
+        assert_eq!(quoted(1), Some(("Fixed *it* in `chat.rs`", false)));
+        // A question menu still takes the reply as its answer, never as a quote.
+        assert_eq!(incoming[2].reply_to.as_deref(), Some("400"));
+        assert!(incoming[2].reply_text.is_none());
     }
 
     #[test]

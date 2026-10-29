@@ -2903,7 +2903,8 @@ impl Router {
                 && update.voice.is_none()
                 && update.reply_to.is_none()
                 && update.reply_photo.is_none()
-                && update.reply_voice.is_none(),
+                && update.reply_voice.is_none()
+                && update.reply_text.is_none(),
             "Dashboard controls require the authorized control channel"
         );
         let callback = update
@@ -3515,6 +3516,7 @@ impl Router {
                 || update.reply_photo.is_some()
                 || update.document.is_some()
                 || update.reply_document.is_some()
+                || update.reply_text.is_some()
                 || update.reply_to.is_some())
         {
             return self.rejected_input(
@@ -4370,6 +4372,40 @@ impl Router {
                 serde_json::to_string(&transcript)?
             ));
         }
+        // A replied-to text message is quoted once, however many album members
+        // reply to it. A quote that cannot be built never leaves a bare reply.
+        let mut quoted: Vec<&super::ReplyText> = Vec::new();
+        for (number, member) in std::iter::once(update).chain(&update.album).enumerate() {
+            let Some(reply) = &member.reply_text else {
+                continue;
+            };
+            if quoted
+                .iter()
+                .any(|seen| seen.owner == reply.owner && seen.text == reply.text)
+            {
+                continue;
+            }
+            quoted.push(reply);
+            let quote = quote_excerpt(&reply.text);
+            if quote.is_empty() {
+                return self.rejected_input(
+                    update,
+                    "The replied-to message has no text to quote. Nothing was submitted.",
+                );
+            }
+            let author = if reply.owner { "the user" } else { "the agent" };
+            let quote = serde_json::to_string(&quote)?;
+            if number == 0 {
+                prompt = format!(
+                    "Replied-to message from {author} (quoted context):\n{quote}\n\nCurrent message:\n{prompt}"
+                );
+            } else {
+                prompt.push_str(&format!(
+                    "\nAlbum member {} replied-to message from {author} (quoted context): {quote}\n",
+                    number + 1
+                ));
+            }
+        }
         if prompt.len() > 65536 {
             return self.rejected_input(
                 update,
@@ -4615,6 +4651,7 @@ impl Router {
                     && update.reply_voice.is_none()
                     && update.document.is_none()
                     && update.reply_document.is_none()
+                    && update.reply_text.is_none()
                     && topic.pending.is_none()
                     && topic.session_known
                     && !topic.closed
@@ -6631,6 +6668,34 @@ fn status(state: AgentState) -> &'static str {
     }
 }
 
+/// At most this many characters of a replied-to message are quoted.
+const MAX_QUOTE_CHARS: usize = 2000;
+
+/// A replied-to message's text as quoted context, without its control
+/// characters other than newlines and tabs. A longer text keeps its start, cut
+/// at a nearby line, else word, boundary before an ellipsis.
+fn quote_excerpt(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+        .collect();
+    let text = text.trim();
+    if text.chars().nth(MAX_QUOTE_CHARS).is_none() {
+        return text.to_owned();
+    }
+    // Leave room for the ellipsis within the bound.
+    let (end, _) = text.char_indices().nth(MAX_QUOTE_CHARS - 1).unwrap();
+    let head = &text[..end];
+    let line = head.ceil_char_boundary(head.len().saturating_sub(1024));
+    let word = head.ceil_char_boundary(head.len().saturating_sub(128));
+    let cut = head[line..]
+        .rfind('\n')
+        .map(|at| line + at)
+        .or_else(|| head[word..].rfind(char::is_whitespace).map(|at| word + at))
+        .unwrap_or(head.len());
+    format!("{}…", head[..cut].trim_end())
+}
+
 fn reply_images(message: &Message, cwd: &Path, local_root: Option<&Path>) -> Result<Vec<Image>> {
     ensure!(message.images.len() <= 10, "Too many native images");
     let mut images = Vec::new();
@@ -7952,6 +8017,7 @@ mod tests {
                     reply_photo: None,
                     document: None,
                     reply_document: None,
+                    reply_text: None,
                     callback: None,
                     reply_to: None,
                     media_group_id: None,
@@ -8374,6 +8440,207 @@ mod tests {
             let _ = router.tick();
             assert!(mutations(&harness).is_empty(), "{failure}");
             assert_eq!(harness.lock().transcriptions, 1, "{failure}");
+        }
+    }
+
+    fn text_reply(
+        router: &Router,
+        harness: &Arc<Mutex<Harness>>,
+        sequence: i64,
+        text: &str,
+        quoted: &str,
+        owner: bool,
+    ) {
+        let mut update = rich_update(
+            sequence,
+            router.state.topics[0].destination.clone().unwrap(),
+        );
+        update.text = Some(text.into());
+        update.reply_text = Some(super::super::ReplyText {
+            text: quoted.into(),
+            owner,
+        });
+        harness.lock().rich_updates.push(update);
+    }
+
+    fn sent_texts(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+        harness
+            .lock()
+            .sent
+            .iter()
+            .filter_map(|message| message["text"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn text_replies_quote_the_replied_to_text_whether_idle_or_mid_turn() {
+        const ORIGINAL: &str = "Opening a chat isn't as snappy as I'd like it to be";
+        for provider in ["omp", "codex", "claude"] {
+            for state in ["idle", "running"] {
+                for owner in [true, false] {
+                    let (directory, harness, mut router) = platform_fixture(state, true);
+                    harness.lock().agents[0]["provider"] = json!(provider);
+                    router.tick().unwrap();
+                    text_reply(&router, &harness, 1, "Did you see this?", ORIGINAL, owner);
+                    router.tick().unwrap();
+                    let author = if owner { "the user" } else { "the agent" };
+                    assert_eq!(
+                        mutations(&harness),
+                        [(
+                            "send_message".to_owned(),
+                            json!({"id": "live-a", "text": format!(
+                                "Replied-to message from {author} (quoted context):\n\"{ORIGINAL}\"\n\nCurrent message:\nDid you see this?"
+                            )})
+                        )],
+                        "{provider} {state}"
+                    );
+                    assert_eq!(harness.lock().acknowledgments[0].2, InputOutcome::Accepted);
+                    // The quote is prompt text only: never persisted or echoed.
+                    let checkpoint =
+                        fs::read_to_string(directory.path().join("state.json")).unwrap();
+                    assert!(!checkpoint.contains("snappy") && !checkpoint.contains("see this"));
+                    assert!(
+                        sent_texts(&harness)
+                            .iter()
+                            .all(|text| !text.contains("snappy"))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_voice_note_replying_to_text_carries_the_quote_and_its_transcript() {
+        let (directory, harness, mut router) = voice_fixture("running", "spoken follow-up");
+        queue_voice(&router, &harness, 1);
+        harness.lock().rich_updates[0].reply_text = Some(super::super::ReplyText {
+            text: "Earlier agent answer".into(),
+            owner: false,
+        });
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let sent = mutations(&harness);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].1["text"],
+            "Replied-to message from the agent (quoted context):\n\"Earlier agent answer\"\n\nCurrent message:\nspoken follow-up"
+        );
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("Earlier agent answer"));
+        assert!(
+            sent_texts(&harness)
+                .iter()
+                .all(|text| !text.contains("Earlier agent answer"))
+        );
+    }
+
+    #[test]
+    fn long_quotes_are_cut_at_a_boundary_and_the_combined_prompt_stays_bounded() {
+        let lines = (0..300)
+            .map(|number| format!("line {number} of the answer"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let words = "word ".repeat(1000);
+        let solid = "x".repeat(5000);
+        let wide = "é".repeat(5000);
+        for long in [&lines, &words, &solid, &wide] {
+            let quote = quote_excerpt(long);
+            assert_eq!(quote.chars().last(), Some('…'));
+            assert!(quote.chars().count() <= MAX_QUOTE_CHARS);
+            assert!(quote.chars().count() > MAX_QUOTE_CHARS - 200);
+            assert!(long.starts_with(quote.trim_end_matches('…')));
+        }
+        assert!(quote_excerpt(&lines).ends_with("of the answer…"));
+        assert!(quote_excerpt(&words).ends_with("word…"));
+        assert_eq!(quote_excerpt(&"x".repeat(2000)), "x".repeat(2000));
+        assert_eq!(quote_excerpt(" a\u{7f}b\0\r\n\tc \u{85}"), "ab\n\tc");
+
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        text_reply(&router, &harness, 1, "Current", &lines, false);
+        router.tick().unwrap();
+        let sent = mutations(&harness);
+        assert_eq!(sent.len(), 1);
+        let prompt = sent[0].1["text"].as_str().unwrap();
+        let (quote, current) = prompt
+            .strip_prefix("Replied-to message from the agent (quoted context):\n")
+            .unwrap()
+            .split_once("\n\nCurrent message:\n")
+            .unwrap();
+        assert_eq!(current, "Current");
+        assert_eq!(
+            serde_json::from_str::<String>(quote).unwrap(),
+            quote_excerpt(&lines)
+        );
+
+        // A reply whose quote would overflow the prompt is refused, never sent bare.
+        let (directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        text_reply(
+            &router,
+            &harness,
+            1,
+            &"y".repeat(65000),
+            &"z".repeat(1000),
+            true,
+        );
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        assert_eq!(harness.lock().acknowledgments[0].2, InputOutcome::Rejected);
+        assert!(
+            sent_texts(&harness)
+                .iter()
+                .any(|text| text.contains("reply context exceed 65536"))
+        );
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("zzz"));
+        assert!(router.state.topics[0].pending.is_none());
+
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        text_reply(&router, &harness, 1, "Current", " \u{7f} ", false);
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        assert!(
+            sent_texts(&harness)
+                .iter()
+                .any(|text| text.contains("no text to quote"))
+        );
+    }
+
+    #[test]
+    fn text_replies_are_never_question_answers_or_commands() {
+        // A reply to ordinary text during a question neither answers nor prompts.
+        let (_directory, harness, mut router) = platform_fixture("idle", true);
+        pending_question(&harness);
+        router.tick().unwrap();
+        text_reply(
+            &router,
+            &harness,
+            1,
+            "Choice A sentinel",
+            "Earlier text",
+            false,
+        );
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        assert!(harness.lock().calls.iter().all(|(name, _)| {
+            !matches!(name.as_str(), "answer_agent_question" | "answer_question")
+        }));
+        assert_eq!(harness.lock().acknowledgments[0].2, InputOutcome::Rejected);
+        // Slash commands, local or the provider's, are refused with reply context.
+        for command in ["/status", "/native args", "/stop"] {
+            let (_directory, harness, mut router) = fixture("running");
+            router.tick().unwrap();
+            text_reply(&router, &harness, 1, command, "Earlier text", true);
+            router.tick().unwrap();
+            assert!(mutations(&harness).is_empty(), "{command}");
+            assert!(
+                sent_texts(&harness).iter().any(|text| {
+                    text.contains("Send slash commands separately from media and replies")
+                }),
+                "{command}"
+            );
         }
     }
 
@@ -13570,6 +13837,7 @@ mod tests {
             reply_photo: None,
             document: None,
             reply_document: None,
+            reply_text: None,
             callback: None,
             reply_to: None,
             media_group_id: None,

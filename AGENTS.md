@@ -121,6 +121,8 @@ messaging is explicitly configured.
   quoted transcription alongside the current message. Revalidate after each
   transcription, bound the combined prompt, and never submit a contextless reply
   on failure. Reply context is not a question answer or a Telegram command.
+  Replies to owner- or bot-authored text in the same chat/topic quote at most 2,000
+  characters of it before the current message, kept in memory only.
   Image replies may reference owner- or configured-bot-authored images in the same
   chat/topic. Preserve the referenced image, quoted caption, and current input.
   Submit native images as one ordered batch (references before their attached
