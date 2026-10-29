@@ -61,7 +61,7 @@ export const stopConfirmation = (topic: Topic): Confirmation => ({
   message: "The agent process exits; its conversation is kept and can be resumed from History.",
   confirm: "Stop agent",
   danger: true,
-  onConfirm: () => store.send("/stop", topic.id),
+  onConfirm: () => void store.stopAgent(topic.id),
 });
 
 export const deleteConfirmation = (topic: Topic): Confirmation => ({
@@ -108,6 +108,7 @@ export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionP
 export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void) {
   const pinned = useApp((s) => s.pins.chats.includes(topic.id));
   const count = useApp((s) => chat.unread(s.state, topic.id));
+  const stopping = useApp((s) => s.stopping.has(topic.id));
   const menu = useMenu();
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
@@ -121,7 +122,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
     ...(topic.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) }, separator]),
-    ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
+    ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
     ...(topic.master ? [] : [{ label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) }]),
   ];
   return {
@@ -163,7 +164,7 @@ export const TopicRow = memo(function TopicRow({
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const count = useApp((s) => chat.unread(s.state, topic.id));
   const draft = useApp((s) => s.drafts[topic.id]);
-  const renaming = useApp((s) => s.renaming.has(topic.id));
+  const busy = useApp((s) => (s.stopping.has(topic.id) ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
   const actions = useChatActions(topic, title, onConfirm);
   const subtitle = needsAttention(topic.state) || draft ? undefined : latest && topic.state !== "starting" ? preview(latest) : stateLabel[topic.state];
   return (
@@ -173,7 +174,7 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(title, query)}</span>
-            {renaming && <Spinner size={12} label="Renaming" className="row__busy" />}
+            {busy && <Spinner size={12} label={busy} className="row__busy" />}
             {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
             {latest && <span className="row__time num">{relative(latest.ts)}</span>}
           </span>

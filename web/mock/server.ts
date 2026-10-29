@@ -674,6 +674,18 @@ function handle(ws: any, frame: J) {
           emit({ type: "topic", topic });
           return ok({ conversation_key: `conv-${topic.id}`, name });
         }
+        case "stop": {
+          // The guarded shutdown: the agent exits and its chat says so; nothing is added to it.
+          const topic = topics[frame.args?.topic];
+          if (!topic) return fail("That chat has no agent to stop");
+          if (topic.state === "exited") return fail("No live agent has this conversation. Nothing was stopped.");
+          if (topic.state === "question" || topic.state === "approval") return fail("The agent is waiting for a question or an approval in its terminal; resolve it there first. Nothing was stopped.");
+          return later(() => {
+            if (!topics[topic.id]) return;
+            setState(topic.id, "exited");
+            ok({});
+          }, 300);
+        }
         case "overview":
           return ok(overview());
         case "create": {

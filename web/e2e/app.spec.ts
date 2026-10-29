@@ -467,12 +467,37 @@ test("shows status in a dialog on a narrower window", async ({ page }) => {
   await expect(page.getByRole("dialog")).toContainText("Working on the web client");
 });
 
-test("stops an agent after confirming", async ({ page }) => {
-  await open(page, "#/topic/t4");
+test("stops an agent after confirming, without a message in its chat", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "send" || frame.type === "agents") sent.push(frame);
+      } catch {}
+    }),
+  );
+  await open(page, "#/topic/t4", {}, { "agents.stop": 1200 });
+  const before = await page.locator(".message").count();
   await page.getByRole("button", { name: "More", exact: true }).last().click();
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
+  await expect(page.locator(".chat__head").getByRole("status", { name: "Stopping" })).toBeVisible();
+  await expect(row(page, "Checkout copy").getByRole("status", { name: "Stopping" })).toBeVisible();
   await expect(page.locator(".chat__title")).toContainText("Exited");
+  await expect(page.getByRole("status", { name: "Stopping" })).toHaveCount(0);
+  expect(await page.locator(".message").count()).toBe(before);
+  expect(sent.filter((f) => f.type === "send")).toEqual([]);
+  expect(sent.filter((f) => f.action === "stop").map((f) => f.args)).toEqual([{ topic: "t4" }]);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  // A refusal is shown as is, and the agent keeps running.
+  await fetch(`${MOCK}/fail?request=agents.stop&message=${encodeURIComponent("Nothing was stopped: answer its question first.")}`);
+  await row(page, "Web client parity").click();
+  await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Stop agent" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
+  await expect(page.locator(".toast--error")).toHaveText("Nothing was stopped: answer its question first.");
+  await expect(page.locator(".chat__title")).toContainText("Running");
 });
 
 test("deletes an agent only after the router's confirmation", async ({ page }) => {
