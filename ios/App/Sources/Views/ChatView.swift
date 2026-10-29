@@ -484,7 +484,7 @@ struct PullUpToRefresh: ViewModifier {
     @State private var scrolling = false
     @State private var phase = Phase.idle
     /// Past the end, so about twice that of finger travel against the bounce.
-    static let distance: CGFloat = 50
+    static let distance: CGFloat = 80
 
     enum Phase: Equatable {
         case idle, refreshing, done(Bool)
@@ -608,9 +608,12 @@ final class PullTracker {
     private(set) var attached = false
     /// Within a short scroll of the newest message.
     private(set) var nearEnd = true
-    /// Called each time a drag pulls past `distance`.
+    /// Called each time a drag that began at the end pulls past `distance`.
     @ObservationIgnored var crossed: (() -> Void)?
-    @ObservationIgnored var distance: CGFloat = 50
+    @ObservationIgnored var distance: CGFloat = 80
+    /// The current drag began at the end, not scrolling down to it: a swipe
+    /// through the chat that runs on past its end is not a pull.
+    @ObservationIgnored private var fromEnd: Bool?
     @ObservationIgnored private weak var scrollView: UIScrollView?
     @ObservationIgnored private var observation: NSKeyValueObservation?
     /// How far the content's end sits above the bottom at rest, as in a chat
@@ -631,7 +634,12 @@ final class PullTracker {
             - scroll.contentSize.height
         if !scroll.isDragging && !scroll.isDecelerating { resting = max(0, beyond) }
         let pulled = max(0, beyond - resting)
-        if scroll.isDragging, pull < distance, pulled >= distance { crossed?() }
+        if !scroll.isDragging {
+            fromEnd = nil
+        } else if fromEnd == nil {
+            fromEnd = beyond >= resting - 8
+        }
+        if scroll.isDragging, fromEnd == true, pull < distance, pulled >= distance { crossed?() }
         if pulled != pull { pull = pulled }
         let near = beyond > -48
         if near != nearEnd { nearEnd = near }
