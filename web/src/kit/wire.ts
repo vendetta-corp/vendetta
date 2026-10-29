@@ -129,6 +129,13 @@ export interface Group {
 /** What an agent is doing, from the router's leading status symbol. */
 export type TopicState = "approval" | "question" | "running" | "idle" | "starting" | "unknown" | "exited";
 
+/** A chat's picture: exactly one of an emoji or an image. */
+export interface Avatar {
+	emoji?: string;
+	/** A blob ID `fetch` returns: a square JPEG, PNG, or WebP. */
+	image?: string;
+}
+
 /** An agent chat. */
 export interface Topic {
 	id: string;
@@ -140,6 +147,8 @@ export interface Topic {
 	/** The newest message read on any device. */
 	read: string;
 	created_ms: number;
+	/** The picture the owner chose, shown in place of the chat's initials. */
+	avatar?: Avatar;
 }
 
 export interface QueueItem {

@@ -40,6 +40,12 @@ const MAX_CHUNK_UNITS: usize = 32_000;
 const PROGRESS_UNITS: usize = 4000;
 const MAX_BUTTONS: usize = 64;
 const MAX_TOPICS: usize = 4096;
+/// Chat pictures, one private file per image named by its SHA-256.
+const AVATARS: &str = "app-avatars";
+const AVATAR_PREFIX: &str = "avatar-";
+pub(crate) const MAX_AVATAR_BYTES: usize = 512 * 1024;
+const MAX_AVATAR_SIDE: usize = 1024;
+const MAX_EMOJI_BYTES: usize = 32;
 #[cfg(not(test))]
 const POLL_WAIT: Duration = Duration::from_millis(400);
 #[cfg(test)]
@@ -60,6 +66,9 @@ pub(crate) struct TopicMeta {
     /// The newest message the owner has read on any device.
     #[serde(default)]
     pub read: u64,
+    /// The chat's picture; an image's bytes live in their own private file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<wire::Avatar>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -159,6 +168,7 @@ pub(crate) struct Hub {
 impl Hub {
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
         let persisted = read_persisted(&directory)?;
+        sweep_avatars(&directory, &persisted);
         let epoch = crate::app_devices::random_bytes::<8>()?
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -215,13 +225,129 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
     let persisted: Persisted = serde_json::from_slice(&raw).context("Invalid app topic state")?;
     ensure!(
         persisted.topics.len() <= MAX_TOPICS
-            && persisted
-                .topics
-                .iter()
-                .all(|(id, topic)| *id == topic.id && valid_id(id)),
+            && persisted.topics.iter().all(|(id, topic)| {
+                *id == topic.id && valid_id(id) && topic.avatar.as_ref().is_none_or(valid_avatar)
+            }),
         "Invalid app topic state"
     );
     Ok(persisted)
+}
+
+/// A picture the owner chose for a chat, already validated.
+pub(crate) enum Picture {
+    Emoji(String),
+    Image(muxscope_media::Image),
+}
+
+/// An emoji for a chat's picture: trimmed, 1 to 32 bytes, without whitespace
+/// or control characters.
+pub(crate) fn avatar_emoji(text: &str) -> Result<String> {
+    let emoji = text.trim();
+    ensure!(
+        !emoji.is_empty()
+            && emoji.len() <= MAX_EMOJI_BYTES
+            && !emoji
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control()),
+        "A chat picture's emoji must be 1 to 32 bytes without spaces"
+    );
+    Ok(emoji.to_owned())
+}
+
+/// An image for a chat's picture: a JPEG, PNG, or WebP of the given type, at
+/// most 512 KiB and 1024 pixels a side.
+pub(crate) fn avatar_image(mime: &str, bytes: Vec<u8>) -> Result<muxscope_media::Image> {
+    ensure!(
+        bytes.len() <= MAX_AVATAR_BYTES,
+        "A chat picture must be at most 512 KiB"
+    );
+    let image = muxscope_media::Image::from_bytes(bytes)
+        .context("A chat picture must be a JPEG, PNG, or WebP image")?;
+    ensure!(
+        image.mime() == mime,
+        "The picture's type does not match its contents"
+    );
+    let size = imagesize::blob_size(image.bytes()).context("Invalid picture")?;
+    ensure!(
+        size.width <= MAX_AVATAR_SIDE && size.height <= MAX_AVATAR_SIDE,
+        "A chat picture must be at most 1024 pixels a side"
+    );
+    Ok(image)
+}
+
+/// The file name behind a picture's blob ID: 64 lowercase hex digits.
+fn avatar_file(id: &str) -> Option<&str> {
+    id.strip_prefix(AVATAR_PREFIX).filter(|hash| {
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn valid_avatar(avatar: &wire::Avatar) -> bool {
+    match (&avatar.emoji, &avatar.image) {
+        (Some(emoji), None) => avatar_emoji(emoji).is_ok_and(|valid| valid == *emoji),
+        (None, Some(image)) => avatar_file(image).is_some(),
+        _ => false,
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Keeps an image as a private file named by its content hash, written
+/// atomically; the same image for another chat shares the file. Returns its
+/// blob ID.
+fn store_avatar(directory: &Path, bytes: &[u8]) -> Result<String> {
+    use sha2::Digest;
+    let hash = hex(&sha2::Sha256::digest(bytes));
+    let folder = directory.join(AVATARS);
+    muxscope_protocol::private_state_directory(&folder)?;
+    let temporary = folder.join(format!(".{hash}-{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&temporary);
+    let result = (|| -> Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, folder.join(&hash))?;
+        File::open(&folder)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map(|()| format!("{AVATAR_PREFIX}{hash}"))
+}
+
+/// Removes picture files no chat shows, left by a failed save or an
+/// interrupted write.
+fn sweep_avatars(directory: &Path, persisted: &Persisted) {
+    let shown: HashSet<&str> = persisted
+        .topics
+        .values()
+        .filter(|topic| !topic.deleted)
+        .filter_map(|topic| topic.avatar.as_ref()?.image.as_deref())
+        .filter_map(avatar_file)
+        .collect();
+    let folder = directory.join(AVATARS);
+    for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let stale = if name.starts_with('.') {
+            name.ends_with(".tmp")
+        } else {
+            avatar_file(&format!("{AVATAR_PREFIX}{name}")).is_some() && !shown.contains(name)
+        };
+        if stale {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Several events as one `events` frame, which a client applies in one pass.
@@ -365,12 +491,99 @@ impl State {
             master: name == "Master",
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
+            avatar: topic.avatar.clone(),
         }
     }
 
     fn emit_topic(&mut self, topic: &TopicMeta) {
         let topic = self.wire_topic(topic);
         self.emit(json!({"type": "topic", "topic": topic}));
+    }
+
+    /// Sets, replaces, or removes a chat's picture and tells every device.
+    /// An image file no chat shows any more is removed.
+    pub(crate) fn set_avatar(&mut self, topic: &str, picture: Option<Picture>) -> Result<()> {
+        let previous = self
+            .topic(topic)
+            .context("Unknown or deleted app topic")?
+            .avatar
+            .clone();
+        let avatar = match picture {
+            None => None,
+            Some(Picture::Emoji(emoji)) => Some(wire::Avatar {
+                emoji: Some(emoji),
+                image: None,
+            }),
+            Some(Picture::Image(image)) => Some(wire::Avatar {
+                emoji: None,
+                image: Some(store_avatar(&self.directory, image.bytes())?),
+            }),
+        };
+        if avatar == previous {
+            return Ok(());
+        }
+        let meta = self.persisted.topics.get_mut(topic).expect("checked");
+        meta.avatar = avatar.clone();
+        let meta = meta.clone();
+        if let Err(error) = self.save() {
+            // Nothing was published; the chat keeps its picture.
+            self.persisted
+                .topics
+                .get_mut(topic)
+                .expect("checked")
+                .avatar = previous;
+            self.forget_avatar(avatar.as_ref());
+            return Err(error);
+        }
+        self.forget_avatar(previous.as_ref());
+        self.emit_topic(&meta);
+        Ok(())
+    }
+
+    /// Removes a picture's file once no chat shows it.
+    fn forget_avatar(&self, avatar: Option<&wire::Avatar>) {
+        let Some(id) = avatar.and_then(|avatar| avatar.image.as_deref()) else {
+            return;
+        };
+        if let Some(name) = avatar_file(id)
+            && !self.avatar_shown(id)
+        {
+            let _ = fs::remove_file(self.directory.join(AVATARS).join(name));
+        }
+    }
+
+    fn avatar_shown(&self, id: &str) -> bool {
+        self.persisted.topics.values().any(|topic| {
+            !topic.deleted && topic.avatar.as_ref().and_then(|a| a.image.as_deref()) == Some(id)
+        })
+    }
+
+    /// A chat picture by its blob ID, from its file, while a chat shows it
+    /// and the file still holds the content its ID names.
+    pub(crate) fn avatar(&self, id: &str) -> Option<Blob> {
+        use sha2::Digest;
+        let name = avatar_file(id)?;
+        if !self.avatar_shown(id) {
+            return None;
+        }
+        let file =
+            muxscope_protocol::open_state_file(&self.directory.join(AVATARS), name, false).ok()?;
+        let mut bytes = Vec::new();
+        file.take(MAX_AVATAR_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > MAX_AVATAR_BYTES || hex(&sha2::Sha256::digest(&bytes)) != name {
+            return None;
+        }
+        let image = muxscope_media::Image::from_bytes(bytes).ok()?;
+        Some(Blob {
+            mime: image.mime().into(),
+            bytes: Arc::new(image.bytes().to_vec()),
+            owner: false,
+            topic: None,
+            file_name: None,
+            duration: None,
+        })
     }
 
     /// The full state for a device, without transcript history whose content
@@ -1381,6 +1594,7 @@ impl Transport for App {
             created_ms: crate::app_devices::now_ms(),
             deleted: false,
             read: 0,
+            avatar: None,
         };
         state.persisted.topics.insert(id.clone(), topic.clone());
         state.save()?;
@@ -1439,13 +1653,11 @@ impl Transport for App {
         let mut state = self.hub.lock();
         let topic =
             Self::check(&state, destination)?.context("Refusing to delete the root chat")?;
-        state
-            .persisted
-            .topics
-            .get_mut(&topic)
-            .expect("checked")
-            .deleted = true;
+        let meta = state.persisted.topics.get_mut(&topic).expect("checked");
+        meta.deleted = true;
+        let avatar = meta.avatar.take();
         state.save()?;
+        state.forget_avatar(avatar.as_ref());
         state.messages.remove(&Some(topic.clone()));
         state.emit(json!({"type": "topic_deleted", "topic": topic}));
         drop(state);

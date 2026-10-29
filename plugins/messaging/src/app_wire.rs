@@ -262,6 +262,21 @@ pub struct Topic {
     /// The newest message read on any device.
     pub read: String,
     pub created_ms: Millis,
+    /// The picture the owner chose, shown in place of the chat's initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Avatar>,
+}
+
+/// A chat's picture: exactly one of an emoji or an image.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Avatar {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    /// A blob ID `fetch` returns: a square JPEG, PNG, or WebP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 #[typeshare]

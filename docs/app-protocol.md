@@ -56,12 +56,15 @@ and `seq` with the content of its last, so a new message is still a `message`.
 Events (`type`):
 
 - `group` `{group:{id,name}}`: a project.
-- `topic` `{topic:{id,title,state,group,master,read,created_ms}}`: created or
-  renamed. `title` is the agent's name without status symbols, icons, or the
-  project. `state` is `running`, `idle`, `question`, `approval`, `starting`,
-  `unknown`, or `exited`; `starting` is an agent whose provider has reported
-  nothing since its process started, a few minutes at most, as while a long
-  conversation resumes. History entries and overview agents use the same states.
+- `topic` `{topic:{id,title,state,group,master,read,created_ms,avatar?}}`:
+  created, renamed, or given a picture. `title` is the agent's name without
+  status symbols, icons, or the project. `state` is `running`, `idle`,
+  `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
+  agent whose provider has reported nothing since its process started, a few
+  minutes at most, as while a long conversation resumes. History entries and
+  overview agents use the same states. `avatar`, the chat's picture, holds
+  exactly one of `emoji`, shown in place of the chat's initials, or `image`, a
+  blob ID `fetch` returns: a square JPEG, PNG, or WebP.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `messages` `{messages}`: a conversation's transcript history, added at once.
@@ -218,6 +221,13 @@ chat's `topic` event then shows `exited`, and a later prompt there resumes the
 conversation. `ok: false` means nothing was stopped (no live agent, several,
 or a question or approval to resolve in the agent's terminal first), unless it
 is `uncertain`. Typing `/stop` keeps working as before.
+
+`avatar` sets a chat's picture, for any chat but the root: `{topic, emoji}`
+an emoji (1 to 32 bytes, no spaces), `{topic, image, mime}` an image (base64
+JPEG, PNG, or WebP of type `mime`, at most 512 KiB and 1024 pixels a side;
+clients send a square of at most 512×512), and `{topic}` alone removes it. It
+replies `{}`, and every device gets the chat's `topic` event. Pictures stay
+with the chat across restarts and go when it is deleted.
 
 Deleting an exited conversation takes two steps. `delete_plan {id}` (a `history`
 `id`) replies `{plan, title, topics:[{platform, name}]}`: what the deletion
