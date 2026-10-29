@@ -230,9 +230,9 @@ struct ChatView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 6) {
                         Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                        if let topic, model.renaming.contains(topic) {
+                        if let topic, model.renaming.contains(topic) || model.stopping.contains(topic) {
                             Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
-                                .accessibilityLabel("Renaming")
+                                .accessibilityLabel(model.stopping.contains(topic) ? "Stopping" : "Renaming")
                         }
                     }
                     if let info, !typeSize.isAccessibilitySize {
@@ -293,7 +293,9 @@ struct ChatView: View {
         }
         .modifier(RenameAlert(topic: topic ?? "", title: title, isPresented: $renaming))
         .confirmationDialog("Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("Stop agent", role: .destructive) { model.send(text: "/stop", topic: topic) }
+            Button("Stop agent", role: .destructive) {
+                if let topic { Task { await model.stop(topic: topic) } }
+            }
         } message: {
             Text("The agent process exits; its conversation is kept and resumes with your next prompt.")
         }

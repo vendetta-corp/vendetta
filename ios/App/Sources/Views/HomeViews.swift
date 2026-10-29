@@ -371,7 +371,7 @@ struct OverviewView: View {
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
-                Button("Stop Agent", role: .destructive) { model.send(text: "/stop", topic: topic.id) }
+                Button("Stop Agent", role: .destructive) { Task { await model.stop(topic: topic.id) } }
             }
         } message: {
             Text("The agent process exits; its conversation is kept and can be resumed from History.")
