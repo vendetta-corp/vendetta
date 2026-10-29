@@ -2,6 +2,7 @@
 """Actual M-A routing to the Master agent on an isolated server with two attached clients."""
 import contextlib
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -13,6 +14,7 @@ import tempfile
 import termios
 import time
 
+import hostless_mcp
 import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,6 +104,21 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         worker_config = temp / "worker.toml"
         worker_config.write_text(f'[master]\nproject = "z-custom-master"\nsocket = {socket!r}\n')
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / "worker.log"))
+        # The Master is called Master wherever it is listed, and keeps that name.
+        rpc = hostless_mcp.Rpc(socket, ENV, worker_config)
+        rpc.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                   "clientInfo": {"name": "muxscope-master-test", "version": "1"}})
+        rpc.notify("notifications/initialized")
+        master = hostless_mcp.wait_for(lambda: next((agent for agent in rpc.call("list_agents")["agents"]
+                                                     if agent["pane"] == target), None), "Master was not listed")
+        assert master["title"] == "Master", master
+        entry = next(entry for entry in rpc.call("list_history")["entries"]
+                     if entry["conversation_key"] == master["conversation_key"])
+        assert entry["title"] == "Master", entry
+        refused = rpc.call("rename_agent", {"id": master["id"], "name": "Other"}, error=True)
+        assert "always called Master" in json.dumps(refused), refused
+        rpc.close()
+        print("PASS the Master is called Master in listings and history and refuses another name")
         first_fd, first_client, wire = attach("alpha")
         _, second_client, _ = attach("other-client")
         other_before = current(second_client)
