@@ -60,9 +60,11 @@ export function Reader({ message, onClose }: { message: Message; onClose: () => 
 }
 
 export function Chat({ topic, inspector }: { topic?: string; inspector: boolean }) {
-  const info = useApp((s) => (topic ? s.state.topics[topic] : undefined));
+  const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
   const all = useApp((s) => s.state.messages[topic ?? ""]);
+  const synced = useApp((s) => !!s.state.epoch);
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
+  const renaming = useApp((s) => !!topic && s.renaming.has(topic));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
   const unreadCount = useApp((s) => unread(s.state, topic));
@@ -228,10 +230,16 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   if (topic && !info) {
     return (
       <main className="chat chat--empty">
-        <Empty title="This chat is gone">The agent’s chat was removed. Pick another from the list.</Empty>
+        {synced ? (
+          <Empty title="This chat is gone">The agent’s chat was removed. Pick another from the list.</Empty>
+        ) : (
+          <Empty icon={<Spinner size={22} label="Loading the chat" />} title="Loading the chat" />
+        )}
       </main>
     );
   }
+  // Nothing reads as empty while the chats, a resumed transcript, or a starting agent are still loading.
+  const loading = !synced ? "Loading the chat" : awaitingHistory ? "Loading history" : info?.state === "starting" ? stateLabel.starting : undefined;
 
   const voiceHere = voiceTopic !== null && (voiceTopic || undefined) === topic;
   const voiceElsewhere = voiceTopic !== null && !voiceHere;
@@ -259,7 +267,10 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       <header className="chat__head">
         <Avatar name={name} master={info?.master} state={info?.state} size={38} />
         <div className="chat__title">
-          <h1>{name}</h1>
+          <div className="chat__name">
+            <h1>{name}</h1>
+            {renaming && <Spinner size={13} label="Renaming" className="chat__busy" />}
+          </div>
           <p>
             {info ? (
               <>
@@ -314,8 +325,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
               Show earlier messages
             </button>
           )}
-          {!messages.length && awaitingHistory && <Empty icon={<Spinner size={22} label="Loading history" />} title="Loading history" />}
-          {!messages.length && !awaitingHistory && (
+          {!messages.length && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
+          {!messages.length && !loading && (
             <Empty title="No messages yet">
               {topic ? "Send a prompt to start." : "Muxscope commands go here."}
             </Empty>

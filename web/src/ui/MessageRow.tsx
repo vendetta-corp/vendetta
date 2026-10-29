@@ -1,5 +1,5 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Clock, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo } from "react";
 import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
 import { type Plan, questionCard } from "../kit/question";
@@ -21,7 +21,7 @@ function isPage(blob: Blob) {
 function DeliveryMark({ message }: { message: Message }) {
   switch (message.delivery) {
     case "sending":
-      return <Clock size={12} aria-label="Sending" />;
+      return <Loader2 className="spin" size={12} aria-label="Sending" />;
     case "queued":
       return <Check size={13} aria-label="Sent" />;
     case "delivered":

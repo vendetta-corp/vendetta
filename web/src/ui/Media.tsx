@@ -383,15 +383,22 @@ function PageFrame({ html, topic, full, mode, onReply }: { html: string; topic?:
     return () => window.removeEventListener("message", listen);
   }, [token, topic, onReply]);
   return (
-    <iframe
-      ref={ref}
-      className={cx("page-frame", full && "page-frame--full")}
-      title="Interactive page"
-      sandbox="allow-scripts allow-modals"
-      referrerPolicy="no-referrer"
-      srcDoc={srcDoc}
-      style={{ height: full ? undefined : Math.min(height ?? 360, 520), visibility: height === undefined ? "hidden" : undefined, colorScheme: mode }}
-    />
+    <>
+      <iframe
+        ref={ref}
+        className={cx("page-frame", full && "page-frame--full")}
+        title="Interactive page"
+        sandbox="allow-scripts allow-modals"
+        referrerPolicy="no-referrer"
+        srcDoc={srcDoc}
+        style={{ height: full ? undefined : Math.min(height ?? 360, 520), visibility: height === undefined ? "hidden" : undefined, colorScheme: mode }}
+      />
+      {height === undefined && (
+        <div className="page-frame__loading">
+          <Spinner label="Opening the page" />
+        </div>
+      )}
+    </>
   );
 }
 

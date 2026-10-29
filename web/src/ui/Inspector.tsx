@@ -31,7 +31,7 @@ export function TerminalView({ text }: { text: string }) {
 }
 
 function InspectionBody({ inspection }: { inspection: Inspection }) {
-  const topic = useApp((s) => (inspection.topic ? s.state.topics[inspection.topic] : undefined));
+  const topic = useApp((s) => (inspection.topic ? s.view.topics[inspection.topic] : undefined));
   if (inspection.reply) {
     return inspection.kind === "terminal" ? (
       <TerminalView text={inspection.reply.text} />
@@ -92,7 +92,7 @@ function Thumb({ id, onOpen }: { id: string; onOpen: () => void }) {
 }
 
 export function Inspector({ topic }: { topic?: string }) {
-  const info = useApp((s) => (topic ? s.state.topics[topic] : undefined));
+  const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
   const list = useApp((s) => s.state.messages[topic ?? ""]);
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));

@@ -668,6 +668,13 @@ input[type="range"] {
 .state-dot.tone-live {
   animation: pulse 1.8s var(--ease-in-out) infinite;
 }
+/* A starting agent's dot is a spinning ring. */
+.state-dot.is-starting {
+  background: transparent;
+  border: 2px solid var(--tone);
+  border-right-color: transparent;
+  animation: spin 0.9s linear infinite;
+}
 @keyframes pulse {
   50% {
     opacity: 0.45;
@@ -709,6 +716,9 @@ input[type="range"] {
   right: -1px;
   bottom: -1px;
   box-shadow: 0 0 0 2px var(--color-paper);
+}
+.avatar .state-dot.is-starting {
+  background: var(--color-paper);
 }
 
 .empty {
@@ -1148,7 +1158,13 @@ input[type="range"] {
 .row.is-unread .row__time {
   color: var(--color-accent);
 }
-.row__pin {
+.row__pin,
+.row__busy {
+  color: var(--color-muted);
+  flex: none;
+}
+.row__state {
+  font-size: var(--text-xs);
   color: var(--color-muted);
   flex: none;
 }
@@ -1212,6 +1228,9 @@ input[type="range"] {
 }
 .row.is-exited .row__title {
   color: var(--color-muted);
+}
+.row--launch .row__link {
+  cursor: default;
 }
 
 .group {
@@ -1404,6 +1423,16 @@ input[type="range"] {
 .chat__title {
   flex: 1;
   min-width: 0;
+}
+.chat__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chat__busy {
+  flex: none;
+  color: var(--color-muted);
 }
 .chat__title h1 {
   font: 600 1rem / 1.25 var(--font-body);
@@ -2227,6 +2256,7 @@ input[type="range"] {
   color: var(--color-muted);
 }
 .page-card {
+  position: relative;
   color: var(--color-ink);
   width: min(640px, 100%);
   min-width: min(420px, 100%);
@@ -2268,7 +2298,16 @@ input[type="range"] {
 .page-frame--full {
   height: 100%;
 }
+/* Over the page until it says how tall it is. */
+.page-frame__loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
 .dialog--page .dialog__body {
+  position: relative;
   overflow: hidden;
   display: flex;
 }
@@ -2798,6 +2837,9 @@ input[type="range"] {
   background: var(--color-paper-2);
 }
 .mentions--empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
   padding: var(--space-sm) var(--space-md);
 }
 .mention {
@@ -3517,6 +3559,16 @@ a.overview__item:hover {
 }
 .overview__control {
   flex: none;
+}
+.overview__resuming {
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+}
+.overview__skeleton-title {
+  width: min(320px, 60%);
+  height: 28px;
 }
 .overview__peek-link {
   flex-basis: 100%;
@@ -4511,4 +4563,17 @@ button.task__body:hover {
   .chat__head {
     padding-left: var(--space-md);
   }
+}
+
+/* Inline waits: a field's check and a switch's save. */
+.field__checking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.facts .switch-field {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-xs);
 }

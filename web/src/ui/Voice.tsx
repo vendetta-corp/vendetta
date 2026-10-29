@@ -1,5 +1,5 @@
 // Voice mode: the full panel, and a pill while you look at another chat.
-import { ArrowUp, Ellipsis, Hand, Mic, MicOff, Volume2, X } from "lucide-react";
+import { ArrowUp, Ellipsis, Hand, Loader2, Mic, MicOff, Volume2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import type { VoicePhase } from "../model/speech";
@@ -33,6 +33,8 @@ function PhaseIcon({ phase }: { phase: VoicePhase }) {
       return <MicOff size={30} />;
     case "needsScreen":
       return <Hand size={30} />;
+    case "sending":
+      return <Loader2 className="spin" size={30} />;
     default:
       return <Ellipsis size={30} />;
   }

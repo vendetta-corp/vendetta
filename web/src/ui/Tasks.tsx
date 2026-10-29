@@ -172,6 +172,7 @@ export function TaskEditor({ task, project: filed, zone, onClose }: { task?: Per
   const [start, setStart] = useState(() => choice(task?.scheduled, 9, zone));
   const [deadline, setDeadline] = useState(() => choice(task?.deadline, 17, zone));
   const [saving, setSaving] = useState(false);
+  const [waking, setWaking] = useState(false);
   const trimmed = title.trim();
   const changed = !task || trimmed !== task.title || notes.trim() !== task.details || priority !== task.priority || status !== task.status || projects.join("\n") !== task.projectIds.join("\n") || !sameHubTime(value(start, zone), task.scheduled) || !sameHubTime(value(deadline, zone), task.deadline);
   const canSave = !!trimmed && !saving && changed && !notesTooLong;
@@ -259,8 +260,12 @@ export function TaskEditor({ task, project: filed, zone, onClose }: { task?: Per
             <p>Snoozed until {formatMoment(task.snoozedUntil, zone)}. Snoozing only pauses reminders; it never moves the deadline.</p>
             <Button
               size="sm"
+              busy={waking}
+              disabled={saving}
               onClick={async () => {
+                setWaking(true);
                 await store.changeTask(changeSnooze(task));
+                setWaking(false);
                 onClose();
               }}
             >
@@ -560,7 +565,7 @@ export function Tasks({ project, open }: { project?: string; open?: string }) {
       </header>
       {!tasks ? (
         <div className="screen__body center">
-          <Spinner size={20} />
+          <Spinner size={20} label="Loading tasks" />
         </div>
       ) : !tasks.available ? (
         <div className="screen__body">

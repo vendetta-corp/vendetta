@@ -18,9 +18,10 @@ export function Pairing() {
   const [server, setServer] = useState(() => sameOriginServer(location));
   const [code, setCode] = useState("");
   const [paste, setPaste] = useState("");
-  const [busy, setBusy] = useState(false);
+  /** The form whose pairing is underway. */
+  const [busy, setBusy] = useState<"link" | "code" | null>(null);
   useEffect(() => {
-    if (error) setBusy(false);
+    if (error) setBusy(null);
   }, [error]);
   useEffect(() => {
     // A pairing link opened in the browser: muxscope://pair?… pasted, or ?pair=… in the address.
@@ -33,9 +34,9 @@ export function Pairing() {
     }
   }, []);
   const manual = pairing(server, code);
-  const pair = (target = manual) => {
+  const pair = (target = manual, via: "link" | "code" = "code") => {
     if (!target) return;
-    setBusy(true);
+    setBusy(via);
     store.pair(target.url, target.code, deviceName());
   };
   return (
@@ -54,7 +55,7 @@ export function Pairing() {
           onSubmit={(e) => {
             e.preventDefault();
             const parsed = parsePairingLink(paste);
-            if (parsed) pair(parsed);
+            if (parsed) pair(parsed, "link");
             else store.pairingError = "That isn’t a Muxscope pairing link.";
             store.changed();
           }}
@@ -63,7 +64,7 @@ export function Pairing() {
             <span className="field__label">Pairing link</span>
             <span className="input-row">
               <input value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="muxscope://pair?url=…&code=…" spellCheck={false} autoComplete="off" />
-              <Button type="submit" variant="primary" icon={<Link2 size={16} />} disabled={!paste.trim() || busy}>
+              <Button type="submit" variant="primary" icon={<Link2 size={16} />} disabled={!paste.trim() || !!busy} busy={busy === "link" && link.kind !== "refused"}>
                 Pair
               </Button>
             </span>
@@ -85,7 +86,7 @@ export function Pairing() {
             <span className="field__label">Pairing code</span>
             <input className="mono" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCDE-FGHJK-LMNPQ-RSTUV" spellCheck={false} autoComplete="one-time-code" />
           </label>
-          <Button type="submit" variant="primary" disabled={!manual || busy} busy={busy && link.kind !== "refused"}>
+          <Button type="submit" variant="primary" disabled={!manual || !!busy} busy={busy === "code" && link.kind !== "refused"}>
             Pair
           </Button>
         </form>

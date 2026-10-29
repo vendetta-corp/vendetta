@@ -1,7 +1,7 @@
 // Pairing links, reconnect timing, and the agents tools' results.
 import type { AgentState } from "./models";
 import type * as Wire from "./wire";
-import type { Tree } from "./chatState";
+import type { ChatState, Tree } from "./chatState";
 
 export interface PairingLink {
   url: string;
@@ -101,6 +101,91 @@ export function parseHistory(value: unknown): HistoryEntry[] {
     conversationKey: entry.conversation_key,
     topic: entry.topic,
   }));
+}
+
+/** A conversation resumed from this app, which reads as starting until the server shows it live. */
+export interface Resuming {
+  /** Its conversation key, or its history handle without one. */
+  key: string;
+  /** Its app chat, when it has one. */
+  topic?: string;
+  since: number;
+}
+
+/** How long a resume reads as starting without word from the server. */
+export const RESUME_WAIT = 60_000;
+
+export function resumeKey(entry: { conversationKey: string; id: string }): string {
+  return entry.conversationKey || entry.id;
+}
+
+/**
+ * Resumes still waiting: none whose chat or reported conversation is no longer
+ * exited, and none older than a minute. The same map when none ended.
+ */
+export function stillResuming(
+  resuming: ReadonlyMap<string, Resuming>,
+  topics: ChatState["topics"],
+  reported: { key: string; state: AgentState }[] = [],
+  now = Date.now(),
+): ReadonlyMap<string, Resuming> {
+  if (!resuming.size) return resuming;
+  const live = new Set(reported.filter((r) => r.state !== "exited").map((r) => r.key));
+  const kept = [...resuming].filter(([key, r]) => now - r.since < RESUME_WAIT && !live.has(key) && !(r.topic && topics[r.topic] && topics[r.topic].state !== "exited"));
+  return kept.length === resuming.size ? resuming : new Map(kept);
+}
+
+/**
+ * A history entry as shown: an exited one whose chat has come back takes the
+ * chat's state, and one being resumed reads as starting.
+ */
+export function shownEntry(entry: HistoryEntry, resuming: ReadonlyMap<string, Resuming>, topics: ChatState["topics"]): HistoryEntry {
+  if (!entry.exited) return entry;
+  const chat = entry.topic ? topics[entry.topic] : undefined;
+  if (chat && chat.state !== "exited") return { ...entry, state: chat.state, exited: false };
+  return resuming.has(resumeKey(entry)) ? { ...entry, state: "starting", exited: false } : entry;
+}
+
+/** An agent started from this app whose chat has not appeared yet. */
+export interface Launch {
+  id: string;
+  project: string;
+  provider?: string;
+  since: number;
+  /** The chats there were when it started; a new one in its project is its own. */
+  known: string[];
+}
+
+/** How long a started agent shows without its chat. */
+export const LAUNCH_WAIT = 120_000;
+
+/**
+ * Launches still waiting for their chats: each new chat in a project ends the
+ * oldest launch there, and two minutes end any. The same list when none ended.
+ */
+export function pendingLaunches(launches: Launch[], state: Pick<ChatState, "groups" | "topics">, now = Date.now()): Launch[] {
+  if (!launches.length) return launches;
+  const claimed: string[] = [];
+  const kept: Launch[] = [];
+  for (const launch of [...launches].sort((a, b) => a.since - b.since)) {
+    if (now - launch.since >= LAUNCH_WAIT) continue;
+    const chat = Object.values(state.topics).find(
+      (t) => !t.master && t.group && state.groups[t.group]?.name === launch.project && !launch.known.includes(t.id) && !claimed.includes(t.id),
+    );
+    if (chat) claimed.push(chat.id);
+    else kept.push(launch);
+  }
+  if (kept.length === launches.length) return launches;
+  return kept.map((launch) => (claimed.length ? { ...launch, known: [...launch.known, ...claimed] } : launch));
+}
+
+/** The tree with each launch in its project's section; a project without a section gets one, first. */
+export function withLaunches(tree: Tree, launches: Launch[]): Tree {
+  if (!launches.length) return tree;
+  const of = (project: string) => launches.filter((l) => l.project === project);
+  const sections = tree.sections.map((section) => (of(section.title).length ? { ...section, launches: of(section.title) } : section));
+  const fresh = [...new Set(launches.map((l) => l.project))].filter((project) => !tree.sections.some((s) => s.title === project));
+  return { ...tree, sections: [...fresh.map((project) => ({ id: `launch:${project}`, title: project, topics: [], launches: of(project) })), ...sections] };
 }
 
 export function historyMatches(entry: HistoryEntry, query: string): boolean {

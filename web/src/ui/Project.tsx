@@ -3,16 +3,20 @@
 import { CalendarClock, ListChecks, Pin, PinOff, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
-import { arrange } from "../kit/support";
+import { arrange, shownEntry } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Empty } from "./common";
-import { HistoryRow, NewAgentDialog, TopicRow, resumeConfirmation } from "./Sidebar";
+import { Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows } from "./common";
+import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation } from "./Sidebar";
 
 export function Project({ project }: { project: string }) {
-  const state = useApp((s) => s.state);
+  const state = useApp((s) => s.view);
   const pins = useApp((s) => s.pins);
   const history = useApp((s) => s.history);
+  const historyError = useApp((s) => s.historyError);
+  const resuming = useApp((s) => s.resuming);
+  const allLaunches = useApp((s) => s.launches);
+  const launches = useMemo(() => allLaunches.filter((l) => l.project === project), [allLaunches, project]);
   const route = useApp((s) => s.route);
   const tasks = useApp((s) => countIn(s.tasks, project));
   const schedules = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === project).length ?? 0);
@@ -26,7 +30,9 @@ export function Project({ project }: { project: string }) {
   const live = topics.filter((t) => t.state !== "exited");
   const exited = topics.filter((t) => t.state === "exited");
   // Exited conversations without a chat here, ready to resume.
-  const resumable = (history ?? []).filter((e) => e.exited && e.project === project && !(e.topic && topics.some((t) => t.id === e.topic)));
+  const resumable = (history ?? []).filter((e) => e.exited && e.project === project && !(e.topic && topics.some((t) => t.id === e.topic))).map((e) => shownEntry(e, resuming, state.topics));
+  // Earlier conversations come from history; nothing reads as missing before it loads.
+  const loadingHistory = !history && !historyError;
   const pinned = pins.projects.includes(project);
   const selected = route.kind === "topic" ? route.topic : undefined;
   const row = (topic: (typeof topics)[number]) => (
@@ -63,12 +69,17 @@ export function Project({ project }: { project: string }) {
               <span>New agent</span>
             </button>
           </nav>
-          {live.length > 0 && (
+          {live.length + launches.length > 0 && (
             <section className="project-group" aria-label="Agents">
               <h2>
-                agents <span className="num muted">{live.length}</span>
+                agents <span className="num muted">{live.length + launches.length}</span>
               </h2>
-              <div className="list">{live.map(row)}</div>
+              <div className="list">
+                {launches.map((launch) => (
+                  <LaunchRow key={launch.id} launch={launch} />
+                ))}
+                {live.map(row)}
+              </div>
             </section>
           )}
           {exited.length > 0 && (
@@ -90,7 +101,13 @@ export function Project({ project }: { project: string }) {
               </div>
             </section>
           )}
-          {!topics.length && !resumable.length && (
+          {loadingHistory && (
+            <section className="project-group" aria-label="Resume">
+              <h2>resume</h2>
+              <SkeletonRows count={2} label="Loading earlier conversations" />
+            </section>
+          )}
+          {!topics.length && !resumable.length && !launches.length && !loadingHistory && (
             <Empty title="No agents" action={<Button variant="primary" icon={<Plus size={16} />} onClick={() => setNewAgent(true)}>New agent</Button>}>
               Nothing is running in {project} right now.
             </Empty>

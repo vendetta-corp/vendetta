@@ -6,7 +6,21 @@ import { displayName } from "../kit/chatState";
 import type * as Wire from "../kit/wire";
 import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, preview } from "../kit/models";
 import { type SchedulerStatus, type TimingPreview, parsePreview, parseStatus } from "../kit/schedules";
-import { type HistoryEntry, type Pins, type ProjectSession, conversationHash, parseHistory, parseProjects } from "../kit/support";
+import {
+  type HistoryEntry,
+  LAUNCH_WAIT,
+  type Launch,
+  type Pins,
+  type ProjectSession,
+  RESUME_WAIT,
+  type Resuming,
+  conversationHash,
+  parseHistory,
+  parseProjects,
+  pendingLaunches,
+  resumeKey,
+  stillResuming,
+} from "../kit/support";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
 import { type Overview, parseOverview } from "../kit/overview";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
@@ -142,6 +156,8 @@ export class AppStore {
   schedulesError?: string;
   schedulesLoading = false;
   projects?: ProjectSession[];
+  projectsError?: string;
+  projectsLoading = false;
   history?: HistoryEntry[];
   historyError?: string;
   historyLoading = false;
@@ -150,6 +166,12 @@ export class AppStore {
   private overviewPending = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
   awaitingHistory = new Set<string>();
+  /** Conversations resumed here, by key: they read as starting until the server shows them live. */
+  resuming: ReadonlyMap<string, Resuming> = new Map();
+  /** Agents started here whose chats have not appeared yet. */
+  launches: Launch[] = [];
+  /** Chats whose new names Muxscope has not confirmed yet. */
+  renaming: ReadonlySet<string> = new Set();
   pairingError?: string;
   inspection?: Inspection;
   voiceMode?: VoiceMode;
@@ -182,6 +204,8 @@ export class AppStore {
   private refreshing: ((ok: boolean) => void)[] = [];
   private refreshes = 0;
   private suppressed = new Set<string>();
+  private shown?: { state: chat.ChatState; resuming: ReadonlyMap<string, Resuming>; view: chat.ChatState };
+  private historyRecheck?: ReturnType<typeof setTimeout>;
   private foreground = document.visibilityState === "visible" && document.hasFocus();
 
   constructor() {
@@ -295,6 +319,15 @@ export class AppStore {
     if (location.hash !== path) location.hash = path;
   }
 
+  /** The chat state as shown: chats of conversations being resumed read as starting. */
+  get view(): chat.ChatState {
+    if (this.shown?.state !== this.state || this.shown.resuming !== this.resuming) {
+      const topics = [...this.resuming.values()].flatMap((r) => (r.topic ? [r.topic] : []));
+      this.shown = { state: this.state, resuming: this.resuming, view: chat.starting(this.state, topics) };
+    }
+    return this.shown.view;
+  }
+
   get viewingTopic(): string | undefined | null {
     return this.route.kind === "topic" ? this.route.topic : null;
   }
@@ -343,10 +376,18 @@ export class AppStore {
       if (this.refreshing.length > 1) return;
       const refresh = ++this.refreshes;
       session.resync();
+      this.changed();
       setTimeout(() => {
-        if (refresh === this.refreshes) for (const done of this.refreshing.splice(0)) done(false);
+        if (refresh !== this.refreshes || !this.refreshing.length) return;
+        for (const done of this.refreshing.splice(0)) done(false);
+        this.changed();
       }, 10_000);
     });
+  }
+
+  /** A refresh asked for the full state, which has not arrived yet. */
+  get isRefreshing(): boolean {
+    return this.refreshing.length > 0;
   }
 
   reconnectNow() {
@@ -366,6 +407,9 @@ export class AppStore {
     this.history = undefined;
     this.overview = undefined;
     this.projects = undefined;
+    this.resuming = new Map();
+    this.launches = [];
+    this.renaming = new Set();
     this.endVoiceMode();
     this.speaker.stop();
     this.drafts = {};
@@ -483,6 +527,12 @@ export class AppStore {
         default:
           break;
       }
+    }
+    this.settleStarting();
+    // A resumed conversation without a chat shows live only in history.
+    if ([...this.resuming.values()].some((r) => !r.topic) && events.some((e) => e.type === "topic" || e.type === "snapshot")) {
+      clearTimeout(this.historyRecheck);
+      this.historyRecheck = setTimeout(() => this.refreshHistory(), 500);
     }
     const voice = this.voiceMode;
     if (voice?.topic) {
@@ -1035,9 +1085,17 @@ export class AppStore {
   }
 
   async refreshProjects(): Promise<void> {
+    this.projectsLoading = true;
+    this.changed();
     const outcome = await this.call("agents", "projects");
-    if (outcome.kind === "done") this.projects = parseProjects(outcome.value);
-    else this.showToast(outcome.message, true);
+    this.projectsLoading = false;
+    if (outcome.kind === "done") {
+      this.projects = parseProjects(outcome.value);
+      this.projectsError = undefined;
+    } else {
+      this.projectsError = outcome.message;
+      this.showToast(outcome.message, true);
+    }
     this.changed();
   }
 
@@ -1051,6 +1109,10 @@ export class AppStore {
       const overview = parseOverview(outcome.value);
       this.overview = overview ?? this.overview;
       this.overviewError = overview ? undefined : "The server sent an overview this client cannot read";
+      if (overview) {
+        const live = [...overview.attention, ...overview.running, ...overview.ready];
+        this.settleStarting(live.map((agent) => ({ key: agent.conversation_key || agent.id, state: agent.state })));
+      }
     } else {
       this.overviewError = outcome.message;
     }
@@ -1065,19 +1127,39 @@ export class AppStore {
     if (outcome.kind === "done") {
       this.history = parseHistory(outcome.value);
       this.historyError = undefined;
+      this.settleStarting(this.history.map((entry) => ({ key: resumeKey(entry), state: entry.state })));
     } else {
       this.historyError = outcome.message;
     }
     this.changed();
   }
 
+  /**
+   * Ends what reads as starting once the server answers for it: resumes whose
+   * chat or reported conversation is live, and launches whose chat appeared.
+   */
+  private settleStarting(reported: { key: string; state: Wire.TopicState }[] = []): boolean {
+    const resuming = stillResuming(this.resuming, this.state.topics, reported);
+    const launches = pendingLaunches(this.launches, this.state);
+    if (resuming === this.resuming && launches === this.launches) return false;
+    this.resuming = resuming;
+    this.launches = launches;
+    return true;
+  }
+
   /** Starts a new agent in a project's Agents window. Launches are never retried. */
   async createAgent(args: { project: string; cwd: string; provider?: string }): Promise<RequestOutcome> {
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
     if (args.provider) payload.provider = args.provider;
+    const known = Object.keys(this.state.topics);
     const outcome = await this.call("agents", "create", payload, 60);
-    if (outcome.kind === "done") this.showToast(`Starting an agent in ${args.project}`);
-    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    if (outcome.kind === "done") {
+      // Its row shows starting until its chat appears.
+      this.launches = [...this.launches, { id: crypto.randomUUID(), project: args.project, provider: args.provider, since: Date.now(), known }];
+      this.settleStarting();
+      setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
+      this.showToast(`Starting an agent in ${args.project}`);
+    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
     return outcome;
   }
@@ -1085,13 +1167,29 @@ export class AppStore {
   /** Names a chat's agent for every app; an empty name restores its own title.
    *  The new title arrives with the chat's next topic event. */
   async renameAgent(topic: string, name: string) {
+    this.renaming = new Set(this.renaming).add(topic);
+    this.changed();
     const outcome = await this.call("agents", "rename", { topic, name });
+    const renaming = new Set(this.renaming);
+    renaming.delete(topic);
+    this.renaming = renaming;
     if (outcome.kind !== "done") this.showToast(outcome.message, true);
+    this.changed();
   }
 
   /** Resumes an exited conversation from history. Launches are never retried. */
   async resumeAgent(entry: HistoryEntry): Promise<RequestOutcome> {
+    // It reads as starting from now on, here and in its chat.
+    const key = resumeKey(entry);
+    this.resuming = new Map(this.resuming).set(key, { key, topic: entry.topic, since: Date.now() });
+    this.changed();
+    setTimeout(() => this.settleStarting() && this.changed(), RESUME_WAIT);
     const outcome = await this.call("agents", "resume", { id: entry.id }, 60);
+    if (outcome.kind === "failed" && this.resuming.has(key)) {
+      const resuming = new Map(this.resuming);
+      resuming.delete(key);
+      this.resuming = resuming;
+    }
     if (outcome.kind === "done") {
       this.showToast(`Resuming ${entry.title || "the conversation"}`);
       const topic = entry.topic;

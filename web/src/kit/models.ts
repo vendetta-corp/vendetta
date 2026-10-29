@@ -28,7 +28,7 @@ export function id(value: unknown): string | undefined {
 }
 
 export type AgentState = Wire.TopicState;
-const STATES: AgentState[] = ["running", "idle", "question", "approval", "unknown", "exited"];
+const STATES: AgentState[] = ["running", "idle", "question", "approval", "starting", "unknown", "exited"];
 
 export function agentState(value: unknown): AgentState {
   return STATES.includes(value as AgentState) ? (value as AgentState) : "unknown";
@@ -44,6 +44,7 @@ export const stateLabel: Record<AgentState, string> = {
   idle: "Ready",
   question: "Question waiting",
   approval: "Approval required",
+  starting: "Starting…",
   unknown: "Unknown",
   exited: "Exited",
 };

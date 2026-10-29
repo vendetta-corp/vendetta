@@ -36,7 +36,7 @@ function Toast() {
 
 /** Chats in the list's order, for stepping with the keyboard. */
 function orderedTopics(): string[] {
-  const tree = chat.tree(store.state, "", store.showExited);
+  const tree = chat.tree(store.view, "", store.showExited);
   return [...(tree.master ? [tree.master.id] : []), ...tree.sections.flatMap((s) => (store.collapsedProjects.includes(s.title) ? [] : s.topics.map((t) => t.id)))];
 }
 
