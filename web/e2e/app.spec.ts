@@ -265,7 +265,7 @@ test("lists history and resumes an exited conversation", async ({ page }) => {
   const starting = page.locator(".row--history").filter({ has: page.locator(".row__title", { hasText: /^Claude$/ }) });
   await expect(starting).toBeVisible();
   await expect(starting.locator(".row__time")).toHaveCount(0);
-  await page.locator(".row--history", { hasText: "Personal coach" }).getByRole("button").click();
+  await page.locator(".row--history", { hasText: "Personal coach" }).locator(".row__link").click();
   await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
   await expect(page.locator(".toast")).toContainText("Resuming Personal coach");
   await page.getByRole("radio", { name: "Chats" }).click();
@@ -1159,7 +1159,7 @@ test("shows a resumed conversation starting in history and its chat before Muxsc
   await page.getByRole("radio", { name: "History" }).click();
   const entry = page.locator(".row--history", { hasText: "Product photos" });
   await expect(entry.locator(".row__resume")).toBeVisible();
-  await entry.getByRole("button").click();
+  await entry.locator(".row__link").click();
   await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
   await expect(entry.locator(".row__resume")).toHaveCount(0);
   await expect(entry.locator(".row__state")).toHaveText("Starting…");
@@ -1195,12 +1195,73 @@ test("reads a conversation as exited again when resuming it fails", async ({ pag
   await fetch(`${MOCK}/fail?request=agents.resume&message=${encodeURIComponent("The project session is gone")}`);
   await page.getByRole("radio", { name: "History" }).click();
   const coach = page.locator(".row--history", { hasText: "Personal coach" });
-  await coach.getByRole("button").click();
+  await coach.locator(".row__link").click();
   await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
   await expect(coach.locator(".row__state")).toHaveText("Starting…");
   await expect(page.locator(".toast")).toHaveText("The project session is gone");
   await expect(coach.locator(".row__resume")).toBeVisible();
   await expect(coach.locator(".row__state")).toHaveCount(0);
+});
+
+test("deletes an exited conversation from History with its chat, after saying what goes", async ({ page }) => {
+  await open(page, "#/", { showExited: "true" }, { "agents.delete_plan": 1000, "agents.delete": 1000 });
+  await fetch(`${MOCK}/exit?topic=t5`);
+  await expect(row(page, "Product photos")).toBeVisible();
+  await page.getByRole("radio", { name: "History" }).click();
+  // Live conversations are deleted from their chats; only exited ones offer it here.
+  await expect(page.locator(".row--history", { hasText: "Checkout copy" }).locator(".row__link")).toBeVisible();
+  await expect(page.locator(".row--history", { hasText: "Checkout copy" }).getByRole("button", { name: "Delete Checkout copy" })).toHaveCount(0);
+  const entry = page.locator(".row--history", { hasText: "Product photos" });
+  await entry.hover();
+  await entry.getByRole("button", { name: "Delete Product photos" }).click();
+  await expect(entry.getByRole("status", { name: "Preparing to delete Product photos" })).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading")).toHaveText("Delete Product photos?");
+  await expect(dialog.locator(".confirm__items li")).toHaveText(["Telegram topic “Product photos”", "App chat “Product photos”"]);
+  await expect(dialog).toContainText("The conversation’s files stay on the computer.");
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(entry.getByRole("status", { name: "Deleting Product photos" })).toBeVisible();
+  await expect(entry).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveText("Deleted Product photos");
+  await page.getByRole("radio", { name: "Chats" }).click();
+  await expect(row(page, "Product photos")).toHaveCount(0);
+  // Listed again, history no longer has it.
+  await page.getByRole("radio", { name: "History" }).click();
+  await expect(page.locator(".row--history", { hasText: "Personal coach" })).toBeVisible();
+  await expect(page.locator(".row--history", { hasText: "Product photos" })).toHaveCount(0);
+});
+
+test("keeps an exited conversation when its deletion is cancelled or refused", async ({ page }) => {
+  const sent: string[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "agents" && frame.action.startsWith("delete")) sent.push(frame.action);
+      } catch {}
+    }),
+  );
+  await open(page);
+  await page.getByRole("radio", { name: "History" }).click();
+  const entry = page.locator(".row--history", { hasText: "Old pricing experiment" });
+  await entry.hover();
+  await entry.getByRole("button", { name: "Delete Old pricing experiment" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading")).toHaveText("Delete Old pricing experiment?");
+  await expect(dialog.locator(".confirm__items li")).toHaveText(["No chats or topics"]);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(entry).toBeVisible();
+  expect(sent).toEqual(["delete_plan"]);
+  // A refusal is shown as is, and the conversation stays.
+  await fetch(`${MOCK}/fail?request=agents.delete&message=${encodeURIComponent("This conversation or its chats changed; review the deletion again")}`);
+  await entry.hover();
+  await entry.getByRole("button", { name: "Delete Old pricing experiment" }).click();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(page.locator(".toast--error")).toHaveText("This conversation or its chats changed; review the deletion again");
+  await expect(entry).toBeVisible();
+  await expect(entry.getByRole("button", { name: "Delete Old pricing experiment" })).toHaveCount(1);
+  expect(sent).toEqual(["delete_plan", "delete_plan", "delete"]);
 });
 
 test("shows a rename as pending until Muxscope answers", async ({ page }) => {

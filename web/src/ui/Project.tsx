@@ -96,7 +96,7 @@ export function Project({ project }: { project: string }) {
               <p className="muted small">Earlier conversations in this project. Resuming starts a new pane in its Agents window.</p>
               <div className="list">
                 {resumable.map((e) => (
-                  <HistoryRow key={e.id} entry={e} onResume={(entry) => setConfirm(resumeConfirmation(entry))} query="" />
+                  <HistoryRow key={e.id} entry={e} onResume={(entry) => setConfirm(resumeConfirmation(entry))} onConfirm={setConfirm} query="" />
                 ))}
               </div>
             </section>

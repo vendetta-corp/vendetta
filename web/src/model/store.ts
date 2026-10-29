@@ -7,6 +7,7 @@ import type * as Wire from "../kit/wire";
 import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, preview } from "../kit/models";
 import { type SchedulerStatus, type TimingPreview, parsePreview, parseStatus } from "../kit/schedules";
 import {
+  type DeletionPlan,
   type HistoryEntry,
   LAUNCH_WAIT,
   type Launch,
@@ -15,6 +16,7 @@ import {
   RESUME_WAIT,
   type Resuming,
   conversationHash,
+  parseDeletionPlan,
   parseHistory,
   parseProjects,
   pendingLaunches,
@@ -175,6 +177,8 @@ export class AppStore {
   launches: Launch[] = [];
   /** Chats whose new names Muxscope has not confirmed yet. */
   renaming: ReadonlySet<string> = new Set();
+  /** Exited conversations whose deletion is being planned or carried out, by the key `resumeKey` gives. */
+  deleting: ReadonlyMap<string, "planning" | "deleting"> = new Map();
   pairingError?: string;
   inspection?: Inspection;
   voiceMode?: VoiceMode;
@@ -1217,6 +1221,42 @@ export class AppStore {
     else this.showToast(`${outcome.message} It may be resuming; check the list before trying again.`, true);
     this.refreshHistory();
     return outcome;
+  }
+
+  private markDeleting(entry: HistoryEntry, phase?: "planning" | "deleting") {
+    const deleting = new Map(this.deleting);
+    if (phase) deleting.set(resumeKey(entry), phase);
+    else deleting.delete(resumeKey(entry));
+    this.deleting = deleting;
+    this.changed();
+  }
+
+  /** What deleting an exited conversation removes, for the owner to confirm; a failure is a toast. */
+  async planDeletion(entry: HistoryEntry): Promise<DeletionPlan | undefined> {
+    this.markDeleting(entry, "planning");
+    const outcome = await this.call("agents", "delete_plan", { id: entry.id });
+    this.markDeleting(entry);
+    const plan = outcome.kind === "done" ? parseDeletionPlan(outcome.value) : undefined;
+    if (plan) return plan;
+    this.showToast(outcome.kind === "done" ? "The server sent a deletion this client cannot read" : outcome.message, true);
+    // A stale handle or a changed entry reads right after the next listing.
+    this.refreshHistory();
+    return undefined;
+  }
+
+  /** Deletes an exited conversation as the plan the owner confirmed says. Never resent. */
+  async deleteConversation(entry: HistoryEntry, plan: DeletionPlan) {
+    this.markDeleting(entry, "deleting");
+    const outcome = await this.call("agents", "delete", { plan: plan.plan }, 60);
+    this.markDeleting(entry);
+    if (outcome.kind === "done") {
+      // Its row goes now; its app chat goes with the server's topic_deleted.
+      this.history = this.history?.filter((e) => e.id !== entry.id && !(entry.conversationKey && e.conversationKey === entry.conversationKey));
+      this.showToast(`Deleted ${plan.title || entry.title}`);
+    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} It may have been deleted; check the list before trying again.`, true);
+    this.refreshHistory();
+    if (this.overview) this.refreshOverview();
   }
 }
 
