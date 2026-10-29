@@ -98,6 +98,7 @@ export function Inspector({ topic }: { topic?: string }) {
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const inspection = useApp((s) => s.inspection);
   const queue = useApp((s) => (topic ? s.state.queues[topic] : undefined));
+  const stopping = useApp((s) => !!topic && s.stopping.has(topic));
   const [queueOpen, setQueueOpen] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -167,13 +168,14 @@ export function Inspector({ topic }: { topic?: string }) {
           <Button
             size="sm"
             icon={<StopCircle size={15} />}
+            busy={stopping}
             onClick={() =>
               setConfirm({
                 title: "Stop this agent?",
                 message: "The agent process exits; its conversation is kept and resumes with your next prompt or from History.",
                 confirm: "Stop agent",
                 danger: true,
-                onConfirm: () => store.send("/stop", topic),
+                onConfirm: () => void store.stopAgent(topic),
               })
             }
           >

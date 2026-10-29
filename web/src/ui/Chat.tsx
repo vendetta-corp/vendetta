@@ -64,7 +64,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const all = useApp((s) => s.state.messages[topic ?? ""]);
   const synced = useApp((s) => !!s.state.epoch);
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
-  const renaming = useApp((s) => !!topic && s.renaming.has(topic));
+  const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) ? "Stopping" : s.renaming.has(topic) ? "Renaming" : undefined));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
   const unreadCount = useApp((s) => unread(s.state, topic));
@@ -188,14 +188,14 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             label: "Stop agent",
             icon: <StopCircle size={15} />,
             danger: true,
-            disabled: info?.state === "exited",
+            disabled: info?.state === "exited" || busy === "Stopping",
             onSelect: () =>
               setConfirm({
                 title: "Stop this agent?",
                 message: "The agent process exits; its conversation is kept and resumes with your next prompt or from History.",
                 confirm: "Stop agent",
                 danger: true,
-                onConfirm: () => store.send("/stop", topic),
+                onConfirm: () => void store.stopAgent(topic),
               }),
           },
           {
@@ -269,7 +269,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         <div className="chat__title">
           <div className="chat__name">
             <h1>{name}</h1>
-            {renaming && <Spinner size={13} label="Renaming" className="chat__busy" />}
+            {busy && <Spinner size={13} label={busy} className="chat__busy" />}
           </div>
           <p>
             {info ? (

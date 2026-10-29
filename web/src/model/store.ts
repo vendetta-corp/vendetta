@@ -177,6 +177,8 @@ export class AppStore {
   launches: Launch[] = [];
   /** Chats whose new names Muxscope has not confirmed yet. */
   renaming: ReadonlySet<string> = new Set();
+  /** Chats whose agents are being stopped, until Muxscope answers. */
+  stopping: ReadonlySet<string> = new Set();
   /** Exited conversations whose deletion is being planned or carried out, by the key `resumeKey` gives. */
   deleting: ReadonlyMap<string, "planning" | "deleting"> = new Map();
   pairingError?: string;
@@ -417,6 +419,7 @@ export class AppStore {
     this.resuming = new Map();
     this.launches = [];
     this.renaming = new Set();
+    this.stopping = new Set();
     this.endVoiceMode();
     this.speaker.stop();
     this.drafts = {};
@@ -1187,6 +1190,22 @@ export class AppStore {
     this.renaming = renaming;
     if (outcome.kind !== "done") this.showToast(outcome.message, true);
     this.changed();
+  }
+
+  /** Ends a chat's agent with the core's guarded shutdown: nothing is typed to it
+   *  or added to the chat, whose topic event then shows it exited. Never resent. */
+  async stopAgent(topic: string): Promise<RequestOutcome> {
+    this.stopping = new Set(this.stopping).add(topic);
+    this.changed();
+    // Muxscope answers once the agent has exited.
+    const outcome = await this.call("agents", "stop", { topic }, 60);
+    const stopping = new Set(this.stopping);
+    stopping.delete(topic);
+    this.stopping = stopping;
+    if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The agent may have stopped; check its chat before trying again.`, true);
+    this.changed();
+    return outcome;
   }
 
   /** Resumes an exited conversation from history. Launches are never retried. */
