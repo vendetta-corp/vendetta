@@ -69,12 +69,13 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const resuming = useApp((s) => agent.state === "exited" && s.resuming.has(agent.conversation_key || agent.id));
   const state = resuming ? "starting" : agent.state;
   const topic = useApp((s) => (agent.topic && state !== "exited" ? s.view.topics[agent.topic] : undefined));
+  const avatar = useApp((s) => (agent.topic ? s.state.topics[agent.topic]?.avatar : undefined));
   // Ready agents show only their last reply, so a long list stays short.
   const said = latest ? agent.peek?.slice(-1) : agent.peek;
   const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
   const body = (
     <>
-      <Avatar name={agent.title} state={state} size={32} dim={state === "exited"} />
+      <Avatar name={agent.title} state={state} avatar={avatar} size={32} dim={state === "exited"} />
       <span className="overview__text">
         <strong>{agent.title}</strong>
         <span className="muted small">{agent.detail && state !== "exited" ? agent.detail : meta}</span>

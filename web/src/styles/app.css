@@ -720,6 +720,25 @@ input[type="range"] {
 .avatar .state-dot.is-starting {
   background: var(--color-paper);
 }
+/* A chat's own picture: an emoji on a neutral ground, or an image filling the circle. */
+.avatar.avatar--emoji {
+  background: var(--color-paper-3) !important;
+}
+.avatar--emoji:not(.avatar--master) {
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+}
+.avatar__emoji {
+  line-height: 1;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--font-body);
+}
+.avatar__image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
 
 .empty {
   display: grid;
@@ -829,6 +848,50 @@ input[type="range"] {
   border-radius: var(--radius-control);
   background: var(--color-paper-2);
   overflow-wrap: anywhere;
+}
+.picture__preview {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-xs);
+  text-align: center;
+}
+.field input.picture__field:not(:placeholder-shown) {
+  font-size: var(--text-xl);
+  line-height: 1.2;
+}
+.picture__grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: var(--space-3xs);
+}
+.picture__pick {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--dur-micro) var(--ease-out);
+}
+.picture__pick:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.picture__pick.is-on {
+  background: var(--color-paper-3);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+.picture__pick:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.picture__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
 }
 .dialog::backdrop {
   background: var(--color-scrim);

@@ -2,7 +2,7 @@
 import { Crown, Loader2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AgentState } from "../kit/models";
+import type { AgentState, Avatar as ChatAvatar } from "../kit/models";
 import { stateLabel } from "../kit/models";
 import { fnv, initials } from "../kit/support";
 import { store } from "../model/store";
@@ -71,15 +71,36 @@ export function StateDot({ state, size = 10 }: { state: AgentState; size?: numbe
   );
 }
 
-/** Initials on a quiet tint chosen by a stable hash of the name, with the state in a corner. */
-export function Avatar({ name, state, master, size = 40, dim }: { name: string; state?: AgentState; master?: boolean; size?: number; dim?: boolean }) {
+/**
+ * The chat's picture, or else its initials on a quiet tint chosen by a stable
+ * hash of the name (Master's crown), with the state in a corner.
+ */
+export function Avatar({ name, state, master, size = 40, dim, avatar }: { name: string; state?: AgentState; master?: boolean; size?: number; dim?: boolean; avatar?: ChatAvatar }) {
   const hue = fnv(name) % 360;
+  const emoji = avatar && "emoji" in avatar ? avatar.emoji : undefined;
+  const fallback = master ? <Crown size={size * 0.44} strokeWidth={1.75} /> : <span style={{ fontSize: size * 0.36 }}>{initials(name)}</span>;
   return (
-    <span className={cx("avatar", master && "avatar--master", dim && "is-dim")} style={{ width: size, height: size, "--hue": hue } as React.CSSProperties} aria-hidden>
-      {master ? <Crown size={size * 0.44} strokeWidth={1.75} /> : <span style={{ fontSize: size * 0.36 }}>{initials(name)}</span>}
+    <span className={cx("avatar", master && "avatar--master", emoji && "avatar--emoji", dim && "is-dim")} style={{ width: size, height: size, "--hue": hue } as React.CSSProperties} aria-hidden>
+      {emoji ? (
+        <span className="avatar__emoji" style={{ fontSize: size * 0.55 }}>
+          {emoji}
+        </span>
+      ) : avatar && "image" in avatar ? (
+        <AvatarImage id={avatar.image} fallback={fallback} />
+      ) : (
+        fallback
+      )}
       {state && <StateDot state={state} size={Math.max(9, size * 0.3)} />}
     </span>
   );
+}
+
+/** A picture filling the circle, fetched once and cached; the initials while it loads or when it cannot be shown. */
+function AvatarImage({ id, fallback }: { id: string; fallback: ReactNode }) {
+  const { url } = useBlobUrl(id);
+  const [broken, setBroken] = useState<string>();
+  if (!url || url === broken) return fallback;
+  return <img className="avatar__image" src={url} alt="" draggable={false} onError={() => setBroken(url)} />;
 }
 
 export function UnreadBadge({ count }: { count: number }) {

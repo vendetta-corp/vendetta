@@ -23,6 +23,7 @@ import {
   resumeKey,
   stillResuming,
 } from "../kit/support";
+import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
 import { type Overview, parseOverview } from "../kit/overview";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
@@ -1190,6 +1191,15 @@ export class AppStore {
     this.renaming = renaming;
     if (outcome.kind !== "done") this.showToast(outcome.message, true);
     this.changed();
+  }
+
+  /** Sets a chat's picture for every app, or removes it with `null`; the chat's
+   *  topic event brings it. True once Muxscope took it; a failure is a toast. */
+  async setAvatar(topic: string, choice: PictureChoice): Promise<boolean> {
+    const outcome = await this.call("agents", "avatar", avatarArgs(topic, choice), 30);
+    if (outcome.kind === "done") return true;
+    this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The picture may have changed.` : outcome.message, true);
+    return false;
   }
 
   /** Ends a chat's agent with the core's guarded shutdown: nothing is typed to it
