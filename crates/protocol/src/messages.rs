@@ -71,7 +71,23 @@ pub struct ProgressContent {
     pub tool_calls: bool,
     /// Begin each separate assistant response with U+2029 so a client can
     /// show them as separate messages, as the provider's own interface does.
+    /// Reasoning then is a response of its own, unquoted: U+2029 and
+    /// [`THINKING`] before its text, U+2029 after it.
     pub separate_responses: bool,
+}
+
+/// Marks a response of separated progress text as the agent's thinking. A
+/// Unicode noncharacter, removed from all agent text, so it never collides.
+pub const THINKING: char = '\u{FDD0}';
+const THINKING_START: &str = "\u{2029}\u{FDD0}";
+
+/// Whether a cut at `at` falls inside a thinking response of separated
+/// progress text, after its marker.
+pub fn inside_thinking(text: &str, at: usize) -> bool {
+    text[..at].rfind('\u{2029}').is_some_and(|response| {
+        let marker = response + '\u{2029}'.len_utf8();
+        at > marker && text[marker..].starts_with(THINKING)
+    })
 }
 
 impl Default for ProgressContent {
@@ -106,9 +122,20 @@ pub fn trim_progress(text: &mut String) {
         }
         quoted = inside_quote(start);
     }
+    // A cut thinking response keeps its marker.
+    let thinking = inside_thinking(text, start);
+    if thinking {
+        start += THINKING_START.len();
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+    }
     text.drain(..start);
     if quoted {
         text.insert_str(0, "> ");
+    }
+    if thinking {
+        text.insert_str(0, THINKING_START);
     }
 }
 
@@ -224,6 +251,29 @@ mod tests {
         trim_progress(&mut long);
         assert!(long.len() <= MAX_PROGRESS_TEXT_BYTES + 2);
         assert!(long.starts_with("> "));
+    }
+
+    #[test]
+    fn progress_trimming_keeps_a_cut_thinking_response_marked() {
+        let mut text = format!(
+            "\n\n\u{2029}Before\n\n\u{2029}{THINKING}{}\u{2029}\n\n\u{2029}After",
+            "é".repeat(MAX_PROGRESS_TEXT_BYTES)
+        );
+        trim_progress(&mut text);
+        assert!(text.len() <= MAX_PROGRESS_TEXT_BYTES);
+        assert!(
+            text.starts_with(&format!("\u{2029}{THINKING}é")),
+            "{text:?}"
+        );
+        assert!(text.ends_with("é\u{2029}\n\n\u{2029}After"));
+        assert!(!inside_thinking(&text, text.len()));
+        // Past the thinking response, a cut keeps no marker.
+        let mut text = format!(
+            "\u{2029}{THINKING}Old\u{2029}\n\n\u{2029}{}",
+            "é".repeat(MAX_PROGRESS_TEXT_BYTES)
+        );
+        trim_progress(&mut text);
+        assert!(!text.contains(THINKING) && text.starts_with('é'));
     }
 
     #[test]
