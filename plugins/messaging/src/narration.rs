@@ -22,9 +22,9 @@ use std::{
 pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
 /// ElevenLabs accepts up to 5,000 characters per request with its multilingual model.
 const CHUNK_CHARS: usize = 4_500;
-/// The first piece is a sentence or two, voiced in about a second; each later
+/// The first piece is about a sentence, voiced in about a second; each later
 /// one may grow four times longer and is still ready long before it is heard.
-const FIRST_PIECE_CHARS: usize = 250;
+const FIRST_PIECE_CHARS: usize = 100;
 const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TOKEN_BYTES: usize = 4 * 1024;
 const CACHE_ENTRIES: usize = 24;
@@ -969,8 +969,8 @@ mod tests {
         }
         all.extend(pieces.finish());
         let lengths: Vec<usize> = all.iter().map(|piece| piece.chars().count()).collect();
-        assert!((250..400).contains(&lengths[0]), "{lengths:?}");
-        assert!((1_000..1_200).contains(&lengths[1]), "{lengths:?}");
+        assert!((100..250).contains(&lengths[0]), "{lengths:?}");
+        assert!((400..520).contains(&lengths[1]), "{lengths:?}");
         assert!(lengths.iter().all(|length| *length <= CHUNK_CHARS));
         assert_eq!(all.join(" "), text.trim());
         assert!(all.iter().all(|piece| piece.ends_with('.')));
