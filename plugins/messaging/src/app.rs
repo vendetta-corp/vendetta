@@ -137,6 +137,8 @@ pub(crate) struct State {
     blob_bytes: usize,
     pub incoming: VecDeque<crate::Incoming>,
     pub direct: Vec<Direct>,
+    /// Connections still open; output for any other is dropped.
+    pub open: HashSet<u64>,
     callbacks: HashMap<String, u64>,
     pub foreground: HashMap<u64, Option<String>>,
     pub push: Option<std::sync::mpsc::SyncSender<crate::apns::Notice>>,
@@ -174,6 +176,7 @@ impl Hub {
                 blob_bytes: 0,
                 incoming: VecDeque::new(),
                 direct: Vec::new(),
+                open: HashSet::new(),
                 queues: HashMap::new(),
                 flights: HashMap::new(),
                 paused: Default::default(),
@@ -271,6 +274,18 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl State {
+    /// Queues output for one connection; false once it closed.
+    pub(crate) fn reply(&mut self, connection: u64, payload: Value) -> bool {
+        if !self.open.contains(&connection) {
+            return false;
+        }
+        self.direct.push(Direct {
+            connection,
+            payload,
+        });
+        true
+    }
+
     /// A strictly increasing identifier that survives restarts with the clock.
     pub(crate) fn next_id(&mut self) -> u64 {
         let now = (crate::app_devices::now_ms().max(0) as u64).saturating_mul(1000);
