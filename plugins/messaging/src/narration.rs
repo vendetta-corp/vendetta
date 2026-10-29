@@ -526,82 +526,117 @@ impl Narrator {
         deliver: &mut dyn FnMut(Audio, f64) -> Result<()>,
     ) -> Result<()> {
         // The rewrite starts first, so its model loads while the voice gets ready.
-        let mut stream = self.rewrite.as_ref().and_then(|rewrite| {
+        let stream = self.rewrite.as_ref().and_then(|rewrite| {
             rewrite
                 .start(text)
                 .inspect_err(|error| eprintln!("Listening rewrite skipped: {error}"))
                 .ok()
         });
         let mut reading = self.voice.start(stop)?;
-        let prose = || {
-            let plain = if self.rewrite.is_some() {
-                speakable(text)
-            } else {
-                text.to_owned()
-            };
-            let mut pieces = Pieces::default();
-            let mut queue = VecDeque::from(pieces.push(&plain));
-            queue.extend(pieces.finish());
-            queue
+        let prose = if self.rewrite.is_some() {
+            speakable(text)
+        } else {
+            text.to_owned()
         };
-        let mut pieces = Pieces::default();
-        // Pieces ready to read, in order.
-        let mut queue = VecDeque::new();
-        // Until the rewrite ends, it is expected to run about as long as the prose.
-        let expected = (speakable(text).chars().count() as f64 * REWRITE_RATIO) as usize;
-        let mut written = 0;
-        if stream.is_none() {
-            queue = prose();
-        }
+        let mut script = Script::new(stream, prose);
         let prior = *self.pace.lock().unwrap_or_else(|p| p.into_inner());
         let mut length = Length::new(prior);
         loop {
-            // Everything written so far, waiting only while nothing is left to read.
-            while let Some(rewrite) = stream.as_mut() {
-                match rewrite.next(stop, queue.is_empty()) {
-                    Ok(Written::Text(more)) => {
-                        written += more.chars().count();
-                        queue.extend(pieces.push(&more));
-                    }
-                    Ok(Written::Nothing) => break,
-                    Ok(Written::End)
-                        if length.read > 0 || !queue.is_empty() || !pieces.is_empty() =>
-                    {
-                        stream = None;
-                        queue.extend(pieces.finish());
-                    }
-                    Err(_) if length.read > 0 => bail!("The rewrite stopped partway"),
-                    // Nothing read yet: the reply's own prose reads instead.
-                    outcome => {
-                        let reason = match outcome {
-                            Err(error) => error.to_string(),
-                            _ => "The rewrite was empty".into(),
-                        };
-                        eprintln!("Listening rewrite skipped: {reason}");
-                        stream = None;
-                        pieces = Pieces::default();
-                        queue = prose();
-                    }
-                }
-            }
-            let Some(piece) = queue.pop_front() else {
+            script.take(stop, true, length.read > 0)?;
+            let Some(piece) = script.queue.pop_front() else {
                 break;
             };
             let audio = reading.read(&piece, stop)?;
             length.add(&piece, &audio);
-            let mut remaining = queue
-                .iter()
-                .map(|piece| piece.chars().count())
-                .sum::<usize>()
-                + pieces.pending();
-            if stream.is_some() {
-                remaining += expected.saturating_sub(written);
-            }
-            deliver(audio, length.estimate(remaining))?;
+            // What the rewrite wrote meanwhile sharpens the estimate; a failure
+            // shows after this piece.
+            let taken = script.take(stop, false, true);
+            deliver(audio, length.estimate(script.remaining()))?;
+            taken?;
         }
         ensure!(length.read > 0, "Nothing to read aloud");
         *self.pace.lock().unwrap_or_else(|p| p.into_inner()) = length.pace();
         Ok(())
+    }
+}
+
+/// What there is to read: the reply's prose, or its rewrite as it is written,
+/// in pieces.
+struct Script {
+    rewrite: Option<Stream>,
+    pieces: Pieces,
+    /// Pieces ready to read, in order.
+    queue: VecDeque<String>,
+    /// Read instead when the rewrite fails before anything is heard.
+    prose: String,
+    written: usize,
+    /// Until the rewrite ends, it is expected to run about as long as the prose.
+    expected: usize,
+}
+
+impl Script {
+    fn new(rewrite: Option<Stream>, prose: String) -> Self {
+        let mut script = Self {
+            expected: (prose.chars().count() as f64 * REWRITE_RATIO) as usize,
+            rewrite,
+            pieces: Pieces::default(),
+            queue: VecDeque::new(),
+            prose,
+            written: 0,
+        };
+        if script.rewrite.is_none() {
+            script.read_prose();
+        }
+        script
+    }
+
+    fn read_prose(&mut self) {
+        self.rewrite = None;
+        self.pieces = Pieces::default();
+        self.queue = self.pieces.push(&self.prose).into();
+        self.queue.extend(self.pieces.finish());
+    }
+
+    /// Takes in what the rewrite wrote so far, waiting for more only with
+    /// `wait` while nothing is left to read. Once a piece was `heard`, a
+    /// failed rewrite cannot start over with the prose.
+    fn take(&mut self, stop: &AtomicBool, wait: bool, heard: bool) -> Result<()> {
+        while let Some(rewrite) = self.rewrite.as_mut() {
+            match rewrite.next(stop, wait && self.queue.is_empty()) {
+                Ok(Written::Text(more)) => {
+                    self.written += more.chars().count();
+                    self.queue.extend(self.pieces.push(&more));
+                }
+                Ok(Written::Nothing) => break,
+                Ok(Written::End) if heard || !self.queue.is_empty() || !self.pieces.is_empty() => {
+                    self.rewrite = None;
+                    self.queue.extend(self.pieces.finish());
+                }
+                Err(_) if heard => {
+                    self.rewrite = None;
+                    bail!("The rewrite stopped partway");
+                }
+                outcome => {
+                    let reason = match outcome {
+                        Err(error) => error.to_string(),
+                        _ => "The rewrite was empty".into(),
+                    };
+                    eprintln!("Listening rewrite skipped: {reason}");
+                    self.read_prose();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Characters left to read, as far as is known.
+    fn remaining(&self) -> usize {
+        let queued: usize = self.queue.iter().map(|piece| piece.chars().count()).sum();
+        let unwritten = match self.rewrite {
+            Some(_) => self.expected.saturating_sub(self.written),
+            None => 0,
+        };
+        queued + self.pieces.pending() + unwritten
     }
 }
 
@@ -952,6 +987,28 @@ mod tests {
         }
     }
 
+    /// Echo, taking a second over the first piece, as a voice service takes a while.
+    struct Slow;
+
+    impl Voice for Slow {
+        fn start(&self, _: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
+            Ok(Box::new(SlowReading { first: true }))
+        }
+    }
+
+    struct SlowReading {
+        first: bool,
+    }
+
+    impl Reading for SlowReading {
+        fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio> {
+            if std::mem::take(&mut self.first) {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            Echo.read(piece, stop)
+        }
+    }
+
     /// Each piece read, as text, and how long after the start it came.
     fn parts(narrator: &Narrator, text: &str) -> (Vec<(String, Duration)>, Result<()>) {
         let (parts, result) = lengths(narrator, text);
@@ -1087,6 +1144,33 @@ mod tests {
             parts[0].2
         );
         assert!((parts.last().unwrap().2 - total).abs() < 1e-9);
+    }
+
+    #[test]
+    fn what_the_rewrite_wrote_while_a_piece_was_read_counts_toward_its_estimate() {
+        let sentences: Vec<String> = (0..30)
+            .map(|n| format!("Sentence {n} {}.", "x".repeat(88)))
+            .collect();
+        let (head, rest) = (sentences[0].clone(), sentences[1..].join(" "));
+        let (_directory, mut narrator) = rewriter(
+            &format!("cat >/dev/null; echo '{head}'; sleep 0.1; echo '{rest}'"),
+            10,
+        );
+        narrator.voice = Box::new(Slow);
+        *narrator.pace.lock().unwrap() = ECHO_PACE;
+        // Far shorter than the rewrite, so an estimate from it would be wrong.
+        let (parts, result) = lengths(&narrator, "Reply.");
+        result.unwrap();
+        let total: f64 = parts
+            .iter()
+            .map(|(text, _, _)| text.chars().count() as f64 * ECHO_PACE)
+            .sum();
+        assert!(parts.len() > 2);
+        assert!(
+            (parts[0].2 - total).abs() < 1e-6,
+            "{} of {total}",
+            parts[0].2
+        );
     }
 
     #[test]
