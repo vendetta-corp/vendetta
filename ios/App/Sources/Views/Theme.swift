@@ -72,7 +72,26 @@ struct AgentAvatar: View {
     }
 }
 
-/// The agent's state as a small badge: running pulses, attention states carry a glyph.
+/// Something loading: an arc turning in the state's color, at any size.
+struct Spinner: View {
+    var color: Color = .secondary
+    var lineWidth: CGFloat = 2
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turning = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0.12, to: 0.82)
+            .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            .rotationEffect(.degrees(turning ? 360 : 0))
+            .animation(.linear(duration: reduceMotion ? 2.4 : 0.9).repeatForever(autoreverses: false), value: turning)
+            .onAppear { turning = true }
+            .accessibilityLabel("Loading")
+    }
+}
+
+/// The agent's state as a small badge: running pulses, attention states carry
+/// a glyph, and a starting agent's spins.
 struct StateDot: View {
     var state: AgentState
     var size: CGFloat = 14
@@ -81,7 +100,10 @@ struct StateDot: View {
 
     var body: some View {
         ZStack {
-            if state == .running && !reduceMotion {
+            if state == .starting {
+                Circle().fill(Color(uiColor: .systemBackground))
+                Spinner(color: state.color, lineWidth: max(1.5, size * 0.16)).padding(size * 0.14)
+            } else if state == .running && !reduceMotion {
                 Circle()
                     .fill(state.color.opacity(0.35))
                     .scaleEffect(pulse ? 1.7 : 1)
@@ -89,7 +111,9 @@ struct StateDot: View {
                     .animation(.easeOut(duration: 1.4).repeatForever(autoreverses: false), value: pulse)
                     .onAppear { pulse = true }
             }
-            Circle().fill(state.color)
+            if state != .starting {
+                Circle().fill(state.color)
+            }
             if let glyph = state.dotGlyph {
                 Image(systemName: glyph)
                     .font(.system(size: size * 0.55, weight: .heavy))

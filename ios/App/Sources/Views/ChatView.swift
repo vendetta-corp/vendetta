@@ -71,6 +71,13 @@ struct ChatView: View {
                     if messages.isEmpty, let topic, model.awaitingHistory.contains(topic) {
                         ProgressView("Loading history")
                             .padding(.top, 120)
+                    } else if messages.isEmpty, let info, model.shownState(info) == .starting {
+                        ProgressView(AgentState.starting.label)
+                            .padding(.top, 120)
+                    } else if messages.isEmpty && !model.isOnline && model.state.epoch.isEmpty {
+                        // Before the first sync, an empty chat is one not loaded yet.
+                        ProgressView("Loading messages")
+                            .padding(.top, 120)
                     } else if messages.isEmpty {
                         ContentUnavailableView(
                             "No messages yet", systemImage: "bubble.left.and.bubble.right",
@@ -217,11 +224,22 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
-                    Text(model.state.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                    HStack(spacing: 6) {
+                        Text(model.state.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                        if let topic, model.renaming.contains(topic) {
+                            Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
+                                .accessibilityLabel("Renaming")
+                        }
+                    }
                     if let info, !typeSize.isAccessibilitySize {
+                        let state = model.shownState(info)
                         HStack(spacing: 4) {
-                            Circle().fill(info.state.color).frame(width: 7, height: 7)
-                            Text(info.state.label)
+                            if state == .starting {
+                                Spinner(color: state.color, lineWidth: 1.5).frame(width: 9, height: 9)
+                            } else {
+                                Circle().fill(state.color).frame(width: 7, height: 7)
+                            }
+                            Text(state.label)
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)

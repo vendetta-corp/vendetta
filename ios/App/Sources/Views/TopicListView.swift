@@ -82,7 +82,8 @@ struct TopicListView: View {
         let state = model.state
         let searching = query.trimmingCharacters(in: .whitespaces).count >= 2
         let titles = !searching || scope != .messages
-        let tree = model.pins.arrange(state.tree(filter: titles ? query : "", exited: showExited || searching))
+        let tree = model.pins.arrange(
+            state.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
         if searching && scope != .titles {
             let hits = state.search(query)
             if !hits.isEmpty {
@@ -120,6 +121,7 @@ struct TopicListView: View {
                         ForEach(section.topics.prefix(limit)) { topic in
                             chatRow(topic, in: section)
                         }
+                        ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
                         if section.topics.count > limit {
                             RouteLink(route: .project(section.title)) {
                                 Label("See all \(section.topics.count) agents", systemImage: "rectangle.stack")
@@ -214,7 +216,32 @@ struct TopicListView: View {
                 }
             }
         }
-        let exitedCount = state.topics.values.filter { $0.state == .exited && !$0.master }.count
+        if titles && !searching {
+            let shown = Set(tree.sections.map(\.title))
+            let waiting = Array(Set(model.pendingAgents.map(\.project)).subtracting(shown)).sorted()
+            ForEach(waiting, id: \.self) { project in
+                let agents = model.startingAgents(in: project)
+                if !agents.isEmpty {
+                    Section {
+                        ForEach(agents) { PendingAgentRow(agent: $0) }
+                    } header: {
+                        // As a project header, past the fold chevron's room.
+                        HStack(spacing: 6) {
+                            Text(project).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            Text("\(agents.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .textCase(nil)
+                        .padding(.leading, 32)
+                        .frame(minHeight: 32)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
+                    }
+                }
+            }
+        }
+        let exitedCount = state.topics.values.filter {
+            $0.state == .exited && !$0.master && !model.resumingTopics.contains($0.id)
+        }.count
         if titles && !searching && exitedCount > 0 {
             Button {
                 Haptics.select()
@@ -672,6 +699,8 @@ struct TopicRow: View {
                 Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
                 if topic.state.needsAttention {
                     StateChip(state: topic.state)
+                } else if topic.state == .starting {
+                    StartingLabel()
                 } else {
                     Text(subtitle(latest)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
                 }
@@ -697,6 +726,10 @@ struct TopicRow: View {
                     Text(title)
                         .font(.body.weight(unread > 0 ? .semibold : .medium))
                         .lineLimit(1)
+                    if model.renaming.contains(topic.id) {
+                        Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
+                            .accessibilityLabel("Renaming")
+                    }
                     Spacer(minLength: 4)
                     if let latest {
                         Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
@@ -707,6 +740,8 @@ struct TopicRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     if topic.state.needsAttention {
                         StateChip(state: topic.state)
+                    } else if topic.state == .starting {
+                        StartingLabel()
                     } else if let draft = model.drafts[topic.id] {
                         DraftPreview(text: draft)
                     } else {
@@ -736,6 +771,38 @@ struct TopicRow: View {
     }
 }
 
+/// A row's line while its agent starts: a spinner and "Starting…".
+struct StartingLabel: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Spinner(color: AgentState.starting.color, lineWidth: 1.8).frame(width: 12, height: 12)
+            Text(AgentState.starting.label)
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// A new agent this device started, before its chat appears.
+struct PendingAgentRow: View {
+    var agent: AppModel.PendingAgent
+
+    var body: some View {
+        let name = agent.provider.map { "New \($0.capitalized)" } ?? "New Agent"
+        HStack(spacing: 12) {
+            AgentAvatar(name: name, state: .starting, size: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.body.weight(.medium)).lineLimit(1)
+                StartingLabel()
+            }
+            Spacer(minLength: 0)
+        }
+        .listRowInsets(TopicRow.insets)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pending-agent")
+    }
+}
+
 struct UnreadBadge: View {
     var count: Int
 
@@ -761,10 +828,14 @@ struct StateBadge: View {
     var body: some View {
         ZStack {
             Circle().fill(state.color.opacity(0.16))
-            Image(systemName: icon ?? state.symbol)
-                .font(.system(size: size * 0.45, weight: .semibold))
-                .foregroundStyle(state.color)
-                .symbolEffect(.pulse, options: .repeating, isActive: state == .running || state == .approval)
+            if state == .starting && icon == nil {
+                Spinner(color: state.color, lineWidth: max(2, size * 0.06)).padding(size * 0.28)
+            } else {
+                Image(systemName: icon ?? state.symbol)
+                    .font(.system(size: size * 0.45, weight: .semibold))
+                    .foregroundStyle(state.color)
+                    .symbolEffect(.pulse, options: .repeating, isActive: state == .running || state == .approval)
+            }
             if icon != nil {
                 Circle()
                     .fill(state.color)
@@ -779,12 +850,13 @@ struct StateBadge: View {
 }
 
 extension AgentState {
-    var color: Color {
+    @MainActor var color: Color {
         switch self {
         case .running: return .blue
         case .idle: return .green
         case .question: return .orange
         case .approval: return .red
+        case .starting: return .app
         case .unknown: return .gray
         case .exited: return .secondary
         }
@@ -796,6 +868,7 @@ extension AgentState {
         case .idle: return "checkmark"
         case .question: return "questionmark"
         case .approval: return "hand.raised.fill"
+        case .starting: return "hourglass"
         case .unknown: return "circle.dotted"
         case .exited: return "stop.fill"
         }

@@ -3,7 +3,7 @@ import Foundation
 // Local views of the app protocol's generated wire types (Wire.swift).
 
 public enum AgentState: String, Codable, Sendable, CaseIterable {
-    case running, idle, question, approval, unknown, exited
+    case running, idle, question, approval, starting, unknown, exited
 
     /// Approval and questions need the owner; they sort and badge first.
     public var needsAttention: Bool { self == .approval || self == .question }
@@ -18,6 +18,7 @@ public enum AgentState: String, Codable, Sendable, CaseIterable {
         case .idle: return "Ready"
         case .question: return "Question waiting"
         case .approval: return "Approval required"
+        case .starting: return "Starting…"
         case .unknown: return "Unknown"
         case .exited: return "Exited"
         }

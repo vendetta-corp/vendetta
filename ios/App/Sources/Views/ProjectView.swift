@@ -11,7 +11,8 @@ struct ProjectView: View {
     @State private var newAgent = false
 
     var body: some View {
-        let section = model.pins.arrange(model.state.tree()).sections.first { $0.title == project }
+        let section = model.pins.arrange(model.state.tree(starting: model.resumingTopics)).sections.first { $0.title == project }
+        let pending = model.startingAgents(in: project)
         let topics = section?.topics ?? []
         let live = topics.filter { $0.state != .exited }
         let exited = topics.filter { $0.state == .exited }
@@ -26,9 +27,10 @@ struct ProjectView: View {
                 shortcuts
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-            if !live.isEmpty {
-                Section("Agents · \(live.count)") {
+            if !live.isEmpty || !pending.isEmpty {
+                Section("Agents · \(live.count + pending.count)") {
                     ForEach(live) { ChatListRow(topic: $0, title: $0.title) { stopping = $0 } }
+                    ForEach(pending) { PendingAgentRow(agent: $0) }
                 }
             }
             if !exited.isEmpty {
@@ -48,7 +50,7 @@ struct ProjectView: View {
                     Text("Earlier conversations in this project. Resuming starts a new pane in its Agents window.")
                 }
             }
-            if topics.isEmpty && resumable.isEmpty {
+            if topics.isEmpty && resumable.isEmpty && pending.isEmpty {
                 ContentUnavailableView {
                     Label("No Agents", systemImage: "terminal")
                 } description: {
