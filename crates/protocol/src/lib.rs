@@ -31,7 +31,8 @@ pub use master::{
 };
 pub use messages::{
     FinalReference, InputBlockReason, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES,
-    MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, trim_progress,
+    MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, THINKING, inside_thinking,
+    trim_progress,
 };
 pub use provider::Provider;
 pub use questions::{

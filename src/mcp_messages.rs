@@ -14,11 +14,11 @@ use std::{
 };
 
 use crate::providers;
-use muxscope_protocol::Provider;
 pub(crate) use muxscope_protocol::{
     FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES, MessageImage,
     ProgressContent, trim_progress,
 };
+use muxscope_protocol::{Provider, THINKING};
 
 pub(crate) const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -226,6 +226,18 @@ pub(crate) struct HistoryEntry {
     /// The agent's text between steps, not a final reply.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub response: bool,
+    /// The agent's readable thinking, a response of its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub thinking: bool,
+}
+
+/// What history includes besides prompts and final replies.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct HistoryContent {
+    /// The agent's text between steps.
+    pub responses: bool,
+    /// Readable thinking: OMP/Claude thinking text and Codex reasoning summaries.
+    pub reasoning: bool,
 }
 
 /// The newest user prompts and exact final replies, oldest first. Records that do
@@ -237,12 +249,32 @@ pub(crate) fn history(
     limit: usize,
     responses: bool,
 ) -> Result<Option<Vec<HistoryEntry>>> {
+    history_of(
+        provider,
+        session_id,
+        hint,
+        limit,
+        HistoryContent {
+            responses,
+            reasoning: false,
+        },
+    )
+}
+
+/// [`history`] with the chosen content.
+pub(crate) fn history_of(
+    provider: &str,
+    session_id: &str,
+    hint: Option<&Path>,
+    limit: usize,
+    content: HistoryContent,
+) -> Result<Option<Vec<HistoryEntry>>> {
     history_within(
         provider,
         session_id,
         hint,
         limit,
-        responses,
+        content,
         &HISTORY_SCAN_BYTES,
     )
 }
@@ -252,7 +284,7 @@ fn history_within(
     session_id: &str,
     hint: Option<&Path>,
     limit: usize,
-    responses: bool,
+    content: HistoryContent,
     windows: &[u64],
 ) -> Result<Option<Vec<HistoryEntry>>> {
     let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
@@ -279,9 +311,7 @@ fn history_within(
     let mut entries = Vec::new();
     for &window in windows {
         let start = end.saturating_sub(window);
-        entries = scan_history(
-            &mut file, provider, session_id, start, end, limit, responses,
-        )?;
+        entries = scan_history(&mut file, provider, session_id, start, end, limit, content)?;
         if entries.len() >= limit || start == 0 {
             break;
         }
@@ -346,7 +376,10 @@ pub(crate) fn peek(
         session_id,
         Some(&path),
         PEEK_MESSAGES,
-        true,
+        HistoryContent {
+            responses: true,
+            reasoning: false,
+        },
         &PEEK_SCAN_BYTES,
     )?
     .unwrap_or_default();
@@ -365,7 +398,7 @@ fn scan_history(
     mut start: u64,
     end: u64,
     limit: usize,
-    responses: bool,
+    content: HistoryContent,
 ) -> Result<Vec<HistoryEntry>> {
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(file.take(end - start));
@@ -375,6 +408,8 @@ fn scan_history(
         start += reader.read_until(b'\n', &mut partial)? as u64;
     }
     let mut entries = Vec::new();
+    // Entries before this are already bounded.
+    let mut kept = 0;
     let mut line = Vec::new();
     let mut offset = start;
     loop {
@@ -396,6 +431,21 @@ fn scan_history(
             .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
             .map_or(0, |stamp| stamp.timestamp_millis());
         let key = hash_bytes(&line);
+        if content.reasoning {
+            // A record's thinking precedes its text, and its keys sort before it.
+            let thinking = history_thinking(provider, &value);
+            let count = thinking.len() as u64;
+            for (index, text) in thinking.into_iter().enumerate() {
+                entries.push(HistoryEntry {
+                    owner: false,
+                    text,
+                    ts_ms,
+                    key: key.wrapping_sub(count - index as u64),
+                    response: true,
+                    thinking: true,
+                });
+            }
+        }
         let entry = if let Some(text) = history_prompt(provider, &value) {
             Some(HistoryEntry {
                 owner: true,
@@ -403,6 +453,7 @@ fn scan_history(
                 ts_ms,
                 key,
                 response: false,
+                thinking: false,
             })
         } else if providers::is_final_record(provider, &value)
             && !(providers::is_transient_error(provider, &value)
@@ -423,27 +474,49 @@ fn scan_history(
                     ts_ms,
                     key,
                     response: false,
+                    thinking: false,
                 })
-        } else if responses {
+        } else if content.responses {
             history_response(provider, &value).map(|text| HistoryEntry {
                 owner: false,
                 text,
                 ts_ms,
                 key,
                 response: true,
+                thinking: false,
             })
         } else {
             None
         };
-        if let Some(mut entry) = entry {
+        entries.extend(entry);
+        for entry in &mut entries[kept..] {
             truncate_history(&mut entry.text);
-            entries.push(entry);
-            if entries.len() > limit {
-                entries.remove(0);
-            }
         }
+        let excess = entries.len().saturating_sub(limit);
+        entries.drain(..excess);
+        kept = entries.len();
     }
     Ok(entries)
+}
+
+/// A record's readable thinking blocks, in order: OMP/Claude thinking text and
+/// Codex reasoning summaries, never encrypted or redacted reasoning or signatures.
+fn history_thinking(provider: Provider, value: &Value) -> Vec<String> {
+    let Some(blocks) = providers::progress_blocks(provider, value) else {
+        return Vec::new();
+    };
+    if blocks.thinking_type.is_empty() {
+        return Vec::new();
+    }
+    blocks
+        .blocks
+        .iter()
+        .filter(|block| block["type"] == blocks.thinking_type)
+        .filter_map(|block| block[blocks.thinking_field].as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// What the agent wrote between steps: commentary text only, never reasoning or tools.
@@ -1118,7 +1191,12 @@ fn append_progress(
                 .as_str()
                 .filter(|part| !part.is_empty())
             {
-                append_progress_reasoning(text, part);
+                let part = agent_text(part);
+                if selected.separate_responses {
+                    append_progress_thinking(text, &part);
+                } else {
+                    append_progress_reasoning(text, &part);
+                }
                 commentary_started = false;
             }
         } else if selected.commentary
@@ -1138,8 +1216,17 @@ fn append_progress(
                 );
                 commentary_started = true;
             }
-            append_progress_suffix(text, part);
+            append_progress_suffix(text, &agent_text(part));
         }
+    }
+}
+
+/// Agent text without the thinking marker, so only Muxscope places it.
+fn agent_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains(THINKING) {
+        text.replace(THINKING, "").into()
+    } else {
+        text.into()
     }
 }
 
@@ -1153,7 +1240,7 @@ fn append_tool_calls(provider: Provider, value: &Value, text: &mut String) {
             .filter(Value::is_object);
         let line = providers::tool_line(name, parsed.as_ref().unwrap_or(input));
         append_progress_suffix(text, "\n\n");
-        append_progress_suffix(text, &line);
+        append_progress_suffix(text, &agent_text(&line));
     }
 }
 
@@ -1179,6 +1266,26 @@ fn append_progress_reasoning(text: &mut String, part: &str) {
             text.push_str("> ");
         }
     }
+    trim_progress(text);
+}
+
+/// Reasoning as a separate response: U+2029 and the thinking marker begin it,
+/// and U+2029 ends it so what follows is not thinking.
+fn append_progress_thinking(text: &mut String, part: &str) {
+    const START: &str = "\n\n\u{2029}";
+    const END: &str = "\u{2029}";
+    let room = MAX_PROGRESS_TEXT_BYTES - START.len() - THINKING.len_utf8() - END.len();
+    let mut start = part.len().saturating_sub(room);
+    while !part.is_char_boundary(start) {
+        start += 1;
+    }
+    if start > 0 {
+        text.clear();
+    }
+    text.push_str(START);
+    text.push(THINKING);
+    text.push_str(&part[start..]);
+    text.push_str(END);
     trim_progress(text);
 }
 
@@ -1879,6 +1986,157 @@ mod tests {
             .unwrap();
         assert_eq!(changed.messages.last().unwrap().text, "Shipped");
         assert!(peek("aider", "x", None, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn history_carries_readable_thinking_only_when_asked() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        for record in [
+            claude_record(
+                dir.path(),
+                "think",
+                "assistant",
+                "tool_use",
+                json!([{"type":"thinking","thinking":" Plan it ","signature":"PRIVATE_SIGNATURE"}]),
+            ),
+            claude_record(
+                dir.path(),
+                "step",
+                "assistant",
+                "tool_use",
+                json!([{"type":"redacted_thinking","data":"PRIVATE_REDACTED"},
+                    {"type":"thinking","thinking":"","signature":"PRIVATE_EMPTY"},
+                    {"type":"text","text":"Checking"},
+                    {"type":"tool_use","id":"t","name":"Bash","input":{"command":"PRIVATE_TOOL"}}]),
+            ),
+            claude_record(
+                dir.path(),
+                "result",
+                "user",
+                "",
+                json!([{"type":"tool_result","tool_use_id":"t","content":"PRIVATE_RESULT"}]),
+            ),
+            claude_record(
+                dir.path(),
+                "final",
+                "assistant",
+                "end_turn",
+                json!([{"type":"thinking","thinking":"Wrap up"},{"type":"thinking","thinking":"Say it"},
+                    {"type":"text","text":"Done"}]),
+            ),
+        ] {
+            writeln!(file, "{record}").unwrap();
+        }
+        let read = |limit, reasoning| {
+            history_of(
+                "claude",
+                CLAUDE_SESSION,
+                Some(&path),
+                limit,
+                HistoryContent {
+                    responses: true,
+                    reasoning,
+                },
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let shown = |entries: &[HistoryEntry]| {
+            entries
+                .iter()
+                .map(|entry| (entry.response, entry.thinking, entry.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        let without = read(10, false);
+        assert_eq!(
+            shown(&without),
+            [
+                (false, false, "PRIVATE_INPUT".into()),
+                (true, false, "Checking".into()),
+                (false, false, "Done".into())
+            ]
+        );
+        let with = read(10, true);
+        assert_eq!(
+            shown(&with),
+            [
+                (false, false, "PRIVATE_INPUT".into()),
+                (true, true, "Plan it".into()),
+                (true, false, "Checking".into()),
+                (true, true, "Wrap up".into()),
+                (true, true, "Say it".into()),
+                (false, false, "Done".into())
+            ]
+        );
+        assert!(
+            with.iter()
+                .all(|entry| !entry.text.contains("PRIVATE_") || entry.text == "PRIVATE_INPUT")
+        );
+        // Other entries keep their keys; a record's thinking keys sort before it.
+        assert_eq!(with[2], without[1]);
+        assert_eq!(with[5], without[2]);
+        assert_eq!(with[3].key, with[5].key.wrapping_sub(2));
+        assert_eq!(with[4].key, with[5].key.wrapping_sub(1));
+        assert_eq!(read(3, true), with[3..], "thinking counts toward the limit");
+        let value = serde_json::to_value(&with[1]).unwrap();
+        assert_eq!(value["thinking"], true);
+        assert!(
+            serde_json::to_value(&with[2])
+                .unwrap()
+                .get("thinking")
+                .is_none()
+        );
+        // The overview's peek shows no thinking.
+        let peeked = peek("claude", CLAUDE_SESSION, Some(&path), None)
+            .unwrap()
+            .unwrap();
+        assert!(peeked.messages.iter().all(|entry| !entry.thinking));
+
+        let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(codex, "{}", codex_header("codex-thinking", dir.path())).unwrap();
+        for record in [
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Fix it"}}),
+            json!({"type":"event_msg","payload":{"type":"agent_reasoning","text":"Consider"}}),
+            json!({"type":"response_item","payload":{"type":"reasoning",
+                "summary":[{"type":"summary_text","text":"Consider"},{"type":"text","text":"PRIVATE_OTHER"}],
+                "encrypted_content":"PRIVATE_ENCRYPTED","signature":"PRIVATE_SIGNATURE",
+                "content":[{"type":"reasoning_text","text":"PRIVATE_RAW"}]}}),
+            json!({"type":"response_item","payload":{"type":"reasoning",
+                "summary":[],"encrypted_content":"PRIVATE_ENCRYPTED_ONLY"}}),
+        ] {
+            writeln!(codex, "{record}").unwrap();
+        }
+        write!(
+            codex,
+            "{}",
+            codex_message(
+                Some("final"),
+                "final_answer",
+                json!([{"type":"output_text","text":"Fixed"}])
+            )
+        )
+        .unwrap();
+        let entries = history_of(
+            "codex",
+            "codex-thinking",
+            Some(codex.path()),
+            10,
+            HistoryContent {
+                responses: true,
+                reasoning: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            shown(&entries),
+            [
+                (false, false, "Fix it".into()),
+                (true, true, "Consider".into()),
+                (false, false, "Fixed".into())
+            ]
+        );
     }
 
     #[test]
@@ -3583,6 +3841,67 @@ mod tests {
             read(false),
             "\n\nFirst look\n\nThen a fix\n\nwith two paragraphs"
         );
+    }
+
+    #[test]
+    fn separated_progress_marks_each_thinking_block_as_its_own_response() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("thinking", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        write!(
+            file,
+            "{}",
+            omp_message(
+                None,
+                "toolUse",
+                json!([
+                    {"type":"thinking","thinking":"Weigh it\n\n> carefully\u{FDD0}","signature":"PRIVATE_SIGNATURE"},
+                    {"type":"redacted_thinking","data":"PRIVATE_REDACTED"},
+                    {"type":"encrypted_thinking","thinking":"PRIVATE_ENCRYPTED"},
+                    {"type":"text","text":"Looking\u{FDD0} now"},
+                    {"type":"thinking","thinking":"Then this"},
+                    {"type":"toolCall","id":"a","name":"bash","arguments":{"command":"ls \u{FDD0}x"}}
+                ])
+            )
+        )
+        .unwrap();
+        let read = |separate_responses, reasoning| {
+            read_progress(
+                "omp",
+                "thinking",
+                "conversation",
+                Some(file.path()),
+                None,
+                true,
+                ProgressContent {
+                    commentary: true,
+                    reasoning,
+                    tool_calls: true,
+                    separate_responses,
+                },
+            )
+            .unwrap()
+            .text
+        };
+        assert_eq!(
+            read(true, true),
+            "\n\n\u{2029}\u{FDD0}Weigh it\n\n> carefully\u{2029}\n\n\u{2029}Looking now\n\n\u{2029}\u{FDD0}Then this\u{2029}\n\n⏺ Bash(ls x)"
+        );
+        assert_eq!(read(true, false), "\n\n\u{2029}Looking now\n\n⏺ Bash(ls x)");
+        // Without separate responses, reasoning stays quoted as before.
+        assert_eq!(
+            read(false, true),
+            "\n\n> Weigh it\n> \n> > carefully\n\nLooking now\n\n> Then this\n\n⏺ Bash(ls x)"
+        );
+        for text in [read(true, true), read(false, true)] {
+            assert!(!text.contains("PRIVATE"), "{text:?}");
+        }
     }
 
     #[test]
