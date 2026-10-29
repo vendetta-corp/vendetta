@@ -126,6 +126,13 @@ struct Rename {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AgentInfo {
+    id: Option<String>,
+    conversation_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Close {
     id: String,
     #[serde(default)]
@@ -631,6 +638,33 @@ impl Control {
         Ok(history::refresh(&panes, &self.unplaced, 2000)
             .iter()
             .any(|entry| crate::lifecycle::conversation(entry) == key))
+    }
+
+    /// The provider, session, and transcript hint of the live agent or
+    /// recorded conversation a conversation key names.
+    fn conversation(&mut self, key: &str) -> Result<(String, String, Option<PathBuf>)> {
+        let (_, panes) = self.snapshot()?;
+        let live = panes
+            .iter()
+            .filter(|pane| !pane.dead)
+            .flat_map(|pane| &pane.agents)
+            .chain(self.unplaced.iter().map(|found| &found.agent));
+        let unplaced = &self.unplaced;
+        conversation_target(
+            key,
+            live,
+            |agent| {
+                history::session_file(
+                    muxscope_ui_common::process::boot_id(),
+                    agent.provider.as_str(),
+                    agent.pid,
+                    &codex::process_start(agent.pid),
+                    &agent.session_id,
+                )
+            },
+            || history::refresh(&panes, unplaced, 2000),
+        )
+        .context("Unknown conversation")
     }
 
     /// The agent and the pane that shows it, if any.
@@ -2049,6 +2083,27 @@ impl Control {
                 let name = crate::names::set(&conversation, &args.name)?;
                 Ok(json!({"conversation_key":conversation,"name":name}))
             }
+            "agent_info" => {
+                let args: AgentInfo = serde_json::from_value(arguments)?;
+                let (provider, session_id, conversation, hint) =
+                    match (&args.id, args.conversation_key) {
+                        (Some(id), None) => self.message_target(id)?,
+                        (None, Some(key)) => {
+                            let (provider, session_id, hint) = self.conversation(&key)?;
+                            (provider, session_id, key, hint)
+                        }
+                        _ => bail!("Give either id or conversation_key"),
+                    };
+                let (info, path) =
+                    crate::providers::info::read(&provider, &session_id, hint.as_deref())?;
+                if let (Some(id), Some(path)) = (&args.id, path) {
+                    self.transcript_paths.insert(id.clone(), path);
+                }
+                let mut value = serde_json::to_value(info)?;
+                value["id"] = json!(args.id);
+                value["conversation_key"] = json!(conversation);
+                Ok(value)
+            }
             "idle_agent_status" => {
                 let args: Id = serde_json::from_value(arguments)?;
                 Ok(self.idle_agent_status(&args.id))
@@ -2297,6 +2352,33 @@ impl Control {
             _ => bail!("Unknown tool: {name}"),
         }
     }
+}
+
+/// What a conversation key names, a live agent before a recorded
+/// conversation: its provider, session, and transcript hint. The history is
+/// read only when no live agent matches.
+fn conversation_target<'a>(
+    key: &str,
+    mut live: impl Iterator<Item = &'a Agent>,
+    live_hint: impl Fn(&Agent) -> Option<PathBuf>,
+    recorded: impl FnOnce() -> Vec<history::Entry>,
+) -> Option<(String, String, Option<PathBuf>)> {
+    if let Some(agent) =
+        live.find(|agent| crate::names::key(agent.provider, agent.pid, &agent.session_id) == key)
+    {
+        return Some((
+            agent.provider.to_string(),
+            agent.session_id.clone(),
+            live_hint(agent),
+        ));
+    }
+    recorded()
+        .into_iter()
+        .find(|entry| crate::lifecycle::conversation(entry) == key)
+        .map(|entry| {
+            let hint = (!entry.session_file.is_empty()).then(|| entry.session_file.into());
+            (entry.provider, entry.session_id, hint)
+        })
 }
 
 fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
@@ -2669,6 +2751,89 @@ mod tests {
             &replaced,
             &process_key(other_boot, "omp", pid, &start)
         ));
+    }
+
+    #[test]
+    fn agent_info_reads_an_exact_listed_conversation() {
+        let (dir, mut control) = plugin_control(false);
+        let rollout = crate::providers::info::tests::codex_rollout(
+            dir.path(),
+            &[json!({"type":"turn_context","payload":{"model":"gpt-6-astra","effort":"high"}})],
+        );
+        let mut entry = crate::providers::sessions::tests::exited_entry(dir.path());
+        entry.session_id = crate::providers::info::tests::codex_id().into();
+        entry.session_file = rollout.to_string_lossy().into_owned();
+        let key = crate::lifecycle::conversation(&entry);
+        control.archives.insert("history-1".into(), entry);
+        let info = control
+            .call("agent_info", json!({"id":"history-1"}))
+            .unwrap();
+        assert_eq!(info["provider"], "codex");
+        assert_eq!(info["id"], "history-1");
+        assert_eq!(info["conversation_key"], key);
+        assert_eq!(info["model"]["id"], "gpt-6-astra");
+        assert_eq!(info["model"]["effort"], "high");
+        assert!(info["context"].is_null() && info["session"].is_null());
+        assert_eq!(
+            control.transcript_paths["history-1"],
+            fs::canonicalize(&rollout).unwrap()
+        );
+        for arguments in [
+            json!({}),
+            json!({"id":"history-1","conversation_key":key}),
+            json!({"id":"history-1","lines":1}),
+            json!({"id":"unknown"}),
+        ] {
+            assert!(
+                control.call("agent_info", arguments.clone()).is_err(),
+                "{arguments}"
+            );
+        }
+    }
+
+    #[test]
+    fn conversation_keys_name_live_agents_before_recorded_conversations() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let live = Agent {
+            provider: Provider::Claude,
+            title: String::new(),
+            pid: u32::MAX,
+            session_id: crate::providers::sessions::tests::CLAUDE_ID.into(),
+            state: State::Idle,
+            question_pending: false,
+            detail: String::new(),
+            updated_ms: 0,
+            source: String::new(),
+            cwd: String::new(),
+        };
+        let mut recorded = crate::providers::sessions::tests::exited_entry(dir.path());
+        recorded.session_file = "/saved/rollout.jsonl".into();
+        let live_key = crate::names::key(live.provider, live.pid, &live.session_id);
+        let hint = |_: &Agent| Some(PathBuf::from("/live/transcript.jsonl"));
+        assert_eq!(
+            conversation_target(&live_key, [&live].into_iter(), hint, || {
+                panic!("history is read only when no live agent matches")
+            }),
+            Some((
+                "claude".into(),
+                live.session_id.clone(),
+                Some("/live/transcript.jsonl".into())
+            ))
+        );
+        let recorded_key = crate::lifecycle::conversation(&recorded);
+        assert_eq!(
+            conversation_target(&recorded_key, [&live].into_iter(), hint, || vec![
+                recorded.clone()
+            ]),
+            Some((
+                "codex".into(),
+                "thread-123".into(),
+                Some("/saved/rollout.jsonl".into())
+            ))
+        );
+        assert!(
+            conversation_target("unknown", [&live].into_iter(), hint, || vec![recorded]).is_none()
+        );
     }
 
     #[test]
