@@ -210,6 +210,15 @@ with an app chat carries it as `topic`), `create` (`create_agent`), `resume`
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
 
+`stop {topic}` ends the live agent behind a chat with the core's guarded
+shutdown (`close_agent`): one SIGTERM to its exact process, refused while a
+question or approval is open, then a confirmed exit. Nothing is typed into its
+terminal or added to the chat. It replies `{}` once the agent exited; the
+chat's `topic` event then shows `exited`, and a later prompt there resumes the
+conversation. `ok: false` means nothing was stopped (no live agent, several,
+or a question or approval to resolve in the agent's terminal first), unless it
+is `uncertain`. Typing `/stop` keeps working as before.
+
 Deleting an exited conversation takes two steps. `delete_plan {id}` (a `history`
 `id`) replies `{plan, title, topics:[{platform, name}]}`: what the deletion
 removes, the conversation and each Telegram topic, Discord channel, and app chat

@@ -530,3 +530,33 @@ fn app_delete_asks_in_the_chat_and_no_keeps_the_agent() {
     assert_eq!(harness.lock().agents[0]["id"], "live-a");
     app_topic(&hub);
 }
+
+#[test]
+fn an_agent_stopped_from_the_app_exits_its_chat_quietly_and_a_prompt_resumes_it() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let shown = app_messages(&hub).len();
+    // The app's stop went through the core's guarded shutdown; the router only
+    // sees the process gone, as after any exit.
+    prepare_dead_resume(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(app_topic(&hub)["state"], "exited");
+    assert!(router.state.topics[0].closed);
+    assert!(router.state.topics[0].pending.is_none());
+    assert_eq!(app_messages(&hub).len(), shown);
+    assert!(mutations(&harness).is_empty());
+    app_text(&hub, &topic, "continue saved work");
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(resume_calls(&harness), [json!({"id":"archive-a"})]);
+    assert_eq!(
+        mutations(&harness),
+        [(
+            "send_message".to_owned(),
+            json!({"id":"resumed","text":"continue saved work"})
+        )]
+    );
+}

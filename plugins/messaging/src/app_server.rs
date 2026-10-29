@@ -766,6 +766,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .context("Missing request ID")?
                     .to_owned();
                 let action = value["action"].as_str().unwrap_or_default();
+                if kind == "agents" && action == "stop" {
+                    let conversation = stop_args(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| stop_agent(worker, &conversation),
+                    )?;
+                    return Ok(None);
+                }
                 let (method, arguments) = if kind == "schedule" {
                     schedule_call(action, &value["args"])?
                 } else if kind == "agents" && action == "rename" {
@@ -888,14 +900,34 @@ fn deletion_plan(value: &Value) -> Value {
     })
 }
 
+/// The app router's binding of a chat to its conversation.
+fn chat_binding(shared: &Shared, topic: &str) -> Option<Value> {
+    bindings(shared)
+        .remove(topic)
+        .filter(|binding| binding["conversation_key"].as_str().is_some())
+}
+
+/// A stop names the conversation behind an app chat. A chat whose router
+/// operation is still in progress or uncertain is left alone, as `/stop` does.
+fn stop_args(shared: &Shared, args: &Value) -> Result<String> {
+    let topic = args["topic"].as_str().context("Missing chat")?;
+    let binding = chat_binding(shared, topic).context("That chat has no agent to stop")?;
+    ensure!(
+        binding["pending"].is_null(),
+        "This chat has an operation in progress. Nothing was stopped; try again shortly."
+    );
+    Ok(binding["conversation_key"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+
 /// A rename names the conversation behind an app chat, or one `history` lists.
 fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
     let name = args["name"].as_str().context("Missing name")?;
     let conversation = match args["topic"].as_str() {
-        Some(topic) => bindings(shared)
-            .get(topic)
-            .and_then(|binding| binding["conversation_key"].as_str())
-            .map(str::to_owned)
+        Some(topic) => chat_binding(shared, topic)
+            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
             .context("That chat has no conversation to name")?,
         None => args["conversation_key"]
             .as_str()
@@ -918,52 +950,65 @@ fn spawn_call(
     method: &'static str,
     arguments: Value,
 ) -> Result<()> {
-    if shared.calls.fetch_add(1, Ordering::AcqRel) >= MAX_CALLS {
-        shared.calls.fetch_sub(1, Ordering::AcqRel);
-        bail!("Too many requests at once; try again shortly");
-    }
-    let reply_type = format!("{kind}_result");
     let timeout = if method == "run_schedule" {
         RUN_TIMEOUT
     } else {
         CALL_TIMEOUT
     };
+    spawn_request(shared, connection, kind, request, action, move |worker| {
+        let mut value = client(worker)?.call_timeout(method, arguments, timeout)?;
+        if method == "schedule_history" {
+            link_chats(
+                worker,
+                &mut value["history"],
+                |run| &run["receipt"]["conversation_key"],
+            );
+        } else if method == "list_history" {
+            link_chats(
+                worker,
+                &mut value["entries"],
+                |entry| &entry["conversation_key"],
+            );
+            value = json!({"entries": history_entries(&value["entries"])});
+        } else if method == "list_tmux_sessions" {
+            value = json!({"sessions": projects(&value["sessions"])});
+        } else if method == "plan_history_deletion" {
+            value = deletion_plan(&value);
+        } else if method == "overview" {
+            for key in ["attention", "running", "ready", "ended"] {
+                link_chats(worker, &mut value[key], |agent| &agent["conversation_key"]);
+            }
+            value = json!(overview(&value));
+        }
+        Ok(value)
+    })
+}
+
+/// Runs one request's `work` off the connection thread and answers that
+/// connection alone with `{kind}_result`. An error marked
+/// `muxscope_protocol::Uncertain` reached the core with an unknown outcome:
+/// it is reported as uncertain, never retried, and the control connection is
+/// reopened for the next request.
+fn spawn_request(
+    shared: &Arc<Shared>,
+    connection: u64,
+    kind: &str,
+    request: String,
+    action: String,
+    work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
+) -> Result<()> {
+    if shared.calls.fetch_add(1, Ordering::AcqRel) >= MAX_CALLS {
+        shared.calls.fetch_sub(1, Ordering::AcqRel);
+        bail!("Too many requests at once; try again shortly");
+    }
+    let reply_type = format!("{kind}_result");
     let worker = shared.clone();
     let spawned = thread::Builder::new()
         .name("app-call".into())
         .spawn(move || {
-            let result =
-                client(&worker).and_then(|client| client.call_timeout(method, arguments, timeout));
             let mut payload = json!({"type":reply_type,"request":request,"action":action});
-            match result {
-                Ok(mut value) => {
-                    if method == "schedule_history" {
-                        link_chats(
-                            &worker,
-                            &mut value["history"],
-                            |run| &run["receipt"]["conversation_key"],
-                        );
-                    } else if method == "list_history" {
-                        link_chats(
-                            &worker,
-                            &mut value["entries"],
-                            |entry| &entry["conversation_key"],
-                        );
-                        value = json!({"entries": history_entries(&value["entries"])});
-                    } else if method == "list_tmux_sessions" {
-                        value = json!({"sessions": projects(&value["sessions"])});
-                    } else if method == "plan_history_deletion" {
-                        value = deletion_plan(&value);
-                    } else if method == "overview" {
-                        for key in ["attention", "running", "ready", "ended"] {
-                            link_chats(
-                                &worker,
-                                &mut value[key],
-                                |agent| &agent["conversation_key"],
-                            );
-                        }
-                        value = json!(overview(&value));
-                    }
+            match work(&worker) {
+                Ok(value) => {
                     payload["ok"] = json!(true);
                     payload["value"] = value;
                 }
@@ -972,7 +1017,7 @@ fn spawn_call(
                         .downcast_ref::<muxscope_protocol::Uncertain>()
                         .is_some();
                     if uncertain {
-                        *worker.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                        forget_client(&worker);
                     }
                     payload["ok"] = json!(false);
                     payload["uncertain"] = json!(uncertain);
@@ -988,6 +1033,100 @@ fn spawn_call(
         bail!("Could not start the request");
     }
     Ok(())
+}
+
+/// Drops the shared control connection after a lost reply, so the next
+/// request opens a fresh one.
+fn forget_client(shared: &Shared) {
+    *shared.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Stops the live agent behind a chat with the core's guarded shutdown, the
+/// one `/stop` and the chooser use: exact identity, no open question or
+/// approval, one SIGTERM, and confirmed exit. All calls share one control
+/// connection, since agent handles belong to it. Nothing is typed into the
+/// agent's terminal or added to the chat, and nothing is retried; the router
+/// sees the exit as any other and marks the chat exited.
+fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+    let client = client(shared)?;
+    // Listing changes nothing, so a lost reply there is an ordinary failure.
+    let look = |method: &str| {
+        client
+            .call_timeout(method, json!({}), CALL_TIMEOUT)
+            .map_err(|error| {
+                if error
+                    .downcast_ref::<muxscope_protocol::Uncertain>()
+                    .is_some()
+                {
+                    forget_client(shared);
+                }
+                anyhow::anyhow!("{error}. Nothing was stopped.")
+            })
+    };
+    let listed = look("list_agents")?;
+    let agents = listed["agents"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let matching = |field: &str, value: &Value| {
+        agents
+            .iter()
+            .filter(|agent| !value.is_null() && agent[field] == *value)
+            .count()
+    };
+    let agent = match agents
+        .iter()
+        .filter(|agent| agent["conversation_key"] == conversation)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => bail!("This chat's agent is not running."),
+        [agent] => *agent,
+        _ => bail!("Several agents run this conversation. Nothing was stopped."),
+    };
+    let id = agent["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .context("The agent's identity is unavailable. Nothing was stopped.")?;
+    ensure!(
+        matching("id", &agent["id"]) == 1 && matching("process_key", &agent["process_key"]) == 1,
+        "The agent's identity is ambiguous. Nothing was stopped."
+    );
+    ensure!(
+        agent["state"] != "approval",
+        "An approval is waiting in the agent's terminal; resolve it there first. Nothing was stopped."
+    );
+    ensure!(
+        agent["question_pending"] != true,
+        "A question is waiting in the agent's terminal; answer it there first. Nothing was stopped."
+    );
+    // Record restorable metadata before the process exits, so a later prompt
+    // in the chat resumes the conversation.
+    look("list_history")?;
+    let uncertain = || {
+        anyhow::Error::new(muxscope_protocol::Uncertain(
+            "The stop's outcome is unknown; check the agent before trying again.".into(),
+        ))
+    };
+    let receipt = client
+        .call_timeout(
+            "close_agent",
+            json!({"id": id, "guard_state": true}),
+            CALL_TIMEOUT,
+        )
+        .map_err(|_| uncertain())?;
+    if receipt["id"] != id {
+        return Err(uncertain());
+    }
+    if receipt["terminated"] == true {
+        return Ok(json!({}));
+    }
+    if receipt["rejected"] != true {
+        return Err(uncertain());
+    }
+    bail!(
+        "Nothing was stopped: the agent has a question or approval open, or it changed. Resolve it in the agent's terminal first."
+    )
 }
 
 /// The app router's bound topics: each conversation's provider and key by
