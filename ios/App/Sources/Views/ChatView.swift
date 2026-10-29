@@ -19,6 +19,7 @@ struct ChatView: View {
     @State private var confirmDelete = false
     @State private var renaming = false
     @State private var picturing = false
+    @State private var inspecting = false
     /// The menu's Refresh, shown like a pull.
     @State private var refreshes = 0
     @State private var puller = PullTracker()
@@ -277,6 +278,9 @@ struct ChatView: View {
                     Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
                     Button { refreshes += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
+                    if topic != nil {
+                        Button { inspecting = true } label: { Label("Usage & Context", systemImage: "gauge.with.dots.needle.50percent") }
+                    }
                     Toggle(isOn: $foldResponses) {
                         Label("Collapse In-Between Responses", systemImage: "rectangle.compress.vertical")
                     }
@@ -305,6 +309,9 @@ struct ChatView: View {
         .modifier(RenameAlert(topic: topic ?? "", title: title, isPresented: $renaming))
         .sheet(isPresented: $picturing) {
             if let topic { ChatPictureSheet(topic: topic).environment(model) }
+        }
+        .sheet(isPresented: $inspecting) {
+            if let topic { AgentInfoSheet(topic: topic).environment(model) }
         }
         .confirmationDialog("Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop agent", role: .destructive) {
@@ -1275,3 +1282,178 @@ struct FindBar: View {
         .onAppear { focused = true }
     }
 }
+
+/// What a chat's agent records about itself: its model and reasoning effort,
+/// how much of its context window is in use, the session's tokens, and plan
+/// limits, each read from the agent's own files.
+struct AgentInfoSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let topic: String
+    @State private var info: AgentInfo?
+    @State private var failure: String?
+    @State private var loading = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let info {
+                    content(info)
+                } else if let failure {
+                    ContentUnavailableView(
+                        "Couldn't Read Usage", systemImage: "exclamationmark.triangle", description: Text(failure))
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+                }
+            }
+            .navigationTitle(model.state.displayName(topic))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+                        .disabled(loading)
+                        .accessibilityLabel("Refresh")
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .refreshable { await load() }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        switch await model.agentInfo(topic: topic) {
+        case .success(let value):
+            info = value
+            failure = nil
+        case .failure(let error):
+            if info == nil { failure = error.message } else { model.toast = .init(text: error.message, isError: true) }
+        }
+    }
+
+    @ViewBuilder private func content(_ info: AgentInfo) -> some View {
+        if info.supported == false {
+            Section {
+                Text("Muxscope can't read usage for \(info.providerName) agents yet.").foregroundStyle(.secondary)
+            }
+        } else {
+            Section("Model") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(info.model?.name ?? info.model?.id ?? "Not recorded").font(.title3.weight(.semibold))
+                    HStack(spacing: 6) {
+                        chip(info.providerName, tint: .secondary)
+                        if let effort = info.model?.effort { chip("\(effort) effort", tint: .app) }
+                    }
+                    if let detail = info.model?.detail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            Section("Context") { context(info.context) }
+            if let session = info.session { Section("This Session") { self.session(session) } }
+            let limits = info.limits ?? []
+            if !limits.isEmpty || info.plan != nil || info.credits != nil {
+                Section("Limits") {
+                    ForEach(limits) { limit($0) }
+                    if let plan = info.plan { LabeledContent("Plan", value: AgentInfo.planName(plan)) }
+                    if let credits = info.credits, credits.unlimited == true || credits.balance != nil {
+                        LabeledContent("Credits", value: credits.unlimited == true ? "Unlimited" : credits.balance ?? "")
+                    }
+                }
+            }
+            Section {
+                if let asOf = info.asOfMs {
+                    Text("From the agent's own records, as of \(Date(timeIntervalSince1970: TimeInterval(asOf) / 1000), format: .relative(presentation: .named)).")
+                } else {
+                    Text("From the agent's own records.")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private func chip(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.12), in: Capsule())
+    }
+
+    /// Green while there is room, amber as it fills, red near the end.
+    private func fill(_ fraction: Double) -> Color {
+        fraction < 0.6 ? .green : fraction < 0.85 ? .orange : .red
+    }
+
+    @ViewBuilder private func context(_ context: AgentInfo.Context?) -> some View {
+        if let used = context?.used {
+            if let fraction = context?.fraction, let window = context?.window {
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: fraction).tint(fill(fraction))
+                    HStack {
+                        Text("\(AgentInfo.tokens(used)) of \(AgentInfo.tokens(window)) tokens")
+                        Spacer()
+                        Text("\(Int((fraction * 100).rounded()))%").monospacedDigit().foregroundStyle(fill(fraction))
+                    }
+                    .font(.subheadline)
+                }
+                .padding(.vertical, 4)
+            } else {
+                Text("\(AgentInfo.tokens(used)) tokens in context")
+            }
+        } else {
+            Text("Not recorded").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func session(_ session: AgentInfo.Session) -> some View {
+        if let input = session.input { LabeledContent("Input", value: AgentInfo.tokens(input)) }
+        if let output = session.output {
+            LabeledContent {
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(AgentInfo.tokens(output))
+                    if let reasoning = session.reasoning, reasoning > 0 {
+                        Text("\(AgentInfo.tokens(reasoning)) thinking").font(.caption)
+                    }
+                }
+            } label: {
+                Text("Output")
+            }
+        }
+        if let read = session.cacheRead { LabeledContent("Cache read", value: AgentInfo.tokens(read)) }
+        if let write = session.cacheWrite { LabeledContent("Cache write", value: AgentInfo.tokens(write)) }
+        if let responses = session.responses { LabeledContent("Responses", value: "\(responses)") }
+        if let cost = session.costUSD { LabeledContent("Cost", value: cost.formatted(.currency(code: "USD"))) }
+    }
+
+    private func limit(_ limit: AgentInfo.Limit) -> some View {
+        let used = (limit.usedPercent ?? 0) / 100
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text([limit.name, limit.scope].compactMap { $0 }.joined(separator: " · ")).font(.subheadline.weight(.medium))
+                Spacer()
+                if let percent = limit.usedPercent {
+                    Text("\(Int(percent.rounded()))%").monospacedDigit().foregroundStyle(fill(used))
+                }
+            }
+            ProgressView(value: min(max(used, 0), 1)).tint(fill(used))
+            HStack {
+                if let resets = limit.resetsAtMs { Text("Resets in \(AgentInfo.countdown(to: resets))") }
+                Spacer()
+                if let asOf = limit.asOfMs {
+                    Text("as of \(Date(timeIntervalSince1970: TimeInterval(asOf) / 1000), format: .relative(presentation: .named))")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+}
+

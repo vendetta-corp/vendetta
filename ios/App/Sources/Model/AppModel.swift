@@ -946,6 +946,24 @@ final class AppModel {
         }
     }
 
+    /// What a chat's agent records about its model, context, and usage, or why
+    /// it could not be read.
+    func agentInfo(topic: String) async -> Result<AgentInfo, AgentInfoFailure> {
+        switch await request("agents", "info", ["topic": .string(topic)]) {
+        case .done(let value):
+            guard let info = try? value.decode(AgentInfo.self) else {
+                return .failure(AgentInfoFailure(message: "Muxscope's answer could not be read."))
+            }
+            return .success(info)
+        case .failed(let message), .uncertain(let message):
+            return .failure(AgentInfoFailure(message: message))
+        }
+    }
+
+    struct AgentInfoFailure: Error {
+        var message: String
+    }
+
     /// Resumes an exited conversation from history; nothing is retried.
     @discardableResult
     func resume(_ entry: HistoryEntry) async -> Bool {
