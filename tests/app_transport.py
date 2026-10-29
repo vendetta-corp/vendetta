@@ -6,7 +6,8 @@ After cargo build --release --locked:
 Uses isolated state, a loopback port, and no credentials, tmux server, or
 network. Pairs with the CLI, resumes with the issued token, sends a root
 command through the router, catches up on missed events in one batch, checks
-that message text never reaches disk, and revokes the device.
+that message text never reaches disk, deletes an owned exited conversation from
+history with its app chat, and revokes the device.
 """
 import argparse
 import base64
@@ -14,14 +15,46 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# An owned fixture agent outside every tmux server: a process named codex
+# that reports its conversation through a status record, holding a pty.
+LAUNCHER = r'''
+import ctypes, json, os, pathlib, pty, select, sys, time
+state, ready = sys.argv[1:]
+if os.fork():
+    os._exit(0)
+os.setsid()
+pid, master = pty.fork()
+if pid == 0:
+    ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
+    me = os.getpid()
+    start = pathlib.Path(f"/proc/{me}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    hook = dict(provider="codex", pid=me, process_start=start, session_id="app-delete-" + str(me),
+                state="idle", detail="Fixture ready", updated_ms=int(time.time() * 1000))
+    path = pathlib.Path(state) / (str(me) + ".json")
+    path.with_suffix(".tmp").write_text(json.dumps(hook))
+    path.with_suffix(".tmp").replace(path)
+    pathlib.Path(ready).write_text(str(me))
+    while os.read(0, 4096):
+        pass
+    os._exit(0)
+while True:
+    try:
+        if select.select([master], [], [], 1)[0] and not os.read(master, 4096):
+            break
+    except OSError:
+        break
+'''
 
 
 def wait_for(predicate, description, timeout=20):
@@ -120,6 +153,72 @@ class Client:
         self.sock.close()
 
 
+def delete_history(client, env, root):
+    """An exited conversation is planned, deleted with its app chat, and gone from history."""
+    seen = []
+    counter = iter(range(1000))
+
+    def agents(action, args=None):
+        request = f'agents-{next(counter)}'
+        client.send({'type': 'agents', 'request': request, 'action': action, 'args': args})
+        return client.until(lambda f: seen.append(f) or (f['type'] in ('agents_result', 'error')
+                                                         and request in (f.get('request'), f.get('id'))),
+                            f'{action} reply')
+
+    def entry(conversation):
+        reply = agents('history')
+        assert reply['ok'], reply
+        return next((item for item in reply['value']['entries']
+                     if item['conversation_key'] == conversation), None)
+
+    project = root / 'delete-project'
+    (project / '.git').mkdir(parents=True)
+    hooks = Path(env['XDG_STATE_HOME']) / 'muxscope'
+    hooks.mkdir(mode=0o700, exist_ok=True)
+    ready = root / 'fixture-ready'
+    launcher = root / 'launcher.py'
+    launcher.write_text(LAUNCHER)
+    subprocess.run([sys.executable, str(launcher), str(hooks), str(ready)], cwd=project, env=env,
+                   check=True, timeout=10)
+    pid = int(wait_for(lambda: ready.exists() and ready.read_text(), 'fixture agent did not start'))
+    try:
+        live = wait_for(lambda: next((item for item in agents('history')['value']['entries']
+                                      if item['title'] and item['state'] != 'exited'
+                                      and f'app-delete-{pid}' in item['conversation_key']), None),
+                        'the fixture agent was not listed')
+        conversation = live['conversation_key']
+        refused = agents('delete_plan', {'id': live['id']})
+        assert refused['type'] == 'agents_result' and not refused['ok'], refused
+        assert 'still running' in refused['message'], refused
+        chat = wait_for(lambda: (entry(conversation) or {}).get('topic'), 'the fixture agent got no app chat')
+    finally:
+        os.kill(pid, signal.SIGTERM)
+    wait_for(lambda: not Path(f'/proc/{pid}').exists(), 'the fixture agent did not exit')
+    exited = wait_for(lambda: (item := entry(conversation)) and item['state'] == 'exited' and item,
+                      'the exited conversation left history')
+
+    planned = agents('delete_plan', {'id': exited['id']})
+    assert planned['ok'], planned
+    plan = planned['value']
+    assert isinstance(plan['plan'], str) and plan['title'], plan
+    assert plan['topics'] == [{'platform': 'app', 'name': plan['topics'][0]['name']}], plan
+    deleted = agents('delete', {'plan': plan['plan']})
+    assert deleted['ok'] and deleted['value'] == {}, deleted
+    # The app chat goes the normal way, and the entry leaves history for good.
+    if not any(f['type'] == 'topic_deleted' and f['topic'] == chat for f in seen):
+        client.until(lambda f: f['type'] == 'topic_deleted' and f['topic'] == chat, 'topic_deleted')
+    assert entry(conversation) is None, 'deleted conversation still in history'
+    lifecycle = Path(env['XDG_STATE_HOME']) / 'muxscope/notifications/lifecycle'
+    receipts = wait_for(lambda: [receipt for path in lifecycle.glob('*.json')
+                                 if (receipt := json.loads(path.read_text()))['conversation_key'] == conversation
+                                 and receipt['state'] == 'deleted'],
+                        'the app router did not settle its deletion')
+    assert receipts[0]['topics'][0]['destination']['thread'] == chat, receipts
+    replayed = agents('delete', {'plan': plan['plan']})
+    assert not replayed['ok'] and 'no longer in the history' in replayed['message'], replayed
+    print('PASS history deletes an exited conversation with its app chat, and refuses live agents and replays')
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
@@ -194,6 +293,8 @@ def main():
             assert 'No unique Master' in reply['message']['text'], reply
             client.send({'type': 'ping'})
             client.until(lambda f: f['type'] == 'pong', 'pong')
+
+            delete_history(client, env, root)
 
             # Missed events arrive as one batch after the welcome.
             behind = Client(port)

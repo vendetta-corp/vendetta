@@ -206,6 +206,10 @@ pub(crate) fn recover_prepared(directory: &Path, request: &Request) -> Result<bo
     }
 }
 
+/// The messaging platforms whose router checkpoints bind conversations to
+/// topics, Discord channels, and app chats.
+const PLATFORMS: [&str; 3] = ["telegram", "discord", "app"];
+
 #[derive(Deserialize)]
 struct Checkpoint {
     platform: String,
@@ -219,11 +223,31 @@ struct Binding {
     process_key: String,
     destination: Option<Destination>,
     #[serde(default)]
+    name: String,
+    #[serde(default)]
     deleted: bool,
+}
+
+/// Where a bound topic lives and what it is called, for a confirmation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Place {
+    /// `telegram`, `discord`, or `app`.
+    pub platform: String,
+    /// The topic's name without its status symbol.
+    pub name: String,
 }
 
 /// Read metadata only. Never read credentials or contact a messaging service.
 pub(crate) fn topics(directory: &Path, entry: &Entry) -> Result<Vec<TopicRef>> {
+    Ok(bound(directory, entry)?
+        .into_iter()
+        .map(|(topic, _)| topic)
+        .collect())
+}
+
+/// Every topic, Discord channel, and app chat bound to the entry's exact
+/// conversation and process, with where it lives.
+pub(crate) fn bound(directory: &Path, entry: &Entry) -> Result<Vec<(TopicRef, Place)>> {
     let files = match fs::read_dir(directory) {
         Ok(files) => files,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -241,11 +265,18 @@ pub(crate) fn topics(directory: &Path, entry: &Entry) -> Result<Vec<TopicRef>> {
         let file = file?;
         let name = file.file_name();
         let name = name.to_string_lossy();
-        if !name.starts_with("messaging-telegram-") || !name.ends_with(".json") {
+        let Some(platform) = PLATFORMS.into_iter().find(|platform| {
+            name.strip_prefix("messaging-")
+                .and_then(|rest| rest.strip_prefix(platform))
+                .is_some_and(|rest| rest.starts_with('-'))
+        }) else {
+            continue;
+        };
+        if !name.ends_with(".json") {
             continue;
         }
         let checkpoint: Checkpoint = read(&file.path())?;
-        if checkpoint.platform != "telegram" {
+        if checkpoint.platform != platform {
             continue;
         }
         for binding in checkpoint.topics {
@@ -259,29 +290,38 @@ pub(crate) fn topics(directory: &Path, entry: &Entry) -> Result<Vec<TopicRef>> {
                     destination.thread.is_some(),
                     "Refusing a root-chat deletion target"
                 );
-                topics.push(TopicRef {
-                    account: checkpoint.account.clone(),
-                    owner: checkpoint.owner.clone(),
-                    destination,
-                });
+                let name = binding
+                    .name
+                    .split_once(' ')
+                    .filter(|(symbol, _)| {
+                        matches!(*symbol, "▶" | "✓" | "?" | "⚠" | "◌" | "○" | "■")
+                    })
+                    .map_or(binding.name.as_str(), |(_, body)| body)
+                    .to_owned();
+                topics.push((
+                    TopicRef {
+                        account: checkpoint.account.clone(),
+                        owner: checkpoint.owner.clone(),
+                        destination,
+                    },
+                    Place {
+                        platform: platform.into(),
+                        name,
+                    },
+                ));
             }
         }
     }
-    topics.sort_by(|left, right| {
+    let key = |topic: &TopicRef| {
         (
-            &left.account,
-            &left.owner,
-            &left.destination.channel,
-            &left.destination.thread,
+            topic.account.clone(),
+            topic.owner.clone(),
+            topic.destination.channel.clone(),
+            topic.destination.thread.clone(),
         )
-            .cmp(&(
-                &right.account,
-                &right.owner,
-                &right.destination.channel,
-                &right.destination.thread,
-            ))
-    });
-    topics.dedup();
+    };
+    topics.sort_by_key(|(topic, _)| key(topic));
+    topics.dedup_by(|(left, _), (right, _)| left == right);
     Ok(topics)
 }
 
@@ -298,7 +338,7 @@ pub(crate) fn prepare(
         );
         ensure!(
             topics(directory, entry)? == *confirmed,
-            "Telegram bindings changed; review a fresh confirmation"
+            "Topics or chats changed; review a fresh confirmation"
         );
     }
     let path = directory.join("lifecycle");
@@ -408,6 +448,73 @@ mod tests {
         replacement = entry;
         replacement.session_id = "other".into();
         assert!(topics(root.path(), &replacement).unwrap().is_empty());
+    }
+
+    #[test]
+    fn telegram_discord_and_app_bindings_are_listed_with_their_places() {
+        let root = crate::test_support::tempdir().unwrap();
+        let entry = entry();
+        let write = |file: &str, platform: &str, account: &str, thread: &str, name: &str| {
+            let path = root.path().join(file);
+            fs::write(&path, serde_json::to_vec(&serde_json::json!({
+                "platform": platform, "account": account, "owner": "200", "topics": [{
+                    "conversation_key": conversation(&entry),
+                    "process_key": crate::mcp_control::process_key(&entry.boot, &entry.provider, entry.pid, &entry.process_start),
+                    "destination": {"channel": "200", "thread": thread}, "name": name
+                }]
+            })).unwrap()).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        write(
+            "messaging-telegram-100-200.json",
+            "telegram",
+            "100",
+            "10",
+            "■ test / Owned",
+        );
+        write(
+            "messaging-discord-guild-200.json",
+            "discord",
+            "guild",
+            "11",
+            "owned",
+        );
+        write(
+            "messaging-app-native-200.json",
+            "app",
+            "native",
+            "12",
+            "✓ Owned",
+        );
+        // A checkpoint whose contents name another platform than its file is not read.
+        write(
+            "messaging-app-other-200.json",
+            "telegram",
+            "other",
+            "13",
+            "x",
+        );
+        write("messaging-fake-x-200.json", "fake", "x", "14", "x");
+        let places: Vec<_> = bound(root.path(), &entry)
+            .unwrap()
+            .into_iter()
+            .map(|(topic, place)| {
+                (
+                    topic.destination.thread.unwrap(),
+                    place.platform,
+                    place.name,
+                )
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("10".into(), "telegram".into(), "test / Owned".into()),
+                ("11".into(), "discord".into(), "owned".into()),
+                ("12".into(), "app".into(), "Owned".into()),
+            ] as [(String, String, String); 3]
+        );
+        assert_eq!(topics(root.path(), &entry).unwrap().len(), 3);
     }
 
     #[test]

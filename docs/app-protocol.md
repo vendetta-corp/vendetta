@@ -207,6 +207,18 @@ with an app chat carries it as `topic`), `create` (`create_agent`), `resume`
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
 
+Deleting an exited conversation takes two steps. `delete_plan {id}` (a `history`
+`id`) replies `{plan, title, topics:[{platform, name}]}`: what the deletion
+removes, the conversation and each Telegram topic, Discord channel, and app chat
+with all its messages (`platform` `telegram`, `discord`, or `app`). Show it, and
+once the owner confirms, send `delete {plan}` with `plan`, an opaque string,
+unchanged; it replies `{}`. The conversation's files stay. The entry leaves
+`history`, its app chat goes with a `topic_deleted` event, and Telegram and
+Discord follow once their routers run. A live agent's `delete_plan` fails (stop
+it, or delete its chat), and so does a `delete` whose conversation or chats
+changed or that already ran; show the `message`, and plan again for a fresh
+confirmation.
+
 `overview` (the core's `overview`) replies with the dashboard every client
 shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
 `{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,peek?}`,

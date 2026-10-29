@@ -469,6 +469,46 @@ fn app_master_replies_leave_the_task_list_to_the_tasks_screen() {
 }
 
 #[test]
+fn a_confirmed_local_deletion_removes_the_exited_conversations_app_chat() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let cursor = hub.lock().seq;
+    // A request for another platform's topic is that router's to settle,
+    // as is one for a conversation that had no topic at all.
+    let mut foreign = local_request(&mut router, &harness, DeletionState::Ready);
+    foreign.id = "1-1-2".into();
+    foreign.topics[0].account = "telegram-bot".into();
+    let mut topicless = foreign.clone();
+    topicless.id = "1-1-3".into();
+    topicless.topics.clear();
+    harness.lock().deletions.extend([foreign, topicless]);
+    harness.lock().agents.clear();
+    router.tick().unwrap();
+    assert!(router.state.topics[0].deleted);
+    let states: Vec<_> = harness
+        .lock()
+        .deletions
+        .iter()
+        .map(|request| request.state)
+        .collect();
+    assert_eq!(
+        states,
+        [
+            DeletionState::Deleted,
+            DeletionState::Ready,
+            DeletionState::Ready
+        ]
+    );
+    let state = hub.lock();
+    assert!(state.topic(&topic).is_none());
+    assert!(state.events.iter().any(|(seq, event)| {
+        let event: Value = serde_json::from_str(event).unwrap();
+        *seq > cursor && event["type"] == "topic_deleted" && event["topic"] == topic
+    }));
+}
+
+#[test]
 fn app_delete_asks_in_the_chat_and_no_keeps_the_agent() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();

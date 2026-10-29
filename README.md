@@ -388,7 +388,7 @@ appended at the end.
 - **Enter on a project header** opens the project normally. If the session is
   gone, it is recreated with a shell in the recorded directory; nothing is resumed.
 - **`x` on an exited row** removes it from history. It keeps the conversation files
-  and deletes its Telegram topics.
+  and deletes its Telegram topics, Discord channels, and app chats.
 - **`!`** in history shows agents that asked for something: questions, approvals,
   completions, and errors.
 

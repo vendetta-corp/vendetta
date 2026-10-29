@@ -4824,21 +4824,24 @@ impl Router {
 
     fn reconcile(&mut self, agents: &[Agent]) -> Result<()> {
         self.complete_session_launches(agents)?;
-        // Serialize new bindings against the chooser's exact topic snapshot and
-        // durable authority write. A topic cannot appear in that gap.
-        let _creation_lock = if self.transport.platform() == "telegram" {
+        // Serialize new bindings against a confirmed deletion's exact topic
+        // snapshot and durable authority write. A topic cannot appear in that
+        // gap, nor can an exiting agent's topic be archived as an ordinary
+        // exit. Routers share the lock; the deletion takes it alone.
+        let _creation_lock = if self.bindings_due(agents) {
             let directory = self
                 .store
                 .path
                 .parent()
                 .context("Missing messaging directory")?;
             let lock = File::open(directory)?;
-            lock.lock()?;
+            lock.lock_shared()?;
             self.local_deletions = self
                 .deletions()?
                 .into_iter()
                 .map(|request| request.conversation_key)
                 .collect();
+            self.bindings_checked();
             Some(lock)
         } else {
             None
@@ -4945,7 +4948,7 @@ impl Router {
     }
 
     fn consume_local_deletions(&mut self) -> Result<()> {
-        if self.transport.platform() != "telegram" || !self.deletions_due() {
+        if !self.deletions_due() {
             return Ok(());
         }
         let requests = self.deletions()?;
@@ -4962,9 +4965,12 @@ impl Router {
             ) {
                 continue;
             }
+            // Each request names one topic, deleted by its own router; Telegram
+            // settles requests for conversations that had none.
             if request.topics.iter().any(|topic| {
                 topic.account != self.transport.account() || topic.owner != self.transport.owner()
-            }) {
+            }) || (request.topics.is_empty() && self.transport.platform() != "telegram")
+            {
                 continue;
             }
             let agents = self.discover()?;

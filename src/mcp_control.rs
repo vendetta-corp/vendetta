@@ -328,6 +328,12 @@ struct DeleteSelection {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DeleteHistory {
+    plan: crate::deletion::Deletion,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EnableSchedule {
     id: String,
     #[serde(default)]
@@ -473,6 +479,23 @@ impl Control {
                 .any(|entry| {
                     entry.project == project && crate::lifecycle::conversation(entry) == key
                 }))
+    }
+
+    /// The history's current record of `listed`'s exact process and
+    /// conversation, which must have exited.
+    fn exited_history(&mut self, listed: &history::Entry) -> Result<history::Entry> {
+        let (_, panes) = self.snapshot()?;
+        let current = history::refresh(&panes, &self.unplaced, 2000)
+            .into_iter()
+            .find(|current| {
+                current.agent_key() == listed.agent_key() && current.session_id == listed.session_id
+            })
+            .context("This conversation is no longer in the history")?;
+        ensure!(
+            current.exited,
+            "This agent is still running; stop it, or delete it from its chat"
+        );
+        Ok(current)
     }
 
     fn identity(server: &str, pane: Option<&Pane>, agent: &Agent) -> Identity {
@@ -1485,6 +1508,62 @@ impl Control {
                 )?;
                 Ok(json!({}))
             }
+            // What deleting one exited history entry deletes, for the owner to
+            // confirm: the conversation and every topic and chat bound to it.
+            "plan_history_deletion" => {
+                self.require_owner(name)?;
+                let args: Id = serde_json::from_value(arguments)?;
+                let listed = self
+                    .archives
+                    .get(&args.id)
+                    .context("Unknown history handle; call list_history first")?
+                    .clone();
+                let entry = self.exited_history(&listed)?;
+                let tmux = muxscope_tmux::Tmux {
+                    socket: self.host.socket().to_path_buf(),
+                };
+                let plan = crate::deletion::Deletion::exited(&tmux.server_key()?, entry.clone())?;
+                let topics: Vec<_> = plan.entries[0]
+                    .1
+                    .iter()
+                    .filter_map(|topic| plan.place(topic))
+                    .collect();
+                let title = if self.master_project() == Some(entry.project.as_str()) {
+                    MASTER.into()
+                } else {
+                    entry.shown_title()
+                };
+                Ok(
+                    json!({"plan":plan, "title":title, "provider":entry.provider,
+                    "project":entry.project, "conversation_key":crate::lifecycle::conversation(&entry),
+                    "topics":topics}),
+                )
+            }
+            // A confirmed history deletion: carried out only while the entry is
+            // still exited and its plan, topics and chats included, is unchanged.
+            "delete_history" => {
+                self.require_owner(name)?;
+                let args: DeleteHistory = serde_json::from_value(arguments)?;
+                ensure!(
+                    args.plan.only_one_conversation(),
+                    "A history deletion deletes one exited conversation"
+                );
+                let entry = self.exited_history(&args.plan.entries[0].0)?;
+                let tmux = muxscope_tmux::Tmux {
+                    socket: self.host.socket().to_path_buf(),
+                };
+                let fresh = crate::deletion::Deletion::exited(&tmux.server_key()?, entry)?;
+                ensure!(
+                    serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
+                    "This conversation or its chats changed; review the deletion again"
+                );
+                crate::deletion::Deletion::carry_out(
+                    &fresh,
+                    &tmux,
+                    self.peer.unwrap_or_else(std::process::id),
+                )?;
+                Ok(json!({}))
+            }
             // The owner's dashboard: agents by what they need, recent ends,
             // the next scheduled runs, and today's personal tasks.
             "overview" => {
@@ -2441,6 +2520,56 @@ mod tests {
             let error = control.call(name, arguments).unwrap_err().to_string();
             assert!(error.contains("supervised"), "{name}: {error}");
         }
+    }
+
+    #[test]
+    fn history_deletion_is_for_owners_and_one_exited_conversation() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
+        let mut stranger = Control::new(host);
+        let empty = crate::deletion::Deletion {
+            targets: Vec::new(),
+            panes: Vec::new(),
+            entries: Vec::new(),
+            server: String::new(),
+            scopes: Vec::new(),
+            scoped_members: Vec::new(),
+            places: Vec::new(),
+        };
+        for (name, arguments) in [
+            ("plan_history_deletion", json!({"id":"history-1"})),
+            ("delete_history", json!({"plan":empty})),
+        ] {
+            let error = stranger.call(name, arguments).unwrap_err().to_string();
+            assert!(error.contains("only available"), "{name}: {error}");
+        }
+        let (_dir, mut control) = plugin_control(true);
+        let error = control
+            .call("plan_history_deletion", json!({"id":"history-1"}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("call list_history first"), "{error}");
+        // Nothing but one conversation: no terminals, and never none or several.
+        let mut closing = empty.clone();
+        closing.targets.push((
+            crate::deletion::Kind::Pane,
+            TerminalRef {
+                server: "s".into(),
+                target: "$1:@1.%1".into(),
+            },
+        ));
+        for plan in [empty, closing] {
+            let error = control
+                .call("delete_history", json!({ "plan": plan }))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("one exited conversation"), "{error}");
+        }
+        assert!(
+            control
+                .call("delete_history", json!({"plan":{}, "id":"history-1"}))
+                .is_err()
+        );
     }
 
     #[test]

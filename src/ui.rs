@@ -238,7 +238,17 @@ fn deletion_title(deletion: &Deletion) -> String {
     format!("{}?", parts.join(" and "))
 }
 
-/// What a carried-out deletion did, and the Telegram topics the messaging
+/// How a confirmation names a planned topic: by its platform's word for it.
+fn topic_kind(deletion: &Deletion, topic: &crate::lifecycle::TopicRef) -> &'static str {
+    match deletion.place(topic).map(|place| place.platform.as_str()) {
+        Some("telegram") => "Telegram topic",
+        Some("discord") => "Discord channel",
+        Some("app") => "app chat",
+        _ => "topic",
+    }
+}
+
+/// What a carried-out deletion did, and the topics and chats the messaging
 /// worker has yet to delete.
 fn deletion_done(deletion: &Deletion) -> String {
     let count =
@@ -262,22 +272,29 @@ fn deletion_done(deletion: &Deletion) -> String {
         ));
     }
     let mut done = parts.join(" and ");
-    let topics: usize = deletion
-        .entries
-        .iter()
-        .map(|(_, topics)| topics.len())
-        .sum();
-    if topics > 0 {
+    let mut kinds: Vec<(&str, usize)> = Vec::new();
+    for topic in deletion.entries.iter().flat_map(|(_, topics)| topics) {
+        let kind = topic_kind(deletion, topic);
+        match kinds.iter_mut().find(|(known, _)| *known == kind) {
+            Some((_, n)) => *n += 1,
+            None => kinds.push((kind, 1)),
+        }
+    }
+    if !kinds.is_empty() {
+        let kinds: Vec<String> = kinds
+            .into_iter()
+            .map(|(kind, n)| count(n, kind, &format!("{kind}s")))
+            .collect();
         done += &format!(
             "; the messaging worker has yet to delete {}",
-            count(topics, "Telegram topic", "Telegram topics")
+            kinds.join(" and ")
         );
     }
     done
 }
 
 /// Everything the deletion affects: each terminal, conversation, process,
-/// and Telegram topic, then what is kept.
+/// topic, and chat, then what is kept.
 /// What a confirmed deletion closes and deletes, in lines `columns` wide.
 fn deletion_lines(
     deletion: &Deletion,
@@ -383,18 +400,27 @@ fn deletion_lines(
             muted,
         ));
         if topics.is_empty() {
-            lines.push(Line::styled("    no Telegram topic", muted));
+            lines.push(Line::styled("    no topic or chat", muted));
         }
         for topic in topics {
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!(
-                        "    Telegram topic {}",
-                        topic.destination.thread.as_deref().unwrap_or("(none)")
-                    ),
-                    Style::default().fg(YELLOW),
+            let kind = topic_kind(deletion, topic);
+            // Telegram topics keep their exact IDs; channels and chats show their names.
+            let (name, place) = match deletion.place(topic) {
+                Some(place) if place.platform != "telegram" && !place.name.is_empty() => {
+                    (clean(&place.name), String::new())
+                }
+                _ => (
+                    topic
+                        .destination
+                        .thread
+                        .clone()
+                        .unwrap_or_else(|| "(none)".into()),
+                    format!(" in chat {}", topic.destination.channel),
                 ),
-                Span::styled(format!(" in chat {}", topic.destination.channel), muted),
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("    {kind} {name}"), Style::default().fg(YELLOW)),
+                Span::styled(place, muted),
                 Span::styled(" with all its messages", Style::default().fg(YELLOW)),
             ]));
         }
@@ -412,7 +438,7 @@ fn deletion_lines(
         .iter()
         .any(|(_, topics)| !topics.is_empty())
     {
-        kept.push("Telegram cleanup finishes once the messaging worker runs.");
+        kept.push("Topic and chat cleanup finishes once the messaging worker runs.");
     }
     lines.push(Line::styled(kept.join(" "), muted));
     lines
@@ -5600,15 +5626,22 @@ mod tests {
             deletion_done(&deletion),
             "Closed 3 terminals and deleted 1 conversation"
         );
-        let topic: crate::lifecycle::TopicRef = serde_json::from_value(serde_json::json!(
-            {"account": "a", "owner": "o", "destination": {"channel": "telegram", "thread": "7"}}
-        ))
-        .unwrap();
-        deletion.entries.push((entry, vec![topic]));
+        let topic = |thread: &str| -> crate::lifecycle::TopicRef {
+            serde_json::from_value(serde_json::json!(
+                {"account": "a", "owner": "o", "destination": {"channel": "c", "thread": thread}}
+            ))
+            .unwrap()
+        };
+        let place = |platform: &str| crate::lifecycle::Place {
+            platform: platform.into(),
+            name: "project / Agent".into(),
+        };
+        deletion.entries.push((entry, vec![topic("7"), topic("8")]));
+        deletion.places = vec![(topic("7"), place("telegram")), (topic("8"), place("app"))];
         deletion.targets.clear();
         assert_eq!(
             deletion_done(&deletion),
-            "Deleted 2 conversations; the messaging worker has yet to delete 1 Telegram topic"
+            "Deleted 2 conversations; the messaging worker has yet to delete 1 Telegram topic and 1 app chat"
         );
     }
 

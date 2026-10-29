@@ -441,6 +441,14 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                     destination=dict(channel="200", thread=str(topic)), deleted=False) for entry, topic in agents])))
             path.chmod(0o600)
 
+        def app_checkpoint(entry, chat, name):
+            path = notifications / "messaging-app-native-owner.json"
+            path.write_text(json.dumps(dict(platform="app", account="native", owner="owner",
+                topics=[dict(conversation_key=lifecycle_key("conversation", entry["provider"], entry["session_id"]),
+                    process_key=lifecycle_key("process", entry["boot"], entry["provider"], str(entry["pid"]), entry["process_start"]),
+                    destination=dict(channel="app", thread=chat), name=name, deleted=False)])))
+            path.chmod(0o600)
+
         def deletion_receipts():
             return [json.loads(path.read_text()) for path in (notifications / "lifecycle").glob("*.json")]
 
@@ -464,14 +472,16 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         deleted = archives[1]
         deleted["session_file"] = str(conversation_file)
         topic_checkpoint([(deleted, 777)])
+        app_checkpoint(deleted, "55", "■ project / Owned app chat")
         journal.write_text(json.dumps(entries))
         open_history('focus = "history"\n')
         search_history(deleted["title"])
         panes_before = pane_ids()
         reused_pid = deleted["pid"]
         key("x")
-        wait_for(lambda: "topic 777" in screen() and "archive-reused" in screen(),
-                 "confirmation did not enumerate exact conversation and Telegram topic")
+        wait_for(lambda: "topic 777" in screen() and "archive-reused" in screen()
+                 and "app chat project / Owned app chat" in screen(),
+                 "confirmation did not enumerate exact conversation, Telegram topic, and app chat")
         key("Escape")
         assert "Activity history  1/1" in screen(), "cancel deleted history"
         assert deletion_receipts() == [], "cancel wrote deletion authority"
@@ -481,9 +491,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert pane_ids() == panes_before, "history deletion closed a pane"
         os.kill(reused_pid, 0)
         assert conversation_file.read_text() == "owned conversation sentinel\n"
-        receipt = next(item for item in deletion_receipts() if item["entry"]["session_id"] == "archive-reused")
-        assert receipt["state"] == "ready", receipt
-        assert receipt["topics"][0]["destination"]["thread"] == "777", receipt
+        receipts = [item for item in deletion_receipts() if item["entry"]["session_id"] == "archive-reused"]
+        assert all(receipt["state"] == "ready" for receipt in receipts), receipts
+        assert sorted(receipt["topics"][0]["destination"]["thread"] for receipt in receipts) == ["55", "777"], receipts
         key("q")
         open_history('focus = "history"\n')
         key("/")
