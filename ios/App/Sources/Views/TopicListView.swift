@@ -1,4 +1,5 @@
 import MuxscopeKit
+import PhotosUI
 import SwiftUI
 
 struct TopicListView: View {
@@ -478,6 +479,7 @@ struct ChatActions: ViewModifier {
     var stop: (Topic) -> Void
     @State private var deleting = false
     @State private var renaming = false
+    @State private var picturing = false
     /// Recording a voice note for this chat, without opening it.
     @State private var recording = false
 
@@ -527,6 +529,7 @@ struct ChatActions: ViewModifier {
                 if !topic.master {
                     Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                 }
+                Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
                 if topic.state != .exited {
                     Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
                 }
@@ -552,6 +555,141 @@ struct ChatActions: ViewModifier {
                     .presentationDragIndicator(.visible)
             }
             .modifier(RenameAlert(topic: topic.id, title: title, isPresented: $renaming))
+            .sheet(isPresented: $picturing) {
+                ChatPictureSheet(topic: topic.id).environment(model)
+            }
+    }
+}
+
+/// Gives a chat a picture every app shows in place of its initials: an
+/// emoji, or a photo's middle square.
+struct ChatPictureSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let topic: String
+    @State private var emoji = ""
+    @State private var photo: PhotosPickerItem?
+    @State private var saving = false
+
+    /// Emoji to pick from by kind; the field takes any other.
+    static let suggested: [(String, [String])] = [
+        ("Smileys & People", [
+            "😀", "😄", "😎", "🤓", "🧐", "🤔", "😴", "🤯", "🥳", "😇", "🤠", "🥷", "🧙", "🧑‍💻", "👩‍🔬", "👨‍🍳",
+            "🧑‍🚀", "🕵️", "💂", "🦸", "🦹", "🧛", "🧜", "🧚", "👻", "💀", "👽", "🤖", "👾", "🎃", "😺", "🙈",
+        ]),
+        ("Animals & Nature", [
+            "🦊", "🐶", "🐱", "🐭", "🐹", "🐰", "🐻", "🐼", "🐨", "🐯", "🦁", "🐮", "🐷", "🐸", "🐵", "🐔",
+            "🐧", "🐦", "🦉", "🦅", "🦆", "🐝", "🐛", "🦋", "🐌", "🐞", "🐢", "🐍", "🦎", "🐙", "🦑", "🦀",
+            "🐬", "🐳", "🦈", "🐊", "🦒", "🐘", "🦔", "🦥", "🌵", "🌲", "🌴", "🌱", "🍀", "🍁", "🌸", "🌻",
+            "🌙", "⭐️", "☀️", "🌈", "⚡️", "🔥", "❄️", "🌊",
+        ]),
+        ("Food", [
+            "🍎", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🍒", "🥑", "🌶️", "🥕", "🌽", "🍞", "🧀", "🍕", "🍔",
+            "🌮", "🍣", "🍜", "🍩", "🍪", "🎂", "🍫", "🍿", "☕️", "🍵", "🍺", "🍷",
+        ]),
+        ("Activities & Travel", [
+            "⚽️", "🏀", "🏈", "🎾", "🏓", "🎳", "♟️", "🎯", "🎮", "🎲", "🧩", "🎨", "🎸", "🎹", "🎧", "🎬",
+            "🏋️", "🚴", "🏄", "🧗", "🚗", "🚕", "🚌", "🏎️", "🚲", "✈️", "🚀", "🛸", "🚢", "🚂", "🏠", "🏢",
+            "🏰", "🗽", "🗻", "🏝️", "⛺️", "🌍",
+        ]),
+        ("Objects & Tools", [
+            "💡", "🔦", "🕯️", "💻", "🖥️", "⌨️", "🖱️", "📱", "📷", "🎥", "📺", "📻", "⏰", "⌛️", "🔋", "🔌",
+            "🛠️", "🔧", "🔨", "⚙️", "🧰", "🧲", "🔬", "🔭", "🧪", "🧬", "💊", "🩺", "📚", "📖", "📝", "✏️",
+            "📌", "📎", "📦", "📫", "🗂️", "📊", "📈", "🗓️", "💰", "💳", "🛒", "🎁", "🔑", "🔒", "🧹", "🧭",
+        ]),
+        ("Symbols", [
+            "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "✨", "💫", "💥", "💬", "💭", "✅", "❌", "⚠️",
+            "🚫", "♻️", "🔔", "🎵", "➕", "❓", "❗️", "💯", "🔴", "🟠", "🟡", "🟢", "🔵", "🟣", "⚫️", "🏁",
+        ]),
+    ]
+
+    var body: some View {
+        let info = model.state.topics[topic]
+        NavigationStack {
+            Form {
+                Section {
+                    AgentAvatar(
+                        name: model.state.displayName(topic), state: nil,
+                        symbol: info?.master == true ? "crown.fill" : nil, picture: info?.picture, size: 96
+                    )
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+                Section {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label("Choose Photo", systemImage: "photo")
+                    }
+                    if info?.picture != nil {
+                        Button(role: .destructive) { save() } label: { Label("Remove Picture", systemImage: "trash") }
+                    }
+                }
+                Section("Emoji") {
+                    HStack {
+                        TextField("Type any emoji", text: $emoji)
+                            .submitLabel(.done)
+                            .onSubmit { save(emoji: emoji) }
+                            .accessibilityIdentifier("picture-emoji")
+                        Button("Use") { save(emoji: emoji) }.disabled(emoji.isEmpty)
+                    }
+                }
+                ForEach(Self.suggested, id: \.0) { kind, choices in
+                    Section(kind) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 8), spacing: 10) {
+                            ForEach(choices, id: \.self) { choice in
+                                Button { save(emoji: choice) } label: { Text(choice).font(.title2) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .disabled(saving)
+            .overlay { if saving { ProgressView() } }
+            .navigationTitle("Chat Picture")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .onChange(of: emoji) { _, typed in
+                // One emoji: the last one typed.
+                let last = typed.last(where: \.isEmojiPicture).map(String.init) ?? ""
+                if last != typed { emoji = last }
+            }
+            .onChange(of: photo) { _, item in
+                guard let item else { return }
+                photo = nil
+                saving = true
+                Task {
+                    defer { saving = false }
+                    do {
+                        guard let data = try await item.loadTransferable(type: Data.self) else { throw MediaError.unreadable }
+                        let square = try await Task.detached { try PhotoPreparation.picture(from: data) }.value
+                        if await model.setPicture(topic: topic, image: square) { dismiss() }
+                    } catch {
+                        model.toast = .init(text: error.localizedDescription, isError: true)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sets the emoji, or with none removes the picture, closing once saved.
+    private func save(emoji: String? = nil) {
+        if let emoji, emoji.isEmpty { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            if await model.setPicture(topic: topic, emoji: emoji) { dismiss() }
+        }
+    }
+}
+
+extension Character {
+    /// Drawn as an emoji, not a letter or digit that also has an emoji form.
+    var isEmojiPicture: Bool {
+        guard let first = unicodeScalars.first else { return false }
+        return first.properties.isEmojiPresentation || (first.properties.isEmoji && unicodeScalars.count > 1)
     }
 }
 
@@ -691,7 +829,7 @@ struct TopicRow: View {
             // Very large text: one item per line instead of truncating side by side.
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, size: 32)
+                    AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: 32)
                     UnreadBadge(count: unread)
                 }
                 Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
@@ -718,7 +856,7 @@ struct TopicRow: View {
 
     func compact(latest: Message?, unread: Int) -> some View {
         HStack(spacing: 12) {
-            AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, size: 52)
+            AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: 52)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)

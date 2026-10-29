@@ -160,7 +160,8 @@ struct HistoryRow: View {
         let state = model.shownState(entry)
         let exited = state == .exited
         HStack(spacing: 12) {
-            AgentAvatar(name: entry.title, state: state, size: 44)
+            AgentAvatar(
+                name: entry.title, state: state, picture: entry.topic.flatMap { model.state.topics[$0]?.picture }, size: 44)
                 .opacity(exited ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
@@ -533,7 +534,9 @@ struct OverviewView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                AgentAvatar(name: agent.title, state: state, size: 36)
+                AgentAvatar(
+                    name: agent.title, state: state, picture: agent.topic.flatMap { model.state.topics[$0]?.picture },
+                    size: 36)
                     .opacity(exited ? 0.55 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {

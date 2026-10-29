@@ -46,6 +46,27 @@ enum PhotoPreparation {
         throw MediaError.tooLarge("8 MB")
     }
 
+    /// A chat picture: the photo's middle square, at most `pictureDimension` a side, as JPEG.
+    static let pictureDimension: CGFloat = 512
+
+    static func picture(from data: Data) throws -> Data {
+        guard let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else {
+            throw MediaError.unreadable
+        }
+        let side = min(image.size.width, image.size.height)
+        let target = min(side, pictureDimension)
+        let scale = target / side
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let square = UIGraphicsImageRenderer(size: CGSize(width: target, height: target), format: format).image { _ in
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: CGRect(
+                origin: CGPoint(x: (target - size.width) / 2, y: (target - size.height) / 2), size: size))
+        }
+        guard let jpeg = square.jpegData(compressionQuality: 0.85) else { throw MediaError.unreadable }
+        return jpeg
+    }
+
     static func resize(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
         let size = image.size
         let scale = min(1, maxDimension / max(size.width, size.height))
