@@ -26,7 +26,7 @@ final class AppModelTests: XCTestCase {
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs")))
     }
 
-    func wait(_ timeout: TimeInterval = 5, _ check: () -> Bool) async -> Bool {
+    func wait(_ timeout: TimeInterval = 5, _ check: @escaping () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if check() { return true }
@@ -113,8 +113,8 @@ final class AppModelTests: XCTestCase {
         model.refreshTasks()
         let loaded = await wait { model.tasks != nil }
         XCTAssertTrue(loaded)
-        XCTAssertEqual(model.tasks?.items.first?.title, "Renew passport")
-        XCTAssertEqual(model.tasks?.items.first?.overdue, true)
+        XCTAssertEqual(model.tasks?.tasks.first?.title, "Renew passport")
+        XCTAssertEqual(model.tasks?.tasks.first?.overdue(at: Date()), true)
     }
 
     func testUnpairClearsCredentialsAndHistory() async {
@@ -189,8 +189,12 @@ final class MediaTests: XCTestCase {
 
     func testStyledBoldUsesUTF16Ranges() {
         let value = styled("😀 bold", bold: [[3, 7]])
-        let bold = value.runs.filter { $0.uiKit.font?.fontDescriptor.symbolicTraits.contains(.traitBold) == true }
-        XCTAssertEqual(bold.map { String(value[$0.range].characters) }, ["bold"])
+        var bold: [String] = []
+        for run in value.runs
+        where run[AttributeScopes.UIKitAttributes.FontAttribute.self]?.fontDescriptor.symbolicTraits.contains(.traitBold) == true {
+            bold.append(String(value[run.range].characters))
+        }
+        XCTAssertEqual(bold, ["bold"])
     }
 
     func testBlobCacheRoundTrip() {
