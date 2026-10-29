@@ -1,5 +1,5 @@
 {
-  "description": "A snapshot, then renames, new and edited messages, delivery, outcomes, read markers, deletion, and a queue; replays are ignored.",
+  "description": "A snapshot with a starting agent, then renames, new and edited messages, delivery, outcomes, read markers, deletion, and a queue; replays are ignored.",
   "expect": {
     "messages": {
       "": [
@@ -49,11 +49,18 @@
         "read": 102,
         "state": "idle",
         "title": "Fix it"
+      },
+      {
+        "id": "t3",
+        "read": 0,
+        "state": "starting",
+        "title": "Resumed"
       }
     ],
     "unread": {
       "t0": 0,
-      "t1": 1
+      "t1": 1,
+      "t3": 0
     }
   },
   "frames": [
@@ -149,6 +156,15 @@
           "read": "0",
           "state": "idle",
           "title": "Review"
+        },
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t3",
+          "master": false,
+          "read": "0",
+          "state": "starting",
+          "title": "Resumed"
         }
       ],
       "type": "snapshot"

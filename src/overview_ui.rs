@@ -488,7 +488,7 @@ fn state(name: &str) -> Option<State> {
         "question" => State::Input,
         "approval" => State::Approval,
         "idle" => State::Idle,
-        "unknown" => State::Unknown,
+        "unknown" | "starting" => State::Unknown,
         _ => return None,
     })
 }

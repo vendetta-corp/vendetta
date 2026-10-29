@@ -83,6 +83,9 @@ struct Agent {
     cwd: PathBuf,
     #[serde(default)]
     question_pending: bool,
+    /// Its provider has reported nothing since it started.
+    #[serde(default)]
+    starting: bool,
     #[serde(default)]
     tmux_session_id: String,
     #[serde(default)]
@@ -5836,7 +5839,8 @@ impl Router {
     /// The topic keeps its last known state until Unknown outlasts the grace.
     /// Input guards still use the live state.
     fn shown_state(&mut self, index: usize, agent: &Agent) -> AgentState {
-        if agent.state != AgentState::Unknown {
+        // A starting agent has no state of its own to keep showing.
+        if agent.state != AgentState::Unknown || agent.starting {
             self.unknown_since.remove(&agent.process_key);
             return agent.state;
         }
@@ -6531,6 +6535,7 @@ fn status_symbol(agent: &Agent) -> &'static str {
         _ if agent.question_pending => "?",
         AgentState::Running => "▶",
         AgentState::Idle | AgentState::Input => "✓",
+        AgentState::Unknown if agent.starting => "◌",
         AgentState::Unknown => "○",
     }
 }
@@ -6559,7 +6564,7 @@ fn topic_name(agent: &Agent, master: bool) -> String {
 /// A topic name without its leading status symbol.
 fn topic_body(name: &str) -> &str {
     name.split_once(' ')
-        .filter(|(prefix, _)| matches!(*prefix, "▶" | "✓" | "?" | "⚠" | "○" | "■"))
+        .filter(|(prefix, _)| matches!(*prefix, "▶" | "✓" | "?" | "⚠" | "◌" | "○" | "■"))
         .map_or(name, |(_, body)| body)
 }
 
@@ -8619,6 +8624,20 @@ mod tests {
         assert_eq!(harness.lock().renamed.len(), 1);
         assert_eq!(harness.lock().sent.len(), notices);
         assert!(harness.lock().updates.is_empty());
+    }
+
+    #[test]
+    fn a_starting_agent_shows_it_in_its_topic_name() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        harness.lock().agents[0]["state"] = json!("unknown");
+        harness.lock().agents[0]["starting"] = json!(true);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed.last().unwrap(), "◌ project / Worker");
+        assert_eq!(
+            crate::app_wire::parse_name("◌ project / Worker"),
+            (crate::app_wire::TopicState::Starting, "project / Worker")
+        );
     }
 
     #[test]

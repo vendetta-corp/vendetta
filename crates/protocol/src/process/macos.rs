@@ -144,6 +144,11 @@ pub fn start(pid: u32) -> Option<String> {
     (micros > 0).then(|| micros.to_string())
 }
 
+/// The start is already microseconds since the epoch.
+pub fn started_ms(start: &str) -> Option<i64> {
+    start.parse::<i64>().ok().map(|micros| micros / 1000)
+}
+
 /// `SZOMB` from `<sys/proc.h>`.
 const ZOMBIE: u32 = 5;
 

@@ -65,6 +65,8 @@ pub enum TopicState {
     Question,
     Running,
     Idle,
+    /// Started, and its provider has yet to report anything.
+    Starting,
     Unknown,
     Exited,
 }
@@ -489,6 +491,7 @@ pub(crate) fn parse_name(name: &str) -> (TopicState, &str) {
         "?" => TopicState::Question,
         "▶" => TopicState::Running,
         "✓" => TopicState::Idle,
+        "◌" => TopicState::Starting,
         "○" => TopicState::Unknown,
         "■" => TopicState::Exited,
         _ => return (TopicState::Unknown, name),

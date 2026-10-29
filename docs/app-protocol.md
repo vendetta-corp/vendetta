@@ -59,7 +59,10 @@ Events (`type`):
 - `group` `{group:{id,name}}`: a project.
 - `topic` `{topic:{id,title,state,group,master,read,created_ms}}`: created or
   renamed. `title` is the agent's name without status symbols, icons, or the
-  project. `state` is `running`, `idle`, `question`, `approval`, `unknown`, or `exited`.
+  project. `state` is `running`, `idle`, `question`, `approval`, `starting`,
+  `unknown`, or `exited`; `starting` is an agent whose provider has reported
+  nothing since its process started, a few minutes at most, as while a long
+  conversation resumes. History entries and overview agents use the same states.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `messages` `{messages}`: a conversation's transcript history, added at once.

@@ -21,6 +21,12 @@ pub fn process_start(pid: u32) -> String {
     imp::start(pid).unwrap_or_default()
 }
 
+/// When a process with this [`process_start`] started, in milliseconds since
+/// the Unix epoch; `None` when the kernel's clock cannot place it.
+pub fn started_ms(start: &str) -> Option<i64> {
+    imp::started_ms(start)
+}
+
 /// Whether a process has ended and waits for its parent to reap it.
 pub fn zombie(pid: u32) -> bool {
     imp::zombie(pid)
@@ -190,6 +196,13 @@ mod tests {
         assert!(!process_start(pid).is_empty());
         assert_eq!(process_start(pid), process_start(pid));
         assert!(!boot_id().is_empty());
+        // This test process started moments ago.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let age = now - started_ms(&process_start(pid)).unwrap();
+        assert!((-2_000..3_600_000).contains(&age), "{age}");
         assert_eq!(owner(pid), Some(uid()));
         assert!(alive(pid));
         // Pids no process can have, as tests use for gone processes.

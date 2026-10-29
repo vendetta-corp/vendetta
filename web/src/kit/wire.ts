@@ -127,7 +127,7 @@ export interface Group {
 }
 
 /** What an agent is doing, from the router's leading status symbol. */
-export type TopicState = "approval" | "question" | "running" | "idle" | "unknown" | "exited";
+export type TopicState = "approval" | "question" | "running" | "idle" | "starting" | "unknown" | "exited";
 
 /** An agent chat. */
 export interface Topic {
