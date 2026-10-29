@@ -632,3 +632,148 @@ fn history_shows_owner_prompts_as_written() {
         Some("Plain\n\nprompt")
     );
 }
+
+/// A real one-pixel PNG; other dimensions are probe fixtures, never decoded.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    use base64::Engine as _;
+    let mut bytes = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
+        .unwrap();
+    bytes[16..20].copy_from_slice(&width.to_be_bytes());
+    bytes[20..24].copy_from_slice(&height.to_be_bytes());
+    bytes
+}
+
+fn picture(width: u32, height: u32) -> Picture {
+    Picture::Image(avatar_image("image/png", png(width, height)).unwrap())
+}
+
+#[test]
+fn chat_pictures_are_an_emoji_or_a_small_image() {
+    assert_eq!(avatar_emoji("  🦀 ").unwrap(), "🦀");
+    assert_eq!(avatar_emoji("👩‍💻").unwrap(), "👩‍💻");
+    for bad in ["", "   ", "a b", "x\u{7}", &"🦀".repeat(9)] {
+        assert!(avatar_emoji(bad).is_err(), "{bad:?}");
+    }
+    avatar_image("image/png", png(512, 512)).unwrap();
+    avatar_image("image/png", png(1024, 1024)).unwrap();
+    assert!(avatar_image("image/png", png(1025, 1)).is_err());
+    assert!(avatar_image("image/jpeg", png(8, 8)).is_err());
+    assert!(avatar_image("image/png", b"not an image".to_vec()).is_err());
+    let mut large = png(8, 8);
+    large.resize(MAX_AVATAR_BYTES + 1, 0);
+    assert!(avatar_image("image/png", large).is_err());
+}
+
+#[test]
+fn chat_pictures_reach_devices_persist_and_their_files_follow_the_chats() {
+    let (directory, hub, mut app) = hub();
+    let first = topic(&mut app).thread.unwrap();
+    let second = app.create("✓ Master", None).unwrap().thread.unwrap();
+    let folder = directory.path().join(AVATARS);
+    let last_topic = |hub: &Hub| -> Value {
+        let state = hub.lock();
+        let (_, event) = state.events.back().unwrap();
+        let event: Value = serde_json::from_str(event).unwrap();
+        assert_eq!(event["type"], "topic", "{event}");
+        event["topic"].clone()
+    };
+
+    hub.lock()
+        .set_avatar(&first, Some(Picture::Emoji("🦀".into())))
+        .unwrap();
+    assert_eq!(last_topic(&hub)["avatar"], json!({"emoji": "🦀"}));
+
+    // An image replaces the emoji and lives in a private file named by its hash.
+    hub.lock()
+        .set_avatar(&first, Some(picture(64, 64)))
+        .unwrap();
+    let id = last_topic(&hub)["avatar"]["image"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(last_topic(&hub)["avatar"].get("emoji").is_none());
+    let file = folder.join(avatar_file(&id).unwrap());
+    assert_eq!(fs::read(&file).unwrap(), png(64, 64));
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let blob = hub.lock().avatar(&id).unwrap();
+    assert_eq!(
+        (blob.mime.as_str(), blob.bytes.as_slice()),
+        ("image/png", &png(64, 64)[..])
+    );
+
+    // The Master's chat shows the same image from the same file.
+    hub.lock()
+        .set_avatar(&second, Some(picture(64, 64)))
+        .unwrap();
+    assert_eq!(last_topic(&hub)["avatar"]["image"], id);
+    hub.lock()
+        .set_avatar(&first, Some(Picture::Emoji("🎯".into())))
+        .unwrap();
+    assert!(file.exists(), "another chat still shows it");
+    hub.lock().set_avatar(&second, None).unwrap();
+    assert!(last_topic(&hub).get("avatar").is_none());
+    assert!(!file.exists(), "no chat shows it");
+    assert!(hub.lock().avatar(&id).is_none());
+
+    // Pictures persist with their chats as references only.
+    hub.lock()
+        .set_avatar(&second, Some(picture(32, 32)))
+        .unwrap();
+    let id = last_topic(&hub)["avatar"]["image"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
+    assert!(raw.contains(&id) && raw.contains("🎯"), "{raw}");
+    // Stray files from an interrupted write or failed save are swept on open.
+    let stray = folder.join("ab".repeat(32));
+    fs::write(&stray, png(2, 2)).unwrap();
+    fs::write(folder.join(".partial-1.tmp"), b"x").unwrap();
+    let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
+    let snapshot = reopened.lock().snapshot_json();
+    let avatars: HashMap<String, Value> = snapshot["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|topic| {
+            (
+                topic["id"].as_str().unwrap().to_owned(),
+                topic["avatar"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(avatars[&first], json!({"emoji": "🎯"}));
+    assert_eq!(avatars[&second], json!({"image": id}));
+    assert!(reopened.lock().avatar(&id).is_some());
+    assert!(!stray.exists());
+    assert!(!folder.join(".partial-1.tmp").exists());
+
+    // Deleting the chat removes the picture it alone showed.
+    let mut app = App::with_hub(Arc::new(reopened), Arc::new(AtomicBool::new(false)));
+    let destination = Destination {
+        channel: CHANNEL.into(),
+        thread: Some(second.clone()),
+        group: None,
+    };
+    app.delete_topic(&destination).unwrap();
+    assert!(!folder.join(avatar_file(&id).unwrap()).exists());
+    assert!(app.hub.lock().avatar(&id).is_none());
+    assert!(
+        app.hub
+            .lock()
+            .set_avatar(&second, Some(Picture::Emoji("🦀".into())))
+            .is_err()
+    );
+    // Lookups take only well-formed picture IDs.
+    for bad in ["avatar-../app-topics.json", "avatar-ABC", "b1"] {
+        assert!(app.hub.lock().avatar(bad).is_none());
+    }
+}

@@ -260,6 +260,18 @@ public enum WireTopicState: String, Codable, Equatable, Sendable {
 	case exited
 }
 
+/// A chat's picture: exactly one of an emoji or an image.
+public struct WireAvatar: Codable, Equatable, Sendable {
+	public let emoji: String?
+	/// A blob ID `fetch` returns: a square JPEG, PNG, or WebP.
+	public let image: String?
+
+	public init(emoji: String?, image: String?) {
+		self.emoji = emoji
+		self.image = image
+	}
+}
+
 /// An agent chat.
 public struct WireTopic: Codable, Equatable, Sendable {
 	public let id: String
@@ -271,8 +283,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// The newest message read on any device.
 	public let read: String
 	public let created_ms: Int64
+	/// The picture the owner chose, shown in place of the chat's initials.
+	public let avatar: WireAvatar?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, read: String, created_ms: Int64) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, read: String, created_ms: Int64, avatar: WireAvatar?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -280,6 +294,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.master = master
 		self.read = read
 		self.created_ms = created_ms
+		self.avatar = avatar
 	}
 }
 

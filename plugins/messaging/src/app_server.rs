@@ -657,10 +657,13 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
             }
             "fetch" => {
                 let id = value["blob"].as_str().context("Missing attachment")?;
-                let held = shared.hub.lock().blobs.get(id).cloned();
-                let blob = held
-                    .or_else(|| crate::app::stored_page(id, &crate::app::pages_directory()))
-                    .context("The attachment is no longer available")?;
+                let blob = if id.starts_with("avatar-") {
+                    shared.hub.lock().avatar(id)
+                } else {
+                    let held = shared.hub.lock().blobs.get(id).cloned();
+                    held.or_else(|| crate::app::stored_page(id, &crate::app::pages_directory()))
+                }
+                .context("The attachment is no longer available")?;
                 Ok(Some(json!({
                     "type":"blob","blob":id,"mime":blob.mime,"file_name":blob.file_name,
                     "duration":blob.duration,"owner":blob.owner,"topic":blob.topic,
@@ -777,6 +780,13 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                         move |worker| stop_agent(worker, &conversation),
                     )?;
                     return Ok(None);
+                }
+                if kind == "agents" && action == "avatar" {
+                    set_avatar(shared, &value["args"])?;
+                    return Ok(Some(
+                        json!({"type":"agents_result","request":request,"action":action,
+                               "ok":true,"value":{}}),
+                    ));
                 }
                 let (method, arguments) = if kind == "schedule" {
                     schedule_call(action, &value["args"])?
@@ -920,6 +930,34 @@ fn stop_args(shared: &Shared, args: &Value) -> Result<String> {
         .as_str()
         .unwrap_or_default()
         .to_owned())
+}
+
+/// Sets a chat's picture: `{topic, emoji}`, `{topic, image, mime}` with the
+/// image in base64, or `{topic}` alone to remove it.
+fn set_avatar(shared: &Shared, args: &Value) -> Result<()> {
+    use crate::app::{MAX_AVATAR_BYTES, Picture};
+    let topic = args["topic"]
+        .as_str()
+        .context("Only agent chats have a picture")?;
+    let picture = match (&args["emoji"], &args["image"]) {
+        (Value::Null, Value::Null) => None,
+        (Value::String(emoji), Value::Null) => {
+            Some(Picture::Emoji(crate::app::avatar_emoji(emoji)?))
+        }
+        (Value::Null, Value::String(data)) => {
+            ensure!(
+                data.len() <= MAX_AVATAR_BYTES.div_ceil(3) * 4,
+                "A chat picture must be at most 512 KiB"
+            );
+            let bytes = STANDARD.decode(data).context("Invalid picture encoding")?;
+            let mime = args["mime"].as_str().context("Missing picture type")?;
+            Some(Picture::Image(crate::app::avatar_image(mime, bytes)?))
+        }
+        _ => bail!("A chat picture is an emoji or an image"),
+    };
+    shared.hub.lock().set_avatar(topic, picture)?;
+    shared.hub.changed.notify_all();
+    Ok(())
 }
 
 /// A rename names the conversation behind an app chat, or one `history` lists.

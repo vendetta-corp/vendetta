@@ -872,6 +872,104 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
 }
 
 #[test]
+fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("muxscope").unwrap();
+    let topic = app
+        .create("✓ muxscope / tests", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let (mut other, _, _) = pair(&fixture);
+    let avatar = |socket: &mut Client, request: &str, args: Value| {
+        write(
+            socket,
+            json!({"type":"agents","request":request,"action":"avatar","args":args}),
+        );
+        loop {
+            let reply = next(socket);
+            if reply["type"] == "agents_result" || reply["type"] == "error" {
+                return reply;
+            }
+        }
+    };
+    let set = avatar(&mut socket, "e", json!({"topic":topic,"emoji":" 🦀 "}));
+    assert_eq!(set["ok"], true, "{set}");
+    assert_eq!(set["value"], json!({}));
+    let shown = next_of(&mut other, "topic");
+    assert_eq!(shown["topic"]["avatar"], json!({"emoji":"🦀"}));
+
+    // A real one-pixel PNG.
+    let png = STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
+        .unwrap();
+    let set = avatar(
+        &mut socket,
+        "i",
+        json!({"topic":topic,"image":STANDARD.encode(&png),"mime":"image/png"}),
+    );
+    assert_eq!(set["ok"], true, "{set}");
+    let shown = next_of(&mut other, "topic");
+    let id = shown["topic"]["avatar"]["image"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(id.starts_with("avatar-"), "{id}");
+    write(&mut other, json!({"type":"fetch","blob":id,"request":"f"}));
+    let fetched = next_of(&mut other, "blob");
+    assert_eq!(fetched["mime"], "image/png");
+    assert_eq!(
+        STANDARD.decode(fetched["data"].as_str().unwrap()).unwrap(),
+        png
+    );
+    // A device that connects later sees it in its snapshot.
+    let (_late, _, snapshot) = pair(&fixture);
+    assert_eq!(snapshot["topics"][0]["avatar"], json!({"image": id}));
+
+    for (request, args) in [
+        (
+            "both",
+            json!({"topic":topic,"emoji":"🦀","image":STANDARD.encode(&png),"mime":"image/png"}),
+        ),
+        ("spaced", json!({"topic":topic,"emoji":"a b"})),
+        (
+            "encoding",
+            json!({"topic":topic,"image":"%%%","mime":"image/png"}),
+        ),
+        (
+            "type",
+            json!({"topic":topic,"image":STANDARD.encode(&png),"mime":"image/jpeg"}),
+        ),
+        (
+            "text",
+            json!({"topic":topic,"image":STANDARD.encode(b"plain text"),"mime":"image/png"}),
+        ),
+        ("root", json!({"emoji":"🦀"})),
+        ("unknown", json!({"topic":"t1","emoji":"🦀"})),
+    ] {
+        let refused = avatar(&mut socket, request, args);
+        assert_eq!(refused["type"], "error", "{request}: {refused}");
+        assert_eq!(refused["id"], request);
+    }
+    assert_eq!(
+        fixture.hub.lock().topic(&topic).unwrap().avatar,
+        Some(wire::Avatar {
+            emoji: None,
+            image: Some(id.clone())
+        })
+    );
+
+    let removed = avatar(&mut socket, "r", json!({"topic":topic}));
+    assert_eq!(removed["ok"], true, "{removed}");
+    let shown = next_of(&mut other, "topic");
+    assert!(shown["topic"].get("avatar").is_none(), "{shown}");
+    write(&mut other, json!({"type":"fetch","blob":id,"request":"g"}));
+    assert_eq!(next_of(&mut other, "error")["id"], "g");
+}
+
+#[test]
 fn history_deletion_plans_then_deletes_with_the_plan_sent_back_unchanged() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
