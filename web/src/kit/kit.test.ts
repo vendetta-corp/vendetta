@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMMON_EMOJI, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
+import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
 import { blocks } from "./markdown";
 import { type Message, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken } from "./models";
@@ -666,7 +666,14 @@ describe("chat pictures", () => {
     expect(lastEmoji("❤️")).toBe("❤️");
     expect(lastEmoji("abc 123")).toBeUndefined();
     expect(lastEmoji("")).toBeUndefined();
-    expect(COMMON_EMOJI.every((emoji) => lastEmoji(emoji) === emoji)).toBe(true);
+  });
+
+  it("offers emoji by kind, each once and whole", () => {
+    expect(EMOJI_SECTIONS.map((section) => section.title)).toEqual(["Smileys & people", "Animals & nature", "Food", "Activities & travel", "Objects & tools", "Symbols"]);
+    const offered = EMOJI_SECTIONS.flatMap((section) => section.emoji);
+    expect(offered.length).toBeGreaterThanOrEqual(150);
+    expect(new Set(offered).size).toBe(offered.length);
+    expect(offered.filter((emoji) => lastEmoji(emoji) !== emoji || new TextEncoder().encode(emoji).length > 32)).toEqual([]);
   });
 
   it("sends an emoji, an image in base64 without a data URL's prefix, or nothing to remove it", () => {

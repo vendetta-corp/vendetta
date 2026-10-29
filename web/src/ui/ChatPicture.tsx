@@ -1,7 +1,7 @@
 // A chat's picture: an emoji or an uploaded image shown in place of its initials, in every app.
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { COMMON_EMOJI, PICTURE_BYTES, base64Payload, lastEmoji, squareCrop } from "../kit/avatar";
+import { EMOJI_SECTIONS, PICTURE_BYTES, base64Payload, lastEmoji, squareCrop } from "../kit/avatar";
 import { displayName } from "../kit/chatState";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, Dialog, cx } from "./common";
@@ -56,30 +56,33 @@ export async function encodePicture(file: Blob): Promise<{ data: string; mime: s
   }
 }
 
-type Busy = "emoji" | "image" | "remove";
+/** What is being saved: a picked emoji, the field's, an image, or the removal. */
+type Busy = { kind: "pick"; emoji: string } | { kind: "field" | "image" | "remove" };
 
 export function ChatPictureDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
   const info = useApp((s) => s.state.topics[topic]);
   const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : displayName(s.state, topic)));
   const current = info?.avatar;
-  const [emoji, setEmoji] = useState(current && "emoji" in current ? current.emoji : "");
+  const currentEmoji = current && "emoji" in current ? current.emoji : undefined;
+  /** Any other emoji, typed or pasted. */
+  const [emoji, setEmoji] = useState("");
   const [busy, setBusy] = useState<Busy | null>(null);
   const file = useRef<HTMLInputElement>(null);
   // A deleted chat has no picture to change.
   useEffect(() => {
     if (!info) onClose();
   }, [info, onClose]);
-  const usable = !!emoji && !(current && "emoji" in current && current.emoji === emoji);
+  const usable = !!emoji && emoji !== currentEmoji;
 
-  const save = async (kind: Busy, choice: Parameters<typeof store.setAvatar>[1]) => {
-    setBusy(kind);
+  const save = async (doing: Busy, choice: Parameters<typeof store.setAvatar>[1]) => {
+    setBusy(doing);
     const ok = await store.setAvatar(topic, choice);
     setBusy(null);
     if (ok) onClose();
   };
   const upload = async (picked?: File) => {
     if (!picked) return;
-    setBusy("image");
+    setBusy({ kind: "image" });
     let encoded: { data: string; mime: string };
     try {
       encoded = await encodePicture(picked);
@@ -88,9 +91,9 @@ export function ChatPictureDialog({ topic, onClose }: { topic: string; onClose: 
       store.showToast(error instanceof Error ? error.message : "That image could not be read.", true);
       return;
     }
-    await save("image", { image: encoded.data, mime: encoded.mime });
+    await save({ kind: "image" }, { image: encoded.data, mime: encoded.mime });
   };
-  const use = () => usable && !busy && void save("emoji", { emoji });
+  const use = () => usable && !busy && void save({ kind: "field" }, { emoji });
 
   return (
     <Dialog
@@ -100,7 +103,7 @@ export function ChatPictureDialog({ topic, onClose }: { topic: string; onClose: 
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" busy={busy === "emoji"} disabled={!usable || !!busy} onClick={use}>
+          <Button variant="primary" busy={busy?.kind === "field"} disabled={!usable || !!busy} onClick={use}>
             Use emoji
           </Button>
         </>
@@ -110,8 +113,34 @@ export function ChatPictureDialog({ topic, onClose }: { topic: string; onClose: 
         <Avatar name={name} master={info?.master} avatar={emoji ? { emoji } : current} size={96} />
         <p className="muted small">Every app shows it for {name}.</p>
       </div>
+      <div className="picture__choices" role="group" aria-label="Emoji">
+        {EMOJI_SECTIONS.map((section) => (
+          <section key={section.title} className="picture__section" aria-label={section.title}>
+            <h3 className="picture__heading">{section.title}</h3>
+            <div className="picture__grid">
+              {section.emoji.map((choice) => {
+                const saving = busy?.kind === "pick" && busy.emoji === choice;
+                return (
+                  <button
+                    type="button"
+                    key={choice}
+                    className={cx("picture__pick", choice === currentEmoji && "is-on", saving && "is-busy")}
+                    aria-pressed={choice === currentEmoji}
+                    aria-busy={saving || undefined}
+                    disabled={!!busy}
+                    // A pick is the picture at once.
+                    onClick={() => void save({ kind: "pick", emoji: choice }, { emoji: choice })}
+                  >
+                    {choice}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
       <label className="field">
-        <span className="field__label">Emoji</span>
+        <span className="field__label">Any other emoji</span>
         <input
           className="picture__field"
           value={emoji}
@@ -124,19 +153,12 @@ export function ChatPictureDialog({ topic, onClose }: { topic: string; onClose: 
           spellCheck={false}
         />
       </label>
-      <div className="picture__grid" role="group" aria-label="Common emoji">
-        {COMMON_EMOJI.map((choice) => (
-          <button type="button" key={choice} className={cx("picture__pick", emoji === choice && "is-on")} aria-pressed={emoji === choice} disabled={!!busy} onClick={() => setEmoji(choice)}>
-            {choice}
-          </button>
-        ))}
-      </div>
       <div className="picture__actions">
-        <Button icon={<ImagePlus size={16} />} busy={busy === "image"} disabled={!!busy} onClick={() => file.current?.click()}>
+        <Button icon={<ImagePlus size={16} />} busy={busy?.kind === "image"} disabled={!!busy} onClick={() => file.current?.click()}>
           Upload image…
         </Button>
         {current && (
-          <Button variant="ghost" icon={<Trash2 size={16} />} busy={busy === "remove"} disabled={!!busy} onClick={() => void save("remove", null)}>
+          <Button variant="ghost" icon={<Trash2 size={16} />} busy={busy?.kind === "remove"} disabled={!!busy} onClick={() => void save({ kind: "remove" }, null)}>
             Remove picture
           </Button>
         )}
