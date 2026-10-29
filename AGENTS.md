@@ -63,8 +63,10 @@ messaging is explicitly configured.
   Process keys use the boot, conversation keys the provider session; neither
   names a tmux socket. Agents outside every tmux server are listed under their
   git project, controlled through native channels and signals, and never targeted
-  by tmux commands; agents inside another tmux server stay unlisted. One worker
-  and scheduler serve each user; `master.socket` only picks the tmux host.
+  by tmux commands; agents inside another tmux server stay unlisted, as do those
+  outside whose environment names another state directory, such as an owned
+  test's fixtures. One worker and scheduler serve each user; `master.socket`
+  only picks the tmux host.
 
 - Messaging is a plugin process supervised by the existing notification worker,
   never a separate daemon or an OMP Telegram plugin; it reaches agents only through
