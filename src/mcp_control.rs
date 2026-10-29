@@ -86,6 +86,9 @@ struct TmuxSession {
 /// How long an overview peek's missing transcript goes unsearched.
 const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The Master's name wherever Muxscope shows it, whatever its conversation's.
+const MASTER: &str = "Master";
+
 pub struct Control {
     host: Arc<dyn Host>,
     monitor: Monitor,
@@ -435,7 +438,41 @@ impl Control {
         let mut panes = self.host.panes()?;
         self.unplaced = self.monitor.refresh(&mut panes);
         self.host.observe_master_start(&server, &panes);
+        if let Some(project) = self.master_project() {
+            for pane in panes.iter_mut().filter(|pane| pane.project() == project) {
+                for agent in &mut pane.agents {
+                    agent.title = MASTER.into();
+                }
+            }
+        }
         Ok((server, panes))
+    }
+
+    /// The project that holds the Master on this tmux server, if one does.
+    fn master_project(&self) -> Option<&'static str> {
+        crate::master_start::project(self.host.socket())
+            .ok()
+            .flatten()
+    }
+
+    /// Whether a conversation key names the Master or one of its past
+    /// conversations.
+    fn master_conversation(&mut self, key: &str) -> Result<bool> {
+        let Some(project) = self.master_project() else {
+            return Ok(false);
+        };
+        let (_, panes) = self.snapshot()?;
+        let live = panes
+            .iter()
+            .filter(|pane| pane.project() == project)
+            .flat_map(|pane| &pane.agents)
+            .any(|agent| crate::names::key(agent.provider, agent.pid, &agent.session_id) == key);
+        Ok(live
+            || history::refresh(&panes, &self.unplaced, 2000)
+                .iter()
+                .any(|entry| {
+                    entry.project == project && crate::lifecycle::conversation(entry) == key
+                }))
     }
 
     fn identity(server: &str, pane: Option<&Pane>, agent: &Agent) -> Identity {
@@ -1926,6 +1963,10 @@ impl Control {
                     }
                     _ => bail!("Give either id or conversation_key"),
                 };
+                ensure!(
+                    !self.master_conversation(&conversation)?,
+                    "The Master is always called {MASTER}"
+                );
                 let name = crate::names::set(&conversation, &args.name)?;
                 Ok(json!({"conversation_key":conversation,"name":name}))
             }
@@ -2060,7 +2101,11 @@ impl Control {
                 let (_, panes) = self.snapshot()?;
                 let names = crate::names::current();
                 let mut entries = Vec::new();
-                for entry in history::refresh(&panes, &self.unplaced, limit) {
+                let master = self.master_project();
+                for mut entry in history::refresh(&panes, &self.unplaced, limit) {
+                    if master == Some(entry.project.as_str()) {
+                        entry.title = MASTER.into();
+                    }
                     let id = if let Some((id, _)) = self.archives.iter().find(|(_, old)| {
                         old.agent_key() == entry.agent_key() && old.session_id == entry.session_id
                     }) {
