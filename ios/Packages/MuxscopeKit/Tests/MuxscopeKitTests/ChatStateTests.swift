@@ -289,8 +289,12 @@ final class ChatStateTests: XCTestCase {
     func testNarrationArrivesInPiecesThenItsResult() {
         var state = ChatState()
         XCTAssertEqual(
-            state.apply(frame(#"{"type":"narration_part","request":"r","index":0,"mime":"audio/mpeg","data":"AQI="}"#)),
-            [.narrationPart(request: "r", index: 0, data: Data([1, 2]))])
+            state.apply(
+                frame(#"{"type":"narration_part","request":"r","index":0,"mime":"audio/mpeg","data":"AQI=","length":95.5}"#)),
+            [.narrationPart(request: "r", index: 0, data: Data([1, 2]), length: 95.5)])
+        XCTAssertEqual(
+            state.apply(frame(#"{"type":"narration_part","request":"r","index":1,"mime":"audio/mpeg","data":"AQI="}"#)),
+            [.narrationPart(request: "r", index: 1, data: Data([1, 2]), length: nil)])
         XCTAssertEqual(state.apply(frame(#"{"type":"narration_part","request":"r","index":1}"#)), [])
         let done = state.apply(frame(#"{"type":"narration_result","request":"r","ok":true,"parts":1}"#))
         guard case .result(let result) = done.first else { return XCTFail("\(done)") }
