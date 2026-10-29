@@ -140,12 +140,14 @@ messaging is explicitly configured.
   and replacement processes without replaying old terminal contents.
   OMP/Codex/Claude progress edits the exact running-message receipt with the configured
   commentary and provider-recorded reasoning; both default on in
-  `[messaging.progress]`. Keep the newest 4,000 rendered UTF-16 units and throttle edits.
+  `[messaging.progress]`. The app always receives readable reasoning, each block a
+  response marked as thinking, live and in history, for each device to show or hide.
+  Keep the newest 4,000 rendered UTF-16 units and throttle edits.
   OMP/Claude thinking text and readable Codex reasoning summaries are eligible; never
   export encrypted/redacted reasoning, signatures, or tool output. Tool calls appear
   only with opt-in `tool_calls` (off by default; the app may override it), as one
   shortened `⏺ Tool(summary)` line each.
-  Render reasoning in quote blocks without a heading; keep commentary outside them.
+  Telegram/Discord render reasoning in quote blocks without a heading; keep commentary outside them.
   Do not emit tool start/finish/failure notices. Final answers stay separate.
   Baseline restarts without replay; recover late transcripts only for observed
   new runs. Across OMP transcript rewrites, resume only after an unchanged,

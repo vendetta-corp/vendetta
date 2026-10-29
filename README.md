@@ -973,6 +973,9 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   reasoning = true   # may contain sensitive context
   ```
 
+  The app always receives readable reasoning, marked as thinking; each device's
+  Show Thinking setting styles or hides it.
+
 - **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
   custom answers, and cancel. For a custom answer, use **Reply** on the bot's
   prompt. A receipt confirms what was accepted. Answering locally removes the

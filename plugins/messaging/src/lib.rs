@@ -58,15 +58,18 @@ impl StyledText {
 }
 
 /// The newest `limit` UTF-16 units of live text. A cut starts at a nearby line,
-/// else word, boundary behind an ellipsis line, and keeps a quote's marker.
+/// else word, boundary behind an ellipsis line, and keeps a quote's marker and
+/// a thinking response's.
 fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
+    use muxscope_protocol::THINKING;
     const MARK: &str = "…\n";
     const QUOTE: &str = "> ";
     if text.encode_utf16().count() <= limit {
         return text.into();
     }
-    // Reserve room for both markers so the result never exceeds `limit`.
-    let budget = limit.saturating_sub(MARK.encode_utf16().count() + QUOTE.len());
+    // Reserve room for every marker so the result never exceeds `limit`.
+    let thinking_units = if text.contains(THINKING) { 2 } else { 0 };
+    let budget = limit.saturating_sub(MARK.encode_utf16().count() + QUOTE.len() + thinking_units);
     let mut units = 0;
     let mut cut = text.len();
     for (offset, ch) in text.char_indices().rev() {
@@ -89,11 +92,18 @@ fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
     } else {
         0
     };
-    let start = cut + skip;
+    let mut start = cut + skip;
     let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
     let quoted = start > line_start && text[line_start..].starts_with(QUOTE);
+    // A cut at or inside a thinking response keeps it marked, ahead of the ellipsis.
+    let thinking =
+        text[start..].starts_with(THINKING) || muxscope_protocol::inside_thinking(text, start);
+    if text[start..].starts_with(THINKING) {
+        start += THINKING.len_utf8();
+    }
     format!(
-        "{MARK}{}{}",
+        "{}{MARK}{}{}",
+        if thinking { "\u{2029}\u{FDD0}" } else { "" },
         if quoted { QUOTE } else { "" },
         &text[start..]
     )
@@ -458,6 +468,9 @@ pub(crate) struct HistoryEntry {
     /// The agent's text between steps, not a final reply.
     #[serde(default)]
     pub response: bool,
+    /// The agent's readable thinking, a response of its own.
+    #[serde(default)]
+    pub thinking: bool,
 }
 
 pub(crate) trait Transport: Send {
@@ -643,6 +656,21 @@ impl Platform {
         }
     }
 
+    /// What this platform's running-turn progress shows. The app shows each
+    /// response as its own message and always gets readable thinking, marked
+    /// for each device to show or hide; the others follow the settings.
+    fn progress(
+        &self,
+        mut progress: muxscope_protocol::ProgressContent,
+    ) -> muxscope_protocol::ProgressContent {
+        if let Self::App(config, _) = self {
+            progress.tool_calls = config.tool_calls.unwrap_or(progress.tool_calls);
+            progress.separate_responses = true;
+            progress.reasoning = true;
+        }
+        progress
+    }
+
     fn connect(&self, stop: Arc<AtomicBool>) -> Result<Box<dyn Transport>> {
         match self {
             Self::Telegram(config) => Ok(Box::new(telegram::Telegram::connect(config, stop)?)),
@@ -705,12 +733,7 @@ impl Runtime {
             let directory = directory.clone();
             let control = control.clone();
             let speech = settings.speech.clone();
-            let mut progress = settings.progress;
-            if let Platform::App(config, _) = &platform {
-                progress.tool_calls = config.tool_calls.unwrap_or(progress.tool_calls);
-                // The app shows each response as its own message.
-                progress.separate_responses = true;
-            }
+            let progress = platform.progress(settings.progress);
             let master = master.clone();
             let idle_timeout = settings.idle_timeout;
             let name = platform.name();
@@ -890,6 +913,80 @@ mod tests {
         let tail = utf16_tail(&dashes, 2000);
         assert!(tail.encode_utf16().count() <= 2000);
         assert!(tail.trim_start_matches("…\n").chars().all(|ch| ch == '—'));
+    }
+
+    #[test]
+    fn the_app_always_gets_marked_thinking_and_the_others_follow_the_settings() {
+        let hidden = muxscope_protocol::ProgressContent {
+            commentary: true,
+            reasoning: false,
+            tool_calls: false,
+            separate_responses: false,
+        };
+        let app = |tool_calls| {
+            Platform::App(
+                AppSettings {
+                    listen: app_listen(),
+                    public_url: "wss://example.invalid/app".into(),
+                    apns: None,
+                    tool_calls,
+                    web: None,
+                },
+                Arc::new(app_server::Options {
+                    directory: PathBuf::new(),
+                    control: PathBuf::new(),
+                    personal_hub: false,
+                    narration: None,
+                }),
+            )
+        };
+        let progress = app(None).progress(hidden);
+        assert!(progress.reasoning && progress.separate_responses && progress.commentary);
+        assert!(!progress.tool_calls);
+        assert!(app(Some(true)).progress(hidden).tool_calls);
+        let (discord, _) = discord_settings();
+        for platform in [
+            Platform::Discord(discord.discord.unwrap()),
+            Platform::Telegram(TelegramSettings {
+                owner_id: 1,
+                token: TokenSource::Env {
+                    env: "MUXSCOPE_TELEGRAM_TEST_TOKEN".into(),
+                },
+            }),
+        ] {
+            for reasoning in [false, true] {
+                let progress = platform.progress(muxscope_protocol::ProgressContent {
+                    reasoning,
+                    ..hidden
+                });
+                assert_eq!(progress.reasoning, reasoning);
+                assert!(!progress.separate_responses && !progress.tool_calls);
+            }
+        }
+    }
+
+    #[test]
+    fn progress_tails_keep_a_cut_thinking_response_marked() {
+        let text = format!(
+            "\u{2029}Before\n\n\u{2029}\u{FDD0}{}\u{2029}\n\n\u{2029}After",
+            "think ".repeat(1000)
+        );
+        let tail = utf16_tail(&text, 2000);
+        assert!(tail.encode_utf16().count() <= 2000, "{tail}");
+        assert!(tail.starts_with("\u{2029}\u{FDD0}…\nthink"), "{tail:?}");
+        let split = app_wire::responses(&tail);
+        assert_eq!(split.thinking, [0]);
+        assert_eq!(split.responses[1], "After");
+        // Cut right at the marker.
+        let text = format!("{}\n\u{FDD0}Thinking\u{2029}", "x".repeat(50));
+        let tail = utf16_tail(&text, 20);
+        assert_eq!(tail, "\u{2029}\u{FDD0}…\nThinking\u{2029}");
+        // Past the thinking response, the cut is ordinary.
+        let text = format!(
+            "\u{2029}\u{FDD0}Old\u{2029}\n\n\u{2029}{}",
+            "word ".repeat(100)
+        );
+        assert!(utf16_tail(&text, 50).starts_with("…\nword"));
     }
 
     fn discord_settings() -> (Settings, muxscope_protocol::Master) {

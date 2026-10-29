@@ -387,28 +387,164 @@ fn app_root_commands_reply_in_the_root_chat() {
 
 #[test]
 fn app_topics_show_transcript_history_once_per_process() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (directory, harness, hub, mut router) = app_fixture("idle");
     harness.lock().transcript_history = vec![
         json!({"owner":true,"text":"Fix the race","ts_ms":1_700_000_000_000_i64,"key":7}),
+        json!({"owner":false,"text":"Weighing the lock order","ts_ms":1_700_000_001_000_i64,
+            "key":507,"response":true,"thinking":true}),
         json!({"owner":false,"text":"Fixed **it**","ts_ms":1_700_000_001_000_i64,"key":508}),
     ];
     router.tick().unwrap();
     router.tick().unwrap();
     assert_eq!(harness.lock().history_reads, 1);
+    // The app always reads thinking with history.
+    let reads: Vec<_> = harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "read_agent_history")
+        .map(|(_, args)| args.clone())
+        .collect();
+    assert_eq!(reads, [json!({"id":"live-a","responses":true,"reasoning":true})]);
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let history: Vec<_> = app_messages(&hub)
         .into_iter()
         .filter(|message| message["history"] == true)
         .collect();
-    assert_eq!(history.len(), 2, "{history:?}");
+    assert_eq!(history.len(), 3, "{history:?}");
     assert_eq!(history[0]["id"], "1700000000000507");
     assert_eq!(history[0]["from"], "owner");
     assert_eq!(history[0]["format"], "plain");
-    assert_eq!(history[1]["id"], "1700000001000508");
-    assert_eq!(history[1]["from"], "agent");
-    assert_eq!(history[1]["text"], "Fixed **it**");
-    assert_eq!(history[1]["format"], "markdown");
+    // A record's thinking sorts before its text.
+    assert_eq!(history[1]["id"], "1700000001000507");
+    assert_eq!(history[1]["format"], "progress");
+    assert_eq!(history[1]["responses"], json!(["Weighing the lock order"]));
+    assert_eq!(history[1]["thinking"], json!([0]));
+    assert_eq!(history[2]["id"], "1700000001000508");
+    assert_eq!(history[2]["from"], "agent");
+    assert_eq!(history[2]["text"], "Fixed **it**");
+    assert_eq!(history[2]["format"], "markdown");
+    assert!(history[2].get("thinking").is_none());
     assert!(history.iter().all(|message| message["topic"] == topic.as_str()));
+    assert!(files_containing(directory.path(), "lock order").is_empty());
+}
+
+/// What the core sends for the app's progress content, which always selects
+/// reasoning: each thinking block a marked response of its own.
+fn thinking(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {
+    let mut harness = harness.lock();
+    let cursor = format!("progress-{}", harness.calls.len());
+    harness.commentary.push_back(json!({
+        "supported":true,"cursor":cursor,"turn_id":turn,"text":text,"reset":false,
+    }));
+}
+
+fn app_progress(hub: &crate::app::Hub) -> Vec<Value> {
+    app_messages(hub)
+        .into_iter()
+        .filter(|message| message["format"] == "progress")
+        .collect()
+}
+
+#[test]
+fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary() {
+    let (directory, harness, hub, mut router) = app_fixture("running");
+    // What lib.rs gives the app with `[plugins.messaging.progress] reasoning = false`.
+    let content = muxscope_protocol::ProgressContent {
+        commentary: true,
+        reasoning: true,
+        tool_calls: false,
+        separate_responses: true,
+    };
+    router.configure_progress(content);
+    thinking(&harness, "turn-1", "");
+    router.tick().unwrap();
+    thinking(
+        &harness,
+        "turn-1",
+        "\n\n\u{2029}\u{FDD0}Private plan\n\n> weigh it\u{2029}\n\n\u{2029}Looking at the cache",
+    );
+    router.tick().unwrap();
+    let request = harness
+        .lock()
+        .calls
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "read_agent_progress")
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(request["content"], serde_json::to_value(content).unwrap());
+    let first = app_progress(&hub);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(
+        first[0]["responses"],
+        json!(["Private plan\n\n> weigh it", "Looking at the cache"])
+    );
+    assert_eq!(first[0]["thinking"], json!([0]));
+    assert_eq!(first[0]["text"], "");
+    // Edits stay throttled; thinking arriving meanwhile waits for the next edit.
+    thinking(
+        &harness,
+        "turn-1",
+        "\n\n\u{2029}\u{FDD0}Second thought\u{2029}\n\n\u{2029}Found it",
+    );
+    router.tick().unwrap();
+    assert_eq!(app_progress(&hub)[0]["responses"].as_array().unwrap().len(), 2);
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let edited = app_progress(&hub);
+    assert_eq!(edited.len(), 1);
+    assert_eq!(edited[0]["id"], first[0]["id"]);
+    assert_eq!(
+        edited[0]["responses"],
+        json!([
+            "Private plan\n\n> weigh it",
+            "Looking at the cache",
+            "Second thought",
+            "Found it"
+        ])
+    );
+    assert_eq!(edited[0]["thinking"], json!([0, 2]));
+    assert_eq!(edited[0]["same"].as_array().unwrap().len(), 4);
+    // Thinking counts toward the newest 4,000 units, and a cut one stays marked.
+    thinking(
+        &harness,
+        "turn-1",
+        &format!(
+            "\n\n\u{2029}\u{FDD0}{}\u{2029}\n\n\u{2029}Newest words",
+            "long thinking ".repeat(400)
+        ),
+    );
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let windowed = app_progress(&hub);
+    let responses: Vec<&str> = windowed[0]["responses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|response| response.as_str().unwrap())
+        .collect();
+    assert_eq!(responses.len(), 2, "{responses:?}");
+    assert!(responses[0].starts_with("…\n") && responses[0].ends_with("long thinking"));
+    assert_eq!(responses[1], "Newest words");
+    assert_eq!(windowed[0]["thinking"], json!([0]));
+    let units: usize = responses.iter().map(|text| text.encode_utf16().count()).sum();
+    assert!(units <= 4000, "{units}");
+    // The final reply stays separate, and nothing of the turn persists.
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("finished", &[("final", "Final answer")], false),
+    );
+    router.tick().unwrap();
+    let messages = app_messages(&hub);
+    assert!(messages.iter().any(|message| message["text"] == "Final answer"
+        && message["format"] == "markdown"
+        && message.get("thinking").is_none()));
+    for needle in ["Private plan", "Second thought", "long thinking", "Found it"] {
+        assert!(files_containing(directory.path(), needle).is_empty(), "{needle}");
+    }
 }
 
 #[test]

@@ -623,6 +623,7 @@ fn a_snapshot_leaves_out_history_the_device_already_holds() {
         ts_ms: 1_700_000_000_000 + key as i64,
         key,
         response: false,
+        thinking: false,
     };
     app.show_history(
         &destination,
@@ -667,13 +668,18 @@ fn history_arrives_as_one_frame() {
         ts_ms: 1_700_000_000_000 + key as i64,
         key,
         response,
+        thinking: false,
     };
     app.show_history(
         &destination,
         &[
             entry(true, false, "Fix it", 1),
-            entry(false, true, "Looking", 2),
-            entry(false, false, "Fixed", 3),
+            crate::HistoryEntry {
+                thinking: true,
+                ..entry(false, true, "Weighing it", 2)
+            },
+            entry(false, true, "Looking", 3),
+            entry(false, false, "Fixed", 4),
         ],
     )
     .unwrap();
@@ -683,16 +689,72 @@ fn history_arrives_as_one_frame() {
     let frame: Value = serde_json::from_str(&events[0]).unwrap();
     assert_eq!(frame["type"], "messages");
     let messages = frame["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 3);
+    assert_eq!(messages.len(), 4);
     assert!(messages.iter().all(|message| message["history"] == true));
-    // Text between steps is a turn's response; only the final reply is Markdown.
+    // Thinking and text between steps are a turn's responses; only the final
+    // reply is Markdown.
     assert_eq!(messages[1]["format"], "progress");
-    assert_eq!(messages[1]["responses"], json!(["Looking"]));
-    assert_eq!(messages[1]["text"], "");
-    assert_eq!(messages[2]["format"], "markdown");
-    assert_eq!(messages[2]["text"], "Fixed");
+    assert_eq!(messages[1]["responses"], json!(["Weighing it"]));
+    assert_eq!(messages[1]["thinking"], json!([0]));
+    assert_eq!(messages[1]["same"].as_array().unwrap().len(), 1);
+    assert_eq!(messages[2]["format"], "progress");
+    assert_eq!(messages[2]["responses"], json!(["Looking"]));
+    assert!(messages[2].get("thinking").is_none());
+    assert_eq!(messages[2]["text"], "");
+    assert_eq!(messages[3]["format"], "markdown");
+    assert_eq!(messages[3]["text"], "Fixed");
     let topic = App::topic_key(&destination).unwrap();
-    assert_eq!(state.messages[&topic].len(), 3);
+    assert_eq!(state.messages[&topic].len(), 4);
+}
+
+#[test]
+fn thinking_responses_are_marked_and_never_pushed() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = Some(sender);
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({
+                "text":"\u{2029}\u{FDD0}Weigh it\n\n> carefully\u{2029}\n\n\u{2029}Looking now\n\n\u{2029}\u{FDD0}Then\u{2029}\n\n⏺ Bash(ls)",
+                "format":"progress"})),
+        )
+        .unwrap();
+    let message = hub.lock().message_json(&topic, &id).unwrap();
+    assert_eq!(
+        message["responses"],
+        json!([
+            "Weigh it\n\n> carefully",
+            "Looking now",
+            "Then",
+            "⏺ Bash(ls)"
+        ])
+    );
+    assert_eq!(message["thinking"], json!([0, 2]));
+    assert_eq!(message["same"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        receiver.try_recv().unwrap().body,
+        "Looking now\n\n⏺ Bash(ls)"
+    );
+    // Thinking alone is shown in the chat but pushes nothing.
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"\u{2029}\u{FDD0}Only thinking\u{2029}","format":"progress"})),
+    )
+    .unwrap();
+    assert!(receiver.try_recv().is_err());
+    // An edit without thinking clears the indices.
+    app.edit(
+        &destination,
+        &id,
+        &rendered(json!({"text":"\u{2029}Plain","format":"progress"})),
+    )
+    .unwrap();
+    let message = hub.lock().message_json(&topic, &id).unwrap();
+    assert_eq!(message["responses"], json!(["Plain"]));
+    assert!(message.get("thinking").is_none());
 }
 
 #[test]
