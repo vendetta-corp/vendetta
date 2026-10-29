@@ -232,6 +232,21 @@ describe("chat state", () => {
       { type: "result", result: { request: "r1", ok: true, value: { entries: [] }, message: undefined, uncertain: false } },
     ]);
   });
+
+  it("hands on each narration piece, then the result with its count or failure", () => {
+    const empty = chat.emptyState();
+    const [same, effects] = chat.apply(empty, { type: "narration_part", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=" });
+    expect(same).toBe(empty);
+    expect(effects).toEqual([{ type: "narrationPart", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=" }]);
+    expect(chat.apply(empty, { type: "narration_part", request: "n1", index: 1, data: "AAA=" })[1]).toEqual([{ type: "narrationPart", request: "n1", index: 1, mime: "audio/mpeg", data: "AAA=" }]);
+    expect(chat.apply(empty, { type: "narration_part", request: "n1", data: "AAA=" })[1]).toEqual([]);
+    expect(chat.apply(empty, { type: "narration_part", index: 0, data: "AAA=" })[1]).toEqual([]);
+    const done = { type: "narration_result", request: "n1", ok: true, parts: 2 };
+    expect(chat.apply(empty, done)[1]).toEqual([{ type: "result", result: { request: "n1", ok: true, value: done, message: undefined, uncertain: false } }]);
+    expect(chat.apply(empty, { type: "narration_result", request: "n1", ok: false, message: "Voice service failed" })[1]).toEqual([
+      { type: "result", result: { request: "n1", ok: false, value: expect.anything(), message: "Voice service failed", uncertain: false } },
+    ]);
+  });
 });
 
 describe("messages", () => {

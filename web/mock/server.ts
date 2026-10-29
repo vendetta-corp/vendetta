@@ -217,10 +217,10 @@ let schedules: J[] = [
 ];
 let schedulerRunning = true;
 
-/** Test hooks: how long a request waits before it is handled, by "<type>.<action>" or "<type>", and "launch", how long a started or resumed agent takes to appear. */
+/** Test hooks: how long a request waits before it is handled, by "<type>.<action>" or "<type>"; "launch", how long a started or resumed agent takes to appear; and "narration", how far apart narration pieces come. */
 const delays: Record<string, number> = {};
-/** Test hook: requests refused with this message, by "<type>.<action>". */
-const failures: Record<string, string> = {};
+/** Test hook: requests refused with this message, by "<type>.<action>"; "narrate" fails after `after` pieces. */
+const failures: Record<string, { message: string; after: number }> = {};
 /** Conversations resumed into new chats, by chat. */
 const resumed: Record<string, string> = {};
 /** Bumped by every reset, so timers of an earlier test do nothing. */
@@ -604,8 +604,20 @@ function handle(ws: any, frame: J) {
       return;
     }
     case "narrate": {
-      const seconds = Math.min(8, 1.5 + frame.text.length / 60);
-      return setTimeout(() => out(ws, JSON.stringify({ type: "narration_result", request: frame.request, ok: true, mime: "audio/wav", data: tone(seconds, 180) })), 900);
+      // Pieces as the server streams them: a short one first, longer ones while it plays.
+      const gap = delays.narration ?? 800;
+      const pieces = [
+        { at: 400, seconds: 1.5, freq: 180 },
+        { at: 400 + gap, seconds: 2, freq: 200 },
+        { at: 400 + 2 * gap, seconds: 2.5, freq: 220 },
+      ];
+      const failure = failures.narrate;
+      const sent = pieces.slice(0, failure ? failure.after : pieces.length);
+      sent.forEach(({ at, seconds, freq }, index) =>
+        later(() => out(ws, JSON.stringify({ type: "narration_part", request: frame.request, index, mime: "audio/wav", data: tone(seconds, freq) })), at),
+      );
+      const result = failure ? { ok: false, message: failure.message } : { ok: true, parts: pieces.length };
+      return later(() => out(ws, JSON.stringify({ type: "narration_result", request: frame.request, ...result })), (sent.at(-1)?.at ?? 300) + 100);
     }
     case "agents": {
       const ok = (value: J) => setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value })), 400);
@@ -725,8 +737,8 @@ Bun.serve({
       return new Response("delayed");
     }
     if (url.pathname === "/fail") {
-      // Refuses a request, as "<type>.<action>", with the given message.
-      failures[url.searchParams.get("request") ?? ""] = url.searchParams.get("message") ?? "Refused";
+      // Refuses a request, as "<type>.<action>", with the given message; a narration ("narrate") first sends `after` pieces.
+      failures[url.searchParams.get("request") ?? ""] = { message: url.searchParams.get("message") ?? "Refused", after: Number(url.searchParams.get("after") ?? 0) };
       return new Response("failing");
     }
     if (new URL(request.url).pathname === "/hub-task") {
@@ -781,7 +793,7 @@ Bun.serve({
       }
       const key = `${frame.type}.${frame.action}`;
       const respond = () =>
-        key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key] })) : handle(ws, frame);
+        key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message })) : handle(ws, frame);
       const lag = delays[key] ?? delays[frame.type] ?? 0;
       if (lag) return void later(respond, lag);
       respond();

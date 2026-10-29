@@ -1,4 +1,5 @@
 // The web client against the mock endpoint: every feature the iOS app offers.
+import { inflateRawSync } from "node:zlib";
 import { type Page, expect, test } from "@playwright/test";
 
 const MOCK = "http://127.0.0.1:8798";
@@ -506,13 +507,117 @@ test("renders an interactive page offline and fills the composer from it", async
   await expect(frame.locator("body")).toHaveAttribute("data-net", "blocked");
 });
 
-test("listens to a reply with the server's voice", async ({ page }) => {
+/** Counts the page's `narrate` requests and lists the narration frames it receives, in order. */
+function watchNarration(page: Page) {
+  const seen = { sent: 0, received: [] as string[] };
+  const parse = (payload: string | Buffer) => {
+    try {
+      return JSON.parse(typeof payload === "string" ? payload : inflateRawSync(payload).toString());
+    } catch {
+      return {};
+    }
+  };
+  page.on("websocket", (ws) => {
+    ws.on("framesent", ({ payload }) => {
+      if (parse(payload).type === "narrate") seen.sent++;
+    });
+    ws.on("framereceived", ({ payload }) => {
+      const frame = parse(payload);
+      if (frame.type === "narration_part") seen.received.push(`part ${frame.index}`);
+      if (frame.type === "narration_result") seen.received.push(frame.ok ? `done ${frame.parts}` : "failed");
+    });
+  });
+  return seen;
+}
+
+/** Keeps every audio element the page plays, in the order each first plays. */
+async function recordPlayback(page: Page) {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    const played: HTMLMediaElement[] = [];
+    (window as unknown as { played: HTMLMediaElement[] }).played = played;
+    HTMLMediaElement.prototype.play = function () {
+      if (!played.includes(this)) played.push(this);
+      return play.call(this);
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { played: HTMLMediaElement[] }).played.map((a) => Math.round(a.duration * 10) / 10));
+}
+
+/** The reading's length on the listen bar: the time read plus the time left. */
+async function listenLength(page: Page): Promise<number> {
+  const times = await page.locator(".listen__scrub .num").allTextContents();
+  return times.reduce((sum, time) => {
+    const [minutes, seconds] = time.replace("-", "").split(":").map(Number);
+    return sum + minutes * 60 + seconds;
+  }, 0);
+}
+
+test("listens to a reply as its pieces arrive, and replays it from this browser", async ({ page }) => {
+  const narration = watchNarration(page);
+  const played = await recordPlayback(page);
   await open(page, "#/topic/t4");
   const message = page.locator(".message--agent", { hasText: "Almost yours" });
   await message.hover();
   await message.getByRole("button", { name: "Listen" }).click();
-  await expect(message.getByRole("status")).toBeVisible();
-  await expect(page.locator(".listen")).toContainText("Reading aloud", { timeout: 8000 });
+  await expect(message.getByRole("status", { name: "Preparing to read aloud" })).toBeVisible();
+  await expect(page.locator(".listen")).toContainText("Preparing the voice");
+  // It plays the first piece while the rest are still coming.
+  await page.locator(".listen strong", { hasText: "Reading aloud" }).waitFor();
+  expect(narration.received).not.toContain("done 3");
+  await expect(page.locator(".listen__scrub")).toBeVisible();
+  expect(await listenLength(page)).toBeLessThan(5);
+  // The length grows as pieces arrive, and they play one after another to the end.
+  await expect.poll(() => listenLength(page)).toBeGreaterThanOrEqual(5);
+  await expect(page.locator(".listen")).toHaveCount(0, { timeout: 12_000 });
+  expect(narration.received).toEqual(["part 0", "part 1", "part 2", "done 3"]);
+  expect(await played()).toEqual([1.5, 2, 2.5]);
+
+  // A replay plays the kept pieces without asking the server, and skips across them.
+  await message.hover();
+  await message.getByRole("button", { name: "Listen" }).click();
+  await page.locator(".listen strong", { hasText: "Reading aloud" }).waitFor();
+  await expect.poll(() => listenLength(page)).toBeGreaterThanOrEqual(5);
+  expect(narration.sent).toBe(1);
+  await page.locator(".listen").getByRole("button", { name: "Forward 15 seconds" }).click();
+  await expect(page.locator(".listen")).toHaveCount(0);
+  expect(await played()).toEqual([1.5, 2, 2.5, 1.5, 2.5]);
+});
+
+test("waits for a piece that comes after the one before has ended, then reads on", async ({ page }) => {
+  const narration = watchNarration(page);
+  const played = await recordPlayback(page);
+  await open(page, "#/topic/t4", {}, { narration: 2500 });
+  const message = page.locator(".message--agent", { hasText: "Almost yours" });
+  await message.hover();
+  await message.getByRole("button", { name: "Listen" }).click();
+  await page.locator(".listen strong", { hasText: "Reading aloud" }).waitFor();
+  // The first piece ends well before the second comes; the reading waits for it.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { played: HTMLMediaElement[] }).played[0]?.ended), { intervals: [100] }).toBe(true);
+  expect(narration.received).toEqual(["part 0"]);
+  await expect(page.locator(".listen")).toBeVisible();
+  await expect(page.locator(".listen")).toHaveCount(0, { timeout: 15_000 });
+  expect(narration.received).toEqual(["part 0", "part 1", "part 2", "done 3"]);
+  expect(await played()).toEqual([1.5, 2, 2.5]);
+});
+
+test("finishes reading the pieces that came when the voice service fails partway", async ({ page }) => {
+  const narration = watchNarration(page);
+  const played = await recordPlayback(page);
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/fail?request=narrate&after=1&message=${encodeURIComponent("The voice service failed")}`);
+  const message = page.locator(".message--agent", { hasText: "Almost yours" });
+  await message.hover();
+  await message.getByRole("button", { name: "Listen" }).click();
+  await expect(page.locator(".listen__scrub")).toBeVisible();
+  await expect(page.locator(".listen")).toHaveCount(0, { timeout: 8000 });
+  expect(narration.received).toEqual(["part 0", "failed"]);
+  expect(await played()).toEqual([1.5]);
+  // An incomplete reading is not kept: listening again asks the server.
+  await message.hover();
+  await message.getByRole("button", { name: "Listen" }).click();
+  await expect(page.locator(".listen")).toBeVisible();
+  await expect.poll(() => narration.sent).toBe(2);
   await page.locator(".listen").getByRole("button", { name: "Stop" }).click();
   await expect(page.locator(".listen")).toHaveCount(0);
 });

@@ -129,19 +129,20 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Narrated audio by text, so a replay never asks the server again. */
+/** Narrated audio by text, its pieces in order, so a replay never asks the server again. */
 export const narrationCache = {
-  async get(text: string): Promise<Blob | undefined> {
+  async get(text: string): Promise<Blob[] | undefined> {
     try {
-      return (await get(await sha256(text), narrationStore)) as Blob | undefined;
+      const parts: unknown = await get(await sha256(text), narrationStore);
+      return Array.isArray(parts) && parts.length && parts.every((p) => p instanceof Blob) ? parts : undefined;
     } catch {
       return undefined;
     }
   },
-  async put(text: string, audio: Blob) {
+  async put(text: string, parts: Blob[]) {
     try {
       const name = await sha256(text);
-      await set(name, audio, narrationStore);
+      await set(name, parts, narrationStore);
       // Keep it bounded: a few hundred replies is plenty.
       const all = await keys(narrationStore);
       if (all.length > 300) await Promise.all(all.slice(0, all.length - 300).map((k) => del(k, narrationStore)));

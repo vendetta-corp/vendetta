@@ -112,6 +112,9 @@ export interface Outgoing {
   duration?: number;
 }
 
+/** A narration's piece of audio, base64. */
+type NarrationPart = { index: number; mime: string; data: string };
+
 export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string } | { kind: "uncertain"; message: string };
 
 export interface Toast {
@@ -197,7 +200,7 @@ export class AppStore {
   private listeners = new Set<Listener>();
   private session?: Session;
   private saveTimer?: ReturnType<typeof setTimeout>;
-  private requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
+  private requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
   private localUploads = new Map<string, Outgoing[]>();
   /** Callers waiting for the full state a refresh asked for. */
@@ -210,7 +213,7 @@ export class AppStore {
 
   constructor() {
     this.speaker.onChange = () => this.changed();
-    this.speaker.narrate = (text) => this.narrate(text);
+    this.speaker.narrate = (text, part) => this.narrate(text, part);
     const stored = credentials.load();
     if (stored) {
       this.server = stored.server;
@@ -512,6 +515,9 @@ export class AppStore {
           } else {
             this.showToast(effect.message, true);
           }
+          break;
+        case "narrationPart":
+          this.requests.get(effect.request)?.part?.(effect);
           break;
         case "result": {
           const r = effect.result;
@@ -910,12 +916,12 @@ export class AppStore {
 
   // MARK: Requests
 
-  /** Sends a frame under a fresh request ID and waits for its own reply. Nothing is ever resent. */
-  request(fields: Record<string, unknown>, timeout = 45): Promise<RequestOutcome> {
+  /** Sends a frame under a fresh request ID and waits for its own reply; `part` gets a narration's pieces before it. Nothing is ever resent. */
+  request(fields: Record<string, unknown>, timeout = 45, part?: (part: NarrationPart) => void): Promise<RequestOutcome> {
     const id = crypto.randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(id, { kind: "uncertain", message: "Muxscope did not reply in time." }), timeout * 1000);
-      this.requests.set(id, { resolve, timer });
+      this.requests.set(id, { resolve, timer, part });
       if (!this.sendFrame({ ...fields, request: id })) this.settle(id, { kind: "failed", message: "Offline. Nothing was sent." });
     });
   }
@@ -936,12 +942,14 @@ export class AppStore {
 
   // MARK: Narration and voice mode
 
-  async narrate(text: string): Promise<Blob | undefined> {
+  /** Reads text with the server's voice, handing each piece to `part` as it arrives; resolves with their number once all came. */
+  async narrate(text: string, part: (index: number, audio: Blob) => void): Promise<number | undefined> {
     if (!this.state.narration) return undefined;
-    const outcome = await this.request({ type: "narrate", text }, 90);
+    // The server bounds a reading itself; long ones take minutes.
+    const outcome = await this.request({ type: "narrate", text }, 300, (p) => part(p.index, base64ToBlob(p.data, p.mime)));
     if (outcome.kind !== "done") return undefined;
-    const value = outcome.value as { data?: string; mime?: string };
-    return value.data ? base64ToBlob(value.data, value.mime ?? "audio/mpeg") : undefined;
+    const parts = (outcome.value as { parts?: unknown }).parts;
+    return typeof parts === "number" ? parts : undefined;
   }
 
   startVoiceMode(topic?: string) {

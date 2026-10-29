@@ -3,6 +3,13 @@ import { type AgentState, type Message, spoken } from "../kit/models";
 import { Recorder, type VoiceNote } from "./recorder";
 import { narrationCache } from "./storage";
 
+/** A narration's piece: its own recording, played after the one before. */
+interface Piece {
+  url: string;
+  audio: HTMLAudioElement;
+  duration?: number;
+}
+
 /**
  * Reads responses aloud with the server's voice service when it has one,
  * otherwise with the browser's own voice.
@@ -15,14 +22,20 @@ export class Speaker {
   paused = false;
   progress = 0;
   elapsed = 0;
+  /** The pieces received so far; it grows as more arrive. */
   duration?: number;
   rate: number;
   onChange?: () => void;
   onFinish?: () => void;
-  narrate?: (text: string) => Promise<Blob | undefined>;
+  /** Reads text with the server's voice, handing each piece to `part` as it arrives; resolves with their number once all came. */
+  narrate?: (text: string, part: (index: number, audio: Blob) => void) => Promise<number | undefined>;
 
-  private audio?: HTMLAudioElement;
-  private url?: string;
+  private pieces: Piece[] = [];
+  private piece = 0;
+  /** The server is still sending pieces. */
+  private more = false;
+  /** Played every piece received while more are coming. */
+  private stalled = false;
   private generation = 0;
   private spoken = "";
 
@@ -35,8 +48,12 @@ export class Speaker {
     this.onChange?.();
   }
 
+  private get audio(): HTMLAudioElement | undefined {
+    return this.pieces[this.piece]?.audio;
+  }
+
   get seekable(): boolean {
-    return !!this.audio;
+    return !this.loading && !!this.audio;
   }
 
   isSpeaking(id: string): boolean {
@@ -63,54 +80,130 @@ export class Speaker {
     }
     this.loading = true;
     this.changed();
+    const live = () => attempt === this.generation && this.current?.id === id;
     (async () => {
-      let audio = await narrationCache.get(server);
-      if (!audio) {
-        audio = await this.narrate?.(server);
-        if (audio) narrationCache.put(server, audio);
+      const cached = await narrationCache.get(server);
+      if (!live()) return;
+      if (cached) {
+        for (const audio of cached) this.add(audio, attempt);
+        return;
       }
-      if (attempt !== this.generation || this.current?.id !== id) return;
-      this.loading = false;
-      if (audio && (await this.play(audio))) return;
-      // The voice service failed: the browser's voice still reads it.
-      this.speakOnDevice(text);
+      // Pieces play as they arrive; only a complete reading is kept.
+      this.more = true;
+      const received: Blob[] = [];
+      const parts = await this.narrate?.(server, (index, audio) => {
+        if (index !== received.length) return;
+        received.push(audio);
+        if (live()) this.add(audio, attempt);
+      });
+      if (parts && parts === received.length) narrationCache.put(server, received);
+      if (!live()) return;
+      this.more = false;
+      if (!this.pieces.length) {
+        // The voice service failed: the browser's voice still reads it.
+        this.loading = false;
+        this.speakOnDevice(text);
+      } else if (this.stalled) this.finish();
     })();
   }
 
-  private async play(blob: Blob): Promise<boolean> {
+  /** A received piece: the first starts the reading, and one waited for goes on from there. */
+  private add(blob: Blob, attempt: number) {
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
-    audio.playbackRate = this.rate;
+    audio.preload = "auto";
+    audio.defaultPlaybackRate = audio.playbackRate = this.rate;
     audio.preservesPitch = true;
-    try {
-      await audio.play();
-    } catch {
-      URL.revokeObjectURL(url);
-      return false;
-    }
-    this.audio = audio;
-    this.url = url;
-    this.paused = false;
-    audio.ontimeupdate = () => {
-      this.elapsed = audio.currentTime;
-      this.duration = Number.isFinite(audio.duration) ? audio.duration : undefined;
-      this.progress = this.duration ? audio.currentTime / this.duration : 0;
-      this.changed();
-    };
+    const piece: Piece = { url, audio };
     audio.onloadedmetadata = () => {
-      this.duration = Number.isFinite(audio.duration) ? audio.duration : undefined;
-      this.changed();
+      piece.duration = Number.isFinite(audio.duration) ? audio.duration : undefined;
+      this.measure();
+    };
+    audio.ontimeupdate = () => {
+      if (this.audio === audio) this.measure();
     };
     audio.onended = () => {
-      if (this.audio !== audio) return;
-      this.cleanupAudio();
-      this.current = undefined;
-      this.progress = 0;
-      this.changed();
-      this.onFinish?.();
+      if (this.audio === audio) this.next();
     };
+    this.pieces.push(piece);
+    if (this.pieces.length === 1) this.begin(attempt);
+    else if (this.stalled) this.next();
+  }
+
+  private async begin(attempt: number) {
+    const text = this.current?.text ?? "";
+    try {
+      await this.pieces[0].audio.play();
+    } catch {
+      if (attempt !== this.generation) return;
+      // The browser would not play it: its own voice reads it, and later pieces are dropped.
+      this.generation++;
+      this.cleanupAudio();
+      this.loading = false;
+      this.speakOnDevice(text);
+      return;
+    }
+    if (attempt !== this.generation) return;
+    this.loading = false;
+    this.paused = false;
+    this.measure();
+  }
+
+  /** After a piece ends: the next one, a wait for it, or the end of the reading. */
+  private next() {
+    const following = this.pieces[this.piece + 1];
+    if (following) {
+      this.piece++;
+      this.stalled = false;
+      following.audio.currentTime = 0;
+      if (!this.paused) following.audio.play().catch(() => {});
+    } else if (this.more) {
+      this.stalled = true;
+    } else {
+      this.finish();
+      return;
+    }
+    this.measure();
+  }
+
+  private finish() {
+    this.cleanupAudio();
+    this.current = undefined;
+    this.progress = 0;
     this.changed();
-    return true;
+    this.onFinish?.();
+  }
+
+  /** Seconds of the pieces before `index`. */
+  private before(index: number): number {
+    return this.pieces.slice(0, index).reduce((sum, p) => sum + (p.duration ?? 0), 0);
+  }
+
+  private measure() {
+    this.elapsed = this.before(this.piece) + (this.audio?.currentTime ?? 0);
+    this.duration = this.before(this.pieces.length) || undefined;
+    this.progress = this.duration ? Math.min(1, this.elapsed / this.duration) : 0;
+    this.changed();
+  }
+
+  /** Goes to a time across the pieces received. */
+  private seekTo(time: number) {
+    const target = Math.min(Math.max(0, time), this.duration ?? Infinity);
+    let index = 0;
+    let start = 0;
+    while (index < this.pieces.length - 1) {
+      const length = this.pieces[index].duration;
+      if (length === undefined || target < start + length) break;
+      start += length;
+      index++;
+    }
+    const to = this.pieces[index].audio;
+    if (this.audio !== to) this.audio?.pause();
+    this.piece = index;
+    this.stalled = false;
+    to.currentTime = target - start;
+    if (!this.paused) to.play().catch(() => {});
+    this.measure();
   }
 
   private speakOnDevice(text: string) {
@@ -159,9 +252,10 @@ export class Speaker {
   }
 
   togglePause() {
-    if (this.audio) {
-      if (this.paused) this.audio.play().catch(() => {});
-      else this.audio.pause();
+    if (this.seekable) {
+      // While waiting for the next piece there is nothing to resume yet.
+      if (!this.paused) this.audio?.pause();
+      else if (!this.stalled) this.audio?.play().catch(() => {});
     } else if (this.paused) speechSynthesis.resume();
     else speechSynthesis.pause();
     this.paused = !this.paused;
@@ -170,8 +264,8 @@ export class Speaker {
 
   /** From the start again. */
   replay() {
-    if (this.audio) {
-      this.audio.currentTime = 0;
+    if (this.seekable) {
+      this.seekTo(0);
       if (this.paused) this.togglePause();
     } else if (this.current) {
       this.speakText(this.current.id, this.current.topic, this.current.text);
@@ -179,21 +273,21 @@ export class Speaker {
   }
 
   skip(seconds: number) {
-    if (!this.audio) return;
-    this.audio.currentTime = Math.min(Math.max(0, this.audio.currentTime + seconds), this.audio.duration || 0);
+    if (!this.seekable) return;
+    this.seekTo(this.before(this.piece) + (this.audio?.currentTime ?? 0) + seconds);
   }
 
   seek(fraction: number) {
-    if (!this.audio || !this.audio.duration) return;
-    this.audio.currentTime = this.audio.duration * Math.min(Math.max(fraction, 0), 1);
+    if (!this.seekable || !this.duration) return;
+    this.seekTo(this.duration * Math.min(Math.max(fraction, 0), 1));
   }
 
   cycleRate() {
     const index = Speaker.rates.indexOf(this.rate);
     this.rate = Speaker.rates[(index + 1) % Speaker.rates.length];
     localStorage.setItem("muxscope.speechRate", String(this.rate));
-    if (this.audio) this.audio.playbackRate = this.rate;
-    else if (this.current && !this.paused) {
+    if (this.pieces.length) for (const { audio } of this.pieces) audio.defaultPlaybackRate = audio.playbackRate = this.rate;
+    else if (this.current && !this.paused && !this.loading) {
       // The browser's voice applies a new rate from where it is.
       const start = Math.floor(this.spoken.length * this.progress);
       const current = this.current;
@@ -207,14 +301,17 @@ export class Speaker {
   }
 
   private cleanupAudio() {
-    if (this.audio) {
-      this.audio.onended = null;
-      this.audio.ontimeupdate = null;
-      this.audio.pause();
+    for (const { audio, url } of this.pieces) {
+      audio.onended = null;
+      audio.ontimeupdate = null;
+      audio.onloadedmetadata = null;
+      audio.pause();
+      URL.revokeObjectURL(url);
     }
-    if (this.url) URL.revokeObjectURL(this.url);
-    this.audio = undefined;
-    this.url = undefined;
+    this.pieces = [];
+    this.piece = 0;
+    this.more = false;
+    this.stalled = false;
   }
 
   stop(notify = false) {
