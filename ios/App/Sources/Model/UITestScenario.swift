@@ -49,6 +49,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var queueId = 2
     /// Names given with the agents rename action, by chat.
     nonisolated(unsafe) static var names: [String: String] = [:]
+    /// History entries deleted in this run.
+    nonisolated(unsafe) static var deleted: Set<String> = []
 
     func send(_ text: String) async throws {
         guard let frame = try? JSON.parse(text) else { return }
@@ -158,7 +160,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             switch frame["action"].string {
             case "history":
                 // As the server lists it: clean titles, live first, running leading.
-                value = ["entries": [
+                let entries: [JSON] = [
                     ["id": "h-1", "title": "Fix flaky tests", "provider": "claude", "project": "muxscope",
                      "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running"],
                     ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope",
@@ -172,7 +174,25 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                      "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla"],
                     ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
                      "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs"],
-                ]]
+                ]
+                value = ["entries": .array(entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") })]
+            case "delete_plan":
+                // As the server: only exited conversations, each with its topics and chats.
+                let id = frame["args"]["id"].string ?? ""
+                let titles = ["h-3": "Personal coach", "h-4": "Tesla news research", "h-6": "Docs pass"]
+                guard let title = titles[id], !MockSocket.deleted.contains(id) else {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "This agent is still running; stop it, or delete it from its chat"])
+                    return
+                }
+                let topics: JSON = id == "h-6"
+                    ? [["platform": "telegram", "name": .string(title)], ["platform": "app", "name": .string(title)]] : []
+                value = ["plan": .string("plan-\(id)"), "title": .string(title), "topics": topics]
+            case "delete":
+                let id = String((frame["args"]["plan"].string ?? "").dropFirst("plan-".count))
+                MockSocket.deleted.insert(id)
+                if id == "h-6" { event(["type": "topic_deleted", "topic": "t-docs"]) }
+                value = [:]
             case "projects":
                 value = ["sessions": [
                     ["name": "dot", "cwd": "/home/me/dot"],

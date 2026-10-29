@@ -29,6 +29,7 @@ struct HistoryList: View {
     var query: String
     @Binding var tab: HomeTab
     @State private var resuming: HistoryEntry?
+    @State private var deleting: HistoryDeletion?
     @State private var loaded = false
 
     var body: some View {
@@ -76,6 +77,32 @@ struct HistoryList: View {
         } message: {
             Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
         }
+        .confirmationDialog(
+            "Delete \(deleting?.title ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let deletion = deleting {
+                Button("Delete", role: .destructive) { Task { await model.delete(deletion) } }
+            }
+        } message: {
+            if let deletion = deleting {
+                Text(Self.deletes(deletion))
+            }
+        }
+    }
+
+    /// What a deletion takes with it, and what it keeps.
+    static func deletes(_ deletion: HistoryDeletion) -> String {
+        let places = deletion.places.isEmpty
+            ? "It has no chats or topics."
+            : "Also deletes " + ListFormatter.localizedString(byJoining: deletion.places.map(\.label)) + "."
+        return places + " The conversation's files stay on the computer."
+    }
+
+    private func askToDelete(_ entry: HistoryEntry) {
+        Task {
+            if let plan = await model.planDeletion(entry) { deleting = plan }
+        }
     }
 
     /// Small, like the chat list's project headers.
@@ -108,6 +135,7 @@ struct HistoryList: View {
         .swipeActions(edge: .trailing) {
             if exited {
                 Button { resuming = entry } label: { Label("Resume", systemImage: "play.fill") }.tint(.green)
+                Button { askToDelete(entry) } label: { Label("Delete", systemImage: "trash") }.tint(.red)
             }
         }
         .contextMenu {
@@ -116,6 +144,9 @@ struct HistoryList: View {
             }
             if let topic = entry.topic, model.state.topics[topic] != nil {
                 Button { model.show(.topic(topic)) } label: { Label("Open Chat", systemImage: "bubble.left") }
+            }
+            if exited {
+                Button(role: .destructive) { askToDelete(entry) } label: { Label("Delete…", systemImage: "trash") }
             }
         }
     }
@@ -149,7 +180,10 @@ struct HistoryRow: View {
                         Text(entry.provider.capitalized)
                     }
                     Spacer(minLength: 4)
-                    if exited {
+                    if model.deletingHistory.contains(entry.id) {
+                        Spinner(color: .red, lineWidth: 1.8).frame(width: 14, height: 14)
+                            .accessibilityLabel("Deleting")
+                    } else if exited {
                         Label("Resume", systemImage: "play.circle").labelStyle(.iconOnly).foregroundStyle(.green)
                     } else {
                         StateIcon(state: state)
