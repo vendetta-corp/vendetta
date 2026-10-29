@@ -325,16 +325,17 @@ pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered>
             continue;
         };
         let pane = &mut panes[index];
+        let terminal = crate::titles::terminal(&pane.title);
         found.agent.title = match found.agent.provider {
             Provider::Codex => crate::titles::choose(
-                &pane.title,
+                terminal,
                 found.conversation_title.as_deref(),
                 pane.project(),
                 &pane.cwd,
             ),
-            Provider::Omp => crate::titles::omp(&pane.title),
-            Provider::Claude => crate::titles::claude(&pane.title),
-            _ => pane.title.trim().to_owned(),
+            Provider::Omp => crate::titles::omp(terminal),
+            Provider::Claude => crate::titles::claude(terminal),
+            _ => terminal.trim().to_owned(),
         };
         pane.agents.push(found.agent);
     }
@@ -346,6 +347,23 @@ impl Monitor {
     /// each titled with the name the owner gave its conversation, if any.
     pub fn refresh(&mut self, panes: &mut [Pane]) -> Vec<Discovered> {
         let mut unplaced = place(self.discover(), panes);
+        for pane in panes.iter_mut() {
+            // A conversation Muxscope resumed is known before its provider
+            // reports it, from the launch that resumed it in this pane.
+            for agent in &mut pane.agents {
+                if agent.session_id.is_empty()
+                    && agent.pid == pane.pid
+                    && let Some(id) = crate::launch::resumed_session(
+                        &pane.server,
+                        agent.provider,
+                        pane.pid,
+                        &process_start(pane.pid),
+                    )
+                {
+                    agent.session_id = id;
+                }
+            }
+        }
         let names = crate::names::current();
         if !names.is_empty() {
             let placed = panes.iter_mut().flat_map(|pane| pane.agents.iter_mut());

@@ -43,6 +43,34 @@ pub fn choose(terminal: &str, conversation: Option<&str>, project: &str, cwd: &s
 
 pub use muxscope_protocol::omp_title as omp;
 
+/// A pane's title as its program set it, or empty: tmux titles every pane
+/// with the host's name until its program sets one.
+pub fn terminal(title: &str) -> &str {
+    let host = host_name();
+    let trimmed = title.trim();
+    if !host.is_empty() && (trimmed == host || host.split('.').next() == Some(trimmed)) {
+        ""
+    } else {
+        title
+    }
+}
+
+fn host_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let mut buffer = [0u8; 256];
+        // SAFETY: gethostname writes at most the buffer's length into it.
+        if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+            return String::new();
+        }
+        let end = buffer
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(buffer.len());
+        String::from_utf8_lossy(&buffer[..end]).into_owned()
+    })
+}
+
 /// Claude Code's terminal title without the status glyph it leads with and
 /// cycles while working (✳ ✢ ✶ ✻ ✽ ·); the state icon already shows that.
 pub fn claude(terminal: &str) -> String {
@@ -128,6 +156,16 @@ impl Titles {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn tmux_default_titles_are_no_title() {
+        let host = host_name();
+        assert!(!host.is_empty());
+        assert_eq!(terminal(host), "");
+        assert_eq!(terminal(&format!(" {host} ")), "");
+        assert_eq!(terminal(&format!("✳ {host}")), format!("✳ {host}"));
+        assert_eq!(terminal("Fix the build"), "Fix the build");
+    }
 
     #[test]
     fn codex_titles_require_matching_header_and_use_exact_index_identity() {

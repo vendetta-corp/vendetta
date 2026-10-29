@@ -20,6 +20,10 @@ struct SavedLaunch {
     command: Vec<String>,
     #[serde(default)]
     session: Option<String>,
+    /// The conversation this launch resumed, which names the process until
+    /// its provider reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resumed: Option<String>,
 }
 
 impl SavedLaunch {
@@ -151,10 +155,46 @@ fn read_private_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Opti
 }
 
 fn process_launch_path(server: &str, pid: u32, start: &str) -> Result<PathBuf> {
-    Ok(resume_store()?.join(format!(
+    Ok(resume_store()?.join(process_launch_name(server, pid, start)))
+}
+
+fn process_launch_name(server: &str, pid: u32, start: &str) -> String {
+    format!(
         "process-{}.json",
         launch_key(&[server, &pid.to_string(), start])
-    )))
+    )
+}
+
+/// The conversation Muxscope resumed in this exact pane root process, as
+/// its launch recorded it. Reads only: no journal means none.
+pub(crate) fn resumed_session(
+    server: &str,
+    provider: Provider,
+    pid: u32,
+    start: &str,
+) -> Option<String> {
+    resumed_session_in(
+        &crate::hooks::directory().join("conversation-launches"),
+        server,
+        provider,
+        pid,
+        start,
+    )
+}
+
+fn resumed_session_in(
+    dir: &Path,
+    server: &str,
+    provider: Provider,
+    pid: u32,
+    start: &str,
+) -> Option<String> {
+    read_private_json::<SavedLaunch>(&dir.join(process_launch_name(server, pid, start)))
+        .ok()
+        .flatten()
+        .filter(|saved| saved.provider == provider.as_str())?
+        .resumed
+        .filter(|id| safe_session_id(id))
 }
 
 fn conversation_launch_path(provider: &str, session: &str) -> Result<PathBuf> {
@@ -169,6 +209,7 @@ fn conversation_launch_path(provider: &str, session: &str) -> Result<PathBuf> {
 struct ResumeGuard {
     _lock: File,
     path: PathBuf,
+    session: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -180,7 +221,8 @@ impl ResumeGuard {
     fn acquire<H: Host + ?Sized>(host: &H, provider: &str, session: &str) -> Result<Self> {
         ensure!(safe_session_id(session), "Missing safe resume conversation");
         // A conversation runs once, wherever it is shown.
-        let guard = Self::at(&resume_store()?, &launch_key(&[provider, session]))?;
+        let mut guard = Self::at(&resume_store()?, &launch_key(&[provider, session]))?;
+        guard.session = session.into();
         let mut panes = host.panes()?;
         let unplaced = crate::codex::Monitor::default().refresh(&mut panes);
         ensure!(
@@ -214,6 +256,7 @@ impl ResumeGuard {
         let guard = Self {
             _lock: lock,
             path: dir.join(format!("{key}.json")),
+            session: String::new(),
         };
         if let Some(intent) = read_private_json::<ResumeIntent>(&guard.path)? {
             ensure!(
@@ -261,6 +304,7 @@ fn remember_launch<H: Host + ?Sized>(
             .map(|value| (*value).into())
             .collect(),
         session: None,
+        resumed: resume.map(|guard| guard.session.clone()),
     };
     save_launch_value(
         &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
@@ -777,6 +821,7 @@ mod tests {
             provider: entry.provider.clone(),
             cwd: entry.cwd.clone(),
             session: Some(entry.session_id.clone()),
+            resumed: None,
             command: vec![
                 "env".into(),
                 "--".into(),
@@ -905,6 +950,7 @@ mod tests {
             provider: "omp".into(),
             cwd: "/tmp".into(),
             session: Some("thread".into()),
+            resumed: None,
             command: vec![
                 "env".into(),
                 "--".into(),
@@ -934,6 +980,30 @@ mod tests {
     }
 
     #[test]
+    fn a_resume_launch_names_its_conversation_for_that_process_alone() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let saved = |provider: &str, resumed: Option<&str>| SavedLaunch {
+            provider: provider.into(),
+            cwd: "/tmp".into(),
+            session: None,
+            resumed: resumed.map(String::from),
+            command: vec!["/bin/claude".into()],
+        };
+        let path = dir.path().join(process_launch_name("server", 7, "70"));
+        save_launch_value(&path, &saved("claude", Some("abc-1"))).unwrap();
+        let found =
+            |provider, pid, start| resumed_session_in(dir.path(), "server", provider, pid, start);
+        assert_eq!(found(Provider::Claude, 7, "70").as_deref(), Some("abc-1"));
+        assert_eq!(found(Provider::Codex, 7, "70"), None);
+        assert_eq!(found(Provider::Claude, 7, "71"), None);
+        assert_eq!(found(Provider::Claude, 8, "70"), None);
+        save_launch_value(&path, &saved("claude", None)).unwrap();
+        assert_eq!(found(Provider::Claude, 7, "70"), None);
+        save_launch_value(&path, &saved("claude", Some("../escape"))).unwrap();
+        assert_eq!(found(Provider::Claude, 7, "70"), None);
+    }
+
+    #[test]
     fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
         let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("launch.json");
@@ -942,6 +1012,7 @@ mod tests {
             provider: entry.provider.clone(),
             cwd: entry.cwd.clone(),
             session: Some(entry.session_id.clone()),
+            resumed: None,
             command: vec![std::env::current_exe().unwrap().to_str().unwrap().into()],
         };
         save_launch_value(&path, &saved).unwrap();

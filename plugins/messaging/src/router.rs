@@ -5739,16 +5739,18 @@ impl Router {
             self.notice(&destination, "Agent resumed in this conversation.")?;
         }
         let shown = self.shown_state(index, agent);
-        self.rename_topic(
-            index,
-            topic_name(
-                &Agent {
-                    state: shown,
-                    ..agent.clone()
-                },
-                master,
-            ),
-        )?;
+        let showing = Agent {
+            state: shown,
+            ..agent.clone()
+        };
+        let topic = &self.state.topics[index];
+        // An agent its terminal has yet to title keeps its conversation's name.
+        let name = if agent.title.is_empty() && !master && topic_body(&topic.name).contains(" / ") {
+            inactive_topic_name(topic, status_symbol(&showing))
+        } else {
+            topic_name(&showing, master)
+        };
+        self.rename_topic(index, name)?;
         if self.state.topics[index].process_key != agent.process_key {
             self.bind_process(index, agent);
             self.save()?;
@@ -6523,14 +6525,18 @@ fn stable_topic_name(agent: &Agent, master: bool) -> String {
     ))
 }
 
-fn topic_name(agent: &Agent, master: bool) -> String {
-    let symbol = match agent.state {
+fn status_symbol(agent: &Agent) -> &'static str {
+    match agent.state {
         AgentState::Approval => "⚠",
         _ if agent.question_pending => "?",
         AgentState::Running => "▶",
         AgentState::Idle | AgentState::Input => "✓",
         AgentState::Unknown => "○",
-    };
+    }
+}
+
+fn topic_name(agent: &Agent, master: bool) -> String {
+    let symbol = status_symbol(agent);
     if master {
         return format!("{symbol} Master");
     }
@@ -8613,6 +8619,16 @@ mod tests {
         assert_eq!(harness.lock().renamed.len(), 1);
         assert_eq!(harness.lock().sent.len(), notices);
         assert!(harness.lock().updates.is_empty());
+    }
+
+    #[test]
+    fn an_untitled_agent_keeps_its_topic_name() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        harness.lock().agents[0]["title"] = json!("");
+        harness.lock().agents[0]["state"] = json!("idle");
+        router.tick().unwrap();
+        assert_eq!(harness.lock().renamed.last().unwrap(), "✓ project / Worker");
     }
 
     #[test]
