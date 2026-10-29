@@ -1326,9 +1326,10 @@ fn spawn_narration(
         .spawn(move || {
             let narrator = worker.narrator.as_ref().expect("checked before spawning");
             let mut parts = 0;
-            let result = narrator.narrate(&text, &worker.stop, &mut |audio| {
+            let result = narrator.narrate(&text, &worker.stop, &mut |audio, length| {
                 let part = json!({"type":"narration_part","request":request,"index":parts,
-                                  "mime":audio.mime,"data":STANDARD.encode(&audio.bytes)});
+                                  "mime":audio.mime,"data":STANDARD.encode(&audio.bytes),
+                                  "length":(length * 10.0).round() / 10.0});
                 ensure!(worker.hub.lock().reply(connection, part), "The app left");
                 worker.hub.changed.notify_all();
                 parts += 1;

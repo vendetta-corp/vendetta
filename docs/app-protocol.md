@@ -116,7 +116,7 @@ with the state clients must reach.
 | `task {request, action:"mutate", args}` | later `task_result` |
 | `schedule {request, action, args?}` | later `schedule_result` |
 | `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
-| `narrate {request, text}` | `narration_part {request, index, mime, data}` per piece, then `narration_result {request, ok, parts?, message?}` |
+| `narrate {request, text}` | `narration_part {request, index, mime, data, length}` per piece, then `narration_result {request, ok, parts?, message?}` |
 | `agents {request, action, args?}` | later `agents_result` |
 | `ping` | `pong` |
 
@@ -185,8 +185,11 @@ configured (`[plugins.messaging.narration]`). `narrate` reads up to 20,000
 characters aloud in pieces, so playback starts after the first: a sentence or
 two, then longer ones. Each piece arrives as soon as it is ready as
 `narration_part` with its `index` from 0 and its own complete recording, base64
-`data` of type `mime` (`audio/mpeg`); clients play them in order. The
-`narration_result` after the last says `ok: true` with the number of `parts`, or
+`data` of type `mime` (`audio/mpeg`); clients play them in order. Its `length`
+is the whole reading's length in seconds, estimated from the text left to read
+and the voice's pace, and all but exact on the last part and on cached replays,
+so a player shows the full length from the first part. The `narration_result`
+after the last says `ok: true` with the number of `parts`, or
 `ok: false` with a `message`, possibly after some parts: those still play, but
 the reading is incomplete. Clients send the reply whole; without a rewrite the
 server reads only its prose, leaving out code, tables, quotes, and tool lines.
