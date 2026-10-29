@@ -40,6 +40,9 @@ struct ChatView: View {
     var body: some View {
         let all = messages
         let start = max(0, all.count - shown)
+        // Rows render their text one at a time on this thread; whatever is not
+        // ready yet renders here first on every core.
+        let _ = Prerender.now(all[start...])
         let running = info?.state == .running
         let title = model.state.displayName(topic)
         let expanded = all[start...].flatMap(\.displayed)

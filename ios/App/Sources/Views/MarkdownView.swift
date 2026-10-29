@@ -101,7 +101,8 @@ struct MoreButton: View {
 
 /// Parsed and styled Markdown, cached by text: rows re-render often, and
 /// parsing, inline styling, and highlighting cost more than drawing.
-final class RenderedMarkdown {
+/// Immutable once made, so any thread may make or read one.
+final class RenderedMarkdown: @unchecked Sendable {
     struct Block: Identifiable {
         let id: Int
         let kind: Kind
@@ -135,9 +136,11 @@ final class RenderedMarkdown {
     var length: Int { blocks.reduce(0) { $0 + $1.length } }
     private static let cache: NSCache<NSString, RenderedMarkdown> = {
         let cache = NSCache<NSString, RenderedMarkdown>()
-        cache.countLimit = 400
+        cache.countLimit = 1500
         return cache
     }()
+
+    static func isCached(_ text: String) -> Bool { cache.object(forKey: text as NSString) != nil }
 
     static func of(_ text: String) -> RenderedMarkdown {
         if let hit = cache.object(forKey: text as NSString) { return hit }
@@ -205,6 +208,51 @@ final class RenderedMarkdown {
         }
         Linkify.apply(&value)
         return value
+    }
+}
+
+/// Renders messages before they are shown, so a chat opens on text already
+/// parsed: in the background as messages arrive, and on every core at once
+/// for whatever a chat about to draw still lacks.
+enum Prerender {
+    private static let queue = DispatchQueue(label: "dev.gngeorgiev.muxscope.prerender", qos: .utility)
+
+    /// What the chat's rows render for these messages: Markdown, or linked plain text.
+    static func texts(_ messages: some Sequence<Message>) -> [(text: String, markdown: Bool)] {
+        messages.flatMap(\.displayed).compactMap { message in
+            guard !message.text.isEmpty else { return nil }
+            switch message.format {
+            case .markdown, .progress: return (message.text, true)
+            case .plain, .question: return (message.text, false)
+            case .styled: return nil
+            }
+        }
+    }
+
+    /// Renders in the background and returns at once.
+    static func soon(_ messages: [Message]) {
+        let work = texts(messages)
+        guard !work.isEmpty else { return }
+        queue.async { render(work.filter { !cached($0) }) }
+    }
+
+    /// Renders what is missing across every core, returning when done.
+    static func now(_ messages: some Sequence<Message>) {
+        let work = texts(messages).filter { !cached($0) }
+        // One is as quick on this thread.
+        guard work.count > 1 else { return }
+        render(work)
+    }
+
+    private static func cached(_ item: (text: String, markdown: Bool)) -> Bool {
+        item.markdown ? RenderedMarkdown.isCached(item.text) : Linkify.isCached(item.text)
+    }
+
+    private static func render(_ work: [(text: String, markdown: Bool)]) {
+        DispatchQueue.concurrentPerform(iterations: work.count) { index in
+            let item = work[index]
+            if item.markdown { _ = RenderedMarkdown.of(item.text) } else { _ = Linkify.plain(item.text) }
+        }
     }
 }
 

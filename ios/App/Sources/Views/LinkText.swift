@@ -69,9 +69,11 @@ enum Linkify {
 
     private static let cache: NSCache<NSString, Linked> = {
         let cache = NSCache<NSString, Linked>()
-        cache.countLimit = 400
+        cache.countLimit = 1500
         return cache
     }()
+
+    static func isCached(_ text: String) -> Bool { cache.object(forKey: text as NSString) != nil }
 
     /// Marks bare web addresses and emails outside code and existing links.
     /// File names such as `email.md` look like domains, so a web address needs
