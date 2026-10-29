@@ -285,7 +285,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         }
         self.topics = topics
         rootRead = max(rootRead, UInt64(frame["root_read"].string ?? "") ?? 0)
-        for message in Self.each(frame["messages"], WireMessage.self) { upsert(Message(wire: message)) }
+        upsert(contentsOf: Self.each(frame["messages"], WireMessage.self).map(Message.init(wire:)))
     }
 
     mutating func applyEvent(_ frame: JSON) -> [Effect] {
@@ -319,9 +319,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             }
         case "messages":
             // A revived conversation's transcript, all at once; never incoming.
-            for item in frame["messages"].array ?? [] {
-                if let message = Message(json: item) { upsert(message) }
-            }
+            upsert(contentsOf: (frame["messages"].array ?? []).compactMap(Message.init(json:)))
         case "edit":
             if let message = Message(json: frame["message"]) { upsert(message) }
         case "buttons_cleared":
@@ -388,45 +386,95 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     /// Insert or replace by ID; owner echoes replace their local placeholder.
     public mutating func upsert(_ incoming: Message) {
-        let key = Self.key(incoming.topic)
-        var list = messages[key] ?? []
-        var message = incoming
-        // Nothing to show; an edit that empties a message removes it.
-        if message.isBlank {
-            list.removeAll { $0.id == message.id }
+        upsert(contentsOf: [incoming])
+    }
+
+    /// Insert or replace each message in order, as `upsert` does one. Each
+    /// chat's list is changed in place and sorted at most once, so a batch,
+    /// such as a snapshot or a conversation's history, costs about as much as
+    /// one message.
+    public mutating func upsert<Messages: Sequence>(contentsOf incoming: Messages) where Messages.Element == Message {
+        var batches: [String: [Message]] = [:]
+        var order: [String] = []
+        for message in incoming {
+            let key = Self.key(message.topic)
+            if batches[key] == nil { order.append(key) }
+            batches[key, default: []].append(message)
+        }
+        for key in order {
+            // Taken out of the dictionary, the list is changed in place.
+            var list = messages.removeValue(forKey: key) ?? []
+            let batch = batches[key] ?? []
+            // A large batch looks up IDs and live content by hash, built once; a
+            // removal shifts positions, so the next lookup rebuilds them. A few
+            // messages, as most frames carry, scan instead.
+            let hashed = batch.count >= 16
+            var positions: [String: Int]?
+            var live: Set<String>?
+            var sorted = true
+            func position(_ id: String) -> Int? {
+                guard hashed else { return list.firstIndex { $0.id == id } }
+                if positions == nil {
+                    positions = Dictionary(list.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { $1 })
+                }
+                return positions?[id]
+            }
+            func repeatsLive(_ message: Message) -> Bool {
+                guard hashed else { return list.contains { !$0.isHistory && Self.sameContent($0, message) } }
+                if live == nil { live = Set(list.lazy.filter { !$0.isHistory }.flatMap { $0.same ?? [] }) }
+                return (message.same ?? []).contains { live?.contains($0) == true }
+            }
+            for incoming in batch {
+                var message = incoming
+                // Nothing to show; an edit that empties a message removes it.
+                if message.isBlank {
+                    if let index = position(message.id) {
+                        list.remove(at: index)
+                        positions = nil
+                    }
+                    continue
+                }
+                // Transcript history and live delivery can carry the same message.
+                if message.isHistory {
+                    if repeatsLive(message) {
+                        // A corrected copy of a history message that matches a live one
+                        // also retires the earlier copy.
+                        if let index = position(message.id), list[index].isHistory {
+                            list.remove(at: index)
+                            positions = nil
+                        }
+                        continue
+                    }
+                } else if let same = message.same, !same.isEmpty {
+                    let before = list.count
+                    list.removeAll { $0.isHistory && Self.sameContent($0, message) }
+                    if list.count != before { positions = nil }
+                    live?.formUnion(same)
+                }
+                if let index = position(message.id) {
+                    let previous = list[index]
+                    if message.from == .owner {
+                        message.delivery = Self.later(previous.delivery, message.delivery)
+                    }
+                    if Self.sortKey(previous) != Self.sortKey(message) { sorted = false }
+                    list[index] = message
+                    continue
+                }
+                if message.from == .owner, let client = message.clientId,
+                    let index = list.firstIndex(where: { $0.clientId == client && $0.from == .owner })
+                {
+                    message.delivery = Self.later(list[index].delivery, message.delivery)
+                    list.remove(at: index)
+                    positions = nil
+                }
+                if let last = list.last, Self.sortKey(last) > Self.sortKey(message) { sorted = false }
+                positions?[message.id] = list.count
+                list.append(message)
+            }
+            if !sorted { list.sort { Self.sortKey($0) < Self.sortKey($1) } }
+            if list.count > Self.maxMessages { list.removeFirst(list.count - Self.maxMessages) }
             messages[key] = list.isEmpty ? nil : list
-            return
         }
-        // Transcript history and live delivery can carry the same message.
-        if message.isHistory {
-            if list.contains(where: { !$0.isHistory && Self.sameContent($0, message) }) {
-                // A corrected copy of a history message that matches a live one
-                // also retires the earlier copy.
-                list.removeAll { $0.id == message.id && $0.isHistory }
-                messages[key] = list.isEmpty ? nil : list
-                return
-            }
-        } else {
-            list.removeAll { $0.isHistory && Self.sameContent($0, message) }
-        }
-        if let index = list.firstIndex(where: { $0.id == message.id }) {
-            let previous = list[index]
-            if message.from == .owner {
-                message.delivery = Self.later(previous.delivery, message.delivery)
-            }
-            list[index] = message
-        } else if message.from == .owner, let client = message.clientId,
-            let index = list.firstIndex(where: { $0.clientId == client && $0.from == .owner })
-        {
-            message.delivery = Self.later(list[index].delivery, message.delivery)
-            list.remove(at: index)
-            list.append(message)
-        } else {
-            list.append(message)
-        }
-        list.sort { Self.sortKey($0) < Self.sortKey($1) }
-        if list.count > Self.maxMessages { list.removeFirst(list.count - Self.maxMessages) }
-        messages[key] = list
     }
 
     static func rank(_ delivery: Delivery?) -> Int {
