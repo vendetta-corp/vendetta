@@ -93,6 +93,8 @@ export type Effect =
   | { type: "tasks"; list: TaskList }
   | { type: "requestFailed"; request: string; message: string }
   | { type: "result"; result: RequestResult }
+  /** One piece of a narration's audio, as soon as the server has it. */
+  | { type: "narrationPart"; request: string; index: number; mime: string; data: string }
   | { type: "pushRegistered" }
   | { type: "resynced" };
 
@@ -157,6 +159,13 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       const seq = num(f.seq);
       if (seq !== undefined && seq <= state.seq) return [state, []];
       return [seq === undefined ? state : { ...state, seq }, [{ type: "tasks", list: parseTaskList(f) }]];
+    }
+    case "narration_part": {
+      const request = str(f.request);
+      const index = num(f.index);
+      const data = str(f.data);
+      if (!request || index === undefined || data === undefined) return [state, []];
+      return [state, [{ type: "narrationPart", request, index, mime: str(f.mime) ?? "audio/mpeg", data }]];
     }
     case "narration_result":
     case "queue_result":
