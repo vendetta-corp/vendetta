@@ -189,6 +189,16 @@ final class AppModel {
             server = credentials.server
             hasCredentials = true
         }
+        prerenderRecent()
+    }
+
+    /// Renders the newest messages of the chats most likely opened next in the
+    /// background, so opening one finds them ready.
+    private func prerenderRecent(chats: Int = 8) {
+        let recent = state.topics.values.sorted { state.activity($0) > state.activity($1) }.prefix(chats)
+        var messages = (state.messages[ChatState.rootKey] ?? []).suffix(ChatView.page)
+        for topic in recent { messages += (state.messages[topic.id] ?? []).suffix(ChatView.page) }
+        Prerender.soon(Array(messages))
     }
 
     // MARK: Connection
@@ -333,6 +343,8 @@ final class AppModel {
                 Haptics.error()
             case .incoming(let message):
                 lastIncoming = message
+                // A finished turn's responses and reply, ready before the chat opens.
+                Prerender.soon(Array((state.messages[ChatState.key(message.topic)] ?? []).suffix(ChatView.page)))
                 voiceMode?.received(message)
                 if isViewing(message.topic) {
                     markRead(message.topic)
@@ -369,6 +381,7 @@ final class AppModel {
             case .resynced:
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
+                prerenderRecent()
             case .sent, .pushRegistered:
                 break
             }
