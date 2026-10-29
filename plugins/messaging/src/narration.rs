@@ -13,7 +13,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError},
+        mpsc::{self, RecvTimeoutError, TryRecvError},
     },
     time::{Duration, Instant},
 };
@@ -31,6 +31,15 @@ const CACHE_ENTRIES: usize = 24;
 /// ElevenLabs carries a piece's intonation on from at most three before it.
 const STITCHED: usize = 3;
 const ENDPOINT: &str = "https://api.elevenlabs.io/v1/text-to-speech";
+/// `mp3_44100_128` is 128 kbit/s.
+const MP3_BYTES_PER_SECOND: f64 = 16_000.0;
+/// Seconds of speech per character before any reading measured the voice.
+const DEFAULT_PACE: f64 = 0.067;
+/// The pace readings before set counts as this many characters of a new one.
+const PACE_WEIGHT: f64 = 500.0;
+/// How long a listening rewrite runs against the reply's prose; 0.96 to 1.11
+/// on replies measured.
+const REWRITE_RATIO: f64 = 1.05;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -366,17 +375,36 @@ struct Stream {
     deadline: Instant,
 }
 
+/// What the rewrite wrote since it was last asked.
+enum Written {
+    Text(String),
+    /// Nothing new yet.
+    Nothing,
+    /// It ended well.
+    End,
+}
+
 impl Stream {
-    /// The rewrite's next text, or None once it ended well. Text already
-    /// written counts even when reading earlier pieces took past the deadline.
-    fn next(&mut self, stop: &AtomicBool) -> Result<Option<String>> {
+    /// The rewrite's next text or its end; without `wait`, Nothing when it has
+    /// written nothing new. Text already written counts even when reading
+    /// earlier pieces took past the deadline.
+    fn next(&mut self, stop: &AtomicBool, wait: bool) -> Result<Written> {
         loop {
-            match self.receiver.recv_timeout(Duration::from_millis(50)) {
-                Ok(Output::Text(text)) => return Ok(Some(text)),
+            let output = if wait {
+                self.receiver.recv_timeout(Duration::from_millis(50))
+            } else {
+                self.receiver.try_recv().map_err(|error| match error {
+                    TryRecvError::Empty => RecvTimeoutError::Timeout,
+                    TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                })
+            };
+            match output {
+                Ok(Output::Text(text)) => return Ok(Written::Text(text)),
                 Ok(Output::End) => break,
                 Err(RecvTimeoutError::Disconnected) => {
                     bail!("The rewrite's output could not be read")
                 }
+                Err(RecvTimeoutError::Timeout) if !wait => return Ok(Written::Nothing),
                 Err(RecvTimeoutError::Timeout) => {
                     ensure!(!stop.load(Ordering::Acquire), "Reading aloud was cancelled");
                     ensure!(Instant::now() < self.deadline, "The rewrite took too long");
@@ -386,7 +414,7 @@ impl Stream {
         loop {
             if let Some(status) = self.child.try_wait()? {
                 ensure!(status.success(), "The rewrite command failed");
-                return Ok(None);
+                return Ok(Written::End);
             }
             ensure!(Instant::now() < self.deadline, "The rewrite took too long");
             std::thread::sleep(Duration::from_millis(20));
@@ -405,6 +433,7 @@ impl Drop for Stream {
 pub(crate) struct Audio {
     pub mime: &'static str,
     pub bytes: Vec<u8>,
+    pub seconds: f64,
 }
 
 /// A voice service adapter.
@@ -425,6 +454,8 @@ pub(crate) struct Narrator {
     voice: Box<dyn Voice>,
     rewrite: Option<Rewrite>,
     recent: Mutex<VecDeque<(String, Arc<Vec<Audio>>)>>,
+    /// The voice's seconds per character, learned from earlier readings.
+    pace: Mutex<f64>,
 }
 
 pub(crate) fn create(settings: &Settings, directory: &std::path::Path) -> Result<Narrator> {
@@ -446,16 +477,18 @@ impl Narrator {
             voice,
             rewrite,
             recent: Mutex::new(VecDeque::new()),
+            pace: Mutex::new(DEFAULT_PACE),
         }
     }
 
     /// Reads text aloud, handing each piece's audio to `part` in order as soon
-    /// as it is ready; an error from `part` ends the reading.
+    /// as it is ready, with the whole reading's length in seconds, estimated
+    /// until the last piece; an error from `part` ends the reading.
     pub(crate) fn narrate(
         &self,
         text: &str,
         stop: &AtomicBool,
-        part: &mut dyn FnMut(&Audio) -> Result<()>,
+        part: &mut dyn FnMut(&Audio, f64) -> Result<()>,
     ) -> Result<()> {
         ensure!(
             text.chars().count() <= MAX_TEXT_CHARS,
@@ -469,11 +502,12 @@ impl Narrator {
             .find(|(cached, _)| cached == text)
             .map(|(_, parts)| parts.clone());
         if let Some(parts) = hit {
-            return parts.iter().try_for_each(part);
+            let length = parts.iter().map(|audio| audio.seconds).sum();
+            return parts.iter().try_for_each(|audio| part(audio, length));
         }
         let mut parts = Vec::new();
-        self.read(text, stop, &mut |audio| {
-            part(&audio)?;
+        self.read(text, stop, &mut |audio, length| {
+            part(&audio, length)?;
             parts.push(audio);
             Ok(())
         })?;
@@ -489,7 +523,7 @@ impl Narrator {
         &self,
         text: &str,
         stop: &AtomicBool,
-        deliver: &mut dyn FnMut(Audio) -> Result<()>,
+        deliver: &mut dyn FnMut(Audio, f64) -> Result<()>,
     ) -> Result<()> {
         // The rewrite starts first, so its model loads while the voice gets ready.
         let mut stream = self.rewrite.as_ref().and_then(|rewrite| {
@@ -499,47 +533,107 @@ impl Narrator {
                 .ok()
         });
         let mut reading = self.voice.start(stop)?;
-        let mut read = 0;
-        let mut say = |pieces: Vec<String>, read: &mut usize| -> Result<()> {
-            for piece in pieces {
-                deliver(reading.read(&piece, stop)?)?;
-                *read += 1;
-            }
-            Ok(())
-        };
-        let mut pieces = Pieces::default();
-        let rewritten = match stream.as_mut() {
-            Some(stream) => loop {
-                match stream.next(stop) {
-                    Ok(Some(text)) => say(pieces.push(&text), &mut read)?,
-                    Ok(None) if read > 0 || !pieces.is_empty() => break true,
-                    Ok(None) => {
-                        eprintln!("Listening rewrite skipped: The rewrite was empty");
-                        break false;
-                    }
-                    // Nothing read yet: the reply's own prose reads instead, below.
-                    Err(error) if read == 0 => {
-                        eprintln!("Listening rewrite skipped: {error}");
-                        break false;
-                    }
-                    Err(_) => bail!("The rewrite stopped partway"),
-                }
-            },
-            None => false,
-        };
-        drop(stream);
-        if !rewritten {
-            pieces = Pieces::default();
+        let prose = || {
             let plain = if self.rewrite.is_some() {
                 speakable(text)
             } else {
                 text.to_owned()
             };
-            say(pieces.push(&plain), &mut read)?;
+            let mut pieces = Pieces::default();
+            let mut queue = VecDeque::from(pieces.push(&plain));
+            queue.extend(pieces.finish());
+            queue
+        };
+        let mut pieces = Pieces::default();
+        // Pieces ready to read, in order.
+        let mut queue = VecDeque::new();
+        // Until the rewrite ends, it is expected to run about as long as the prose.
+        let expected = (speakable(text).chars().count() as f64 * REWRITE_RATIO) as usize;
+        let mut written = 0;
+        if stream.is_none() {
+            queue = prose();
         }
-        say(pieces.finish(), &mut read)?;
-        ensure!(read > 0, "Nothing to read aloud");
+        let prior = *self.pace.lock().unwrap_or_else(|p| p.into_inner());
+        let mut length = Length::new(prior);
+        loop {
+            // Everything written so far, waiting only while nothing is left to read.
+            while let Some(rewrite) = stream.as_mut() {
+                match rewrite.next(stop, queue.is_empty()) {
+                    Ok(Written::Text(more)) => {
+                        written += more.chars().count();
+                        queue.extend(pieces.push(&more));
+                    }
+                    Ok(Written::Nothing) => break,
+                    Ok(Written::End)
+                        if length.read > 0 || !queue.is_empty() || !pieces.is_empty() =>
+                    {
+                        stream = None;
+                        queue.extend(pieces.finish());
+                    }
+                    Err(_) if length.read > 0 => bail!("The rewrite stopped partway"),
+                    // Nothing read yet: the reply's own prose reads instead.
+                    outcome => {
+                        let reason = match outcome {
+                            Err(error) => error.to_string(),
+                            _ => "The rewrite was empty".into(),
+                        };
+                        eprintln!("Listening rewrite skipped: {reason}");
+                        stream = None;
+                        pieces = Pieces::default();
+                        queue = prose();
+                    }
+                }
+            }
+            let Some(piece) = queue.pop_front() else {
+                break;
+            };
+            let audio = reading.read(&piece, stop)?;
+            length.add(&piece, &audio);
+            let mut remaining = queue
+                .iter()
+                .map(|piece| piece.chars().count())
+                .sum::<usize>()
+                + pieces.pending();
+            if stream.is_some() {
+                remaining += expected.saturating_sub(written);
+            }
+            deliver(audio, length.estimate(remaining))?;
+        }
+        ensure!(length.read > 0, "Nothing to read aloud");
+        *self.pace.lock().unwrap_or_else(|p| p.into_inner()) = length.pace();
         Ok(())
+    }
+}
+
+/// How long a reading lasts, estimated as it is read: the audio so far, then
+/// the text left at the pace heard so far, weighed against the pace of readings
+/// before until this one has heard enough of its own.
+struct Length {
+    prior: f64,
+    seconds: f64,
+    read: usize,
+}
+
+impl Length {
+    fn new(prior: f64) -> Self {
+        Self {
+            prior,
+            seconds: 0.0,
+            read: 0,
+        }
+    }
+
+    fn add(&mut self, piece: &str, audio: &Audio) {
+        self.read += piece.chars().count();
+        self.seconds += audio.seconds;
+    }
+
+    fn pace(&self) -> f64 {
+        (self.seconds + PACE_WEIGHT * self.prior) / (self.read as f64 + PACE_WEIGHT)
+    }
+
+    fn estimate(&self, remaining: usize) -> f64 {
+        self.seconds + remaining as f64 * self.pace()
     }
 }
 
@@ -565,6 +659,11 @@ impl Pieces {
 
     fn is_empty(&self) -> bool {
         self.ready.trim().is_empty() && self.partial.trim().is_empty()
+    }
+
+    /// Characters written but not yet handed out.
+    fn pending(&self) -> usize {
+        self.ready_chars + self.partial.chars().count()
     }
 
     /// Adds written text; returns the pieces it completes.
@@ -743,6 +842,7 @@ impl Reading for ElevenLabsReading<'_> {
         ensure!(!audio.is_empty(), "The voice service returned no audio");
         Ok(Audio {
             mime: "audio/mpeg",
+            seconds: audio.len() as f64 / MP3_BYTES_PER_SECOND,
             bytes: audio,
         })
     }
@@ -830,8 +930,11 @@ mod tests {
         }
     }
 
-    /// Hands back what it was asked to read, to show what reached the voice.
+    /// Hands back what it was asked to read, to show what reached the voice,
+    /// as if read at this pace.
     struct Echo;
+
+    const ECHO_PACE: f64 = 0.05;
 
     impl Voice for Echo {
         fn start(&self, _: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
@@ -844,18 +947,28 @@ mod tests {
             Ok(Audio {
                 mime: "text/plain",
                 bytes: piece.as_bytes().to_vec(),
+                seconds: piece.chars().count() as f64 * ECHO_PACE,
             })
         }
     }
 
     /// Each piece read, as text, and how long after the start it came.
     fn parts(narrator: &Narrator, text: &str) -> (Vec<(String, Duration)>, Result<()>) {
+        let (parts, result) = lengths(narrator, text);
+        let parts = parts.into_iter().map(|(text, at, _)| (text, at)).collect();
+        (parts, result)
+    }
+
+    /// Each piece read, as text, when it came, and the whole reading's length
+    /// estimated with it.
+    fn lengths(narrator: &Narrator, text: &str) -> (Vec<(String, Duration, f64)>, Result<()>) {
         let started = Instant::now();
         let mut parts = Vec::new();
-        let result = narrator.narrate(text, &AtomicBool::new(false), &mut |audio| {
+        let result = narrator.narrate(text, &AtomicBool::new(false), &mut |audio, length| {
             parts.push((
                 String::from_utf8(audio.bytes.clone()).unwrap(),
                 started.elapsed(),
+                length,
             ));
             Ok(())
         });
@@ -905,6 +1018,75 @@ mod tests {
         assert_eq!(texts(&parts), [first.as_str(), "Second. Third."]);
         assert!(parts[0].1 < Duration::from_millis(1500), "{:?}", parts[0].1);
         assert!(parts[1].1 >= Duration::from_secs(2));
+    }
+
+    #[test]
+    fn each_part_estimates_the_whole_reading_with_the_pace_learned_before() {
+        let narrator = Narrator::new(Box::new(Echo), None);
+        let text = |word: &str| -> String {
+            (0..60)
+                .map(|n| format!("Sentence {n} {}. ", word.repeat(88 / word.len())))
+                .collect()
+        };
+        let exact = |parts: &[(String, Duration, f64)]| -> f64 {
+            parts
+                .iter()
+                .map(|(text, _, _)| text.chars().count() as f64 * ECHO_PACE)
+                .sum()
+        };
+        let (first, result) = lengths(&narrator, &text("x"));
+        result.unwrap();
+        let total = exact(&first);
+        assert!(first.len() > 2);
+        // Even the first part tells about how long the whole reading is.
+        assert!(first[0].2 > total * 0.8, "{} of {total}", first[0].2);
+        assert!((first.last().unwrap().2 - total).abs() < 1e-9);
+        // The next reading starts from the pace this one had.
+        let (next, result) = lengths(&narrator, &text("y"));
+        result.unwrap();
+        let total = exact(&next);
+        assert!(
+            (next[0].2 / total - 1.0).abs() < 0.05,
+            "{} of {total}",
+            next[0].2
+        );
+        // A cached replay knows its length exactly.
+        let (replayed, _) = lengths(&narrator, &text("x"));
+        let total = exact(&first);
+        assert!(
+            replayed
+                .iter()
+                .all(|(_, _, length)| (length - total).abs() < 1e-9)
+        );
+    }
+
+    #[test]
+    fn until_the_rewrite_ends_it_is_expected_to_run_as_long_as_the_prose() {
+        let sentences: Vec<String> = (0..30)
+            .map(|n| format!("Sentence {n} {}.", "x".repeat(88)))
+            .collect();
+        let (head, rest) = (sentences[..3].join(" "), sentences[3..].join(" "));
+        let (_directory, narrator) = rewriter(
+            &format!("cat >/dev/null; echo '{head}'; sleep 1; echo '{rest}'"),
+            10,
+        );
+        *narrator.pace.lock().unwrap() = ECHO_PACE;
+        let (parts, result) = lengths(&narrator, &sentences.join("\n\n"));
+        result.unwrap();
+        let total: f64 = parts
+            .iter()
+            .map(|(text, _, _)| text.chars().count() as f64 * ECHO_PACE)
+            .sum();
+        assert!(
+            parts[0].1 < Duration::from_millis(900),
+            "read before the rewrite ended"
+        );
+        assert!(
+            (parts[0].2 / total - 1.0).abs() < 0.1,
+            "{} of {total}",
+            parts[0].2
+        );
+        assert!((parts.last().unwrap().2 - total).abs() < 1e-9);
     }
 
     #[test]
@@ -1120,7 +1302,7 @@ mod tests {
             .map(|n| format!("Sentence {n} {}. ", "x".repeat(88)))
             .collect();
         let mut read = Vec::new();
-        let mut collect = |audio: &Audio| {
+        let mut collect = |audio: &Audio, _| {
             assert_eq!(audio.mime, "audio/mpeg");
             read.push(String::from_utf8(audio.bytes.clone()).unwrap());
             Ok(())
@@ -1139,7 +1321,7 @@ mod tests {
         );
         let mut replayed = Vec::new();
         narrator
-            .narrate(&text, &AtomicBool::new(false), &mut |audio| {
+            .narrate(&text, &AtomicBool::new(false), &mut |audio, _| {
                 replayed.push(String::from_utf8(audio.bytes.clone()).unwrap());
                 Ok(())
             })
@@ -1157,7 +1339,7 @@ mod tests {
         );
         let text: String = (0..60).map(|n| format!("Sentence {n}. ")).collect();
         let error = narrator
-            .narrate(&text, &AtomicBool::new(false), &mut |_| {
+            .narrate(&text, &AtomicBool::new(false), &mut |_, _| {
                 bail!("The app left")
             })
             .unwrap_err();
@@ -1173,7 +1355,7 @@ mod tests {
             None,
         );
         let error = narrator
-            .narrate("Hi.", &AtomicBool::new(false), &mut |_| Ok(()))
+            .narrate("Hi.", &AtomicBool::new(false), &mut |_, _| Ok(()))
             .unwrap_err()
             .to_string();
         assert!(
