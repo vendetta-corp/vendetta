@@ -38,7 +38,13 @@ struct MuxscopeApp: App {
                 }
         }
         .onChange(of: phase) { _, phase in
-            model.setForeground(phase == .active)
+            // Inactive comes between the two, as on the way back from the lock
+            // screen; it neither leaves nor returns.
+            switch phase {
+            case .active: model.setForeground(true)
+            case .background: model.setForeground(false)
+            default: break
+            }
         }
     }
 }
