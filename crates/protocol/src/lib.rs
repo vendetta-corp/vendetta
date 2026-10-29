@@ -41,7 +41,7 @@ pub use questions::{
 pub use session::{Profile, SessionProvider, SessionSettings};
 pub use state::{
     launch_lock, lock_state_file, notifications_directory, open_state_file,
-    private_state_directory, runtime_directory, state_directory,
+    private_state_directory, runtime_directory, state_directory, state_directory_of,
 };
 pub use titles::omp_title;
 pub use watchdog::{HUNG, Heartbeat};

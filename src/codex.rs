@@ -217,15 +217,19 @@ pub struct Monitor {
 /// spawning `ps` for this dominated the worker's CPU.
 use muxscope_protocol::INTERNAL_ENV;
 
-/// Whether a process carries [`INTERNAL_ENV`]=1, inherited by its children.
-fn internal(pid: u32) -> bool {
+/// Whether a process's environment carries [`INTERNAL_ENV`]=1, inherited by
+/// its children.
+fn internal(environment: &[u8]) -> bool {
     let marker = format!("{INTERNAL_ENV}=1");
-    // Bounded: an environment larger than this is not ours.
-    muxscope_protocol::process::environment(pid).is_some_and(|environment| {
-        environment
-            .split(|byte| *byte == 0)
-            .any(|entry| entry == marker.as_bytes())
-    })
+    environment
+        .split(|byte| *byte == 0)
+        .any(|entry| entry == marker.as_bytes())
+}
+
+/// Whether a process's environment names another Muxscope state directory
+/// than this one, as an owned test's does: its hooks report to another worker.
+fn elsewhere(environment: &[u8], state: &Path) -> bool {
+    muxscope_protocol::state_directory_of(environment).is_some_and(|theirs| theirs != state)
 }
 
 pub fn processes() -> HashMap<u32, (u32, String)> {
@@ -255,6 +259,8 @@ pub struct Discovered {
     terminal: bool,
     /// Runs inside a tmux server, whether or not it is the one being placed.
     multiplexed: bool,
+    /// Reports to another Muxscope's state directory; see [`elsewhere`].
+    elsewhere: bool,
     conversation_title: Option<String>,
 }
 
@@ -266,6 +272,7 @@ impl Discovered {
             ancestry: Vec::new(),
             terminal: true,
             multiplexed: false,
+            elsewhere: false,
             conversation_title: None,
         }
     }
@@ -280,6 +287,7 @@ impl Discovered {
             agent,
             terminal: true,
             multiplexed: false,
+            elsewhere: false,
             conversation_title: None,
         }
     }
@@ -325,13 +333,14 @@ fn without_nested(discovered: Vec<Discovered>) -> Vec<Discovered> {
 
 /// Attach agents to the nearest pane in their ancestry, titled from the
 /// terminal. Agents outside every pane come back if they have a terminal of
-/// their own; one inside another tmux server belongs to that server.
+/// their own; one inside another tmux server belongs to that server, and one
+/// that reports to another state directory to that directory's worker.
 pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered> {
     let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let mut unplaced = Vec::new();
     for mut found in discovered {
         let Some(&index) = found.ancestry.iter().find_map(|pid| by_pid.get(pid)) else {
-            if found.terminal && !found.multiplexed {
+            if found.terminal && !found.multiplexed && !found.elsewhere {
                 unplaced.push(found);
             }
             continue;
@@ -399,6 +408,7 @@ impl Monitor {
         let processes = processes();
         let uid = Some(muxscope_protocol::process::uid());
         let hooks = crate::hooks::load();
+        let state = muxscope_protocol::state_directory();
         let default_index = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
@@ -415,7 +425,9 @@ impl Monitor {
             if uid.is_none() || muxscope_protocol::process::owner(pid) != uid {
                 continue;
             }
-            if internal(pid) {
+            // Bounded: an environment larger than this is not ours.
+            let environment = muxscope_protocol::process::environment(pid).unwrap_or_default();
+            if internal(&environment) {
                 continue;
             }
             let start = process_start(pid);
@@ -547,6 +559,7 @@ impl Monitor {
                 ancestry,
                 terminal,
                 multiplexed,
+                elsewhere: elsewhere(&environment, &state),
                 conversation_title,
             });
         }
@@ -609,11 +622,32 @@ mod tests {
             .spawn()
             .unwrap();
         let mut plain = idler(dir.path(), None).spawn().unwrap();
-        assert!(internal(child.id()));
-        assert!(!internal(plain.id()));
+        let environment = |pid| muxscope_protocol::process::environment(pid).unwrap();
+        assert!(internal(&environment(child.id())));
+        assert!(!internal(&environment(plain.id())));
         let _ = child.kill();
         let _ = plain.kill();
         let _ = child.wait();
+        let _ = plain.wait();
+    }
+
+    #[test]
+    fn processes_reporting_to_another_state_directory_are_recognized_by_their_environment() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut other = idler(dir.path(), None)
+            .env("XDG_STATE_HOME", dir.path())
+            .spawn()
+            .unwrap();
+        let mut plain = idler(dir.path(), None).spawn().unwrap();
+        let environment = |pid| muxscope_protocol::process::environment(pid).unwrap();
+        let state = muxscope_protocol::state_directory();
+        assert!(elsewhere(&environment(other.id()), &state));
+        assert!(!elsewhere(&environment(plain.id()), &state));
+        // An environment that names no state directory is this worker's.
+        assert!(!elsewhere(b"PATH=/bin\0", &state));
+        let _ = other.kill();
+        let _ = plain.kill();
+        let _ = other.wait();
         let _ = plain.wait();
     }
 
@@ -704,6 +738,11 @@ mod tests {
             unplaced[0].agent.title,
             dir.path().file_name().unwrap().to_str().unwrap()
         );
+        let other_worker = Discovered {
+            elsewhere: true,
+            ..terminal.clone()
+        };
+        assert!(place(vec![other_worker], &mut panes).is_empty());
         let other_server = Discovered {
             multiplexed: true,
             ..terminal

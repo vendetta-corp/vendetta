@@ -1393,7 +1393,8 @@ abort = ["Ctrl+c"]
 ## How status is detected
 
 - **Discovery:** agents are found among your processes by provider. Process ancestry
-  places each in its tmux pane; agents outside tmux are grouped by git project.
+  places each in its tmux pane; agents outside tmux are grouped by git project,
+  unless their `XDG_STATE_HOME` names another Muxscope state directory.
 - **Status:** integrations write small status records to `~/.local/state/muxscope`.
   A record counts only while its process is alive with the same provider and start
   time, so a reused PID never inherits stale state.

@@ -1,8 +1,12 @@
 use anyhow::{Context, Result, ensure};
 use std::{
     env,
+    ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions, TryLockError},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -29,11 +33,27 @@ pub fn runtime_directory() -> Option<PathBuf> {
 /// Muxscope's per-user state root: `$XDG_STATE_HOME/muxscope`, else
 /// `$HOME/.local/state/muxscope`.
 pub fn state_directory() -> PathBuf {
-    env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".local/state")
+    state_root(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
+}
+
+/// The state root of a process with `environment`, as
+/// [`crate::process::environment`] reads it: where its hooks report. `None`
+/// when the environment names neither variable.
+pub fn state_directory_of(environment: &[u8]) -> Option<PathBuf> {
+    let variable = |name: &[u8]| {
+        environment.split(|byte| *byte == 0).find_map(|entry| {
+            let value = entry.strip_prefix(name)?.strip_prefix(b"=")?;
+            Some(OsStr::from_bytes(value).to_owned())
         })
+    };
+    let (state, home) = (variable(b"XDG_STATE_HOME"), variable(b"HOME"));
+    (state.is_some() || home.is_some()).then(|| state_root(state, home))
+}
+
+fn state_root(state: Option<OsString>, home: Option<OsString>) -> PathBuf {
+    state
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(home.unwrap_or_default()).join(".local/state"))
         .join("muxscope")
 }
 
@@ -99,5 +119,30 @@ pub fn launch_lock(dir: &Path) -> Result<File> {
             "Another notification start/stop command is still in progress"
         );
         thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_state_root_resolves_from_its_environment_as_our_own_does() {
+        let of = |environment: &[u8]| state_directory_of(environment);
+        assert_eq!(
+            of(b"HOME=/home/a\0PATH=/bin\0"),
+            Some(PathBuf::from("/home/a/.local/state/muxscope"))
+        );
+        assert_eq!(
+            of(b"HOME=/home/a\0XDG_STATE_HOME=/tmp/test/state\0"),
+            Some(PathBuf::from("/tmp/test/state/muxscope"))
+        );
+        // The first assignment wins, as getenv finds it; a longer name is another.
+        assert_eq!(
+            of(b"XDG_STATE_HOME_X=/x\0HOME=/a\0HOME=/b\0"),
+            Some(PathBuf::from("/a/.local/state/muxscope"))
+        );
+        assert_eq!(of(b"PATH=/bin\0"), None);
+        assert_eq!(of(b""), None);
     }
 }
