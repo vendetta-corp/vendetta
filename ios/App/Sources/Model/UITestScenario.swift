@@ -158,6 +158,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // Whole milliseconds, as the server sends them.
             let now = (Date().timeIntervalSince1970 * 1000).rounded()
             let value: JSON
+            var renamed: JSON?
             switch frame["action"].string {
             case "history":
                 // As the server lists it: clean titles, live first, running leading.
@@ -202,16 +203,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     ["name": "shop", "cwd": "/home/me/projects/shop"],
                 ]]
             case "rename":
-                // As the server: the chat's new title follows, here with the full state.
+                // As the server: the chat's new title follows the answer as its topic event.
                 let topic = frame["args"]["topic"].string ?? ""
                 let name = frame["args"]["name"].string ?? ""
                 Self.names[topic] = name.isEmpty ? nil : name
                 value = ["conversation_key": .string("conv-\(topic)"), "name": .string(name)]
-                push(snapshot())
+                renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             default:
                 value = ["ok": true]
             }
             push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true, "value": value])
+            if let renamed { event(["type": "topic", "topic": renamed]) }
         case "narrate":
             // MUX_NARRATION names MP3s, separated by colons, for the mock voice
             // service to return as pieces, a second apart, each estimating the

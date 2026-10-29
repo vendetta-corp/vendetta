@@ -41,6 +41,7 @@ struct ChatView: View {
         let all = messages
         let start = max(0, all.count - shown)
         let running = info?.state == .running
+        let title = model.state.displayName(topic)
         let expanded = all[start...].flatMap(\.displayed)
         // A finished turn's empty status says nothing; a running one shows it is working.
         // A turn's working state and plan live in a bar above the composer, not in the list.
@@ -219,13 +220,13 @@ struct ChatView: View {
         .sheet(item: $reading) { MessageReader(message: $0) }
         .sheet(isPresented: $photos) { ChatPhotos(images: chatImages) }
         .environment(\.chatImages, chatImages)
-        .navigationTitle(model.state.displayName(topic))
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     HStack(spacing: 6) {
-                        Text(model.state.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
                         if let topic, model.renaming.contains(topic) {
                             Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
                                 .accessibilityLabel("Renaming")
@@ -250,6 +251,9 @@ struct ChatView: View {
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("chat-title")
+                // The system bar keeps a title item it already shows; a new
+                // name, as after a rename, builds a new one.
+                .id(title)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -284,7 +288,7 @@ struct ChatView: View {
                 .accessibilityIdentifier("chat-actions")
             }
         }
-        .modifier(RenameAlert(topic: topic ?? "", title: model.state.displayName(topic), isPresented: $renaming))
+        .modifier(RenameAlert(topic: topic ?? "", title: title, isPresented: $renaming))
         .confirmationDialog("Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop agent", role: .destructive) { model.send(text: "/stop", topic: topic) }
         } message: {
