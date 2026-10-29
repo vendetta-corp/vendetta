@@ -129,8 +129,6 @@ final class SessionTests: XCTestCase {
         let hello = try JSON.parse(factory.sent[1][0])
         XCTAssertEqual(hello["type"], "hello")
         XCTAssertEqual(hello["token"], "secret")
-        // A socket that cannot inflate never asks for deflated frames.
-        XCTAssertTrue(hello["compress"].isNull)
         // The content keys it holds, so a snapshot leaves out history it has.
         XCTAssertEqual(hello["known"], ["k1", "k2"])
         XCTAssertTrue(try JSON.parse(factory.sent[0][0])["known"].isNull)

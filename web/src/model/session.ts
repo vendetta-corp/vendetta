@@ -139,8 +139,6 @@ export class Session {
         const known = this.options.known?.() ?? [];
         if (known.length) first.known = known;
       }
-      // Long frames then come deflated, about a fifth of their size.
-      if (typeof DecompressionStream !== "undefined") first.compress = "deflate";
       socket.send(JSON.stringify(first));
       const interval = (this.options.pingInterval ?? 25) * 1000;
       clearInterval(this.pinger);

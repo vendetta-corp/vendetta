@@ -9,13 +9,6 @@ public protocol SocketConnection: AnyObject, Sendable {
 
 public protocol SocketFactory: Sendable {
     func connect(_ url: URL) async throws -> SocketConnection
-    /// Its connections turn the server's deflated binary frames back into
-    /// text, so the handshake asks for them.
-    var inflates: Bool { get }
-}
-
-extension SocketFactory {
-    public var inflates: Bool { false }
 }
 
 public enum Credentials: Equatable, Sendable {
@@ -205,7 +198,6 @@ public actor Session {
             let known = await self.known()
             if !known.isEmpty { first["known"] = .array(known.map(JSON.string)) }
         }
-        if factory.inflates { first["compress"] = "deflate" }
         try await socket.send(JSON.object(first).serialized())
         lastFrame = Date()
         // Each ping gets a pong; a silent link is closed so receive fails fast.
@@ -263,8 +255,6 @@ public actor Session {
             session = URLSession(configuration: configuration)
         }
 
-        public var inflates: Bool { true }
-
         public func connect(_ url: URL) async throws -> SocketConnection {
             let task = session.webSocketTask(with: url)
             task.maximumMessageSize = 48 * 1024 * 1024
@@ -284,7 +274,7 @@ public actor Session {
             switch try await task.receive() {
             case .string(let text): return text
             case .data(let data):
-                // A long frame, deflated as the handshake asked.
+                // A long frame, deflated.
                 let text = try (data as NSData).decompressed(using: .zlib) as Data
                 return String(decoding: text, as: UTF8.self)
             @unknown default: return ""

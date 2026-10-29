@@ -85,15 +85,23 @@ fn write(socket: &mut Client, value: Value) {
     socket.ws.send(Message::text(value.to_string())).unwrap();
 }
 
-/// The next frame as the server sent it.
+/// The next frame as the server sent it, a long one inflated.
 fn frame(socket: &mut Client) -> Value {
     loop {
         match socket.ws.read().unwrap() {
             Message::Text(text) => return serde_json::from_str(text.as_str()).unwrap(),
+            Message::Binary(bytes) => return serde_json::from_str(&inflate(&bytes)).unwrap(),
             Message::Close(_) => return json!({"type":"closed"}),
             _ => {}
         }
     }
+}
+
+fn inflate(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::DeflateDecoder::new(bytes), &mut text)
+        .unwrap();
+    text
 }
 
 /// The next frame, with a batch's events one by one.
@@ -144,7 +152,7 @@ fn pair(fixture: &Fixture) -> (Client, String, Value) {
 }
 
 #[test]
-fn a_client_that_asks_gets_long_frames_deflated() {
+fn long_frames_go_deflated() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let group = app.create_group("muxscope").unwrap();
@@ -158,7 +166,7 @@ fn a_client_that_asks_gets_long_frames_deflated() {
     let mut socket = connect(&fixture);
     write(
         &mut socket,
-        json!({"type":"pair","code":code,"device_name":"Test iPhone","compress":"deflate"}),
+        json!({"type":"pair","code":code,"device_name":"Test iPhone"}),
     );
     // Short frames stay text; a long one is deflated JSON in a binary frame.
     let Message::Text(paired) = socket.ws.read().unwrap() else {
@@ -168,12 +176,7 @@ fn a_client_that_asks_gets_long_frames_deflated() {
     let Message::Binary(bytes) = socket.ws.read().unwrap() else {
         panic!("a long frame was not deflated");
     };
-    let mut text = String::new();
-    std::io::Read::read_to_string(
-        &mut flate2::read::DeflateDecoder::new(bytes.as_ref()),
-        &mut text,
-    )
-    .unwrap();
+    let text = inflate(&bytes);
     assert!(
         text.len() >= DEFLATE_FROM && bytes.len() < text.len() / 2,
         "{} -> {}",

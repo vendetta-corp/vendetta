@@ -19,6 +19,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -92,6 +93,9 @@ class Client:
             payload = self.read_exact(size)
             if opcode == 0x1:
                 return json.loads(payload)
+            if opcode == 0x2:
+                # A long frame comes deflated (RFC 1951, no header).
+                return json.loads(zlib.decompress(payload, -15))
             if opcode == 0x8:
                 return {'type': 'closed'}
             if opcode == 0x9:
