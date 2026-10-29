@@ -406,7 +406,12 @@ def main():
                         messages[payload['message_id']] = result.copy()
                     elif method == 'deleteForumTopic':
                         assert terminating_pid is not None, 'Unexpected topic deletion'
-                        assert not Path(f'/proc/{terminating_pid}').exists(), 'Topic deleted before process exit'
+                        # Exit is confirmed when the process ends; tmux may not have reaped it yet.
+                        try:
+                            process = Path(f'/proc/{terminating_pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+                        except FileNotFoundError:
+                            process = 'gone'
+                        assert process in ('gone', 'Z'), 'Topic deleted before process exit'
                         result = True
                     elif method == 'setMessageReaction':
                         assert str(payload['chat_id']) == '42', payload
@@ -1506,7 +1511,7 @@ def main():
                     assert current['process_key'] == original_process
                     assert current['pane'] == original_pane
                     assert int(current_topic['destination']['thread']) == thread_id
-                    assert ('Master' in current_topic['name']) == master
+                    assert (' / ' not in current_topic['name']) == master
                     assert sum(method == 'createForumTopic' for method, _ in api_requests) == creates
                     return current
 
@@ -1577,8 +1582,9 @@ def main():
 
                 # The same process is now routed as a worker, with no configured Master.
                 smoke = start_master_router(worker=True)
+                # A worker's topic names its project; the Master's does not.
                 wait_for(lambda: bound_master()
-                         and 'Master' not in bound_master()[1]['name'],
+                         and ' / ' in bound_master()[1]['name'],
                          'Worker routing did not replace Master role')
                 previous = live_master()
                 current = reset_in_place(previous, master=False)
