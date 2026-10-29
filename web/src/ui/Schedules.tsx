@@ -17,22 +17,26 @@ function timing(schedule: Schedule): string {
   return at ? `Once, ${when(at)}` : schedule.at ?? "";
 }
 
-/** The scheduler's reading of a draft cron, checked as it is typed. */
-function useTimingPreview(cron?: string, timezone?: string): TimingPreview | { problem: string } | undefined {
+/** The scheduler's reading of a draft cron, checked as it is typed, and whether a check is still out. */
+function useTimingPreview(cron?: string, timezone?: string): { preview?: TimingPreview | { problem: string }; checking: boolean } {
   const [preview, setPreview] = useState<TimingPreview | { problem: string }>();
+  const [checking, setChecking] = useState(false);
   useEffect(() => {
+    setChecking(!!cron);
     if (!cron) return setPreview(undefined);
     let current = true;
     const timer = setTimeout(async () => {
       const result = await store.previewSchedule(timezone ? { cron, timezone } : { cron });
-      if (current) setPreview(result);
+      if (!current) return;
+      setPreview(result);
+      setChecking(false);
     }, 250);
     return () => {
       current = false;
       clearTimeout(timer);
     };
   }, [cron, timezone]);
-  return preview;
+  return { preview, checking };
 }
 
 function OutcomeLabel({ status, at }: { status: RunStatus; at?: Date }) {
@@ -116,14 +120,14 @@ function Detail({ id, project }: { id: string; project?: string }) {
     setRuns(undefined);
     if (online) loadHistory();
   }, [loadHistory, online]);
-  const perform = async (action: string, args: Record<string, unknown>, success: string, then?: () => void) => {
-    setBusy(action);
+  const perform = async (action: string, args: Record<string, unknown>, success: string, then?: () => void, key = action) => {
+    setBusy(key);
     const outcome = await store.changeSchedule(action, args, success);
     setBusy(null);
     if (outcome.kind === "done") then?.();
     loadHistory();
   };
-  if (!schedule) return schedules ? <Empty title="Schedule removed">It is no longer in the scheduler.</Empty> : <div className="center"><Spinner /></div>;
+  if (!schedule) return schedules ? <Empty title="Schedule removed">It is no longer in the scheduler.</Empty> : <div className="center"><Spinner label="Loading the schedule" /></div>;
   const next = schedule.nextRun;
   const recovery = () => {
     const outcome = schedule.lastOutcome;
@@ -150,12 +154,13 @@ function Detail({ id, project }: { id: string; project?: string }) {
             size="sm"
             variant="primary"
             disabled={!!busy}
+            busy={busy === "acknowledge"}
             onClick={() =>
               setConfirm({
                 title: "Did you check the last run?",
                 message: "Only do this after checking the agent: did the last prompt arrive? Acknowledging never sends the old prompt again, and the current minute is skipped. A one-time schedule that already ran stays off.",
                 confirm: "Acknowledge and enable",
-                onConfirm: () => perform("enable", { id, acknowledge_uncertain: true }, "Acknowledged"),
+                onConfirm: () => perform("enable", { id, acknowledge_uncertain: true }, "Acknowledged", undefined, "acknowledge"),
               })
             }
           >
@@ -184,7 +189,8 @@ function Detail({ id, project }: { id: string; project?: string }) {
           )}
           <div>
             <dt>Enabled</dt>
-            <dd>
+            <dd className="switch-field">
+              {(busy === "enable" || busy === "disable") && <Spinner size={14} label="Saving" />}
               <Switch
                 checked={schedule.enabled}
                 label="Enabled"
@@ -246,6 +252,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
           variant="danger"
           icon={<Trash2 size={15} />}
           disabled={!!busy}
+          busy={busy === "delete"}
           onClick={() =>
             setConfirm({
               title: `Delete ${id}?`,
@@ -262,7 +269,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
       {schedule.recoveryNeeded && <p className="muted small">Runs are blocked until the last one is acknowledged.</p>}
       <section className="panel">
         <h3>history</h3>
-        {runs ? runs.length ? <div className="runs">{runs.map((r) => <RunRow key={r.key} run={r} />)}</div> : <p className="muted">No runs yet.</p> : historyError ? <p className="muted small">{historyError}</p> : <Spinner />}
+        {runs ? runs.length ? <div className="runs">{runs.map((r) => <RunRow key={r.key} run={r} />)}</div> : <p className="muted">No runs yet.</p> : historyError ? <p className="muted small">{historyError}</p> : <Spinner label="Loading runs" />}
       </section>
       {editing && <ScheduleEditor original={schedule} onClose={() => setEditing(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
@@ -342,7 +349,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     tmuxSession: tmuxSession.trim(),
     prompt,
   };
-  const preview = useTimingPreview(isOnce ? undefined : built, timezone.trim() || undefined);
+  const { preview, checking } = useTimingPreview(isOnce ? undefined : built, timezone.trim() || undefined);
   // The server takes a new or changed one-time run only in the future.
   const passed = isOnce && draft.at !== original?.at && new Date(at).getTime() <= Date.now();
   const timingProblem = isOnce ? (passed ? `${when(new Date(at))} has passed` : undefined) : preview && "problem" in preview ? preview.problem : undefined;
@@ -439,8 +446,14 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
                 <input value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder="Time zone, e.g. Europe/Athens" aria-label="Time zone" spellCheck={false} />
               </>
             )}
-            <span className={cx("field__help", timingProblem && "is-error")}>
-              {timingProblem ?? (isOnce ? "Runs once. If the scheduler is stopped then, it runs once when it starts." : next ? `Next run: ${when(next)}. Missed runs while the scheduler is stopped are skipped.` : "")}
+            <span className={cx("field__help", timingProblem && !checking && "is-error")}>
+              {checking ? (
+                <span className="field__checking">
+                  <Spinner size={12} label="Checking the timing" /> Checking the timing
+                </span>
+              ) : (
+                (timingProblem ?? (isOnce ? "Runs once. If the scheduler is stopped then, it runs once when it starts." : next ? `Next run: ${when(next)}. Missed runs while the scheduler is stopped are skipped.` : ""))
+              )}
             </span>
           </fieldset>
         </div>
@@ -507,6 +520,7 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
   const online = useApp((s) => s.link.kind === "online");
   const [creating, setCreating] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
+  const [starting, setStarting] = useState(false);
   useEffect(() => {
     // Reconnects already reread the list.
     if (online && !store.schedulesLoading) store.refreshSchedules();
@@ -543,12 +557,17 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
                 {!status.running && (
                   <Button
                     size="sm"
+                    busy={starting}
                     onClick={() =>
                       setConfirm({
                         title: "Start the scheduler?",
                         message: "Every enabled schedule will run at its time, and enabled one-time schedules that are overdue run once now.",
                         confirm: "Start",
-                        onConfirm: () => store.changeSchedule("start", undefined, "Scheduler started"),
+                        onConfirm: async () => {
+                          setStarting(true);
+                          await store.changeSchedule("start", undefined, "Scheduler started");
+                          setStarting(false);
+                        },
                       })
                     }
                   >
@@ -593,7 +612,7 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
             </Empty>
           ) : (
             <div className="center">
-              <Spinner size={20} />
+              <Spinner size={20} label="Loading schedules" />
             </div>
           )}
         </div>

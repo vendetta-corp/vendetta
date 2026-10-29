@@ -14,6 +14,7 @@ import { PlanView } from "./MessageRow";
 
 export function ConnectionBanner() {
   const link = useApp((s) => s.link);
+  const refreshing = useApp((s) => s.isRefreshing);
   // A quick reconnect, as after a refresh or coming back to the page, shows nothing.
   const connecting = link.kind === "connecting";
   const [slow, setSlow] = useState(false);
@@ -23,6 +24,13 @@ export function ConnectionBanner() {
     const timer = setTimeout(() => setSlow(true), 1500);
     return () => clearTimeout(timer);
   }, [connecting]);
+  // A refresh asked for shows at once, until the full state arrives.
+  if (refreshing && (link.kind === "online" || link.kind === "connecting"))
+    return (
+      <div className="banner" role="status">
+        <Spinner size={14} label="Refreshing" /> Refreshing
+      </div>
+    );
   if (link.kind === "online" || link.kind === "idle") return null;
   if (link.kind === "connecting")
     return slow ? (
@@ -166,6 +174,14 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [dragging, setDragging] = useState<string | null>(null);
+  /** The change waiting for Muxscope, as "<action>:<item>". */
+  const [pending, setPending] = useState<string | null>(null);
+  const change = async (action: string, fields: { id?: string; text?: string; index?: number } = {}) => {
+    setPending(`${action}:${fields.id ?? ""}`);
+    await store.queue(action, topic, fields);
+    setPending(null);
+  };
+  const busy = (action: string, id = "") => pending === `${action}:${id}`;
   const items = queue?.items ?? [];
   return (
     <Dialog
@@ -173,7 +189,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
       onClose={onClose}
       footer={
         items.length > 0 ? (
-          <Button variant="danger" icon={<Trash2 size={15} />} onClick={() => store.queue("clear", topic)}>
+          <Button variant="danger" icon={<Trash2 size={15} />} onClick={() => change("clear")} busy={busy("clear")}>
             Clear queue
           </Button>
         ) : undefined
@@ -182,7 +198,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
       {queue?.paused && (
         <div className="notice notice--warning">
           <p>A queued message was refused, so the queue stopped.</p>
-          <Button size="sm" onClick={() => store.queue("resume", topic)}>
+          <Button size="sm" onClick={() => change("resume")} busy={busy("resume")}>
             Resume queue
           </Button>
         </div>
@@ -204,7 +220,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              if (dragging && dragging !== item.id) store.queue("move", topic, { id: dragging, index });
+              if (dragging && dragging !== item.id) change("move", { id: dragging, index });
               setDragging(null);
             }}
           >
@@ -214,7 +230,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
                 className="queue-item__edit"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (draft.trim()) store.queue("edit", topic, { id: item.id, text: draft.trim() });
+                  if (draft.trim()) change("edit", { id: item.id, text: draft.trim() });
                   setEditing(null);
                 }}
               >
@@ -231,9 +247,10 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
             ) : (
               <>
                 <span className="queue-item__text">{item.text}</span>
+                {busy("edit", item.id) && <Spinner size={13} label="Saving" />}
                 <span className="row-actions">
-                  <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={index === 0} onClick={() => store.queue("move", topic, { id: item.id, index: index - 1 })} />
-                  <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={index === items.length - 1} onClick={() => store.queue("move", topic, { id: item.id, index: index + 1 })} />
+                  <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={index === 0} onClick={() => change("move", { id: item.id, index: index - 1 })} />
+                  <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={index === items.length - 1} onClick={() => change("move", { id: item.id, index: index + 1 })} />
                   <Button
                     variant="ghost"
                     size="sm"
@@ -244,7 +261,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
                       setEditing(item.id);
                     }}
                   />
-                  <Button variant="ghost" size="sm" label="Remove" icon={<Trash2 size={15} />} onClick={() => store.queue("remove", topic, { id: item.id })} />
+                  <Button variant="ghost" size="sm" label="Remove" icon={<Trash2 size={15} />} onClick={() => change("remove", { id: item.id })} busy={busy("remove", item.id)} />
                 </span>
               </>
             )}

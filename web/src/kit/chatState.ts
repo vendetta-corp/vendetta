@@ -16,6 +16,7 @@ import {
   obj,
   str,
 } from "./models";
+import type { Launch } from "./support";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 
@@ -549,6 +550,8 @@ export interface TreeSection {
   id: string;
   title: string;
   topics: Topic[];
+  /** Agents started from this app whose chats have not appeared yet. */
+  launches?: Launch[];
 }
 
 export interface Tree {
@@ -556,7 +559,7 @@ export interface Tree {
   sections: TreeSection[];
 }
 
-const PRIORITY: Record<AgentState, number> = { approval: 0, question: 1, running: 2, idle: 3, unknown: 4, exited: 5 };
+const PRIORITY: Record<AgentState, number> = { approval: 0, question: 1, running: 2, starting: 2, idle: 3, unknown: 4, exited: 5 };
 
 /** Chats by project. Without `exited`, chats of exited agents are left out, and so are projects that only have those. */
 export function tree(state: ChatState, filter = "", exited = true): Tree {
@@ -596,6 +599,18 @@ export function tree(state: ChatState, filter = "", exited = true): Tree {
     return left.title.localeCompare(right.title);
   });
   return { master, sections };
+}
+
+/** The state with these chats read as starting, as while their conversations resume; the same state when none changes. */
+export function starting(state: ChatState, topics: Iterable<string>): ChatState {
+  let changed: Record<string, Topic> | undefined;
+  for (const id of topics) {
+    const topic = state.topics[id];
+    if (!topic || topic.state === "starting") continue;
+    changed ??= { ...state.topics };
+    changed[id] = { ...topic, state: "starting" };
+  }
+  return changed ? { ...state, topics: changed } : state;
 }
 
 export interface SearchHit {

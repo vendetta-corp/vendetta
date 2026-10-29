@@ -6,7 +6,7 @@ import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
 import { Recorder } from "../model/recorder";
 import { type Outgoing, store, useApp } from "../model/store";
-import { Button, Dialog, Menu, cx, mod, useMenu } from "./common";
+import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { ReplyQuote } from "./MessageRow";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
@@ -225,6 +225,15 @@ function MentionPicker({ term, active, setActive, pick }: { term: string; active
   useEffect(() => {
     list.current?.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
   }, [active]);
+  // Tasks and providers are still on their way: nothing reads as missing yet.
+  const loading = useApp((s) => s.historyLoading || s.tasksLoading);
+  if (!matches.length && loading) {
+    return (
+      <p className="mentions mentions--empty muted small">
+        <Spinner size={13} label="Loading mentions" /> Loading
+      </p>
+    );
+  }
   if (!matches.length) return <p className="mentions mentions--empty muted small">{term ? `Nothing matches “${term}”` : "No agents or tasks to mention"}</p>;
   return (
     <ul className="mentions" role="listbox" aria-label="Mention" id="mention-list" ref={list}>

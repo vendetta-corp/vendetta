@@ -5,7 +5,7 @@ import { type Message, displayed, foldingResponses, fromWire, groupingImages, is
 import { questionCard } from "./question";
 import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
 import { parseRuns, parseStatus } from "./schedules";
-import { Backoff, conversationHash, pairing, parseHistory, parsePairingLink } from "./support";
+import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, conversationHash, pairing, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention, typingMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -517,5 +517,77 @@ describe("overview", () => {
     expect(taskDue({ ...task, all_day: true }, "UTC")).toBe("today");
     const started = { ...task, deadline: false, all_day: true, due_ms: Date.parse("2026-10-22T00:00:00Z") };
     expect(taskDue(started, "UTC", now)).toBe("since 22 Oct");
+  });
+});
+
+describe("starting agents", () => {
+  const resuming = (key: string, topic?: string, since = 1000): ReadonlyMap<string, Resuming> => new Map([[key, { key, topic, since }]]);
+
+  it("reads chats as starting and sorts them with running ones", () => {
+    let state = loaded();
+    expect(chat.starting(state, [])).toBe(state);
+    expect(chat.starting(state, ["gone"])).toBe(state);
+    const shown = chat.starting(state, ["t3"]);
+    expect(shown.topics.t3.state).toBe("starting");
+    expect(state.topics.t3.state).toBe("idle");
+    expect(chat.starting(shown, ["t3"])).toBe(shown);
+    state = step(state, { type: "topic", seq: 6, topic: topic("t4", "migration", "starting", "g1") });
+    state = step(state, { type: "topic", seq: 7, topic: topic("t5", "lint", "idle", "g1") });
+    expect(chat.tree(state).sections.find((s) => s.title === "muxscope")?.topics.map((t) => t.id)).toEqual(["t2", "t1", "t4", "t5"]);
+  });
+
+  it("stops reading a resume as starting once the server shows it live, or after a minute", () => {
+    const topics = loaded().topics;
+    const exited = { ...topics, t3: { ...topics.t3, state: "exited" as const } };
+    const waiting = resuming("k3", "t3");
+    expect(stillResuming(waiting, exited, [], 2000)).toBe(waiting);
+    expect(stillResuming(waiting, exited, [{ key: "k3", state: "exited" }], 2000)).toBe(waiting);
+    expect(stillResuming(waiting, topics, [], 2000).size).toBe(0);
+    expect(stillResuming(resuming("k9"), exited, [{ key: "k9", state: "starting" }], 2000).size).toBe(0);
+    expect(stillResuming(waiting, exited, [], 1000 + RESUME_WAIT).size).toBe(0);
+  });
+
+  it("shows history entries being resumed, or whose chats came back, as live", () => {
+    const [entry] = parseHistory({ entries: [{ id: "h1", title: "cart", provider: "codex", project: "shop", state: "exited", updated_ms: 5, topic: "t3", conversation_key: "k3" }] });
+    const topics = loaded().topics;
+    const exited = { ...topics, t3: { ...topics.t3, state: "exited" as const } };
+    expect(shownEntry(entry, new Map(), exited)).toBe(entry);
+    expect(shownEntry(entry, resuming("k3"), exited)).toMatchObject({ state: "starting", exited: false });
+    expect(shownEntry(entry, new Map(), topics)).toMatchObject({ state: "idle", exited: false });
+  });
+
+  it("keeps a started agent's row until a new chat appears in its project", () => {
+    let state = loaded();
+    const known = Object.keys(state.topics);
+    const launches: Launch[] = [
+      { id: "a", project: "shop", provider: "codex", since: 1000, known },
+      { id: "b", project: "shop", since: 2000, known },
+      { id: "c", project: "dot", since: 3000, known },
+    ];
+    expect(pendingLaunches(launches, state, 4000)).toBe(launches);
+    state = step(state, { type: "topic", seq: 6, topic: topic("t7", "elsewhere", "idle", "g1") });
+    expect(pendingLaunches(launches, state, 4000)).toBe(launches);
+    state = step(state, { type: "topic", seq: 7, topic: topic("t8", "New codex", "starting", "g2") });
+    const left = pendingLaunches(launches, state, 4000);
+    expect(left.map((l) => l.id)).toEqual(["b", "c"]);
+    // The chat that ended one launch never ends another.
+    expect(pendingLaunches(left, state, 4000)).toBe(left);
+    expect(pendingLaunches(left, state, 2000 + LAUNCH_WAIT).map((l) => l.id)).toEqual(["c"]);
+  });
+
+  it("places started agents in their projects' sections, a new project first", () => {
+    const tree = chat.tree(loaded());
+    expect(withLaunches(tree, [])).toBe(tree);
+    const launches: Launch[] = [
+      { id: "a", project: "shop", since: 1, known: [] },
+      { id: "b", project: "dot", since: 2, known: [] },
+    ];
+    const placed = withLaunches(tree, launches);
+    expect(placed.sections.map((s) => [s.title, s.topics.length, s.launches?.map((l) => l.id) ?? []])).toEqual([
+      ["dot", 0, ["b"]],
+      ["shop", 1, ["a"]],
+      ["muxscope", 2, []],
+    ]);
+    expect(placed.master).toBe(tree.master);
   });
 });

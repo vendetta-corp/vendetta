@@ -37,6 +37,8 @@ const topics: Record<string, J> = {
   t3: { id: "t3", title: "Release notes", state: "approval", group: "g-mux", master: false, read: "0", created_ms: now - 300 * minute },
   t4: { id: "t4", title: "Checkout copy", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 400 * minute },
   t5: { id: "t5", title: "Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
+  // A long conversation being resumed: its provider has reported nothing yet.
+  t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, read: "0", created_ms: now - 1 * minute },
 };
 
 const messages: J[] = [];
@@ -215,6 +217,19 @@ let schedules: J[] = [
 ];
 let schedulerRunning = true;
 
+/** Test hooks: how long a request waits before it is handled, by "<type>.<action>" or "<type>", and "launch", how long a started or resumed agent takes to appear. */
+const delays: Record<string, number> = {};
+/** Test hook: requests refused with this message, by "<type>.<action>". */
+const failures: Record<string, string> = {};
+/** Conversations resumed into new chats, by chat. */
+const resumed: Record<string, string> = {};
+/** Bumped by every reset, so timers of an earlier test do nothing. */
+let generation = 0;
+function later(fn: () => void, ms: number) {
+  const started = generation;
+  setTimeout(() => started === generation && fn(), ms);
+}
+
 /** The scheduler's next run and cron in words, as its status reports them. */
 function timing(record: J): J {
   const s = record.schedule;
@@ -236,23 +251,30 @@ function reset() {
   tasks = structuredClone(initial.tasks);
   schedules = structuredClone(initial.schedules);
   schedulerRunning = true;
+  for (const k of Object.keys(delays)) delete delays[k];
+  for (const k of Object.keys(failures)) delete failures[k];
+  for (const k of Object.keys(resumed)) delete resumed[k];
+  generation += 1;
   epoch = "mock-" + Date.now().toString(36);
   log.length = 0;
   seq = 0;
   for (const ws of sockets) ws.close();
 }
 
-/** History as the server lists it: live first, running leading, then by activity. */
-const historyEntries = (): J[] => [
-  ...Object.values(topics)
+/** History as the server lists it: live first, running leading, then by activity; one entry per conversation. */
+const historyEntries = (): J[] => {
+  const live = Object.values(topics)
     .filter((t) => !t.master)
-    .map((t, i) => ({ id: `history-live-${t.id}`, provider: ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: now - i * 7 * minute, conversation_key: `k-${t.id}`, topic: t.id }))
-    .sort((a, b) => Number(b.state === "running") - Number(a.state === "running")),
-  // An agent still starting: no state or activity yet.
-  { id: "history-starting", provider: "claude", project: "muxscope", title: "Claude", state: "unknown", updated_ms: 0, conversation_key: "k-starting" },
-  { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
-  { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
-];
+    .map((t, i) => ({ id: `history-live-${t.id}`, provider: ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id }))
+    .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
+  const ended = [
+    // An agent still starting: no activity yet.
+    { id: "history-starting", provider: "claude", project: "muxscope", title: "Claude", state: "starting", updated_ms: 0, conversation_key: "k-starting" },
+    { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
+    { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
+  ];
+  return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))];
+};
 
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 function overview(): J {
@@ -286,10 +308,10 @@ function overview(): J {
   return {
     as_of_ms: Date.now(),
     attention: pick(["question", "approval"]).sort((a, b) => a.updated_ms - b.updated_ms),
-    running: pick(["running"]),
+    running: pick(["running", "starting"]),
     ready: pick(["idle", "unknown"]),
     ended: entries.filter((e) => e.id === "history-coach").map((e) => ({ ...agent(e), updated_ms: now - 3 * 3_600_000 })),
-    projects: [...new Set(live.map((e) => e.project))].map((name) => ({ name, attention: count(name, ["question", "approval"]), running: count(name, ["running"]), ready: count(name, ["idle", "unknown"]) })),
+    projects: [...new Set(live.map((e) => e.project))].map((name) => ({ name, attention: count(name, ["question", "approval"]), running: count(name, ["running", "starting"]), ready: count(name, ["idle", "unknown"]) })),
     schedules: {
       available: true,
       worker_running: schedulerRunning,
@@ -618,10 +640,11 @@ function handle(ws: any, frame: J) {
             emit({ type: "group", group: g });
           }
           const topicId = "t" + newId();
-          setTimeout(() => {
-            topics[topicId] = { id: topicId, title: `New ${frame.args?.provider ?? "agent"}`, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
+          later(() => {
+            topics[topicId] = { id: topicId, title: `New ${frame.args?.provider ?? "agent"}`, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
             emit({ type: "topic", topic: topics[topicId] });
-          }, 1200);
+            later(() => topics[topicId] && setState(topicId, "idle"), 1500);
+          }, delays.launch ?? 1200);
           return ok({ target: "%99", server_key: "srv", launch_token: "tok" });
         }
         case "resume": {
@@ -630,19 +653,26 @@ function handle(ws: any, frame: J) {
             return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, message: "Conversation is already running" }));
           }
           const g = groups.find((x) => x.name === entry.project)!;
-          const topicId = "t" + newId();
-          setTimeout(() => {
-            topics[topicId] = { id: topicId, title: entry.title, state: "idle", group: g.id, master: false, read: "0", created_ms: Date.now() };
+          // A conversation with a chat resumes in it; one without gets a new chat.
+          const existing = entry.topic && topics[entry.topic] ? entry.topic : undefined;
+          const topicId = existing ?? "t" + newId();
+          later(() => {
+            if (existing && !topics[existing]) return;
+            topics[topicId] = existing ? { ...topics[existing], state: "starting" } : { id: topicId, title: entry.title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
+            resumed[topicId] = entry.conversation_key;
             emit({ type: "topic", topic: topics[topicId] });
-            const day = Date.now() - 86_400_000;
-            emit({
-              type: "messages",
-              messages: [
-                add({ topic: topicId, from: "owner", ts: day - 60_000, text: "Plan my week", format: "plain", history: true }),
-                add({ topic: topicId, from: "agent", ts: day, text: "Last time we planned three training sessions this week.", history: true }),
-              ],
-            });
-          }, 1200);
+            if (!existing) {
+              const day = Date.now() - 86_400_000;
+              emit({
+                type: "messages",
+                messages: [
+                  add({ topic: topicId, from: "owner", ts: day - 60_000, text: "Plan my week", format: "plain", history: true }),
+                  add({ topic: topicId, from: "agent", ts: day, text: "Last time we planned three training sessions this week.", history: true }),
+                ],
+              });
+            }
+            later(() => topics[topicId] && setState(topicId, "idle"), 1500);
+          }, delays.launch ?? 1200);
           return ok({ target: "%100", next: "Call list_agents after startup" });
         }
       }
@@ -685,6 +715,19 @@ Bun.serve({
       topic.state = "exited";
       emit({ type: "topic", topic });
       return new Response("exited");
+    }
+    if (url.pathname === "/delay") {
+      // Holds requests so tests see what waits for them: `request` is "<type>.<action>", "<type>", or "launch".
+      const key = url.searchParams.get("request") ?? "";
+      const ms = Number(url.searchParams.get("ms") ?? 0);
+      if (ms > 0) delays[key] = ms;
+      else delete delays[key];
+      return new Response("delayed");
+    }
+    if (url.pathname === "/fail") {
+      // Refuses a request, as "<type>.<action>", with the given message.
+      failures[url.searchParams.get("request") ?? ""] = url.searchParams.get("message") ?? "Refused";
+      return new Response("failing");
     }
     if (new URL(request.url).pathname === "/hub-task") {
       // A task added elsewhere (Telegram, Master): the server's hub watch sends the changed list.
@@ -737,7 +780,12 @@ Bun.serve({
         out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
         return ws.close();
       }
-      handle(ws, frame);
+      const key = `${frame.type}.${frame.action}`;
+      const respond = () =>
+        key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key] })) : handle(ws, frame);
+      const lag = delays[key] ?? delays[frame.type] ?? 0;
+      if (lag) return void later(respond, lag);
+      respond();
     },
   },
 });

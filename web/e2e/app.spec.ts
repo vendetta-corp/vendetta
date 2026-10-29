@@ -3,8 +3,10 @@ import { type Page, expect, test } from "@playwright/test";
 
 const MOCK = "http://127.0.0.1:8798";
 
-async function open(page: Page, route = "#/", prefs: Record<string, string> = {}) {
+/** Opens the app on fresh fixtures; `delays` holds the mock's replies to those requests, as "<type>.<action>" or "launch". */
+async function open(page: Page, route = "#/", prefs: Record<string, string> = {}, delays: Record<string, number> = {}) {
   await fetch(`${MOCK}/reset`);
+  for (const [request, ms] of Object.entries(delays)) await fetch(`${MOCK}/delay?request=${request}&ms=${ms}`);
   await page.goto("/");
   await page.evaluate((prefs) => {
     localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
@@ -278,11 +280,29 @@ test("starts a new agent in a project without agents", async ({ page }) => {
   await page.getByRole("button", { name: "New agent" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("radio", { name: "Codex" }).click();
-  await expect(dialog.locator(".project-option", { hasText: "muxscope" })).toContainText("3 live");
+  await expect(dialog.locator(".project-option", { hasText: "muxscope" })).toContainText("4 live");
   await dialog.getByLabel("Find a project").fill("dot");
   await dialog.locator(".project-option", { hasText: "dot" }).click();
   await expect(page.locator(".toast")).toContainText("Starting an agent in dot");
-  await expect(row(page, "New codex")).toBeVisible();
+  await expect(page.locator(".sidebar .row:not(.row--launch)", { hasText: "New codex" })).toBeVisible();
+});
+
+test("shows a new agent starting in its project until its chat appears", async ({ page }) => {
+  await open(page, "#/", {}, { launch: 2500 });
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Codex" }).click();
+  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  const dot = page.locator(".sidebar").getByRole("region", { name: "dot", exact: true });
+  const placeholder = dot.locator(".row--launch");
+  await expect(placeholder.locator(".row__title")).toHaveText("New Codex");
+  await expect(placeholder.locator(".row__subtitle")).toHaveText("Starting…");
+  await expect(placeholder.locator(".state-dot.is-starting")).toBeVisible();
+  // Its own chat takes its place, still starting at first.
+  const started = dot.locator(".row:not(.row--launch)", { hasText: "New codex" });
+  await expect(started).toBeVisible({ timeout: 8000 });
+  await expect(placeholder).toHaveCount(0);
+  await expect(dot.locator(".row")).toHaveCount(1);
 });
 
 test("pins projects and chats, and reorders pins", async ({ page }) => {
@@ -934,7 +954,7 @@ test("acts on an agent from the overview as from its chat row", async ({ page })
   await expect(page.getByRole("menuitem", { name: "Delete agent and chat" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
-  await expect(overview.getByRole("region", { name: "Working" }).getByText("No agent is working.")).toBeVisible();
+  await expect(overview.getByRole("region", { name: "Working" }).getByText("Web client parity")).toHaveCount(0);
 });
 
 test("opens the overview on a phone, where home is the chat list", async ({ page }) => {
@@ -977,4 +997,115 @@ test("fills a new schedule's folder from its project, until one is typed", async
   await dialog.getByLabel("Folder").fill("/srv/elsewhere");
   await dialog.getByLabel("Project").fill("muxscope");
   await expect(dialog.getByLabel("Folder")).toHaveValue("/srv/elsewhere");
+});
+
+test("shows an agent still starting with a loader in its row, chat, history, and the overview", async ({ page }) => {
+  await open(page);
+  const starting = row(page, "Resumed audit");
+  await expect(starting.locator(".state-dot.is-starting")).toBeVisible();
+  await expect(starting.locator(".row__subtitle")).toHaveText("Starting…");
+  const working = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Working" });
+  await expect(working.locator(".overview__item", { hasText: "Resumed audit" }).locator(".state-dot.is-starting")).toBeVisible();
+  await starting.click();
+  const chat = page.getByRole("main", { name: "Resumed audit" });
+  const status = chat.locator(".chat__title p");
+  await expect(status).toContainText("Starting…");
+  await expect(status.locator(".state-dot.is-starting")).toBeVisible();
+  // Its transcript is still on its way, so the chat does not read as empty.
+  await expect(chat.getByRole("heading", { name: "Starting…" })).toBeVisible();
+  await expect(chat.getByText("No messages yet")).toHaveCount(0);
+  await page.getByRole("radio", { name: "History" }).click();
+  const entry = page.locator(".row--history").filter({ has: page.locator(".row__title", { hasText: /^Claude$/ }) });
+  await expect(entry.locator(".row__state")).toHaveText("Starting…");
+  await expect(entry.locator(".row__bottom .state-dot.is-starting")).toBeVisible();
+});
+
+test("shows loaders, never empty states, until history, the overview, schedules, and tasks arrive", async ({ page }) => {
+  await open(page, "#/", {}, { "agents.overview": 1500, "agents.history": 1500 });
+  const overview = page.getByRole("main", { name: "Overview" });
+  await expect(overview.getByRole("status", { name: "Reading the overview" })).toBeVisible();
+  await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
+  await expect(overview.getByRole("status", { name: "Reading the overview" })).toHaveCount(0);
+  await page.getByRole("radio", { name: "History" }).click();
+  await expect(page.getByRole("status", { name: "Loading history" })).toBeVisible();
+  await expect(page.getByText("No history yet")).toHaveCount(0);
+  await expect(page.locator(".row--history", { hasText: "Personal coach" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Loading history" })).toHaveCount(0);
+
+  await open(page, "#/project/acme-art.shop", {}, { "agents.history": 1500 });
+  const project = page.getByRole("main", { name: "acme-art.shop" });
+  await expect(project.getByRole("status", { name: "Loading earlier conversations" })).toBeVisible();
+  await expect(project.getByRole("region", { name: "Resume" })).toContainText("Old pricing experiment");
+
+  await open(page, "#/schedules", {}, { "schedule.list": 1500 });
+  await expect(page.getByRole("status", { name: "Loading schedules" })).toBeVisible();
+  await expect(page.getByText("Scheduler running")).toBeVisible();
+  await expect(page.getByRole("status", { name: "Loading schedules" })).toHaveCount(0);
+
+  await open(page, "#/tasks", {}, { tasks: 1500 });
+  await expect(page.getByRole("status", { name: "Loading tasks" })).toBeVisible();
+  await expect(page.locator(".task", { hasText: "Renew the domain" })).toBeVisible();
+});
+
+test("shows a resumed conversation starting in history and its chat before Muxscope answers", async ({ page }) => {
+  await open(page, "#/", {}, { "agents.resume": 1500 });
+  await fetch(`${MOCK}/exit?topic=t5`);
+  await expect(row(page, "Product photos")).toHaveCount(0);
+  await page.getByRole("radio", { name: "History" }).click();
+  const entry = page.locator(".row--history", { hasText: "Product photos" });
+  await expect(entry.locator(".row__resume")).toBeVisible();
+  await entry.getByRole("button").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+  await expect(entry.locator(".row__resume")).toHaveCount(0);
+  await expect(entry.locator(".row__state")).toHaveText("Starting…");
+  await expect(entry.locator(".row__bottom .state-dot.is-starting")).toBeVisible();
+  await page.getByRole("radio", { name: "Chats" }).click();
+  const chatRow = row(page, "Product photos");
+  await expect(chatRow.locator(".row__subtitle")).toHaveText("Starting…");
+  await expect(chatRow.locator(".state-dot.is-starting")).toBeVisible();
+  await expect(page.locator(".toast")).toContainText("Resuming Product photos");
+  // The agent comes up in the same chat.
+  await expect(chatRow.locator(".state-dot.is-starting")).toHaveCount(0, { timeout: 10_000 });
+  await expect(chatRow.locator(".row__subtitle")).not.toHaveText("Starting…");
+});
+
+test("shows a conversation resumed from the overview as starting until it runs", async ({ page }) => {
+  await open(page, "#/", {}, { "agents.resume": 1500 });
+  const ended = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Recently ended" });
+  await ended.getByRole("button", { name: "Resume Personal coach" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+  await expect(ended.getByRole("button", { name: "Resume Personal coach" })).toHaveCount(0);
+  await expect(ended.locator(".overview__resuming .state-dot.is-starting")).toBeVisible();
+  await expect(ended.locator(".overview__aside")).toHaveText("Starting…");
+  await page.getByRole("radio", { name: "History" }).click();
+  await expect(page.locator(".row--history", { hasText: "Personal coach" }).locator(".row__state")).toHaveText("Starting…");
+  // Once it runs, it is no longer an ended conversation, and it has its chat.
+  await expect(ended.getByText("Personal coach")).toHaveCount(0, { timeout: 10_000 });
+  await page.getByRole("radio", { name: "Chats" }).click();
+  await expect(row(page, "Personal coach")).toBeVisible();
+});
+
+test("reads a conversation as exited again when resuming it fails", async ({ page }) => {
+  await open(page, "#/", {}, { "agents.resume": 1500 });
+  await fetch(`${MOCK}/fail?request=agents.resume&message=${encodeURIComponent("The project session is gone")}`);
+  await page.getByRole("radio", { name: "History" }).click();
+  const coach = page.locator(".row--history", { hasText: "Personal coach" });
+  await coach.getByRole("button").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+  await expect(coach.locator(".row__state")).toHaveText("Starting…");
+  await expect(page.locator(".toast")).toHaveText("The project session is gone");
+  await expect(coach.locator(".row__resume")).toBeVisible();
+  await expect(coach.locator(".row__state")).toHaveCount(0);
+});
+
+test("shows a rename as pending until Muxscope answers", async ({ page }) => {
+  await open(page, "#/topic/t4", {}, { "agents.rename": 1500 });
+  await row(page, "Checkout copy").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Shop checkout");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Checkout copy").getByRole("status", { name: "Renaming" })).toBeVisible();
+  await expect(page.locator(".chat__head").getByRole("status", { name: "Renaming" })).toBeVisible();
+  await expect(row(page, "Shop checkout")).toBeVisible();
+  await expect(page.getByRole("status", { name: "Renaming" })).toHaveCount(0);
 });

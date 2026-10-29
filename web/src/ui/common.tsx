@@ -44,8 +44,8 @@ export function Button({ children, icon, variant = "secondary", size = "md", bus
   );
 }
 
-export function Spinner({ size = 16, label = "Loading" }: { size?: number; label?: string }) {
-  return <Loader2 className="spin" size={size} role="status" aria-label={label} />;
+export function Spinner({ size = 16, label = "Loading", className }: { size?: number; label?: string; className?: string }) {
+  return <Loader2 className={cx("spin", className)} size={size} role="status" aria-label={label} />;
 }
 
 export const stateTone: Record<AgentState, string> = {
@@ -53,12 +53,22 @@ export const stateTone: Record<AgentState, string> = {
   idle: "ready",
   question: "ask",
   approval: "alarm",
+  starting: "quiet",
   unknown: "quiet",
   exited: "quiet",
 };
 
+/** A dot in the state's tone; a starting agent's spins. */
 export function StateDot({ state, size = 10 }: { state: AgentState; size?: number }) {
-  return <span className={cx("state-dot", `tone-${stateTone[state]}`)} style={{ width: size, height: size }} role="img" aria-label={stateLabel[state]} title={stateLabel[state]} />;
+  return (
+    <span
+      className={cx("state-dot", `tone-${stateTone[state]}`, state === "starting" && "is-starting")}
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label={stateLabel[state]}
+      title={stateLabel[state]}
+    />
+  );
 }
 
 /** Initials on a quiet tint chosen by a stable hash of the name, with the state in a corner. */
@@ -92,9 +102,10 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
   );
 }
 
-export function SkeletonRows({ count = 4 }: { count?: number }) {
+/** Placeholder rows while a list loads; with a label, it is announced as loading. */
+export function SkeletonRows({ count = 4, label }: { count?: number; label?: string }) {
   return (
-    <div className="skeletons" aria-hidden>
+    <div className="skeletons" role={label ? "status" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       {Array.from({ length: count }, (_, i) => (
         <div className="skeleton-row" key={i}>
           <span className="skeleton skeleton--circle" />

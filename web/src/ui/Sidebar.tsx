@@ -4,7 +4,7 @@ import { AudioLines, CalendarClock, Eye, EyeOff, Layers, LayoutGrid, CalendarDay
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
-import { type HistoryEntry, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, historyMatches } from "../kit/support";
+import { type HistoryEntry, type Launch, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, historyMatches, shownEntry, withLaunches } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
@@ -154,8 +154,9 @@ export const TopicRow = memo(function TopicRow({
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const count = useApp((s) => chat.unread(s.state, topic.id));
   const draft = useApp((s) => s.drafts[topic.id]);
+  const renaming = useApp((s) => s.renaming.has(topic.id));
   const actions = useChatActions(topic, title, onConfirm);
-  const subtitle = needsAttention(topic.state) ? undefined : draft ? undefined : latest ? preview(latest) : stateLabel[topic.state];
+  const subtitle = needsAttention(topic.state) || draft ? undefined : latest && topic.state !== "starting" ? preview(latest) : stateLabel[topic.state];
   return (
     <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={actions.onContextMenu}>
       <a className="row__link" href={`#/topic/${encodeURIComponent(topic.id)}`} aria-current={selected ? "page" : undefined}>
@@ -163,6 +164,7 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(title, query)}</span>
+            {renaming && <Spinner size={12} label="Renaming" className="row__busy" />}
             {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
             {latest && <span className="row__time num">{relative(latest.ts)}</span>}
           </span>
@@ -190,6 +192,26 @@ export const TopicRow = memo(function TopicRow({
   );
 });
 
+/** An agent started from here, until its chat appears. */
+export function LaunchRow({ launch }: { launch: Launch }) {
+  const title = `New ${launch.provider ? (PROVIDER_NAMES[launch.provider] ?? launch.provider) : "agent"}`;
+  return (
+    <div className="row row--launch" aria-busy="true">
+      <span className="row__link">
+        <Avatar name={title} state="starting" size={44} />
+        <span className="row__body">
+          <span className="row__top">
+            <span className="row__title">{title}</span>
+          </span>
+          <span className="row__bottom">
+            <span className="row__subtitle">{stateLabel.starting}</span>
+          </span>
+        </span>
+      </span>
+    </div>
+  );
+}
+
 function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: chat.TreeSection; collapsed: boolean; pinned: boolean; onNewAgent: (project: string) => void }) {
   const menu = useMenu();
   const attention = section.topics.filter((t) => needsAttention(t.state)).length;
@@ -209,7 +231,7 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
       </button>
       <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents">
         <span className="project__name">{section.title}</span>
-        <span className="project__count num">{section.topics.length}</span>
+        <span className="project__count num">{section.topics.length + (section.launches?.length ?? 0)}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {attention > 0 && (
           <span className="project__attention num" aria-label={`${attention} need attention`}>
@@ -266,7 +288,7 @@ export function HistoryRow({ entry, onResume, query }: { entry: HistoryEntry; on
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
-            {entry.updatedMs > 0 && <span className="row__time num">{relative(entry.updatedMs)}</span>}
+            {entry.state === "starting" ? <span className="row__state">{stateLabel.starting}</span> : entry.updatedMs > 0 && <span className="row__time num">{relative(entry.updatedMs)}</span>}
           </span>
           <span className="row__bottom">
             <span className="row__subtitle">
@@ -285,14 +307,16 @@ function HistoryList({ query, onResume }: { query: string; onResume: (e: History
   const history = useApp((s) => s.history);
   const error = useApp((s) => s.historyError);
   const loading = useApp((s) => s.historyLoading);
+  const resuming = useApp((s) => s.resuming);
+  const topics = useApp((s) => s.state.topics);
   const online = useApp((s) => s.link.kind === "online");
   useEffect(() => {
     if (online) store.refreshHistory();
   }, [online]);
-  const entries = (history ?? []).filter((e) => historyMatches(e, query));
+  const entries = (history ?? []).filter((e) => historyMatches(e, query)).map((e) => shownEntry(e, resuming, topics));
   const live = entries.filter((e) => !e.exited);
   const exited = entries.filter((e) => e.exited);
-  if (!history) return error ? <Empty title="History unavailable">{error}</Empty> : <SkeletonRows count={6} />;
+  if (!history) return error ? <Empty title="History unavailable">{error}</Empty> : <SkeletonRows count={6} label="Loading history" />;
   return (
     <div className="list" aria-busy={loading}>
       {!entries.length && <Empty title={query ? "No matches" : "No history yet"}>{query ? `Nothing in history matches "${query}".` : "Conversations appear here once Muxscope sees them."}</Empty>}
@@ -310,15 +334,21 @@ function HistoryList({ query, onResume }: { query: string; onResume: (e: History
 
 function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
   const s = useVersion();
-  const state = s.state;
+  const state = s.view;
   const route = s.route;
   const selected = route.kind === "topic" ? route.topic : undefined;
   const searching = query.trim().length >= 2;
   const titles = !searching || scope !== "messages";
-  const tree = useMemo(() => arrange(chat.tree(state, titles ? query : "", s.showExited || searching), s.pins), [state, titles, query, s.pins, s.showExited, searching]);
+  const launches = searching ? [] : s.launches;
+  const tree = useMemo(
+    () => arrange(withLaunches(chat.tree(state, titles ? query : "", s.showExited || searching), launches), s.pins),
+    [state, titles, query, s.pins, s.showExited, searching, launches],
+  );
   const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master).length;
   const hits = useMemo(() => (searching && scope !== "titles" ? chat.search(state, query) : []), [searching, scope, state, query]);
-  const exited = searching ? (s.history ?? []).filter((e) => e.exited && historyMatches(e, query)).slice(0, 20) : [];
+  const exited = searching ? (s.history ?? []).filter((e) => e.exited && historyMatches(e, query)).slice(0, 20).map((e) => shownEntry(e, s.resuming, s.state.topics)) : [];
+  // Exited conversations come from history; until it has loaded, the search is not done.
+  const searchingHistory = searching && !s.history && !s.historyError && s.isOnline;
   useEffect(() => {
     // Searching also finds exited conversations, such as a paused coach.
     if (searching && !s.history && s.isOnline) store.refreshHistory();
@@ -350,6 +380,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           return (
             <section key={section.id} className="group" aria-label={section.title}>
               <ProjectHeader section={section} collapsed={folded} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
+              {!folded && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
               {!folded &&
                 section.topics
                   .slice(0, limit)
@@ -378,7 +409,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           ))}
         </>
       )}
-      {searching && !hits.length && !exited.length && !tree.master && !tree.sections.length && <Empty title="No matches">Nothing matches "{query}".</Empty>}
+      {searchingHistory && <SkeletonRows count={2} label="Searching history" />}
+      {searching && !searchingHistory && !hits.length && !exited.length && !tree.master && !tree.sections.length && <Empty title="No matches">Nothing matches "{query}".</Empty>}
       {empty &&
         (!state.epoch && s.link.kind !== "online" ? (
           <SkeletonRows count={5} />
@@ -409,6 +441,8 @@ function snippet(text: string, query: string): string {
 /** Starts an agent in any project, including ones without agents right now. */
 export function NewAgentDialog({ project, onClose }: { project?: string; onClose: () => void }) {
   const projects = useApp((s) => s.projects);
+  const projectsError = useApp((s) => s.projectsError);
+  const projectsLoading = useApp((s) => s.projectsLoading);
   const live = useApp((s) => s.state);
   const [query, setQuery] = useState(project ?? "");
   const [provider, setProvider] = useState<string>(() => readLocal("newAgentProvider", ""));
@@ -444,11 +478,16 @@ export function NewAgentDialog({ project, onClose }: { project?: string; onClose
         </span>
       </label>
       <div className="project-picker" role="list">
-        {!projects && (
-          <div className="center">
-            <Spinner />
-          </div>
-        )}
+        {!projects &&
+          (projectsError && !projectsLoading ? (
+            <Empty title="Projects unavailable" action={<Button onClick={() => store.refreshProjects()}>Try again</Button>}>
+              {projectsError}
+            </Empty>
+          ) : (
+            <div className="center">
+              <Spinner label="Loading projects" />
+            </div>
+          ))}
         {projects && !shown.length && <p className="muted">No project matches.</p>}
         {shown.map((p) => (
           <button
@@ -469,7 +508,7 @@ export function NewAgentDialog({ project, onClose }: { project?: string; onClose
               <span>{p.name}</span>
               <span className="mono muted">{p.cwd.replace(/^\/home\/[^/]+/, "~")}</span>
             </span>
-            {starting === p.name ? <Spinner /> : counts.get(p.name) ? <span className="muted small num">{counts.get(p.name)} live</span> : null}
+            {starting === p.name ? <Spinner label={`Starting an agent in ${p.name}`} /> : counts.get(p.name) ? <span className="muted small num">{counts.get(p.name)} live</span> : null}
           </button>
         ))}
       </div>
