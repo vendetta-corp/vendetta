@@ -7,8 +7,14 @@ struct ChatView: View {
     let topic: String?
     @State private var replyTo: Message?
     /// How many of the newest messages are laid out; earlier ones load on request.
-    @State private var shown = ChatView.page
+    @State private var shown = ChatView.opening
     static let page = 60
+    /// A chat opens on its newest few, enough to fill the screen, and lays out
+    /// the rest of its first page once it shows: laying out a whole page held
+    /// the chat back from opening.
+    static let opening = 15
+    /// Laying out the rest of the first page; meanwhile the chat stays at its end.
+    @State private var growing = true
     @State private var confirmStop = false
     @State private var confirmDelete = false
     @State private var renaming = false
@@ -132,8 +138,11 @@ struct ChatView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
-            .chatAnchor()
-            .onAppear { settle(proxy) }
+            .chatAnchor(growing: growing)
+            .onAppear {
+                settle(proxy)
+                grow()
+            }
             .scrollDismissesKeyboard(.interactively)
             .modifier(PullUpToRefresh(trigger: refreshes, tracker: puller) { await model.refreshAll() })
             .onChange(of: found) { _, found in
@@ -365,6 +374,25 @@ extension ChatView {
 
     /// Opens at the very end, again as rich content and the bars below finish
     /// laying out, unless the reader has scrolled away meanwhile.
+    /// Lays out the rest of the first page a few messages at a time once the
+    /// chat has opened, so no frame waits on all of them.
+    func grow() {
+        guard growing else { return }
+        Task { @MainActor in
+            // After the chat slides in.
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            while shown < Self.page && messages.count > shown {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { shown = min(Self.page, shown + Self.opening) }
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
+            shown = max(shown, Self.page)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            growing = false
+        }
+    }
+
     func settle(_ proxy: ScrollViewProxy) {
         proxy.scrollTo("bottom", anchor: .bottom)
         Task { @MainActor in
@@ -672,9 +700,11 @@ final class PullTracker {
 extension View {
     /// Opens a chat at its newest message and keeps a short one at the bottom,
     /// but never moves someone reading earlier messages as new ones arrive.
-    @ViewBuilder func chatAnchor() -> some View {
+    /// While `growing`, earlier messages laid out above keep the end in place.
+    @ViewBuilder func chatAnchor(growing: Bool = false) -> some View {
         if #available(iOS 18, *) {
             defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(growing ? .bottom : nil, for: .sizeChanges)
         } else {
             defaultScrollAnchor(.bottom)
         }
