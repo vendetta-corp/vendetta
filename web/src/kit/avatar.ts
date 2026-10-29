@@ -9,10 +9,57 @@ export const PICTURE_SIDE = 512;
 /** The server takes up to 512 KiB. */
 export const PICTURE_BYTES = 512 * 1024;
 
-/** Emoji the picture dialog offers at a click. */
-export const COMMON_EMOJI = ["🤖", "🧠", "🚀", "🛠️", "🐛", "📦", "📝", "📊", "🎨", "🔒", "🌐", "💬", "🧪", "⚡", "🔥", "✨", "🦊", "🐙", "🐳", "🦉", "🌱", "🍀", "🎯", "🏠"];
+/** Emoji the picture dialog offers by kind, as the iOS app does; its field takes any other. */
+export const EMOJI_SECTIONS: { title: string; emoji: string[] }[] = [
+  {
+    title: "Smileys & people",
+    emoji: [
+      "😀", "😄", "😎", "🤓", "🧐", "🤔", "😴", "🤯", "🥳", "😇", "🤠", "🥷", "🧙", "🧑‍💻", "👩‍🔬", "👨‍🍳",
+      "🧑‍🚀", "🕵️", "💂", "🦸", "🦹", "🧛", "🧜", "🧚", "👻", "💀", "👽", "🤖", "👾", "🎃", "😺", "🙈",
+    ],
+  },
+  {
+    title: "Animals & nature",
+    emoji: [
+      "🦊", "🐶", "🐱", "🐭", "🐹", "🐰", "🐻", "🐼", "🐨", "🐯", "🦁", "🐮", "🐷", "🐸", "🐵", "🐔",
+      "🐧", "🐦", "🦉", "🦅", "🦆", "🐝", "🐛", "🦋", "🐌", "🐞", "🐢", "🐍", "🦎", "🐙", "🦑", "🦀",
+      "🐬", "🐳", "🦈", "🐊", "🦒", "🐘", "🦔", "🦥", "🌵", "🌲", "🌴", "🌱", "🍀", "🍁", "🌸", "🌻",
+      "🌙", "⭐️", "☀️", "🌈", "⚡️", "🔥", "❄️", "🌊",
+    ],
+  },
+  {
+    title: "Food",
+    emoji: [
+      "🍎", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🍒", "🥑", "🌶️", "🥕", "🌽", "🍞", "🧀", "🍕", "🍔",
+      "🌮", "🍣", "🍜", "🍩", "🍪", "🎂", "🍫", "🍿", "☕️", "🍵", "🍺", "🍷",
+    ],
+  },
+  {
+    title: "Activities & travel",
+    emoji: [
+      "⚽️", "🏀", "🏈", "🎾", "🏓", "🎳", "♟️", "🎯", "🎮", "🎲", "🧩", "🎨", "🎸", "🎹", "🎧", "🎬",
+      "🏋️", "🚴", "🏄", "🧗", "🚗", "🚕", "🚌", "🏎️", "🚲", "✈️", "🚀", "🛸", "🚢", "🚂", "🏠", "🏢",
+      "🏰", "🗽", "🗻", "🏝️", "⛺️", "🌍",
+    ],
+  },
+  {
+    title: "Objects & tools",
+    emoji: [
+      "💡", "🔦", "🕯️", "💻", "🖥️", "⌨️", "🖱️", "📱", "📷", "🎥", "📺", "📻", "⏰", "⌛️", "🔋", "🔌",
+      "🛠️", "🔧", "🔨", "⚙️", "🧰", "🧲", "🔬", "🔭", "🧪", "🧬", "💊", "🩺", "📚", "📖", "📝", "✏️",
+      "📌", "📎", "📦", "📫", "🗂️", "📊", "📈", "🗓️", "💰", "💳", "🛒", "🎁", "🔑", "🔒", "🧹", "🧭",
+    ],
+  },
+  {
+    title: "Symbols",
+    emoji: [
+      "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "✨", "💫", "💥", "💬", "💭", "✅", "❌", "⚠️",
+      "🚫", "♻️", "🔔", "🎵", "➕", "❓", "❗️", "💯", "🔴", "🟠", "🟡", "🟢", "🔵", "🟣", "⚫️", "🏁",
+    ],
+  },
+];
 
-const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]️?⃣/u;
+const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]\uFE0F?\u20E3/u;
 
 /** The last emoji typed or pasted, whole (skin tones, flags, and joined sequences included), or nothing. */
 export function lastEmoji(text: string): string | undefined {

@@ -1353,9 +1353,11 @@ test("sets a chat's picture to an emoji or an uploaded image wherever the chat s
   await row(page, "Checkout copy").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Change picture…" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading")).toHaveText("Chat picture");
+  await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Chat picture");
+  await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(["Smileys & people", "Animals & nature", "Food", "Activities & travel", "Objects & tools", "Symbols"]);
+  expect(await dialog.locator(".picture__pick").count()).toBeGreaterThanOrEqual(150);
   await expect(dialog.getByRole("button", { name: "Remove picture" })).toHaveCount(0);
-  const field = dialog.getByRole("textbox", { name: "Emoji" });
+  const field = dialog.getByRole("textbox", { name: "Any other emoji" });
   await field.fill("hi 🦊 there 🚀");
   await expect(field).toHaveValue("🚀");
   await field.pressSequentially("ab");
@@ -1368,12 +1370,15 @@ test("sets a chat's picture to an emoji or an uploaded image wherever the chat s
   await expect(listed.locator(".state-dot")).toHaveCount(1);
   await expect(header.locator(".avatar__emoji")).toHaveText("🚀");
   await expect(page.locator(".inspector__card .avatar__emoji")).toHaveText("🚀");
-  // One of the common emoji, from the chat's own menu.
+  // From the chat's own menu, a listed emoji is the picture at once.
   await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Change picture…" }).click();
-  await expect(field).toHaveValue("🚀");
-  await dialog.getByRole("button", { name: "🦊" }).click();
-  await dialog.getByRole("button", { name: "Use emoji" }).click();
+  await expect(field).toHaveValue("");
+  await expect(dialog.getByRole("button", { name: "🚀", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const fox = dialog.getByRole("region", { name: "Animals & nature" }).getByRole("button", { name: "🦊", exact: true });
+  await fox.click();
+  await expect(fox).toHaveAttribute("aria-busy", "true");
+  await expect(dialog).toHaveCount(0);
   await expect(header.locator(".avatar__emoji")).toHaveText("🦊");
   await expect(listed.locator(".avatar__emoji")).toHaveText("🦊");
   // A file that is no image is refused here.
@@ -1438,10 +1443,10 @@ test("gives Master's chat a picture, but not the root chat", async ({ page }) =>
   await page.getByRole("main", { name: "Master" }).getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Change picture…" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "🧠" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Use emoji" }).click();
-  await expect(row(page, "Master").locator(".avatar--master .avatar__emoji")).toHaveText("🧠");
-  await expect(page.locator(".chat__head .avatar__emoji")).toHaveText("🧠");
+  await page.getByRole("dialog").getByRole("button", { name: "🤖", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(row(page, "Master").locator(".avatar--master .avatar__emoji")).toHaveText("🤖");
+  await expect(page.locator(".chat__head .avatar__emoji")).toHaveText("🤖");
   await page.goto("/#/root");
   await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Agents" })).toBeVisible();

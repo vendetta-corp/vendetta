@@ -859,6 +859,26 @@ input[type="range"] {
   font-size: var(--text-xl);
   line-height: 1.2;
 }
+.picture__choices {
+  max-height: min(300px, 38vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 calc(-1 * var(--space-xs));
+  padding: 0 var(--space-xs) var(--space-xs);
+  border-block: var(--rule-hair) solid var(--color-rule);
+}
+.picture__heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  max-width: none;
+  margin: 0;
+  padding: var(--space-xs) 0 var(--space-2xs);
+  background: var(--color-paper-2);
+  font: 500 var(--text-xs) / 1.4 var(--font-body);
+  letter-spacing: 0;
+  color: var(--color-muted);
+}
 .picture__grid {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -887,6 +907,11 @@ input[type="range"] {
 .picture__pick:disabled {
   cursor: default;
   opacity: 0.5;
+}
+.picture__pick.is-busy {
+  opacity: 1;
+  background: var(--color-paper-3);
+  animation: pulse 1.2s var(--ease-in-out) infinite;
 }
 .picture__actions {
   display: flex;
