@@ -3,8 +3,6 @@ import SwiftUI
 
 struct TopicListView: View {
     @Environment(AppModel.self) private var model
-    // A context menu preview does not inherit the environment.
-    @Environment(AudioPlayback.self) private var playback
     @State private var query = ""
     @State private var scope = SearchScope.all
     @AppStorage("homeTab") private var tab = HomeTab.chats
@@ -103,11 +101,7 @@ struct TopicListView: View {
                 }
                 .listRowInsets(TopicRow.insets)
                 .accessibilityIdentifier("topic-master")
-                .contextMenu {
-                    QuickActions(topic: master.id, state: master.state)
-                } preview: {
-                    ChatPreview(topic: master.id).environment(model).environment(playback)
-                }
+                .modifier(ChatActions(topic: master, title: "Master", stop: { stopping = $0 }))
                 .listRowBackground(
                     LinearGradient(
                         colors: [Theme.master.0.opacity(0.14), Theme.master.1.opacity(0.05)],
@@ -501,8 +495,10 @@ struct ChatActions: ViewModifier {
                 }
             }
             .swipeActions(edge: .trailing) {
-                Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
-                    .tint(.red)
+                if !topic.master {
+                    Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
+                        .tint(.red)
+                }
                 if topic.state != .exited {
                     Button { stop(topic) } label: { Label("Stop", systemImage: "stop.circle") }
                         .tint(.gray)
@@ -534,7 +530,9 @@ struct ChatActions: ViewModifier {
                 if topic.state != .exited {
                     Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
                 }
-                Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
+                if !topic.master {
+                    Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
+                }
             } preview: {
                 ChatPreview(topic: topic.id).environment(model).environment(playback)
             }
