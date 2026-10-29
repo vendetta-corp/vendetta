@@ -396,12 +396,28 @@ fn fake_control(
     path: PathBuf,
     reply: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + 'static,
 ) -> Arc<Mutex<Vec<(String, Value)>>> {
-    use std::io::{BufRead, BufReader, Write};
-    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = calls.clone();
+    serve_control(path, move |_, method, params| {
+        recorded
+            .lock()
+            .unwrap()
+            .push((method.to_owned(), params.clone()));
+        reply(method, params)
+    });
+    calls
+}
+
+/// A core stand-in that tells `reply` which connection, counted from 1, each
+/// call arrived on.
+fn serve_control(
+    path: PathBuf,
+    reply: impl Fn(u64, &str, &Value) -> Option<Result<Value, String>> + Send + 'static,
+) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     thread::spawn(move || {
-        for stream in listener.incoming() {
+        for (connection, stream) in (1..).zip(listener.incoming()) {
             let Ok(stream) = stream else { return };
             let mut writer = stream.try_clone().unwrap();
             for line in BufReader::new(stream).lines() {
@@ -414,11 +430,7 @@ fn fake_control(
                         json!({"protocol":muxscope_protocol::PROTOCOL,"tmux_socket":"/x"}),
                     ))
                 } else {
-                    recorded
-                        .lock()
-                        .unwrap()
-                        .push((method.clone(), params.clone()));
-                    reply(&method, &params)
+                    reply(connection, &method, &params)
                 };
                 let Some(response) = response else { break };
                 let frame = match response {
@@ -429,7 +441,6 @@ fn fake_control(
             }
         }
     });
-    calls
 }
 
 #[test]
@@ -686,6 +697,178 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         calls[4].1,
         json!({"conversation_key":"conv-coach","name":"Coach"})
     );
+}
+
+#[test]
+fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = Arc::new(Mutex::new(Vec::<(u64, String, Value)>::new()));
+    let recorded = calls.clone();
+    // Agent handles belong to the connection that listed them, as in the core.
+    serve_control(socket_path.clone(), move |connection, method, params| {
+        recorded
+            .lock()
+            .unwrap()
+            .push((connection, method.to_owned(), params.clone()));
+        let agent = |name: &str, conversation: &str, state: &str| {
+            json!({"id": format!("agent-{connection}-{name}"), "conversation_key": conversation,
+                   "process_key": format!("process-{name}"), "state": state,
+                   "question_pending": name == "asking"})
+        };
+        match method {
+            "list_agents" => Some(Ok(json!({"agents": [
+                agent("ok", "conv-ok", "idle"),
+                agent("refused", "conv-refused", "running"),
+                agent("lost", "conv-lost", "running"),
+                agent("twin-1", "conv-twins", "idle"),
+                agent("twin-2", "conv-twins", "idle"),
+                agent("approval", "conv-approval", "approval"),
+                agent("asking", "conv-asking", "input"),
+            ]}))),
+            "list_history" => Some(Ok(json!({"entries": []}))),
+            "close_agent" => {
+                let id = params["id"].as_str().unwrap();
+                let Some(name) = id.strip_prefix(&format!("agent-{connection}-")) else {
+                    return Some(Err("Unknown agent".into()));
+                };
+                match name {
+                    "ok" => Some(Ok(json!({"id": id, "terminated": true}))),
+                    "refused" => Some(Ok(json!({"id": id, "terminated": false, "rejected": true}))),
+                    _ => None,
+                }
+            }
+            _ => Some(Err("unexpected".into())),
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("muxscope").unwrap();
+    let mut chats = std::collections::HashMap::new();
+    let mut bound = Vec::new();
+    for name in [
+        "ok", "refused", "lost", "twins", "approval", "asking", "gone", "busy",
+    ] {
+        let thread = app
+            .create(&format!("▶ muxscope / {name}"), Some(&group))
+            .unwrap()
+            .thread
+            .unwrap();
+        let pending = if name == "busy" {
+            json!({"kind":"input","sequence":1})
+        } else {
+            Value::Null
+        };
+        bound.push(
+            json!({"conversation_key": format!("conv-{name}"), "pending": pending,
+                          "destination": {"channel":"app","thread":thread}}),
+        );
+        chats.insert(name, thread);
+    }
+    let unbound = app
+        .create("✓ muxscope / unbound", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({ "topics": bound }).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let mut stop = |request: &str, topic: &str| {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":request,"action":"stop","args":{"topic":topic}}),
+        );
+        loop {
+            let reply = next(&mut socket);
+            if reply["type"] == "agents_result" || reply["type"] == "error" {
+                assert!(reply["request"] == request || reply["id"] == request);
+                return reply;
+            }
+        }
+    };
+    let closes = |calls: &[(u64, String, Value)]| {
+        calls
+            .iter()
+            .filter(|(_, method, _)| method == "close_agent")
+            .count()
+    };
+
+    let stopped = stop("1", &chats["ok"]);
+    assert_eq!(stopped["type"], "agents_result");
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    assert_eq!(stopped["value"], json!({}));
+    {
+        let calls = calls.lock().unwrap();
+        let methods: Vec<&str> = calls.iter().map(|(_, method, _)| method.as_str()).collect();
+        assert_eq!(methods, ["list_agents", "list_history", "close_agent"]);
+        assert!(
+            calls
+                .iter()
+                .all(|(connection, ..)| *connection == calls[0].0)
+        );
+        assert_eq!(
+            calls[2].2,
+            json!({"id": format!("agent-{}-ok", calls[0].0), "guard_state": true})
+        );
+    }
+    // Nothing is typed into the agent or added to the chat.
+    {
+        let state = fixture.hub.lock();
+        assert!(state.incoming.is_empty());
+        assert!(
+            state
+                .messages
+                .get(&Some(chats["ok"].clone()))
+                .is_none_or(VecDeque::is_empty)
+        );
+    }
+
+    let refused = stop("2", &chats["refused"]);
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["uncertain"], false);
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("Resolve it in the agent's terminal"),
+        "{refused}"
+    );
+    // Refused before any signal: no agent, two agents, or an open approval or question.
+    let before = closes(&calls.lock().unwrap());
+    for (request, chat, says) in [
+        ("3", "gone", "not running"),
+        ("4", "twins", "Several agents"),
+        ("5", "approval", "approval is waiting"),
+        ("6", "asking", "question is waiting"),
+    ] {
+        let reply = stop(request, &chats[chat]);
+        assert_eq!(reply["ok"], false, "{reply}");
+        assert_eq!(reply["uncertain"], false, "{reply}");
+        assert!(reply["message"].as_str().unwrap().contains(says), "{reply}");
+    }
+    assert_eq!(closes(&calls.lock().unwrap()), before);
+    // A chat without an agent, or with a router operation in flight, is refused at once.
+    for (request, chat) in [("7", &unbound), ("8", &chats["busy"])] {
+        assert_eq!(stop(request, chat)["type"], "error");
+    }
+    assert_eq!(stop("9", "t-unknown")["type"], "error");
+
+    // A lost reply is uncertain and never resent.
+    let lost = stop("10", &chats["lost"]);
+    assert_eq!(lost["ok"], false);
+    assert_eq!(lost["uncertain"], true, "{lost}");
+    assert_eq!(closes(&calls.lock().unwrap()), before + 1);
+    // The next request opens a fresh connection and lists agents there.
+    let again = stop("11", &chats["ok"]);
+    assert_eq!(again["ok"], true, "{again}");
+    let calls = calls.lock().unwrap();
+    let last = calls.last().unwrap();
+    assert_eq!(last.1, "close_agent");
+    assert_eq!(last.2["id"], format!("agent-{}-ok", last.0));
+    assert!(last.0 > calls[0].0);
 }
 
 #[test]
