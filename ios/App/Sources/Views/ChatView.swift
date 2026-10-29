@@ -491,7 +491,7 @@ struct PullUpToRefresh: ViewModifier {
     @State private var scrolling = false
     @State private var phase = Phase.idle
     /// Past the end, so about twice that of finger travel against the bounce.
-    static let distance: CGFloat = 80
+    static let distance: CGFloat = 100
 
     enum Phase: Equatable {
         case idle, refreshing, done(Bool)
@@ -615,9 +615,13 @@ final class PullTracker {
     private(set) var attached = false
     /// Within a short scroll of the newest message.
     private(set) var nearEnd = true
-    /// Called each time a drag that began at the end pulls past `distance`.
+    /// Called when a drag that began at the end holds a pull past `distance`.
     @ObservationIgnored var crossed: (() -> Void)?
-    @ObservationIgnored var distance: CGFloat = 80
+    @ObservationIgnored var distance: CGFloat = 100
+    /// A flick runs past the end only for a moment; a pull held there this
+    /// long refreshes.
+    static let hold: UInt64 = 350_000_000
+    @ObservationIgnored private var holding: Task<Void, Never>?
     /// The current drag began at the end, not scrolling down to it: a swipe
     /// through the chat that runs on past its end is not a pull.
     @ObservationIgnored private var fromEnd: Bool?
@@ -646,7 +650,19 @@ final class PullTracker {
         } else if fromEnd == nil {
             fromEnd = beyond >= resting - 8
         }
-        if scroll.isDragging, fromEnd == true, pull < distance, pulled >= distance { crossed?() }
+        if scroll.isDragging, fromEnd == true, pulled >= distance {
+            if holding == nil {
+                holding = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: Self.hold)
+                    guard let self, !Task.isCancelled, self.scrollView?.isDragging == true, self.pull >= self.distance
+                    else { return }
+                    self.crossed?()
+                }
+            }
+        } else {
+            holding?.cancel()
+            holding = nil
+        }
         if pulled != pull { pull = pulled }
         let near = beyond > -48
         if near != nearEnd { nearEnd = near }
