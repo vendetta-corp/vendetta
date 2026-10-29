@@ -26,6 +26,9 @@ pub(super) struct Observed {
     idle: HashMap<String, (String, super::idle_timeout::IdleStatus)>,
     /// No local deletion request needed work at the last check.
     deletions_settled: bool,
+    /// Deletion requests were read under the creation lock since the last
+    /// agents event.
+    bindings_checked: bool,
     /// Names the owner gave conversations, by conversation key, as
     /// `list_history` last listed them; valid until a history event.
     names: Option<HashMap<String, String>>,
@@ -164,5 +167,26 @@ impl Router {
 
     pub(super) fn deletions_settled(&mut self, settled: bool) {
         self.observed.deletions_settled = settled && self.observed.inbox.is_some();
+    }
+
+    /// Whether reconciliation must reread deletion requests under the
+    /// creation lock: a deletion is confirmed before its agent exits, so after
+    /// any change to the agents (always, without events), and while a
+    /// conversation lacks a topic and could gain one.
+    pub(super) fn bindings_due(&mut self, agents: &[Agent]) -> bool {
+        self.apply_events();
+        self.observed.inbox.is_none()
+            || !self.observed.bindings_checked
+            || agents.iter().any(|agent| {
+                !self
+                    .state
+                    .topics
+                    .iter()
+                    .any(|topic| topic.conversation_key == agent.conversation_key)
+            })
+    }
+
+    pub(super) fn bindings_checked(&mut self) {
+        self.observed.bindings_checked = self.observed.inbox.is_some();
     }
 }

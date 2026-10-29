@@ -1,4 +1,4 @@
-//! Closing terminals and deleting conversations with their Telegram topics.
+//! Closing terminals and deleting conversations with their topics and chats.
 //! The chooser shows a plan; the worker rebuilds it from its own state and
 //! carries it out only if it is unchanged, so nothing unconfirmed is touched.
 use crate::{
@@ -72,6 +72,10 @@ pub(crate) struct Deletion {
     pub(crate) server: String,
     pub(crate) scopes: Vec<SelectionScope>,
     pub(crate) scoped_members: Vec<(String, String, String, String, u32, String)>,
+    /// Where each topic lives and its name, for showing the plan; never
+    /// compared or sent.
+    #[serde(skip)]
+    pub(crate) places: Vec<(crate::lifecycle::TopicRef, crate::lifecycle::Place)>,
 }
 
 impl Deletion {
@@ -161,9 +165,15 @@ impl Deletion {
         entries: Vec<crate::history::Entry>,
     ) -> Result<Self> {
         let directory = crate::lifecycle::directory();
+        let mut places = Vec::new();
         let entries = entries
             .into_iter()
-            .map(|entry| crate::lifecycle::topics(&directory, &entry).map(|topics| (entry, topics)))
+            .map(|entry| {
+                let bound = crate::lifecycle::bound(&directory, &entry)?;
+                let topics = bound.iter().map(|(topic, _)| topic.clone()).collect();
+                places.extend(bound);
+                Ok((entry, topics))
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             panes: Self::pane_keys(&targets, panes),
@@ -172,7 +182,35 @@ impl Deletion {
             server: server.into(),
             scopes: Vec::new(),
             scoped_members: Vec::new(),
+            places,
         })
+    }
+
+    /// Deleting one exited conversation from the history, with its topics
+    /// and chats; it closes no terminal.
+    pub(crate) fn exited(server: &str, entry: crate::history::Entry) -> Result<Self> {
+        anyhow::ensure!(entry.exited, "Only an exited conversation can be deleted");
+        Self::new(server, Vec::new(), &[], vec![entry])
+    }
+
+    /// Whether this plan deletes exactly one conversation and closes nothing.
+    pub(crate) fn only_one_conversation(&self) -> bool {
+        self.targets.is_empty()
+            && self.panes.is_empty()
+            && self.scopes.is_empty()
+            && self.scoped_members.is_empty()
+            && self.entries.len() == 1
+    }
+
+    /// Where a planned topic lives and what it is called.
+    pub(crate) fn place(
+        &self,
+        topic: &crate::lifecycle::TopicRef,
+    ) -> Option<&crate::lifecycle::Place> {
+        self.places
+            .iter()
+            .find(|(bound, _)| bound == topic)
+            .map(|(_, place)| place)
     }
 
     fn validate(&self, tmux: &Tmux, chooser: u32) -> Result<()> {
@@ -312,7 +350,7 @@ impl Deletion {
             }
             anyhow::ensure!(
                 self.entries.iter().all(|(entry, _)| entry.process_exited()),
-                "Local close was not confirmed; Telegram cleanup remains blocked"
+                "Local close was not confirmed; topic and chat cleanup remains blocked"
             );
             for (entry, _) in &self.entries {
                 let mut exited = entry.clone();

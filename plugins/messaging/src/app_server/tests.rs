@@ -689,6 +689,74 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
 }
 
 #[test]
+fn history_deletion_plans_then_deletes_with_the_plan_sent_back_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let plan = json!({"targets":[],"entries":[[{"pid":42,"updated_ms":1761730000000_i64},[]]]});
+    let planned = plan.clone();
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "plan_history_deletion" if params["id"] == "history-1" => Some(Ok(json!({
+            "plan": planned, "title": "✳ Coach", "provider": "claude", "project": "coach",
+            "conversation_key": "conv-coach",
+            "topics": [{"platform":"telegram","name":"coach / Coach"},
+                       {"platform":"app","name":"coach / Coach"}]
+        }))),
+        "plan_history_deletion" => Some(Err("This agent is still running".into())),
+        _ => Some(Ok(json!({}))),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"p","action":"delete_plan","args":{"id":"history-1"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["value"]["title"], "Coach");
+    assert_eq!(
+        reply["value"]["topics"],
+        json!([{"platform":"telegram","name":"Coach"},{"platform":"app","name":"Coach"}])
+    );
+    let text = reply["value"]["plan"].as_str().unwrap().to_owned();
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"d","action":"delete","args":{"plan":text}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    // A live agent's refusal reaches the app as the core said it.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"l","action":"delete_plan","args":{"id":"history-2"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["message"], "This agent is still running");
+    for (request, args) in [
+        ("m", json!({})),
+        ("o", json!({"plan":{"targets":[]}})),
+        ("j", json!({"plan":"not json"})),
+    ] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":request,"action":"delete","args":args}),
+        );
+        assert_eq!(next_of(&mut socket, "error")["id"], request);
+    }
+    let calls = calls.lock().unwrap();
+    let methods: Vec<&str> = calls.iter().map(|(method, _)| method.as_str()).collect();
+    assert_eq!(
+        methods,
+        [
+            "plan_history_deletion",
+            "delete_history",
+            "plan_history_deletion"
+        ]
+    );
+    assert_eq!(calls[1].1, json!({ "plan": plan }));
+}
+
+#[test]
 fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");

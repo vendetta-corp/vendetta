@@ -838,8 +838,8 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
 }
 
 /// The agent tool behind an app action: projects to start in, history of live
-/// and exited conversations, starting a new agent, resuming an exited one, and
-/// the overview.
+/// and exited conversations, starting a new agent, resuming an exited one,
+/// deleting an exited one after its plan is confirmed, and the overview.
 /// History handles stay valid on this plugin's shared control connection.
 fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
@@ -847,15 +847,45 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "history" => "list_history",
         "create" => "create_agent",
         "resume" => "resume_agent",
+        "delete_plan" => "plan_history_deletion",
+        "delete" => "delete_history",
         "overview" => "overview",
         _ => bail!("Unsupported agent action"),
     };
-    let arguments = match args {
+    let mut arguments = match args {
         Value::Null => json!({}),
         Value::Object(_) => args.clone(),
         _ => bail!("Agent arguments must be an object"),
     };
+    // The plan travels as the opaque text `delete_plan` gave, so clients
+    // never reinterpret it.
+    if action == "delete" {
+        let plan = args["plan"].as_str().context("Missing deletion plan")?;
+        arguments["plan"] = serde_json::from_str(plan).context("Invalid deletion plan")?;
+    }
     Ok((method, arguments))
+}
+
+/// A history deletion's plan as the app shows it: the clean title, each topic
+/// and chat it deletes, and the plan to send back with `delete`.
+fn deletion_plan(value: &Value) -> Value {
+    let project = value["project"]
+        .as_str()
+        .filter(|project| !project.is_empty());
+    let topics: Vec<Value> = value["topics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|topic| {
+            let name = topic["name"].as_str().unwrap_or_default();
+            json!({"platform": topic["platform"], "name": wire::clean_title(name, project)})
+        })
+        .collect();
+    json!({
+        "plan": value["plan"].to_string(),
+        "title": display_title(&value["title"], value["provider"].as_str().unwrap_or_default()),
+        "topics": topics,
+    })
 }
 
 /// A rename names the conversation behind an app chat, or one `history` lists.
@@ -922,6 +952,8 @@ fn spawn_call(
                         value = json!({"entries": history_entries(&value["entries"])});
                     } else if method == "list_tmux_sessions" {
                         value = json!({"sessions": projects(&value["sessions"])});
+                    } else if method == "plan_history_deletion" {
+                        value = deletion_plan(&value);
                     } else if method == "overview" {
                         for key in ["attention", "running", "ready", "ended"] {
                             link_chats(
