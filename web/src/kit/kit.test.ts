@@ -241,6 +241,15 @@ describe("chat state", () => {
     expect(chat.apply(empty, { type: "narration_part", request: "n1", index: 1, data: "AAA=" })[1]).toEqual([{ type: "narrationPart", request: "n1", index: 1, mime: "audio/mpeg", data: "AAA=" }]);
     expect(chat.apply(empty, { type: "narration_part", request: "n1", data: "AAA=" })[1]).toEqual([]);
     expect(chat.apply(empty, { type: "narration_part", index: 0, data: "AAA=" })[1]).toEqual([]);
+    // Each piece carries the server's estimate of the whole reading's seconds; a missing or unusable one is left out.
+    expect(chat.apply(empty, { type: "narration_part", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=", length: 361.5 })[1]).toStrictEqual([
+      { type: "narrationPart", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=", length: 361.5 },
+    ]);
+    for (const length of [0, -3, "12", null, Number.NaN]) {
+      expect(chat.apply(empty, { type: "narration_part", request: "n1", index: 0, data: "AAA=", length })[1]).toStrictEqual([
+        { type: "narrationPart", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=" },
+      ]);
+    }
     const done = { type: "narration_result", request: "n1", ok: true, parts: 2 };
     expect(chat.apply(empty, done)[1]).toEqual([{ type: "result", result: { request: "n1", ok: true, value: done, message: undefined, uncertain: false } }]);
     expect(chat.apply(empty, { type: "narration_result", request: "n1", ok: false, message: "Voice service failed" })[1]).toEqual([
