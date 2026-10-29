@@ -211,6 +211,23 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     ["name": "peak-coach", "cwd": "/home/me/projects/peak-coach"],
                     ["name": "shop", "cwd": "/home/me/projects/shop"],
                 ]]
+            case "info":
+                // As a Claude agent's records read: model, context, session, and limits.
+                let soon = (now + 8_040_000)
+                value = [
+                    "provider": "claude", "supported": true, "as_of_ms": .number(now - 60_000),
+                    "model": ["id": "claude-opus-5-5", "name": "Opus 5.5", "effort": "xhigh", "detail": "thinking summarized"],
+                    "context": ["used": 713_695, "window": 1_000_000],
+                    "session": ["input": 12_000, "output": 340_000, "cache_read": 51_000_000, "cache_write": 900_000,
+                                "reasoning": 120_000, "responses": 3848],
+                    "limits": [
+                        ["name": "5-hour", "used_percent": 42, "window_minutes": 300, "resets_at_ms": .number(soon),
+                         "as_of_ms": .number(now - 300_000)],
+                        ["name": "Weekly", "scope": "Opus", "used_percent": 88, "window_minutes": 10080,
+                         "resets_at_ms": .number(now + 3 * 86_400_000), "as_of_ms": .number(now - 300_000)],
+                    ],
+                    "plan": "max 20x",
+                ]
             case "avatar":
                 // As the server: the chat's picture follows the answer as its topic event.
                 let topic = frame["args"]["topic"].string ?? ""

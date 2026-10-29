@@ -239,6 +239,35 @@ final class ChatStateTests: XCTestCase {
         XCTAssertNil(state.topics["t1"]?.picture)
     }
 
+    func testAgentInfoDecodesAndFormats() throws {
+        let info = try frame(#"""
+            {"provider":"claude","supported":true,"as_of_ms":1000,
+             "model":{"id":"claude-opus-5-5","name":"Opus 5.5","provider":null,"effort":"xhigh","detail":"thinking summarized"},
+             "context":{"used":713695,"window":1000000},
+             "session":{"input":12000,"output":340000,"cache_read":51000000,"cache_write":900000,"reasoning":120000,"cost_usd":null,"responses":3848},
+             "limits":[{"name":"5-hour","scope":null,"used_percent":5.0,"window_minutes":300,"resets_at_ms":8040000,"as_of_ms":900}],
+             "plan":"max 20x","credits":null}
+            """#).decode(AgentInfo.self)
+        XCTAssertEqual(info.model?.name, "Opus 5.5")
+        XCTAssertEqual(info.providerName, "Claude")
+        XCTAssertEqual(info.context?.fraction ?? 0, 0.713695, accuracy: 0.000001)
+        XCTAssertEqual(info.session?.cacheRead, 51_000_000)
+        XCTAssertEqual(info.limits?.first?.usedPercent, 5)
+        XCTAssertEqual(AgentInfo.tokens(950), "950")
+        XCTAssertEqual(AgentInfo.tokens(12_340), "12.3k")
+        XCTAssertEqual(AgentInfo.tokens(713_695), "714k")
+        XCTAssertEqual(AgentInfo.tokens(1_000_000), "1M")
+        XCTAssertEqual(AgentInfo.tokens(4_500_000), "4.5M")
+        let now = Date(timeIntervalSince1970: 0)
+        XCTAssertEqual(AgentInfo.countdown(to: 8_040_000, from: now), "2h 14m")
+        XCTAssertEqual(AgentInfo.countdown(to: 3 * 86_400_000 + 4 * 3_600_000, from: now), "3d 4h")
+        XCTAssertEqual(AgentInfo.countdown(to: 30_000, from: now), "now")
+        XCTAssertEqual(AgentInfo.planName("max 20x"), "Max 20x")
+        let bare = try frame(#"{"provider":"opencode","supported":false}"#).decode(AgentInfo.self)
+        XCTAssertNil(bare.model)
+        XCTAssertEqual(bare.providerName, "OpenCode")
+    }
+
     func testEchoBeforeSentReplacesThePlaceholder() {
         var state = loaded()
         state.addOutgoing(clientId: "c2", topic: "t1", text: "fast")

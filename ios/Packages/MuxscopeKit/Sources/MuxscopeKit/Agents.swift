@@ -133,3 +133,132 @@ public struct Pins: Codable, Equatable, Sendable {
         return Tree(master: tree.master, sections: sections)
     }
 }
+
+/// What an agent's own records say about it: its model, how much of its
+/// context window is in use, the session's tokens, and plan limits. A part
+/// its provider does not record is nil.
+public struct AgentInfo: Decodable, Equatable, Sendable {
+    public struct Model: Decodable, Equatable, Sendable {
+        public var id: String?
+        public var name: String?
+        public var provider: String?
+        public var effort: String?
+        public var detail: String?
+    }
+
+    public struct Context: Decodable, Equatable, Sendable {
+        public var used: Int?
+        public var window: Int?
+
+        /// The share of the window in use, 0...1, when both are known.
+        public var fraction: Double? {
+            guard let used, let window, window > 0 else { return nil }
+            return min(1, Double(used) / Double(window))
+        }
+    }
+
+    public struct Session: Decodable, Equatable, Sendable {
+        public var input: Int?
+        public var output: Int?
+        public var cacheRead: Int?
+        public var cacheWrite: Int?
+        public var reasoning: Int?
+        public var costUSD: Double?
+        public var responses: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case input, output, reasoning, responses
+            case cacheRead = "cache_read"
+            case cacheWrite = "cache_write"
+            case costUSD = "cost_usd"
+        }
+    }
+
+    public struct Limit: Decodable, Equatable, Sendable, Identifiable {
+        public var name: String
+        public var scope: String?
+        public var usedPercent: Double?
+        public var windowMinutes: Int?
+        public var resetsAtMs: Int64?
+        public var asOfMs: Int64?
+
+        public var id: String { name + "|" + (scope ?? "") }
+
+        enum CodingKeys: String, CodingKey {
+            case name, scope
+            case usedPercent = "used_percent"
+            case windowMinutes = "window_minutes"
+            case resetsAtMs = "resets_at_ms"
+            case asOfMs = "as_of_ms"
+        }
+    }
+
+    public struct Credits: Decodable, Equatable, Sendable {
+        public var hasCredits: Bool?
+        public var unlimited: Bool?
+        public var balance: String?
+
+        enum CodingKeys: String, CodingKey {
+            case unlimited, balance
+            case hasCredits = "has_credits"
+        }
+    }
+
+    public var provider: String?
+    public var supported: Bool?
+    public var asOfMs: Int64?
+    public var model: Model?
+    public var context: Context?
+    public var session: Session?
+    public var limits: [Limit]?
+    public var plan: String?
+    public var credits: Credits?
+
+    enum CodingKeys: String, CodingKey {
+        case provider, supported, model, context, session, limits, plan, credits
+        case asOfMs = "as_of_ms"
+    }
+
+    /// The provider's name as people write it.
+    public var providerName: String {
+        switch (model?.provider ?? provider ?? "").lowercased() {
+        case "claude", "anthropic": return "Claude"
+        case "codex": return "Codex"
+        case "openai": return "OpenAI"
+        case "omp": return "OMP"
+        case "opencode": return "OpenCode"
+        case "gemini", "google": return "Gemini"
+        case "aider": return "Aider"
+        case let other: return other.isEmpty ? "Agent" : other.prefix(1).uppercased() + other.dropFirst()
+        }
+    }
+
+    /// A count of tokens as 950, 12.3k, or 4.5M.
+    public static func tokens(_ count: Int) -> String {
+        func short(_ value: Double, _ unit: String) -> String {
+            let text = value < 100 ? String(format: "%.1f", value) : String(format: "%.0f", value)
+            return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + unit
+        }
+        switch count {
+        case ..<1000: return "\(count)"
+        case ..<1_000_000: return short(Double(count) / 1000, "k")
+        default: return short(Double(count) / 1_000_000, "M")
+        }
+    }
+
+    /// How long until a limit resets: "2h 14m", "3d 4h", or "now".
+    public static func countdown(to resetsAtMs: Int64, from now: Date = Date()) -> String {
+        let seconds = Int((Double(resetsAtMs) / 1000 - now.timeIntervalSince1970).rounded())
+        guard seconds > 59 else { return "now" }
+        let minutes = seconds / 60
+        let (days, hours) = (minutes / 1440, minutes / 60 % 24)
+        if days > 0 { return hours > 0 ? "\(days)d \(hours)h" : "\(days)d" }
+        if minutes >= 60 { return minutes % 60 > 0 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes / 60)h" }
+        return "\(minutes)m"
+    }
+
+    /// A plan as people write it: "max 20x" is "Max 20x".
+    public static func planName(_ plan: String) -> String {
+        plan.split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+    }
+}
