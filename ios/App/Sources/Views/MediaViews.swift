@@ -1,11 +1,14 @@
 import MuxscopeKit
 import QuickLook
 import SwiftUI
+import UIKit
 
-/// Loads a blob from the cache or the server.
+/// Loads a blob from the cache or the server. With `thumbnail`, a photo is
+/// ready once its thumbnail of that many pixels is too (see `Thumbnails`).
 struct BlobLoader<Content: View>: View {
     @Environment(AppModel.self) private var model
     let blob: Blob
+    var thumbnail: Int? = nil
     @ViewBuilder var content: (URL?, Bool) -> Content
     @State private var url: URL?
     @State private var finished = false
@@ -18,6 +21,7 @@ struct BlobLoader<Content: View>: View {
         content(url, finished)
             .task(id: "\(blob.id) \(model.isOnline)") {
                 if let cached = model.blobs.url(blob.id) {
+                    if let thumbnail { _ = await Thumbnails.load(cached, pixels: thumbnail) }
                     url = cached
                     finished = true
                     return
@@ -28,6 +32,7 @@ struct BlobLoader<Content: View>: View {
                     try? await Task.sleep(nanoseconds: pause * 1_000_000_000)
                     if Task.isCancelled { return }
                     if let loaded = await model.blobURL(blob.id) {
+                        if let thumbnail { _ = await Thumbnails.load(loaded, pixels: thumbnail) }
                         url = loaded
                         finished = true
                         return
@@ -127,12 +132,12 @@ struct ImageGrid: View {
     }
 
     func tile(_ blob: Blob) -> some View {
-        BlobLoader(blob: blob) { url, finished in
+        BlobLoader(blob: blob, thumbnail: Thumbnails.tile) { url, finished in
             // The image fills an overlay, so its own size never widens the tile.
             Color(uiColor: .secondarySystemBackground)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
-                    if let url, let image = UIImage(contentsOfFile: url.path) {
+                    if let url, let image = Thumbnails.image(url, pixels: Thumbnails.tile) {
                         Image(uiImage: image).resizable().scaledToFill()
                             .transition(.opacity)
                     } else if finished {
@@ -205,8 +210,8 @@ struct GalleryPage: View {
 
     var body: some View {
         BlobLoader(blob: blob) { url, finished in
-            if let url, let image = UIImage(contentsOfFile: url.path) {
-                ZoomableImage(image: image, close: close)
+            if let url {
+                FullImage(url: url, close: close)
             } else if finished {
                 Label("Unavailable", systemImage: "photo.badge.exclamationmark").foregroundStyle(.secondary)
             } else {
@@ -216,13 +221,78 @@ struct GalleryPage: View {
     }
 }
 
+/// A photo at full size, decoded off the main thread before it is shown.
+struct FullImage: View {
+    let url: URL
+    var close: () -> Void
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                ZoomableImage(image: image, close: close)
+            } else if failed {
+                Label("Unavailable", systemImage: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: url) {
+            let path = url.path
+            let loaded = await Task.detached(priority: .userInitiated) {
+                UIImage(contentsOfFile: path)?.preparingForDisplay()
+            }.value
+            image = loaded
+            failed = loaded == nil
+        }
+    }
+}
+
+/// Photos decoded at the size they are shown, off the main thread, and kept
+/// in memory: a tile never decodes a camera-sized image.
+enum Thumbnails {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 96 * 1024 * 1024
+        return cache
+    }()
+
+    private static func key(_ url: URL, _ pixels: Int) -> NSString { "\(pixels) \(url.path)" as NSString }
+
+    /// Long sides, in pixels, of a photo in a chat and in the chat's photo grid.
+    static let tile = 900
+    static let grid = 400
+
+    static func cached(_ url: URL, pixels: Int) -> UIImage? { cache.object(forKey: key(url, pixels)) }
+
+    /// The thumbnail, else the file itself, as when the cache let it go.
+    static func image(_ url: URL, pixels: Int) -> UIImage? {
+        cached(url, pixels: pixels) ?? UIImage(contentsOfFile: url.path)
+    }
+
+    static func load(_ url: URL, pixels: Int) async -> UIImage? {
+        if let hit = cached(url, pixels: pixels) { return hit }
+        let path = url.path
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let full = UIImage(contentsOfFile: path) else { return nil }
+            return PhotoPreparation.resize(full, maxDimension: CGFloat(pixels)).preparingForDisplay()
+        }.value
+        if let image {
+            cache.setObject(image, forKey: key(url, pixels), cost: Int(image.size.width * image.size.height * image.scale * image.scale) * 4)
+        }
+        return image
+    }
+}
+
 struct GalleryShare: View {
     @Environment(AppModel.self) private var model
     let blob: Blob?
 
     var body: some View {
-        if let blob, let url = model.blobs.url(blob.id), let image = UIImage(contentsOfFile: url.path) {
-            ShareLink(item: Image(uiImage: image), preview: SharePreview("Image", image: Image(uiImage: image)))
+        // The file itself: decoding it to share would hold up every redraw.
+        if let blob, let url = model.blobs.url(blob.id) {
+            ShareLink(item: url)
         }
     }
 }
@@ -242,11 +312,11 @@ struct ChatPhotos: View {
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 2)], spacing: 2) {
                     ForEach(images.reversed()) { blob in
-                        BlobLoader(blob: blob) { url, _ in
+                        BlobLoader(blob: blob, thumbnail: Thumbnails.grid) { url, _ in
                             Color(uiColor: .secondarySystemBackground)
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
-                                    if let url, let image = UIImage(contentsOfFile: url.path) {
+                                    if let url, let image = Thumbnails.image(url, pixels: Thumbnails.grid) {
                                         Image(uiImage: image).resizable().scaledToFill()
                                     }
                                 }

@@ -2,6 +2,7 @@ import Foundation
 import MuxscopeKit
 import Observation
 import SwiftUI
+import UIKit
 import UserNotifications
 
 /// Where navigation can go. A nil topic is the root Muxscope chat.
@@ -72,6 +73,8 @@ struct OutgoingAttachment: Equatable {
     var data: Data
     var fileName: String?
     var duration: Int?
+    /// A photo's small copy for the message box, made once when attached.
+    var preview: UIImage? = nil
 }
 
 @MainActor

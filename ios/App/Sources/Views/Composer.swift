@@ -286,7 +286,7 @@ struct AttachmentTray: View {
                 ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
                     ZStack(alignment: .topTrailing) {
                         Group {
-                            if attachment.kind == .photo, let image = UIImage(data: attachment.data) {
+                            if attachment.kind == .photo, let image = attachment.preview {
                                 Image(uiImage: image).resizable().scaledToFill()
                             } else {
                                 VStack(spacing: 4) {

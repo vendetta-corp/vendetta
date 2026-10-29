@@ -20,6 +20,8 @@ enum MediaError: LocalizedError {
 enum PhotoPreparation {
     static let maxBytes = 8 * 1024 * 1024
     static let maxDimension: CGFloat = 2560
+    /// The message box shows photos at 72 points.
+    static let previewDimension: CGFloat = 216
 
     static func jpeg(from data: Data) throws -> OutgoingAttachment {
         guard let image = UIImage(data: data) else { throw MediaError.unreadable }
@@ -33,7 +35,9 @@ enum PhotoPreparation {
         for _ in 0..<8 {
             let resized = resize(image, maxDimension: dimension)
             if let data = resized.jpegData(compressionQuality: quality), data.count <= maxBytes {
-                return OutgoingAttachment(kind: .photo, mime: "image/jpeg", data: data, fileName: nil, duration: nil)
+                return OutgoingAttachment(
+                    kind: .photo, mime: "image/jpeg", data: data, fileName: nil, duration: nil,
+                    preview: resize(resized, maxDimension: previewDimension))
             }
             image = resized
             dimension *= 0.75

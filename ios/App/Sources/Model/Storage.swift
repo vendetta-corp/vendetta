@@ -166,6 +166,9 @@ final class StatePersistence: @unchecked Sendable {
 final class BlobCache: @unchecked Sendable {
     let directory: URL
     private let lock = NSLock()
+    /// Each stored blob's file by ID, read from the directory once: views ask
+    /// on every redraw.
+    private var index: [String: URL]?
 
     init(directory: URL) {
         self.directory = directory
@@ -181,13 +184,30 @@ final class BlobCache: @unchecked Sendable {
         String(id.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" }.map(Character.init))
     }
 
-    private func files(_ id: String) -> [URL] {
-        let prefix = safe(id) + "."
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.filter { $0.hasPrefix(prefix) }.map { directory.appendingPathComponent($0) }
+    /// Under `lock`.
+    private func indexed() -> [String: URL] {
+        if let index { return index }
+        var found: [String: URL] = [:]
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
+            guard let dot = name.lastIndex(of: "."), dot > name.startIndex else { continue }
+            found[String(name[..<dot])] = directory.appendingPathComponent(name)
+        }
+        index = found
+        return found
     }
 
-    func url(_ id: String) -> URL? { lock.withLock { files(id).first } }
+    func url(_ id: String) -> URL? {
+        lock.withLock {
+            let key = safe(id)
+            guard let url = indexed()[key] else { return nil }
+            // The system may clear caches while the app runs.
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                index?[key] = nil
+                return nil
+            }
+            return url
+        }
+    }
 
     func has(_ id: String) -> Bool { url(id) != nil }
 
@@ -196,7 +216,10 @@ final class BlobCache: @unchecked Sendable {
         let ext = UTType(mimeType: mime)?.preferredFilenameExtension ?? "bin"
         let url = directory.appendingPathComponent("\(safe(id)).\(ext)")
         lock.withLock {
-            try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            guard (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+            else { return }
+            _ = indexed()
+            index?[safe(id)] = url
         }
         return url
     }
@@ -205,6 +228,7 @@ final class BlobCache: @unchecked Sendable {
         lock.withLock {
             try? FileManager.default.removeItem(at: directory)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            index = [:]
         }
     }
 }
