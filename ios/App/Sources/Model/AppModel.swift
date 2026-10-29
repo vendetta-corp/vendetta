@@ -154,6 +154,8 @@ final class AppModel {
     @ObservationIgnored private(set) var foreground = true
     /// When the app last left the foreground.
     @ObservationIgnored private var backgrounded: Date?
+    /// The count the app icon shows, set only when it changes.
+    @ObservationIgnored private var badge: Int?
     /// Callers waiting for the full state a refresh asked for.
     @ObservationIgnored private var refreshing: [CheckedContinuation<Bool, Never>] = []
     @ObservationIgnored private var refreshes = 0
@@ -297,7 +299,12 @@ final class AppModel {
         // A batch's events are applied in one pass, so views redraw once.
         let events = frame["type"] == "events" ? frame["events"].array ?? [] : [frame]
         for event in events { observeInspection(event) }
-        let effects = state.apply(frame)
+        // Applied to a copy and kept only when it changed something, so a frame
+        // that changes nothing, such as a pong, redraws no view and saves nothing.
+        let before = state
+        var next = state
+        let effects = next.apply(frame)
+        if next != before { state = next }
         applySuppression()
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
@@ -369,6 +376,7 @@ final class AppModel {
         if let voiceMode, let topic = voiceMode.topic, let state = state.topics[topic]?.state {
             voiceMode.agentState(state)
         }
+        guard state != before else { return }
         updateBadge()
         scheduleSave()
     }
@@ -646,7 +654,9 @@ final class AppModel {
     }
 
     func markRead(_ topic: String?) {
-        guard let upto = state.markAllRead(topic) else { return }
+        // Checked first: marking changes the state, which redraws every view.
+        guard let upto = state.unreadUpto(topic) else { return }
+        state.markRead(topic, upto: upto)
         send(["type": "read", "topic": topic.map(JSON.string) ?? .null, "upto": .string(String(upto))])
         updateBadge()
         scheduleSave()
@@ -680,7 +690,10 @@ final class AppModel {
     }
 
     private func updateBadge() {
-        UNUserNotificationCenter.current().setBadgeCount(state.totalUnread)
+        let count = state.totalUnread
+        guard count != badge else { return }
+        badge = count
+        UNUserNotificationCenter.current().setBadgeCount(count)
     }
 
     // MARK: Media and tasks
