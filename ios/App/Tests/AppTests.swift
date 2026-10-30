@@ -43,6 +43,11 @@ final class AppModelTests: XCTestCase {
         let tree = model.state.tree()
         XCTAssertEqual(tree.master?.id, "t-master")
         XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop"])
+        // A running chat carries the tool calls in flight, newest current.
+        let running = model.state.topics["t-running"]?.currentTool
+        XCTAssertEqual(running?.call, ToolCall(name: "Bash", detail: "cargo test -p scheduler retry -- --test-threads=1"))
+        XCTAssertEqual(running?.others, 1)
+        XCTAssertNil(model.state.topics["t-master"]?.currentTool)
     }
 
     func testSendingConfirmsDeliveryAndShowsTheReply() async {

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage(Appearance.key) private var appearance = Appearance.system
     @AppStorage(ChatView.foldKey) private var foldResponses = false
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolsKey) private var showTools = true
     @AppStorage(TopicListView.projectLimitKey) private var projectLimit = 5
 
     var body: some View {
@@ -68,10 +69,14 @@ struct SettingsView: View {
                     SettingsLabel("Show Thinking", symbol: "brain", color: .purple)
                 }
                 .accessibilityIdentifier("show-thinking")
+                Toggle(isOn: $showTools) {
+                    SettingsLabel("Show Current Tools", symbol: "wrench.and.screwdriver", color: .gray)
+                }
+                .accessibilityIdentifier("show-tools")
             } header: {
                 Text("Chats")
             } footer: {
-                Text("Each project lists this many agents before See all. What agents write between your prompt and their final reply folds into one row that still shows what they are working on; final replies are outlined. Thinking shows dimmed under its own label; this setting is this device's alone.")
+                Text("Each project lists this many agents before See all. What agents write between your prompt and their final reply folds into one row that still shows what they are working on; final replies are outlined. Thinking shows dimmed under its own label, and a working agent's current tool call in the bar above the message box; these two settings are this device's alone.")
             }
             Section {
                 switch notifications {
