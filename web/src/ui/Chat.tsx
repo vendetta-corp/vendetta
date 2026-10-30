@@ -2,7 +2,7 @@
 import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Gauge, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
@@ -11,6 +11,8 @@ import { Markdown, StyledText } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
 import { ChatPhotos } from "./Media";
 import { MessageRow } from "./MessageRow";
+import { PageViewer } from "./Pages";
+import { PinnedStrip } from "./Pins";
 import { renameConfirmation } from "./Sidebar";
 import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";
@@ -92,6 +94,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [pending, setPending] = useState<Outgoing[]>([]);
   const [dropping, setDropping] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
+  const [pinned, setPinned] = useState<Pin>();
+  const pinsRef = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
@@ -171,6 +175,22 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     if (column.current) observer.observe(column.current);
     return () => observer.disconnect();
   }, [scrollToBottom, known]);
+  // The pinned strip comes and goes above the messages: scrolled up, the
+  // reader's place stays where it was on screen; at the end, the end does.
+  useEffect(() => {
+    const strip = pinsRef.current;
+    const el = scroller.current;
+    if (!strip || !el) return;
+    let height = strip.getBoundingClientRect().height;
+    const observer = new ResizeObserver(() => {
+      const next = strip.getBoundingClientRect().height;
+      const change = next - height;
+      height = next;
+      if (change && !bottom.current) el.scrollTop += change;
+    });
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [known]);
   // Opening settles over a moment; follow it while still at the bottom.
   useEffect(() => {
     const timers = [100, 350, 800].map((ms) => setTimeout(() => bottom.current && scrollToBottom(), ms));
@@ -316,6 +336,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         </div>
         {menu.at && <Menu items={menuItems} at={menu.at} onClose={menu.close} />}
       </header>
+      <div ref={pinsRef}>{topic && info?.pins?.length ? <PinnedStrip topic={topic} pins={info.pins} onOpen={setPinned} /> : null}</div>
       {finding !== null && (
         <FindBar
           query={finding}
@@ -451,6 +472,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       {photos && <ChatPhotos images={gallery} onClose={() => setPhotos(false)} />}
       {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
       {usage && topic && <UsageDialog topic={topic} onClose={closeUsage} />}
+      {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
   );
