@@ -1,0 +1,125 @@
+// Agents' interactive pages: which page a blob is, a chat's pins, what a page
+// sent and the agent's answer, and the document a page runs in.
+import { type Message, type Pin, latestLine } from "./models";
+
+/** A page's saved state is at most this many bytes of JSON. */
+export const PAGE_STATE_LIMIT = 256 * 1024;
+
+/** How long after the owner's tap or key press a page may send. */
+export const PAGE_SEND_WINDOW = 5_000;
+
+/** A page's name, its file name without `.html`, which its pin keeps as the agent rewrites it. */
+export function pageName(blob: { fileName?: string }): string | undefined {
+  return blob.fileName?.replace(/\.html?$/i, "") || undefined;
+}
+
+/** The page's `<title>`, or else its file name made readable. */
+export function pageTitle(html: string, fileName = "Page"): string {
+  const match = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
+  const title = match?.[1]?.trim();
+  if (title) return title;
+  const words = fileName.replace(/\.html?$/i, "").replace(/^\d{4}-\d{2}-\d{2}-/, "").replace(/[-_]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : "Page";
+}
+
+/** This page's pin in a chat, by its name, or by its blob when it has none. */
+export function pinOf(pins: Pin[] | undefined, blob: { id: string; fileName?: string }): Pin | undefined {
+  const name = pageName(blob);
+  return pins?.find((pin) => (name ? pin.page === name : pin.blob === blob.id));
+}
+
+/** Pins newest first, as the strip lists them. */
+export function newestFirst(pins: Pin[]): Pin[] {
+  return pins.slice().reverse();
+}
+
+/** What a page sent and the agent's answer so far, from the chat's messages. */
+export interface Exchange {
+  /** The message as the chat holds it: sending, then delivered. */
+  sent?: Message;
+  /** The newest line of the agent's work since, while it has no reply. */
+  working?: string;
+  /** What the agent said back: its final reply, or a notice. */
+  reply?: Message;
+}
+
+/**
+ * The exchange a page started with the message sent under `clientId`: the
+ * agent's messages after it, up to the owner's next one.
+ */
+export function exchange(list: Message[], clientId: string): Exchange {
+  const index = list.findIndex((m) => m.from === "owner" && m.clientId === clientId);
+  if (index < 0) return {};
+  const after: Message[] = [];
+  for (const message of list.slice(index + 1)) {
+    if (message.from === "owner") break;
+    after.push(message);
+  }
+  const reply = after.findLast((m) => m.format !== "progress" && !!(m.text || m.blobs.length));
+  const progress = after.findLast((m) => m.format === "progress");
+  const working = !reply && progress ? latestLine(progress) || undefined : undefined;
+  return { sent: list[index], working, reply };
+}
+
+/** Whether a page's value fits as saved state: JSON, and small enough. */
+export function stateProblem(value: unknown): string | undefined {
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    return "The page's state must be plain JSON";
+  }
+  if (text === undefined) return "The page's state must be plain JSON";
+  if (new TextEncoder().encode(text).length > PAGE_STATE_LIMIT) return "The page's state is larger than 256 KiB";
+  return undefined;
+}
+
+const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+
+/**
+ * The script every page runs first. It offers `muxscope.send(text)` and
+ * `muxscope.state`, and keeps the `webkit.messageHandlers.muxscope` handler
+ * the skill used. Requests travel on a private channel the page's own code
+ * never sees: the script removes itself before the page runs, so the token
+ * that opened the channel is gone too. A send counts only within five
+ * seconds of the owner's own click or key press on the page.
+ */
+export function pageScript(token: string): string {
+  return `(function(){
+var token=${JSON.stringify(token)},window_=${PAGE_SEND_WINDOW},channel=new MessageChannel(),port=channel.port1,seq=0,waiting={},touched=0;
+var me=document.currentScript;if(me&&me.parentNode)me.parentNode.removeChild(me);
+parent.postMessage({muxscopePage:token,kind:"hello"},"*",[channel.port2]);
+function note(e){if(e.isTrusted)touched=Date.now()}
+addEventListener("click",note,true);addEventListener("keydown",note,true);
+port.onmessage=function(e){var d=e.data||{},w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Muxscope refused it"))};
+function call(method,fields){return new Promise(function(resolve,reject){var id=String(++seq);waiting[id]={resolve:resolve,reject:reject};var m={id:id,method:method};for(var k in fields)m[k]=fields[k];port.postMessage(m)})}
+function send(text){
+if(typeof text!=="string"||!text.trim())return Promise.reject(new Error("muxscope.send needs text"));
+if(!touched||Date.now()-touched>window_)return Promise.reject(new Error("muxscope.send works only within 5 seconds of a tap or key press on the page"));
+return call("send",{text:text});
+}
+function save(value){var json;try{json=JSON.stringify(value)}catch(e){return Promise.reject(new Error("muxscope.state.save takes plain JSON"))}if(json===undefined)return Promise.reject(new Error("muxscope.state.save takes plain JSON"));return call("save",{json:json})}
+function load(){return call("load",{})}
+var api={send:send,state:Object.freeze({load:load,save:save})};
+window.muxscope=Object.freeze(api);
+var handler={postMessage:function(m){if(m&&typeof m.reply==="string")send(m.reply).catch(function(e){console.warn(e.message)})}};
+window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};
+window.webkit.messageHandlers.muxscope=handler;
+function size(){port.postMessage({method:"height",height:Math.ceil(document.documentElement.getBoundingClientRect().height)})}
+document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(a&&a.getAttribute("href").charAt(0)!=="#")e.preventDefault()},true);
+document.addEventListener("submit",function(e){e.preventDefault()},true);
+addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)});
+})();`;
+}
+
+/**
+ * A page as it runs: sandboxed with no network, an opaque origin, inline code
+ * only, and the script above ahead of anything the page has.
+ */
+export function pageDocument(html: string, token: string): string {
+  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>${pageScript(token)}</script>`;
+  // `<head>`, never `<header>`.
+  if (/<head(\s[^>]*)?>/i.test(html)) return html.replace(/<head(\s[^>]*)?>/i, (m) => m + head);
+  if (/<html(\s[^>]*)?>/i.test(html)) return html.replace(/<html(\s[^>]*)?>/i, (m) => `${m}<head>${head}</head>`);
+  return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
+}

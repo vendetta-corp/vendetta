@@ -157,3 +157,63 @@ describe("slash commands", () => {
     expect(commandRequests(sent)).toHaveLength(3);
   });
 });
+
+describe("pages", () => {
+  it("sends from a page with its blob, shows its title at once, and settles when Muxscope takes it", async () => {
+    const { store, sent, receive } = connected();
+    const { clientId, accepted } = store.sendFromPage("t1", " 3 sets of squats ", { blob: "b7", title: "Training log" });
+    expect(sent).toEqual([{ type: "send", client_id: clientId, topic: "t1", text: "3 sets of squats", page: "b7" }]);
+    expect(store.state.messages.t1[0]).toMatchObject({ page: "Training log", delivery: "sending", text: "3 sets of squats" });
+    receive({ type: "sent", client_id: clientId, id: "77" });
+    expect(await accepted).toEqual({ kind: "done", value: "77" });
+  });
+
+  it("fails a page's send that Muxscope refuses, or that cannot leave, and never resends it", async () => {
+    const { store, sent, receive } = connected();
+    const refused = store.sendFromPage("t1", "hi", { blob: "b7", title: "Log" });
+    receive({ type: "send_failed", client_id: refused.clientId, message: "Unknown page" });
+    expect(await refused.accepted).toEqual({ kind: "failed", message: "Unknown page" });
+    const offline = new AppStore().sendFromPage("t1", "hi", { blob: "b7", title: "Log" });
+    expect(await offline.accepted).toMatchObject({ kind: "failed" });
+    expect(await store.sendFromPage("t1", "  ", { blob: "b7", title: "Log" }).accepted).toMatchObject({ kind: "failed" });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("reads a page's send as uncertain when the connection drops first", async () => {
+    const { store } = connected();
+    const pending = store.sendFromPage("t1", "hi", { blob: "b7", title: "Log" });
+    (store as unknown as { linkChanged: (s: { kind: string }) => void }).linkChanged({ kind: "connecting" });
+    expect(await pending.accepted).toMatchObject({ kind: "uncertain" });
+  });
+
+  it("pins, unpins, loads, and saves through the page request", async () => {
+    const { store, sent, receive } = connected();
+    const answer = (index: number, fields: Record<string, unknown> = {}) => receive({ type: "page_result", request: sent[index].request, ok: true, ...fields });
+    const pinned = store.pinPage("t1", "b7");
+    answer(0);
+    expect(await pinned).toBe(true);
+    const unpinned = store.unpinPage("t1", "2026-10-31-log");
+    answer(1);
+    expect(await unpinned).toBe(true);
+    const loaded = store.loadPageState("b7");
+    answer(2, { data: { sets: [] } });
+    expect(await loaded).toEqual({ kind: "done", value: { sets: [] } });
+    const saved = store.savePageState("b7", { sets: [8] });
+    answer(3);
+    expect(await saved).toEqual({ kind: "done", value: null });
+    expect(sent.map(({ type, action, args }) => ({ type, action, args }))).toEqual([
+      { type: "page", action: "pin", args: { topic: "t1", blob: "b7" } },
+      { type: "page", action: "unpin", args: { topic: "t1", page: "2026-10-31-log" } },
+      { type: "page", action: "load", args: { blob: "b7" } },
+      { type: "page", action: "save", args: { blob: "b7", data: { sets: [8] } } },
+    ]);
+  });
+
+  it("shows a refused pin as an error", async () => {
+    const { store, sent, receive } = connected();
+    const refused = store.pinPage("t1", "b7");
+    receive({ type: "page_result", request: sent[0].request, ok: false, message: "A chat keeps at most ten pins" });
+    expect(await refused).toBe(false);
+    expect(store.toast).toMatchObject({ text: "A chat keeps at most ten pins", error: true });
+  });
+});
