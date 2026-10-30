@@ -68,7 +68,11 @@ Events (`type`):
   `state` is `running`, lists the tool calls the agent has started and not yet
   finished, oldest first, each `{name,detail?}` as in `⏺ Bash(cargo test)`;
   a `topic` event follows each change. It is live state, never history, for
-  each device to show or hide.
+  each device to show or hide. `pins` lists the pages pinned to the chat in the
+  order they were pinned, each `{page,title,blob}`: `page` is the page's file
+  name without `.html`, kept as the agent rewrites the page; `title` its
+  `<title>` or readable file name; `blob` the ID `fetch` returns its current
+  content for.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `messages` `{messages}`: a conversation's transcript history, added at once.
@@ -82,8 +86,12 @@ Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
-`links` (web links in the text), and `same`, content keys: a history copy
-sharing one with a live message is the same message. Clients derive what agent
+`links` (web links in the text), `same`, content keys: a history copy
+sharing one with a live message is the same message, `alert`, and `page`.
+`alert` (`ping`, `chime`, `bell`, or `alarm`) marks an agent's alert: clients
+play that sound when the message arrives as a live event no more than a minute
+after its `ts`, even with notifications muted, and never for a snapshot or
+history copy. `page` is the title of the page an owner message was sent from. Clients derive what agent
 text reads aloud when they read it, as `fixtures/speakable.json` shows.
 
 The server prepares what clients show:
@@ -121,7 +129,7 @@ with the state clients must reach.
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data,file_name?,duration?}]}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data,file_name?,duration?}], page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `press {topic, message, data}` | later `toast {text}` and router output |
 | `read {topic, upto}` | `read` event |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id` |
@@ -133,6 +141,7 @@ with the state clients must reach.
 | `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
 | `narrate {request, text}` | `narration_part {request, index, mime, data, length}` per piece, then `narration_result {request, ok, parts?, message?}` |
 | `agents {request, action, args?}` | later `agents_result` |
+| `page {request, action, args}` | `page_result {request, ok, data?, message?}` |
 | `ping` | `pong` |
 
 `mentions` lists the agent chats (`{kind:"agent", id}`) and hub tasks
@@ -301,5 +310,33 @@ the end of a reply. A final reply's links to `.html` files inside that folder
 `mime: "text/html"` on the message; other transports keep the link. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes. Clients
-render pages without network access and may offer the page a `muxscope`
-script message handler whose `{reply: text}` fills the composer.
+render pages without network access or storage of their own, and give each
+page this script API:
+
+- `muxscope.send(text)` sends `text` to the chat's agent as the owner, as `send`
+  with `page` set to the page's blob ID; it works only within five seconds of
+  the owner's tap or key press on the page, and resolves once the server
+  accepts it. The chat shows the message with the page's title as its `page`;
+  the agent gets it after a line naming the page and its file. The viewer
+  shows what was sent and the agent's reply as it comes. The older
+  `webkit.messageHandlers.muxscope.postMessage({reply: text})` does the same.
+- `muxscope.state.load()` resolves to the page's saved JSON value, or `null`;
+  `muxscope.state.save(value)` replaces it, up to 256 KiB. The server keeps it
+  beside the page as `<page>.state.json`, so the agent can read it and every
+  device sees the same.
+
+`page` actions take a page by any of its blob IDs:
+
+- `pin {topic, blob}` pins the page to that chat (at most ten; pinning again
+  does nothing) and `unpin {topic, page}` removes it; both answer with a
+  `topic` event. Pins are kept across restarts.
+- `load {blob}` answers with `data`, the saved value or `null`; `save {blob,
+  data}` saves it.
+
+### Alerts
+
+An agent sounds an alert with `muxscope alert TEXT [--in DURATION | --at TIME]
+[--sound ping|chime|bell|alarm]`, now or up to a day ahead. When it is due, its
+chat gets an agent message with that text and `alert` set, which counts as
+unread, and devices not in the foreground get a time-sensitive push with the
+alert's sound.

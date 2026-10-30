@@ -500,6 +500,7 @@ impl State {
             } else {
                 Vec::new()
             },
+            pins: Vec::new(),
         }
     }
 

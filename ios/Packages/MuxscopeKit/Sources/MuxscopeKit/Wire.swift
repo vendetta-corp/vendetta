@@ -178,6 +178,14 @@ public enum WireOutcome: String, Codable, Equatable, Sendable {
 	case rejected
 }
 
+/// The sounds an agent's alert can make.
+public enum WireAlertSound: String, Codable, Equatable, Sendable {
+	case ping
+	case chime
+	case bell
+	case alarm
+}
+
 public struct WireMessage: Codable, Equatable, Sendable {
 	public let id: String
 	/// Absent for the root chat.
@@ -212,8 +220,13 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// Content keys: a history message sharing one with a live message is
 	/// the same message.
 	public let same: [String]?
+	/// An agent's alert: clients play this sound when the message arrives
+	/// live, even with notifications muted.
+	public let alert: WireAlertSound?
+	/// The title of the page an owner message was sent from.
+	public let page: String?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -238,6 +251,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.history = history
 		self.links = links
 		self.same = same
+		self.alert = alert
+		self.page = page
 	}
 }
 
@@ -287,6 +302,23 @@ public struct WireToolCall: Codable, Equatable, Sendable {
 	}
 }
 
+/// A page pinned to a chat, as its file now is.
+public struct WirePin: Codable, Equatable, Sendable {
+	/// The page's file name without `.html`; it stays the same as the agent
+	/// rewrites the page.
+	public let page: String
+	/// The page's `<title>`, or its file name made readable.
+	public let title: String
+	/// The blob ID `fetch` returns the page's current content for.
+	public let blob: String
+
+	public init(page: String, title: String, blob: String) {
+		self.page = page
+		self.title = title
+		self.blob = blob
+	}
+}
+
 /// An agent chat.
 public struct WireTopic: Codable, Equatable, Sendable {
 	public let id: String
@@ -303,8 +335,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// The tool calls the running agent has started and not yet finished,
 	/// oldest first: live state, never history.
 	public let tools: [WireToolCall]?
+	/// The pages pinned to this chat, in the order they were pinned.
+	public let pins: [WirePin]?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -314,6 +348,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.created_ms = created_ms
 		self.avatar = avatar
 		self.tools = tools
+		self.pins = pins
 	}
 }
 
