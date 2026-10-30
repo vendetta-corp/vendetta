@@ -66,6 +66,40 @@ export interface Topic {
   createdMs: number;
   /** The picture the owner chose, shown in place of the chat's initials. */
   avatar?: Avatar;
+  /** The tool calls the running agent has in flight, oldest first: live state, never history. */
+  tools?: ToolCall[];
+}
+
+/** One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`. */
+export interface ToolCall {
+  name: string;
+  /** Its most telling input, on one line. */
+  detail?: string;
+}
+
+function parseTools(value: unknown): ToolCall[] {
+  return arr(value).flatMap((entry): ToolCall[] => {
+    const fields = obj(entry);
+    const name = str(fields.name)?.trim();
+    const detail = str(fields.detail)?.trim();
+    return name ? [detail ? { name, detail } : { name }] : [];
+  });
+}
+
+/** The tool calls a chat's agent has in flight, oldest first; none unless it is running. */
+export function inFlight(topic?: Topic): ToolCall[] {
+  return topic?.state === "running" ? (topic.tools ?? []) : [];
+}
+
+/** What the working line shows of the calls in flight: the newest, and how many more there are. */
+export function currentTool(tools: ToolCall[]): { call: ToolCall; more: number } | undefined {
+  const call = tools.at(-1);
+  return call && { call, more: tools.length - 1 };
+}
+
+/** A tool call as Claude Code writes it: `Bash(cargo test)`. */
+export function toolText(call: ToolCall): string {
+  return call.detail ? `${call.name}(${call.detail})` : call.name;
 }
 
 /** A chat's picture: an emoji, or an image blob `fetch` returns. */
@@ -83,6 +117,7 @@ export function parseAvatar(value: unknown): Avatar | undefined {
 
 export function fromWireTopic(topic: Wire.Topic): Topic {
   const avatar = parseAvatar(topic.avatar);
+  const tools = parseTools(topic.tools);
   return {
     id: topic.id,
     title: topic.title,
@@ -92,6 +127,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     read: Number(topic.read) || 0,
     createdMs: topic.created_ms,
     ...(avatar ? { avatar } : {}),
+    ...(tools.length ? { tools } : {}),
   };
 }
 

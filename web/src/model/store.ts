@@ -205,6 +205,8 @@ export class AppStore {
   foldResponses: boolean = readLocal("foldResponses", false);
   /** The agent's thinking shows in chats, styled apart; this device's choice. */
   showThinking: boolean = readLocal("showThinking", true);
+  /** A running agent's tool calls in flight show in its chat's working line; this device's choice. */
+  showCurrentTools: boolean = readLocal("showCurrentTools", true);
   /** Chats a project lists before "See all"; 0 lists them all. */
   projectLimit: number = readLocal("projectLimit", 5);
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
@@ -783,6 +785,12 @@ export class AppStore {
   setShowThinking(value: boolean) {
     this.showThinking = value;
     writeLocal("showThinking", value);
+    this.changed();
+  }
+
+  setShowCurrentTools(value: boolean) {
+    this.showCurrentTools = value;
+    writeLocal("showCurrentTools", value);
     this.changed();
   }
 

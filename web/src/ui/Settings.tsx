@@ -1,5 +1,5 @@
 // Settings and pairing.
-import { Bell, BellOff, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
+import { Bell, BellOff, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
@@ -144,6 +144,7 @@ export function Settings() {
   const appearance = useApp((s) => s.appearance);
   const foldResponses = useApp((s) => s.foldResponses);
   const showThinking = useApp((s) => s.showThinking);
+  const showCurrentTools = useApp((s) => s.showCurrentTools);
   const projectLimit = useApp((s) => s.projectLimit);
   const notifications = useApp((s) => s.notificationsEnabled);
   const narration = useApp((s) => s.state.narration);
@@ -236,6 +237,14 @@ export function Settings() {
                 <span className="small muted">The agent’s reasoning between replies, set apart and never read aloud. Only this browser; the other apps choose for themselves.</span>
               </div>
               <Switch checked={showThinking} label="Show thinking" onChange={(on) => store.setShowThinking(on)} />
+            </div>
+            <div className="setting">
+              <Wrench size={18} aria-hidden />
+              <div className="setting__text">
+                <strong>Show current tools</strong>
+                <span className="small muted">A running agent’s tool call in flight, in the line above the message box. Only this browser; the other apps choose for themselves.</span>
+              </div>
+              <Switch checked={showCurrentTools} label="Show current tools" onChange={(on) => store.setShowCurrentTools(on)} />
             </div>
           </section>
           <section className="panel">

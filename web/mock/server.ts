@@ -33,7 +33,8 @@ const groups = [
 
 const topics: Record<string, J> = {
   master: { id: "master", title: "Master", state: "idle", master: true, read: "0", created_ms: now - 600 * minute },
-  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, read: "0", created_ms: now - 90 * minute },
+  // Running, with a tool call in flight: live state that never shows in its messages.
+  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
   t2: { id: "t2", title: "Fix the HUD resize", state: "question", group: "g-mux", master: false, read: "0", created_ms: now - 200 * minute },
   t3: { id: "t3", title: "Release notes", state: "approval", group: "g-mux", master: false, read: "0", created_ms: now - 300 * minute },
   t4: { id: "t4", title: "Checkout copy", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 400 * minute },
@@ -513,7 +514,17 @@ function snapshot(known: Set<string> = new Set()): J {
 }
 
 function setState(topic: string, state: string) {
-  topics[topic] = { ...topics[topic], state };
+  // Tool calls are in flight only while the agent runs.
+  const { tools, ...rest } = topics[topic];
+  topics[topic] = state === "running" && tools?.length ? { ...rest, state, tools } : { ...rest, state };
+  emit({ type: "topic", topic: topics[topic] });
+}
+
+/** The running agent's tool calls in flight, oldest first; a topic event follows each change. */
+function setTools(topic: string, tools: J[]) {
+  if (topics[topic]?.state !== "running") return;
+  const { tools: _, ...rest } = topics[topic];
+  topics[topic] = tools.length ? { ...rest, tools } : rest;
   emit({ type: "topic", topic: topics[topic] });
 }
 
@@ -534,6 +545,8 @@ function turn(topic: string, prompt: string) {
     setTimeout(() => {
       last = derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() });
       emit({ type: "edit", message: last });
+      // The read starts with the first step and finishes with the second.
+      setTools(topic, i === 0 ? [{ name: "Read", detail: "src/ui.rs" }] : []);
     }, 700 + i * 900),
   );
   setTimeout(() => {
@@ -961,11 +974,19 @@ Bun.serve({
       add({ topic: url.searchParams.get("topic"), from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Missed reply" });
       return new Response("added");
     }
+    if (url.pathname === "/tools") {
+      // A running agent's tool calls in flight change: `tools` is their JSON list, none when left out.
+      const topic = url.searchParams.get("topic") ?? "";
+      if (topics[topic]?.state !== "running") return new Response("not running", { status: 409 });
+      setTools(topic, JSON.parse(url.searchParams.get("tools") ?? "[]"));
+      return new Response("set");
+    }
     if (url.pathname === "/exit") {
       // An agent exits on its own.
       const topic = topics[url.searchParams.get("topic") ?? ""];
       if (!topic) return new Response("no such topic", { status: 404 });
       topic.state = "exited";
+      delete topic.tools;
       emit({ type: "topic", topic });
       return new Response("exited");
     }
@@ -1048,7 +1069,23 @@ Bun.serve({
   },
 });
 
-// Keep the list alive: the running agent finishes its turn a little later.
+// Keep the list alive: the running agent's tool calls start and finish, one at a time or two at once.
+const toolCycle: J[][] = [
+  [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }],
+  [],
+  [{ name: "Edit", detail: "web/src/ui/Bars.tsx" }],
+  [{ name: "Edit", detail: "web/src/ui/Bars.tsx" }, { name: "Read", detail: "web/src/styles/app.css" }],
+  [{ name: "Read", detail: "web/src/styles/app.css" }],
+  [{ name: "Grep", detail: "working__tool in web/src" }],
+];
+if (!process.env.MOCK_QUIET) {
+  let next = 1;
+  const cycle = setInterval(() => {
+    if (topics.t1?.state !== "running") return clearInterval(cycle);
+    setTools("t1", toolCycle[next++ % toolCycle.length]);
+  }, 3000);
+}
+// And finishes its turn a little later.
 if (!process.env.MOCK_QUIET) setTimeout(() => {
   emit({ type: "message", message: add({ topic: "t1", from: "agent", ts: Date.now(), text: "The composer is wired. Voice notes record as WAV and send in one tap." }) });
   setState("t1", "idle");

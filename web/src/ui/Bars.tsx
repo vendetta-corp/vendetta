@@ -3,13 +3,13 @@
 import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
-import type { Message } from "../kit/models";
+import { type Message, type ToolCall, currentTool, toolText } from "../kit/models";
 import { clock } from "../kit/time";
 import { Speaker } from "../model/speech";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner, cx } from "./common";
-import { StyledText } from "./Markdown";
+import { StyledText, ToolLine } from "./Markdown";
 import { PlanView } from "./MessageRow";
 
 export function ConnectionBanner() {
@@ -102,20 +102,21 @@ export function Dots() {
   );
 }
 
-/** The agent's working state: one line with the plan's progress, expanding to the whole plan. */
-export function WorkingBar({ status, accessory }: { status?: Message; accessory?: ReactNode }) {
+/** The agent's working state: one line with the plan's progress and the tool call in flight, expanding to the whole plan. */
+export function WorkingBar({ status, tools = [], accessory }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode }) {
   const [expanded, setExpanded] = useState<boolean>(() => readLocal("workingBarExpanded", false));
   const summary = status?.plan;
   const footer = status?.footer;
   const plan = summary ?? footer;
   const items = summary?.phases.flatMap((phase) => phase.items) ?? [];
   const current = items.find((i) => i.status === "active") ?? items.find((i) => i.status === "pending");
+  const tool = currentTool(tools);
   return (
     <div className="working">
       <div className="working__line">
         <button
           type="button"
-          className="working__toggle"
+          className={cx("working__toggle", tool && "has-tool")}
           disabled={!plan}
           aria-expanded={plan ? expanded : undefined}
           onClick={() => {
@@ -127,12 +128,13 @@ export function WorkingBar({ status, accessory }: { status?: Message; accessory?
           <span className="working__label">Working</span>
           {summary && summary.total > 0 && (
             <>
-              <span className="num muted">
+              <span className="working__count num muted">
                 {summary.done}/{summary.total}
               </span>
               {current && <span className="working__step">{current.text}</span>}
             </>
           )}
+          {tool && <ToolLine className="working__tool" name={tool.call.name} detail={tool.call.detail} more={tool.more} title={tools.map(toolText).join("\n")} />}
           {plan && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
         </button>
         {accessory}
