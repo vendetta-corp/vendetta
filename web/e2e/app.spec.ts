@@ -1210,6 +1210,34 @@ test("opens a chat fully scrolled to its newest message", async ({ page }) => {
   expect(last!.y + last!.height).toBeLessThanOrEqual(composer!.y);
 });
 
+test("a chat opened from a link keeps its end in view as content grows there", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const scroller = page.locator(".chat__scroll");
+  await expect(page.locator(".message").last()).toBeVisible();
+  await page.waitForTimeout(1000);
+  await page.locator(".chat__item").last().evaluate((el) => ((el as HTMLElement).style.paddingBottom = "160px"));
+  await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+});
+
+test("a thinking block opened at the end grows in place, below what shows", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const scroller = page.locator(".chat__scroll");
+  await expect(page.locator(".message").last()).toBeVisible();
+  await page.waitForTimeout(1000);
+  const thinking = page.locator(".message--thinking").first().getByRole("group", { name: "Thinking" });
+  const view = (await scroller.boundingBox())!;
+  const before = (await thinking.boundingBox())!;
+  expect(before.y).toBeGreaterThanOrEqual(view.y);
+  expect(before.y + before.height).toBeLessThanOrEqual(view.y + view.height);
+  await thinking.locator(".thinking__text").click();
+  await expect(thinking.locator(".thinking__text")).not.toHaveClass(/is-clamped/);
+  await page.waitForTimeout(300);
+  expect((await thinking.boundingBox())!.y).toBeCloseTo(before.y, 0);
+  // It grew below what shows.
+  const gap = await scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  expect(gap).toBeGreaterThan(0);
+});
+
 test("opens a conversation link that arrives before the connection", async ({ page }) => {
   await open(page, "#/tasks");
   const hash = await page.evaluate(async () => {

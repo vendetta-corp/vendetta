@@ -94,6 +94,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const column = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
+  // Until then, a size change is a row the reader opened or closed.
+  const held = useRef(0);
   const menu = useMenu();
 
   const list = all ?? [];
@@ -150,14 +152,24 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     if (store.isViewing(topic)) store.markRead(topic);
   }, [lastId, topic]);
   // The bars beneath and late content (images, code, fonts) change heights; keep the bottom in view.
+  // A row the reader opens or closes grows in place, below what shows. A chat
+  // opened before its agent is known shows its messages only once it is.
+  const known = !topic || info !== undefined;
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => bottom.current && scrollToBottom());
+    const observer = new ResizeObserver(() => {
+      if (Date.now() < held.current) {
+        // No scroll reports where that left the reader.
+        const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        bottom.current = near;
+        setAtBottom(near);
+      } else if (bottom.current) scrollToBottom();
+    });
     observer.observe(el);
     if (column.current) observer.observe(column.current);
     return () => observer.disconnect();
-  }, [scrollToBottom]);
+  }, [scrollToBottom, known]);
   // Opening settles over a moment; follow it while still at the bottom.
   useEffect(() => {
     const timers = [100, 350, 800].map((ms) => setTimeout(() => bottom.current && scrollToBottom(), ms));
@@ -323,6 +335,9 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       <div
         className="chat__scroll"
         ref={scroller}
+        onClickCapture={(e) => {
+          if ((e.target as Element).closest(".thinking.is-toggle, .more-button, .folded")) held.current = Date.now() + 1000;
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
           const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
