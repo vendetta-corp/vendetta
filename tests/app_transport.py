@@ -7,7 +7,8 @@ Uses isolated state, a loopback port, and no credentials, tmux server, or
 network. Pairs with the CLI, resumes with the issued token, sends a root
 command through the router, catches up on missed events in one batch, checks
 that message text never reaches disk, lists an owned agent's chat commands,
-gives its chat an emoji and an image picture, stops that agent through the
+gives its chat an emoji and an image picture, pins a page to it, saves and
+loads the page's state, sends from the page, stops that agent through the
 app, deletes the exited conversation from history with its app chat and
 picture, and revokes the device.
 """
@@ -213,6 +214,7 @@ def delete_history(client, env, root):
         print(f'PASS a rename retitles the chat in {time.monotonic() - started:.2f}s')
         chat_commands(agents, chat)
         picture = chat_pictures(agents, client, seen, env, chat)
+        page_api(client, seen, env, chat)
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
         try:
@@ -291,6 +293,83 @@ def chat_pictures(agents, client, seen, env, chat):
     assert refused['type'] == 'error', refused
     print('PASS a chat shows an emoji, then an image picture fetched back whole from a private file')
     return files[0]
+
+
+PAGE_SENTINEL = 'page smoke private sentinel'
+
+
+def page_api(client, seen, env, chat):
+    """A page pins to a chat by its blob, keeps its JSON state beside it, follows
+    a rewrite, and sends text the chat shows with the page's title."""
+    pages = Path(env['XDG_STATE_HOME']) / 'muxscope/pages'
+    pages.mkdir(parents=True, exist_ok=True)
+    counter = iter(range(1000))
+
+    def write(html):
+        (pages / 'smoke-tracker.html').write_bytes(html)
+        return 'p' + hashlib.sha256(html).hexdigest()[:16] + '.smoke-tracker'
+
+    def page(action, args):
+        request = f'page-{next(counter)}'
+        client.send({'type': 'page', 'request': request, 'action': action, 'args': args})
+        return client.until(lambda f: seen.append(f) or (f['type'] in ('page_result', 'error')
+                                                         and request in (f.get('request'), f.get('id'))),
+                            f'page {action} reply')
+
+    def shown(pins):
+        matches = lambda f: f['type'] == 'topic' and f['topic']['id'] == chat and f['topic'].get('pins', []) == pins
+        if not any(matches(f) for f in seen):
+            client.until(lambda f: seen.append(f) or matches(f), f'the chat did not show pins {pins}', timeout=10)
+
+    first = write(b'<!doctype html><html><head><title>Smoke &amp; Tracker</title></head><body>1</body></html>')
+    reply = page('pin', {'topic': chat, 'blob': first})
+    assert reply['type'] == 'page_result' and reply['ok'], reply
+    shown([{'page': 'smoke-tracker', 'title': 'Smoke & Tracker', 'blob': first}])
+    reply = page('load', {'blob': first})
+    assert reply['ok'] and 'data' in reply and reply['data'] is None, reply
+    data = {'sets': [{'exercise': 'EZ curl', 'kg': 32.5, 'reps': 12}]}
+    assert page('save', {'blob': first, 'data': data})['ok']
+    state = pages / 'smoke-tracker.state.json'
+    assert json.loads(state.read_text()) == data and state.stat().st_mode & 0o777 == 0o600
+    assert page('load', {'blob': first})['data'] == data
+    refused = page('save', {'blob': first, 'data': 'x' * (256 * 1024)})
+    assert not refused['ok'] and '256 KiB' in refused['message'], refused
+    for blob in ('p0011223344556677../escape', 'p0011223344556677.missing'):
+        refused = page('load', {'blob': blob})
+        assert not refused['ok'], refused
+    print('PASS a page pins to its chat and saves its state beside it')
+
+    # The agent rewrites the page: the pin follows with a blob for the new content,
+    # and the old blob still names the page's state.
+    second = write(b'<!doctype html><html><head><title>Smoke tracker v2</title></head><body>2</body></html>')
+    shown([{'page': 'smoke-tracker', 'title': 'Smoke tracker v2', 'blob': second}])
+    client.send({'type': 'fetch', 'blob': second, 'request': 'page'})
+    blob = client.until(lambda f: seen.append(f) or f['type'] in ('blob', 'error'), 'the page fetch')
+    assert blob['type'] == 'blob' and base64.b64decode(blob['data']).endswith(b'2</body></html>'), blob
+    assert page('load', {'blob': first})['data'] == data
+    print('PASS a rewritten pinned page arrives with its new content')
+
+    # Sent in the root chat, where the router answers at once that no Master
+    # runs: the fixture agent has no terminal to type into.
+    client.send({'type': 'send', 'client_id': 'page-send', 'topic': None, 'text': PAGE_SENTINEL, 'page': first})
+    sent = client.until(lambda f: seen.append(f) or f['type'] in ('sent', 'send_failed'), 'page send')
+    assert sent['type'] == 'sent', sent
+    owner = lambda f: f['type'] == 'message' and f['message']['id'] == sent['id']
+    message = next((f for f in seen if owner(f)), None) or client.until(lambda f: seen.append(f) or owner(f),
+                                                                        'the page message')
+    assert message['message']['page'] == 'Smoke tracker v2', message
+    assert message['message']['text'] == PAGE_SENTINEL and message['message']['from'] == 'owner', message
+    assert message['message'].get('topic') is None, message
+    answered = lambda f: (f['type'] == 'message' and f['message']['from'] == 'agent'
+                          and f['message'].get('topic') is None and 'No unique Master' in f['message']['text'])
+    if not any(answered(f) for f in seen):
+        client.until(lambda f: seen.append(f) or answered(f), 'the router did not take the page text')
+    print('PASS text a page sends reaches the router and shows with the page title')
+
+    reply = page('unpin', {'topic': chat, 'page': 'smoke-tracker'})
+    assert reply['ok'], reply
+    shown([])
+    print('PASS unpinning removes the page from the chat')
 
 
 def stop_agent(agents, client, seen, chat, pid):
@@ -404,6 +483,7 @@ def main():
             for path in state.rglob('*'):
                 if path.is_file():
                     assert sentinel.encode() not in path.read_bytes(), f'message text persisted in {path}'
+                    assert PAGE_SENTINEL.encode() not in path.read_bytes(), f'page text persisted in {path}'
                     assert token.encode() not in path.read_bytes(), f'device token persisted in {path}'
 
             devices = json.loads(subprocess.run([str(plugin), 'app', 'devices'], env=env,

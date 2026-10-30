@@ -628,6 +628,11 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                             .transpose()?,
                         reply_to: value["reply_to"].as_str().map(str::to_owned),
                         attachments,
+                        page: match &value["page"] {
+                            Value::Null => None,
+                            Value::String(blob) => Some(blob.clone()),
+                            _ => bail!("Invalid page"),
+                        },
                     })
                 })();
                 Ok(Some(match outcome {
@@ -660,8 +665,11 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 let blob = if id.starts_with("avatar-") {
                     shared.hub.lock().avatar(id)
                 } else {
-                    let held = shared.hub.lock().blobs.get(id).cloned();
-                    held.or_else(|| crate::app::stored_page(id, &crate::app::pages_directory()))
+                    let (held, pages) = {
+                        let state = shared.hub.lock();
+                        (state.blobs.get(id).cloned(), state.pages.clone())
+                    };
+                    held.or_else(|| crate::app::stored_page(id, &pages))
                 }
                 .context("The attachment is no longer available")?;
                 Ok(Some(json!({
@@ -762,6 +770,27 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                                "id":added.map(|id| id.to_string())}),
                 ))
             }
+            "page" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                let mut reply = json!({"type":"page_result","request":request});
+                match page_request(shared, value["action"].as_str(), &value["args"]) {
+                    Ok(data) => {
+                        reply["ok"] = json!(true);
+                        if let Some(data) = data {
+                            reply["data"] = data;
+                        }
+                    }
+                    Err(error) => {
+                        reply["ok"] = json!(false);
+                        reply["message"] = json!(error.to_string());
+                    }
+                }
+                Ok(Some(reply))
+            }
             "schedule" | "task" | "agents" => {
                 let request = value["request"]
                     .as_str()
@@ -822,6 +851,40 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
         Err(error) => Some(
             json!({"type":"error","code":"request","request":kind,"id":value["request"],"message":error.to_string()}),
         ),
+    }
+}
+
+/// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
+/// chat's pins, and every device gets its `topic` event; `load {blob}` and
+/// `save {blob, data}` read and replace the page's saved JSON. Only `load`
+/// answers with data, the saved value or `null`.
+fn page_request(shared: &Shared, action: Option<&str>, args: &Value) -> Result<Option<Value>> {
+    let text = |key: &str| args[key].as_str().with_context(|| format!("Missing {key}"));
+    match action {
+        Some("pin") => {
+            shared.hub.lock().pin_page(text("topic")?, text("blob")?)?;
+            shared.hub.changed.notify_all();
+            Ok(None)
+        }
+        Some("unpin") => {
+            shared
+                .hub
+                .lock()
+                .unpin_page(text("topic")?, text("page")?)?;
+            shared.hub.changed.notify_all();
+            Ok(None)
+        }
+        Some("load") => {
+            let pages = shared.hub.lock().pages.clone();
+            crate::app::load_page_state(&pages, text("blob")?).map(Some)
+        }
+        Some("save") => {
+            let pages = shared.hub.lock().pages.clone();
+            ensure!(args.get("data").is_some(), "Missing data");
+            crate::app::save_page_state(&pages, text("blob")?, &args["data"])?;
+            Ok(None)
+        }
+        _ => bail!("Unsupported page action"),
     }
 }
 

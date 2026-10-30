@@ -45,6 +45,7 @@ fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
         topic: Some(topic.into()),
         text: Some(text.into()),
         reply_to: None,
+        page: None,
         attachments: Vec::new(),
     })
     .unwrap()
@@ -249,6 +250,7 @@ fn app_voice_notes_show_their_transcription() {
         topic: Some(topic),
         text: None,
         reply_to: None,
+        page: None,
         attachments: vec![crate::app::Attachment {
             kind: crate::app::AttachmentKind::Voice,
             mime: "audio/wav".into(),
@@ -310,6 +312,7 @@ fn app_photos_reach_native_image_providers() {
         topic: Some(topic),
         text: Some("what is this?".into()),
         reply_to: None,
+        page: None,
         attachments: vec![crate::app::Attachment {
             kind: crate::app::AttachmentKind::Photo,
             mime: "image/png".into(),
@@ -361,6 +364,7 @@ fn app_root_commands_reply_in_the_root_chat() {
             topic: None,
             text: Some(text.into()),
             reply_to: None,
+            page: None,
             attachments: Vec::new(),
         })
         .unwrap();
@@ -889,6 +893,7 @@ fn app_reply(hub: &crate::app::Hub, topic: &str, reply_to: &str, text: &str) -> 
         topic: Some(topic.into()),
         text: Some(text.into()),
         reply_to: Some(reply_to.into()),
+        page: None,
         attachments: Vec::new(),
     })
     .unwrap()
@@ -991,6 +996,7 @@ fn app_replies_to_unavailable_messages_or_responses_are_refused_not_sent_bare() 
                 topic: Some(topic.clone()),
                 text: Some("Did you see this?".into()),
                 reply_to: Some(target.clone()),
+                page: None,
                 attachments: Vec::new(),
             })
             .unwrap_err();
@@ -1023,4 +1029,43 @@ fn app_a_text_reply_restores_an_exited_conversation_with_its_quote() {
             json!({"id": "resumed", "text": "Replied-to message from the user (quoted context):\n\"Profile the chat list\"\n\nCurrent message:\nAny results?"})
         )
     );
+}
+
+#[test]
+fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    let pages = directory.path().join("pages");
+    fs::create_dir_all(&pages).unwrap();
+    fs::write(pages.join("2026-10-29-arms.html"), "<title>Arms + Core</title>").unwrap();
+    hub.lock().pages = pages.clone();
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let blob = crate::app::current_page_blob(&pages, "2026-10-29-arms").unwrap();
+    let id = hub
+        .submit(crate::app::OwnerInput {
+            client_id: "page-1".into(),
+            topic: Some(topic.clone()),
+            text: Some("EZ curl 32.5x12, 32.5x11".into()),
+            reply_to: None,
+            attachments: Vec::new(),
+            page: Some(blob),
+        })
+        .unwrap();
+    router.tick().unwrap();
+    let path = fs::canonicalize(pages.join("2026-10-29-arms.html")).unwrap();
+    assert_eq!(
+        sent_prompts(&harness),
+        [format!(
+            "Sent from the Muxscope page \"Arms + Core\" ({}):\nEZ curl 32.5x12, 32.5x11",
+            path.display()
+        )]
+    );
+    let owner = app_messages(&hub)
+        .into_iter()
+        .find(|message| message["id"] == id)
+        .unwrap();
+    assert_eq!(owner["page"], "Arms + Core");
+    assert_eq!(owner["text"], "EZ curl 32.5x12, 32.5x11");
+    assert_eq!(owner["outcome"], "accepted");
+    assert!(files_containing(directory.path(), "32.5x11").is_empty());
 }
