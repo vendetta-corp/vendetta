@@ -606,6 +606,12 @@ pub(crate) trait Transport: Send {
     fn progress_follows_input(&self) -> bool {
         false
     }
+    /// The most of a running turn one progress message shows, in UTF-16 units.
+    /// `Some` continues a turn that outgrows it in a new message below, leaving
+    /// the full one as it was; `None` shows the newest text in one message.
+    fn progress_pages(&self) -> Option<usize> {
+        None
+    }
     /// Whether the transport shows earlier conversation from transcripts, because it keeps none.
     fn wants_history(&self) -> bool {
         false
