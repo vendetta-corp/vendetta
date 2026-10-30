@@ -29,6 +29,7 @@
 		9387C8E7F340C89774B3D035 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8896837EDC557B6434599A82 /* RootView.swift */; };
 		A1963802716EA2B45EEA6F7E /* PageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D00547046B8ED7E12A7F0F9 /* PageViews.swift */; };
 		A6F86ACEA11D03E96ADE0C35 /* MuxscopeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 138E462EF23EFE3C36FBC45B /* MuxscopeApp.swift */; };
+		A853073AAF4E4E09B5EBF7B4 /* TimerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578FA7EB2C5DB9CD222921C5 /* TimerViews.swift */; };
 		B7F2302DC529F3567C455641 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681ADABBC0EDB12B59791424 /* TasksView.swift */; };
 		C1C53D19A4FF9DC26467EDFA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */; };
 		C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */; };
@@ -78,6 +79,7 @@
 		46EE59086ED1CC3104401589 /* PinnedPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedPages.swift; sourceTree = "<group>"; };
 		501EA88741B3CE4CC419D329 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		573ADC886985ED2E070BAE14 /* alert-bell.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "alert-bell.wav"; sourceTree = "<group>"; };
+		578FA7EB2C5DB9CD222921C5 /* TimerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerViews.swift; sourceTree = "<group>"; };
 		681ADABBC0EDB12B59791424 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		77AF0E3A3CA47F661DB315C9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		7D4F47FD6EE4003A43FADCF9 /* AlertViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertViews.swift; sourceTree = "<group>"; };
@@ -176,6 +178,7 @@
 				FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */,
 				681ADABBC0EDB12B59791424 /* TasksView.swift */,
 				77AF0E3A3CA47F661DB315C9 /* Theme.swift */,
+				578FA7EB2C5DB9CD222921C5 /* TimerViews.swift */,
 				CC56923ECE9202866D0A11B2 /* TopicListView.swift */,
 			);
 			path = Views;
@@ -387,6 +390,7 @@
 				1064F1879AC6362F7A1F0304 /* Storage.swift in Sources */,
 				B7F2302DC529F3567C455641 /* TasksView.swift in Sources */,
 				92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */,
+				A853073AAF4E4E09B5EBF7B4 /* TimerViews.swift in Sources */,
 				4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */,
 				FD1F685640EDF9FCD20E89F4 /* UITestScenario.swift in Sources */,
 			);
