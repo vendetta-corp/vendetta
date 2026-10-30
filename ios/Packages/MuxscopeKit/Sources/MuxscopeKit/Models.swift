@@ -52,6 +52,23 @@ public enum ChatPicture: Codable, Equatable, Sendable {
     }
 }
 
+/// A tool call the running agent has started and not yet finished, as Claude
+/// Code shows it: `⏺ Bash(cargo test)`.
+public struct ToolCall: Equatable, Hashable, Sendable {
+    public var name: String
+    /// Its most telling input, on one line.
+    public var detail: String?
+
+    public init(name: String, detail: String? = nil) {
+        self.name = name
+        self.detail = detail
+    }
+
+    init(wire: WireToolCall) {
+        self.init(name: wire.name, detail: wire.detail?.isEmpty == false ? wire.detail : nil)
+    }
+}
+
 public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     /// The agent's name, without status symbols, icons, or the project.
@@ -63,10 +80,18 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var read: UInt64
     public var createdMs: Int64
     public var picture: ChatPicture?
+    /// The tool calls the running agent has started and not yet finished,
+    /// oldest first: live state, never saved.
+    public var tools: [ToolCall] = []
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, state, group, master, read, createdMs, picture
+    }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
-        master: Bool = false, read: UInt64 = 0, createdMs: Int64 = 0, picture: ChatPicture? = nil
+        master: Bool = false, read: UInt64 = 0, createdMs: Int64 = 0, picture: ChatPicture? = nil,
+        tools: [ToolCall] = []
     ) {
         self.id = id
         self.title = title
@@ -76,13 +101,20 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.read = read
         self.createdMs = createdMs
         self.picture = picture
+        self.tools = tools
     }
 
     public init(wire: WireTopic) {
         self.init(
             id: wire.id, title: wire.title, state: AgentState(wire.state), group: wire.group,
             master: wire.master, read: UInt64(wire.read) ?? 0, createdMs: wire.created_ms,
-            picture: ChatPicture(wire: wire.avatar))
+            picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)))
+    }
+
+    /// The newest call in flight while the agent runs, and how many others are.
+    public var currentTool: (call: ToolCall, others: Int)? {
+        guard state == .running, let call = tools.last else { return nil }
+        return (call, tools.count - 1)
     }
 }
 
