@@ -100,11 +100,17 @@ test("shows the agent's thinking set apart, never to listen to, and hides it fro
   await expect(first).toContainText("Thinking");
   await expect(first.locator(".thinking__text")).toHaveCSS("font-style", "italic");
   await expect(first.locator(".thinking__text")).toHaveClass(/is-clamped/);
-  await first.getByRole("button", { name: "Show more" }).click();
+  // A click on it opens and closes it; no button shows.
+  await expect(first.getByRole("button", { name: /Show (more|less)/ })).toHaveCount(0);
+  await first.locator(".thinking__text").click();
   await expect(first.locator(".thinking__text")).not.toHaveClass(/is-clamped/);
-  await expect(first.getByRole("button", { name: "Show less" })).toBeVisible();
+  await expect(first.getByRole("button", { name: "Thinking" })).toHaveAttribute("aria-expanded", "true");
+  await first.locator(".thinking__text").click();
+  await expect(first.locator(".thinking__text")).toHaveClass(/is-clamped/);
+  await first.getByRole("button", { name: "Thinking" }).press("Enter");
+  await expect(first.locator(".thinking__text")).not.toHaveClass(/is-clamped/);
   // Short thinking shows whole.
-  await expect(thinking.nth(1).getByRole("button", { name: "Show more" })).toHaveCount(0);
+  await expect(thinking.nth(1).getByRole("button", { name: "Thinking" })).toHaveCount(0);
   // Replies can be listened to; thinking cannot.
   await expect(chat.locator(".message:not(.message--thinking)", { hasText: "Ported the ranking" }).getByRole("button", { name: "Listen" })).toHaveCount(1);
   await expect(thinking.getByRole("button", { name: "Listen" })).toHaveCount(0);
