@@ -865,6 +865,8 @@ test("the pages skill's starter page saves each set and sends the session from a
   const starter = /```html\n([^]*?)\n```/.exec(skill)![1];
   await open(page, "#/topic/t7");
   await postPage(starter, "t7", "2026-10-31-starter-log.html");
+  // It is titled as the chat's own log, so it is told apart as the newest card.
+  await expect(page.locator(".page-card")).toHaveCount(3);
   await page.locator(".page-card").last().getByRole("button", { name: "Open full size" }).click();
   const viewer = page.getByRole("dialog").last();
   const frame = viewer.frameLocator("iframe");
