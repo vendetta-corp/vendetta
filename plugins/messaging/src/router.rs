@@ -29,6 +29,9 @@ const MAX_PROJECTS: usize = 4096;
 const TOPICS_PER_TICK: usize = 8;
 const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
+/// Prompts and final replies read for a new turn's prompts: its own and the
+/// turns just before.
+const PROMPT_HISTORY: usize = 6;
 const CHUNKS_PER_DRAIN: usize = 16;
 const MAX_QUESTION_MENUS: usize = 128;
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
@@ -2184,6 +2187,12 @@ impl Router {
                 live.sent = None;
                 live.next_edit = None;
                 live.reminder_key = None;
+            }
+            if batch.turn_id.is_some()
+                && live.turn_id != batch.turn_id
+                && let Some(destination) = self.state.topics[index].destination.clone()
+            {
+                self.show_prompts(&destination, agent);
             }
             live.cursor = Some(batch.cursor);
             live.fresh_start = false;
@@ -5767,6 +5776,34 @@ impl Router {
         }
     }
 
+    /// The newest prompts, as the Master or the agent's terminal sent them,
+    /// join a chat that shows history once their turn is seen; one the chat
+    /// sent or already shows stays as it is.
+    fn show_prompts(&mut self, destination: &Destination, agent: &Agent) {
+        if !self.transport.wants_history()
+            || !agent.provider().is_some_and(Provider::has_transcripts)
+        {
+            return;
+        }
+        let result = self
+            .call(
+                "read_agent_history",
+                json!({"id": agent.id, "limit": PROMPT_HISTORY}),
+            )
+            .and_then(|value| {
+                Ok(serde_json::from_value::<Vec<super::HistoryEntry>>(
+                    value["messages"].clone(),
+                )?)
+            })
+            .and_then(|entries| {
+                let prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
+                self.transport.show_history(destination, &prompts)
+            });
+        if let Err(error) = result {
+            eprintln!("Agent prompts unavailable for an app topic: {error:#}");
+        }
+    }
+
     fn sync_topic(&mut self, index: usize, agent: &Agent, master: bool) -> Result<()> {
         ensure!(
             self.state.topics[index].provider == agent.provider,
@@ -5983,6 +6020,10 @@ impl Router {
                 .destination
                 .clone()
                 .context("Agent topic is unbound")?;
+            // A turn too short to be seen running still shows what started it.
+            if !batch.messages.is_empty() {
+                self.show_prompts(&destination, agent);
+            }
             for message in &batch.messages {
                 let personal = self.personal_destination(&destination);
                 // Consumed replies include timed-out uncertain deliveries. Never

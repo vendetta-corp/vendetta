@@ -1070,7 +1070,8 @@ private WebSocket, the same one for every client.
 
 Final replies are outlined. Settings can collapse what agents write between your
 prompt and their final reply into one row, which still shows the newest line
-while the agent works.
+while the agent works. A prompt the agent got elsewhere, from the Master, its
+terminal, or a schedule, shows in its chat too.
 
 Replying to a message, an in-between response included, works as in
 [Talking to agents](#talking-to-agents): the agent gets its text as quoted context.
