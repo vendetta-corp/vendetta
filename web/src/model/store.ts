@@ -195,6 +195,8 @@ export class AppStore {
   showExited: boolean = readLocal("showExited", false);
   /** What agents write between a prompt and the final reply folds into one row, in every chat. */
   foldResponses: boolean = readLocal("foldResponses", false);
+  /** The agent's thinking shows in chats, styled apart; this device's choice. */
+  showThinking: boolean = readLocal("showThinking", true);
   /** Chats a project lists before "See all"; 0 lists them all. */
   projectLimit: number = readLocal("projectLimit", 5);
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
@@ -760,6 +762,12 @@ export class AppStore {
   setFoldResponses(value: boolean) {
     this.foldResponses = value;
     writeLocal("foldResponses", value);
+    this.changed();
+  }
+
+  setShowThinking(value: boolean) {
+    this.showThinking = value;
+    writeLocal("showThinking", value);
     this.changed();
   }
 

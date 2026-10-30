@@ -27,7 +27,8 @@ function single(row?: ChatRow): Message | undefined {
 
 /** A run of in-between responses as one row. While the turn works, it shows the newest line. */
 function FoldedResponses({ run, active, open, onToggle }: { run: Message[]; active: boolean; open: boolean; onToggle: () => void }) {
-  const line = active && !open ? latestLine(run[run.length - 1]) : "";
+  const last = run[run.length - 1];
+  const line = active && !open ? latestLine(last) : "";
   return (
     <button type="button" className={cx("folded", active && "is-active")} onClick={onToggle} aria-expanded={open}>
       {active ? <Dots /> : <MessageSquareText size={15} aria-hidden />}
@@ -35,7 +36,7 @@ function FoldedResponses({ run, active, open, onToggle }: { run: Message[]; acti
         <span className="folded__count">
           {run.length} in-between {run.length === 1 ? "response" : "responses"}
         </span>
-        {line && <span className="folded__line">{line}</span>}
+        {line && <span className={cx("folded__line", last.thought && "is-thinking")}>{line}</span>}
       </span>
       <ChevronDown size={15} className={cx("folded__chevron", open && "is-open")} aria-hidden />
     </button>
@@ -74,6 +75,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
   const speakingHere = useApp((s) => !!s.speaker.current && s.speaker.current.topic === topic);
   const foldResponses = useApp((s) => s.foldResponses);
+  const showThinking = useApp((s) => s.showThinking);
   /** Folded runs opened in this chat. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [replyTo, setReplyTo] = useState<Message>();
@@ -97,7 +99,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const list = all ?? [];
   const start = Math.max(0, list.length - shown);
   const running = info?.state === "running";
-  const expanded = useMemo(() => list.slice(start).flatMap(displayed), [list, start]);
+  const expanded = useMemo(() => list.slice(start).flatMap((m) => displayed(m, showThinking)), [list, start, showThinking]);
   // A turn's working state and plan live in a bar above the composer, not in the list.
   const status = running ? [...expanded].reverse().find(isStatus) : undefined;
   const messages = useMemo(() => groupingImages(expanded.filter((m) => !isStatus(m))), [expanded]);

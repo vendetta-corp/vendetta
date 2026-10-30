@@ -151,6 +151,8 @@ export interface Message {
   footer?: Styled;
   /** Each separate agent response of a running turn. */
   responses?: string[];
+  /** Which `responses` are the agent's thinking, by index. */
+  thinking?: number[];
   /** The agent's todo list during a turn. */
   plan?: Wire.Plan;
   /** A question menu as a card. */
@@ -174,6 +176,8 @@ export interface Message {
   /** What it reads aloud: the prose of its text, or of each response. */
   /** One response of a running turn, as `displayed` shows it. */
   step?: boolean;
+  /** A step that is the agent's thinking: shown apart, never read aloud or previewed. */
+  thought?: boolean;
 }
 
 export function fromWire(message: Wire.Message): Message {
@@ -189,6 +193,7 @@ export function fromWire(message: Wire.Message): Message {
     bold: message.bold ?? [],
     footer: message.footer && { text: message.footer.text, bold: message.footer.bold ?? [] },
     responses: message.responses,
+    thinking: message.responses && message.thinking?.length ? message.thinking : undefined,
     plan: message.plan,
     question: message.question,
     buttons: message.buttons ?? [],
@@ -231,24 +236,43 @@ export function isStatus(message: Message): boolean {
   return message.format === "progress" && !message.text;
 }
 
+/** Whether a message's response is the agent's thinking. */
+export function isThinking(message: Message, index: number): boolean {
+  return !!message.thinking?.includes(index);
+}
+
+/** What a turn said: its responses that are not thinking. */
+export function said(message: Message): string[] {
+  return (message.responses ?? []).filter((_, index) => !isThinking(message, index));
+}
+
 /**
  * How the chat shows a message. Each response of a running turn becomes its
- * own agent message, followed by the status and plan.
+ * own agent message, followed by the status and plan. Thinking is plain text,
+ * and left out entirely when it is hidden.
  */
-export function displayed(message: Message): Message[] {
+export function displayed(message: Message, showThinking = true): Message[] {
   if (!message.responses?.length) return [message];
-  const shown: Message[] = message.responses.map((text, index) => ({
-    ...message,
-    id: `${message.id}~${index}`,
-    text,
-    format: "markdown",
-    responses: undefined,
-    plan: undefined,
-    footer: undefined,
-    buttons: [],
-    step: true,
-  }));
-  shown.push({ ...message, text: "", responses: undefined });
+  const shown: Message[] = message.responses.flatMap((text, index): Message[] => {
+    const thought = isThinking(message, index);
+    if (thought && !showThinking) return [];
+    return [
+      {
+        ...message,
+        id: `${message.id}~${index}`,
+        text,
+        format: thought ? "plain" : "markdown",
+        responses: undefined,
+        thinking: undefined,
+        plan: undefined,
+        footer: undefined,
+        buttons: [],
+        step: true,
+        thought: thought || undefined,
+      },
+    ];
+  });
+  shown.push({ ...message, text: "", responses: undefined, thinking: undefined });
   return shown;
 }
 
@@ -284,7 +308,7 @@ export function rowMessages(row: ChatRow): Message[] {
 
 /** The newest line a message says, as plain text: what a working agent is on. */
 export function latestLine(message: Message): string {
-  const text = message.responses?.length ? message.responses[message.responses.length - 1] : message.text;
+  const text = message.responses?.length ? (said(message).at(-1) ?? "") : message.text;
   // Quoted reasoning counts too, without its quote marks.
   const lines = text.split(/\r?\n/).map((line) => line.replace(/^[> ]+/, ""));
   const line = [...lines].reverse().find((line) => line) ?? "";
@@ -294,8 +318,8 @@ export function latestLine(message: Message): string {
 /** The prose an agent's text reads aloud, if any, derived when it is read:
  *  of its text, or of each response of a running turn. */
 export function spoken(message: Message): string {
-  if (message.from !== "agent" || message.kind !== "text") return "";
-  const parts = message.format === "progress" ? (message.responses ?? []) : [message.text];
+  if (message.from !== "agent" || message.kind !== "text" || message.thought) return "";
+  const parts = message.format === "progress" ? said(message) : [message.text];
   return parts.map(speakable).filter(Boolean).join(" ");
 }
 
@@ -337,7 +361,10 @@ export function preview(message: Message): string {
     case "document":
       return message.blobs[0]?.fileName ?? "Document";
     case "text": {
-      const text = message.responses?.length ? message.responses[message.responses.length - 1] : message.text;
+      if (message.thought) return "Thinking…";
+      const text = message.responses?.length ? said(message).at(-1) : message.text;
+      // Thinking is never a preview: a turn that has only thought says so.
+      if (text === undefined) return "Thinking…";
       const line = text.split(/\r?\n/).find((l) => l.trim()) ?? "";
       return line.replaceAll("**", "").replaceAll("`", "").replace(/^#+\s*/, "").trim();
     }

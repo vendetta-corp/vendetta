@@ -1809,6 +1809,42 @@ span.row__delete {
   -webkit-box-orient: vertical;
   font-size: var(--text-xs);
 }
+/* The agent's thinking: set apart from what it says, quiet, and short until opened. */
+.thinking {
+  display: grid;
+  gap: var(--space-3xs);
+  justify-items: start;
+  padding: var(--space-3xs) 0 var(--space-3xs) var(--space-sm);
+  border-left: 2px solid color-mix(in oklab, var(--color-muted) 45%, transparent);
+}
+.thinking__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 var(--text-xs) / 1.4 var(--font-body);
+  color: var(--color-muted);
+}
+.thinking__text {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-style: italic;
+  line-height: 1.5;
+  color: var(--color-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.thinking__text.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.thinking .more-button {
+  font-size: var(--text-xs);
+}
+.folded__line.is-thinking {
+  font-style: italic;
+}
 .folded__chevron {
   flex: none;
   transition: transform var(--dur-short) var(--ease-out);

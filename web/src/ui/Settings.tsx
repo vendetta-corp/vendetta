@@ -1,5 +1,5 @@
 // Settings and pairing.
-import { Bell, BellOff, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
+import { Bell, BellOff, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
@@ -143,6 +143,7 @@ export function Settings() {
   const device = useApp((s) => s.state.device);
   const appearance = useApp((s) => s.appearance);
   const foldResponses = useApp((s) => s.foldResponses);
+  const showThinking = useApp((s) => s.showThinking);
   const projectLimit = useApp((s) => s.projectLimit);
   const notifications = useApp((s) => s.notificationsEnabled);
   const narration = useApp((s) => s.state.narration);
@@ -227,6 +228,14 @@ export function Settings() {
                 <span className="small muted">What agents write between your prompt and their final reply folds into one row that still shows what they are working on. Final replies are outlined.</span>
               </div>
               <Switch checked={foldResponses} label="Collapse in-between responses" onChange={(on) => store.setFoldResponses(on)} />
+            </div>
+            <div className="setting">
+              <Brain size={18} aria-hidden />
+              <div className="setting__text">
+                <strong>Show thinking</strong>
+                <span className="small muted">The agent’s reasoning between replies, set apart and never read aloud. Only this browser; the other apps choose for themselves.</span>
+              </div>
+              <Switch checked={showThinking} label="Show thinking" onChange={(on) => store.setShowThinking(on)} />
             </div>
           </section>
           <section className="panel">

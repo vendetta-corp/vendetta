@@ -101,10 +101,12 @@ function derive(message: J): J {
     out.blobs = [out.blob, ...(out.blobs ?? [])];
     delete out.blob;
   }
-  if (out.format === "progress" && out.text.includes("\u2029")) {
+  // Responses split at paragraph separators; `thinking` names those that are the agent's thinking.
+  if (out.format === "progress" && (out.text.includes("\u2029") || out.thinking?.length)) {
     out.responses = out.text.split("\u2029").map((t: string) => t.trim()).filter(Boolean);
     out.text = "";
   } else delete out.responses;
+  if (!out.responses) delete out.thinking;
   if (out.buttons) {
     out.buttons = out.buttons.map((row: J[]) =>
       row.map((b) => ({ ...b, role: b.data.startsWith("x:") && b.data.endsWith(":yes") ? "destructive" : /^(cancel|no)$/i.test(b.text) || b.data.endsWith(":no") ? "cancel" : undefined })),
@@ -124,6 +126,16 @@ function add(message: J): J {
 
 // History, as if read back from transcripts.
 add({ topic: "master", from: "owner", ts: now - 180 * minute, text: "What needs my attention today?", format: "plain", history: true });
+// A history copy of the agent's thinking: a progress message with that one response.
+add({
+  topic: "master",
+  from: "agent",
+  ts: now - 179.5 * minute,
+  text: "Blocked agents come first: a question or an approval outranks anything that is merely running. Then today's fixed points from the calendar.",
+  format: "progress",
+  thinking: [0],
+  history: true,
+});
 add({
   topic: "master",
   from: "agent",
@@ -143,8 +155,14 @@ add({
   topic: "t1",
   from: "agent",
   ts: now - 2 * minute,
-  text: " Reading `src/ui.rs` to match the chooser's ordering. Ported the ranking. Now wiring the composer.\n\n⏺ Bash(bun test)\n⏺ Edit(web/src/ui/Composer.tsx)",
+  // Thinking, a response, more thinking, and the latest response, separated as the server sends them.
+  text:
+    "The list has to rank exactly like the terminal chooser, or rows would jump between the two. Running agents lead, then the newest activity; ties keep the project's own order.\nThe composer depends on that: a voice note records against the selected row, so the selection must not move while it records.\nSo port the ranking first, then wire the composer, then check both against the fixtures.\u2029" +
+    "Reading `src/ui.rs` to match the chooser's ordering.\u2029" +
+    "Ranking ported; the composer is next.\u2029" +
+    "Ported the ranking. Now wiring the composer.\n\n⏺ Bash(bun test)\n⏺ Edit(web/src/ui/Composer.tsx)",
   format: "progress",
+  thinking: [0, 2],
   plan: plan([
     ["Port the protocol state", "done"],
     ["Chat list", "done"],
@@ -356,6 +374,9 @@ function overview(): J {
     const said = messages
       .filter((m) => m.topic === e.topic && m.kind === "text" && (m.from === "owner" || m.from === "agent"))
       .slice(-3)
+      // Never the agent's thinking.
+      .map((m) => ({ ...m, text: m.responses ? (m.responses.filter((_: string, i: number) => !m.thinking?.includes(i)).at(-1) ?? "") : m.text }))
+      .filter((m) => m.text)
       .map((m) => ({ owner: m.from === "owner", response: false, text: String(m.text).replace(/[*`#]/g, "").replace(/\s+/g, " ").trim().slice(0, 400), ts_ms: m.ts }));
     if (e.state === "running") said.push({ owner: false, response: true, text: "Wiring the ranking into the overview next.", ts_ms: Date.now() });
     return said.slice(-3);
