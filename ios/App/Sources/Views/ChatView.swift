@@ -34,10 +34,13 @@ struct ChatView: View {
     @AppStorage(ChatView.foldKey) private var foldResponses = false
     /// The agents' thinking in chats, on this device.
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    /// A running agent's current tool call in the working bar, on this device.
+    @AppStorage(ChatView.toolsKey) private var showTools = true
     /// Folded runs opened in this chat.
     @State private var unfolded: Set<String> = []
     static let foldKey = "foldResponses"
     static let thinkingKey = "showThinking"
+    static let toolsKey = "showTools"
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
@@ -221,7 +224,7 @@ struct ChatView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     if running {
-                        WorkingBar(status: status) {
+                        WorkingBar(status: status, tool: showTools ? info?.currentTool : nil) {
                             if model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, queueMode: $queueMode, compact: true)
                             }
@@ -957,10 +960,14 @@ struct ApprovalBanner: View {
 }
 
 /// The agent's working state above the composer: one line with the plan's
-/// progress, expanding to the whole plan. The choice is remembered.
+/// progress or the current tool call, expanding to the whole plan. The choice
+/// is remembered.
 struct WorkingBar<Accessory: View>: View {
     /// The running turn's status message, with its plan or footer.
     var status: Message?
+    /// The newest tool call in flight, and how many others are. It takes the
+    /// place of the word and the plan's progress, so the line keeps its height.
+    var tool: (call: ToolCall, others: Int)?
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("workingBarExpanded") private var expanded = false
@@ -978,17 +985,22 @@ struct WorkingBar<Accessory: View>: View {
             } label: {
                 HStack(spacing: 8) {
                     WorkingDots()
-                    // The words never break; the current step gives way first.
-                    Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
-                        .fixedSize()
-                    if let summary, summary.total > 0 {
-                        Text("\(summary.done)/\(summary.total)")
-                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    if let tool {
+                        // The call in flight says what the agent is doing; the plan stays a tap away.
+                        CurrentToolLine(call: tool.call, others: tool.others)
+                    } else {
+                        // The words never break; the current step gives way first.
+                        Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                             .fixedSize()
-                        if let current = items.first(where: { $0.status == .active })
-                            ?? items.first(where: { $0.status == .pending })
-                        {
-                            Text(current.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        if let summary, summary.total > 0 {
+                            Text("\(summary.done)/\(summary.total)")
+                                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                .fixedSize()
+                            if let current = items.first(where: { $0.status == .active })
+                                ?? items.first(where: { $0.status == .pending })
+                            {
+                                Text(current.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                     }
                     Spacer(minLength: 0)
@@ -1026,6 +1038,31 @@ struct WorkingBar<Accessory: View>: View {
         .padding(.vertical, 8)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// The tool call in flight, on one line as Claude Code shows it: the tool,
+/// then what it was given, then how many other calls are in flight.
+struct CurrentToolLine: View {
+    var call: ToolCall
+    var others: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(call.name).fontWeight(.semibold).foregroundStyle(.tint).lineLimit(1)
+                .layoutPriority(1)
+            if let detail = call.detail {
+                Text(detail).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if others > 0 {
+                Text("+\(others)").monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            }
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            [call.name, call.detail, others > 0 ? "and \(others) more" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityIdentifier("working-tool")
     }
 }
 

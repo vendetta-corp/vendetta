@@ -57,6 +57,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var pictureData: [String: Data] = [:]
     /// History entries deleted in this run.
     nonisolated(unsafe) static var deleted: Set<String> = []
+    /// Tool calls in flight in running chats, oldest first.
+    nonisolated(unsafe) static var tools: [String: JSON] = [
+        "t-running": [
+            ["name": "Read", "detail": "crates/scheduler/src/retry.rs"],
+            ["name": "Bash", "detail": "cargo test -p scheduler retry -- --test-threads=1"],
+        ]
+    ]
 
     func send(_ text: String) async throws {
         guard let frame = try? JSON.parse(text) else { return }
@@ -389,6 +396,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "master": .bool(master), "read": "0", "created_ms": 0,
         ]
         topic["avatar"] = pictures[id]
+        if topic["state"] == "running" { topic["tools"] = tools[id] }
         return .object(topic)
     }
 
