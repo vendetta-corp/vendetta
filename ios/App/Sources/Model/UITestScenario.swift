@@ -57,6 +57,22 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var pictureData: [String: Data] = [:]
     /// History entries deleted in this run.
     nonisolated(unsafe) static var deleted: Set<String> = []
+    /// Each page's saved value, by page name.
+    nonisolated(unsafe) static var pageState: [String: JSON] = [
+        "2026-10-31-training-log": ["sets": [["exercise": "Bench press", "kg": 60, "reps": 8]]]
+    ]
+    /// Chats whose agent is working on a page's message, shown running.
+    nonisolated(unsafe) static var running: Set<String> = []
+
+    /// The mock's pages by blob: their name, title, and content.
+    static func page(_ blob: String) -> JSON {
+        switch blob {
+        case "page-training": ["page": "2026-10-31-training-log", "title": "Training log", "blob": .string(blob)]
+        case "page-rest": ["page": "2026-10-31-rest-timer", "title": "Rest timer", "blob": .string(blob)]
+        default: ["page": "2026-10-30-retry-race", "title": "Retry race", "blob": .string(blob)]
+        }
+    }
+
     /// Tool calls in flight in running chats, oldest first.
     nonisolated(unsafe) static var tools: [String: JSON] = [
         "t-running": [
@@ -98,9 +114,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 message["kind"] = attachments.count > 1 ? "album" : kind == "voice" ? "voice" : kind == "photo" ? "image" : "document"
                 message["blobs"] = .array(blobs)
             }
+            if let blob = frame["page"].string { message["page"] = Self.page(blob)["title"] }
             event(["type": "message", "message": .object(message)])
             event(["type": "delivered", "id": .string(id)])
             event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "accepted"])
+            if topic == "t-coach" {
+                coach(after: frame["text"].string ?? "")
+                return
+            }
             if message["kind"] == "voice" {
                 // Like the server: the confirmed transcription lands on the voice note.
                 message["transcript"] = "Please check why the scheduler retries twice"
@@ -129,6 +150,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "format": "plain", "text": "Question answered", "edited": now(),
             ]])
             event(["type": "topic", "topic": Self.topic("t-question", "Refactor", "running", group: "g-mux")])
+        case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-training"):
+            push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(Self.trainingPage.utf8).base64EncodedString())])
+        case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-rest"):
+            push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(Self.restPage.utf8).base64EncodedString())])
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page"):
             // A small interactive page, like the muxscope-pages skill writes.
             let html = """
@@ -164,6 +189,20 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 context.cgContext.fillEllipse(in: CGRect(x: 1000, y: 500, width: 1000, height: 1000))
             }
             push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(png.base64EncodedString())])
+        case "page":
+            // As the server: a page's state lives beside it.
+            let args = frame["args"]
+            let name = Self.page(args["blob"].string ?? "")["page"].string ?? ""
+            var reply: [String: JSON] = ["type": "page_result", "request": frame["request"], "ok": true]
+            switch frame["action"].string {
+            case "load":
+                reply["data"] = Self.pageState[name] ?? .null
+            case "save":
+                Self.pageState[name] = args["data"]
+            default:
+                reply = ["type": "page_result", "request": frame["request"], "ok": false, "message": "Unknown page action"]
+            }
+            push(.object(reply))
         case "tasks":
             push(MockPlanner.shared.tasks())
         case "task":
@@ -342,6 +381,109 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         }
     }
 
+    static let pageStyle = """
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>:root{--bg:#fff;--fg:#1c1c1e;--card:#f2f2f7;--line:#d1d1d6;--accent:#0a84ff;--soft:#6e6e73}
+        @media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f2f2f7;--card:#1c1c1e;--line:#38383a;--soft:#98989f}}
+        body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui}
+        h2{margin:0}.sub{color:var(--soft);margin:4px 0 0}.card{background:var(--card);border-radius:14px;padding:14px;margin-top:14px}
+        label{display:block;font-size:13px;color:var(--soft);margin-bottom:10px}
+        input,select{display:block;width:100%;box-sizing:border-box;margin-top:4px;min-height:44px;font:17px -apple-system,system-ui;
+        border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg);color:var(--fg)}
+        .row{display:flex;gap:10px}.row label{flex:1}
+        button{min-height:44px;border:0;border-radius:12px;padding:0 16px;font:600 16px -apple-system,system-ui;background:var(--card);color:var(--fg)}
+        button.primary{background:var(--accent);color:#fff;width:100%;margin-top:14px}
+        ol{padding-left:20px}li{padding:4px 0}#status{min-height:20px;color:var(--soft);font-size:14px}</style>
+        """
+
+    /// A page that keeps its sets with `muxscope.state` and sends them with `muxscope.send`.
+    static let trainingPage = """
+        <!doctype html><html><head><title>Training log</title>\(pageStyle)</head><body>
+        <h2>Push day</h2><p class="sub">Log each set, then send it to your coach.</p>
+        <div class="card">
+        <label>Exercise<select id="exercise"><option>Bench press</option><option>Overhead press</option><option>Dips</option></select></label>
+        <div class="row"><label>Weight (kg)<input id="kg" type="number" inputmode="decimal" value="60"></label>
+        <label>Reps<input id="reps" type="number" inputmode="numeric" value="8"></label></div>
+        <button id="add">Add set</button></div>
+        <ol id="sets"></ol><p id="status"></p>
+        <button id="send" class="primary">Send to coach</button>
+        <script>
+        const sets = [];
+        const $ = (id) => document.getElementById(id);
+        const say = (text) => { $('status').textContent = text; };
+        function render() {
+          $('sets').innerHTML = '';
+          for (const set of sets) {
+            const item = document.createElement('li');
+            item.textContent = `${set.exercise}: ${set.kg} kg × ${set.reps}`;
+            $('sets').append(item);
+          }
+        }
+        muxscope.state.load().then((saved) => {
+          if (saved && Array.isArray(saved.sets)) { sets.push(...saved.sets); render(); }
+        }, (error) => say(error.message));
+        $('add').onclick = async () => {
+          sets.push({ exercise: $('exercise').value, kg: Number($('kg').value), reps: Number($('reps').value) });
+          render();
+          try { await muxscope.state.save({ sets }); say('Saved'); } catch (error) { say(error.message); }
+        };
+        $('send').onclick = async () => {
+          if (!sets.length) return say('Add a set first');
+          const text = sets.map((set) => `${set.exercise} ${set.kg} kg × ${set.reps}`).join('; ');
+          try { await muxscope.send(text); say('Sent to your coach'); } catch (error) { say(error.message); }
+        };
+        </script></body></html>
+        """
+
+    /// A rest timer that tells the coach when the next set starts, through the older reply handler.
+    static let restPage = """
+        <!doctype html><html><head><title>Rest timer</title>\(pageStyle)
+        <style>.time{font:700 64px -apple-system,system-ui;text-align:center;margin:24px 0;font-variant-numeric:tabular-nums}</style>
+        </head><body><h2>Rest timer</h2><p class="sub">90 seconds between sets.</p>
+        <div class="card"><div class="time" id="time">1:30</div>
+        <button id="start" class="primary">Start rest</button>
+        <button id="done" class="primary" style="background:#30d158">Starting my next set</button></div>
+        <script>
+        let left = 90, timer;
+        const show = () => { document.getElementById('time').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; };
+        document.getElementById('start').onclick = () => {
+          clearInterval(timer); left = 90; show();
+          timer = setInterval(() => { left = Math.max(0, left - 1); show(); }, 1000);
+        };
+        document.getElementById('done').onclick = () => {
+          webkit.messageHandlers.muxscope.postMessage({ reply: 'Starting my next set now' });
+        };
+        </script></body></html>
+        """
+
+    /// The coach answers a set: working, then its reply.
+    private func coach(after text: String) {
+        Task {
+            Self.running.insert("t-coach")
+            let progress = next()
+            let started = now()
+            event(["type": "topic", "topic": Self.topic("t-coach", "Training coach", "idle", group: "g-coach")])
+            func working(_ responses: [String]) -> JSON {
+                ["type": "edit", "message": [
+                    "id": .string(progress), "topic": "t-coach", "from": "agent", "ts": started, "kind": "text",
+                    "format": "progress", "text": "", "responses": .array(responses.map(JSON.string)),
+                    "thinking": [0],
+                ]]
+            }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            event(working(["Comparing the set with last week's log"]))
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            event(working(["Comparing the set with last week's log", "That's 2.5 kg more than last week at the same reps."]))
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            Self.running.remove("t-coach")
+            event(["type": "message", "message": [
+                "id": .string(next()), "topic": "t-coach", "from": "agent", "ts": now(), "kind": "text", "format": "markdown",
+                "text": .string("Logged: **\(text)**. Rest 90 seconds; I'll ping you when it's time."),
+            ]])
+            event(["type": "topic", "topic": Self.topic("t-coach", "Training coach", "idle", group: "g-coach")])
+        }
+    }
+
     private func now() -> JSON { .number((Date().timeIntervalSince1970 * 1000).rounded()) }
 
     private func next() -> String {
@@ -396,6 +538,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "master": .bool(master), "read": "0", "created_ms": 0,
         ]
         topic["avatar"] = pictures[id]
+        if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
         return .object(topic)
     }
@@ -427,7 +570,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ]
         let groups: [JSON] = [
             ["id": "g-mux", "name": "muxscope"], ["id": "g-shop", "name": "shop"],
-            ["id": "g-master", "name": "muxscope-master"],
+            ["id": "g-master", "name": "muxscope-master"], ["id": "g-coach", "name": "peak-coach"],
         ]
         var topics: [JSON] = []
         topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
@@ -436,6 +579,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topics.append(Self.topic("t-starting", "Index rebuild", "starting", group: "g-mux"))
         topics.append(Self.topic("t-docs", "Docs pass", "exited", group: "g-mux"))
         topics.append(Self.topic("t-approval", "Deploy", "approval", group: "g-shop"))
+        topics.append(Self.topic("t-coach", "Training coach", "idle", group: "g-coach"))
         let plan: JSON = [
             "title": "Todo", "done": 1, "total": 3,
             "phases": [["name": "Fix", "items": [
@@ -463,6 +607,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(5, "t-question", "agent", 5, question, ["format": "question", "buttons": .array(buttons), "question": card]))
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
         messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blobs": [chart]]))
+        // The coach's page, a set sent from it, and the reply.
+        let training: JSON = ["id": "page-training", "mime": "text/html", "size": 4000, "file_name": "2026-10-31-training-log.html"]
+        messages.append(message(
+            9, "t-coach", "agent", 1,
+            "Today is push day. Log each set on the page and send it to me when you finish an exercise.\n\nOn your desktop: https://desk.tail1234.ts.net:8743/?page=2026-10-31-training-log",
+            ["format": "markdown", "blobs": [training]]))
+        messages.append(message(
+            10, "t-coach", "owner", 3, "Bench press: 60 kg × 8, 8, 7", ["page": "Training log", "outcome": "accepted"]))
+        messages.append(message(
+            11, "t-coach", "agent", 4, "Logged **3 sets**. The last one slowed down, so rest the full 90 seconds before set 4.",
+            ["format": "markdown"]))
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["features"] = [

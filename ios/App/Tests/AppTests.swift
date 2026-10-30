@@ -42,7 +42,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(online)
         let tree = model.state.tree()
         XCTAssertEqual(tree.master?.id, "t-master")
-        XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop"])
+        XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop", "peak-coach"])
         // A running chat carries the tool calls in flight, newest current.
         let running = model.state.topics["t-running"]?.currentTool
         XCTAssertEqual(running?.call, ToolCall(name: "Bash", detail: "cargo test -p scheduler retry -- --test-threads=1"))
@@ -131,6 +131,68 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.state.topics.isEmpty)
     }
 
+    func testAPageSavesAndLoadsItsState() async {
+        let saved = MockSocket.pageState
+        defer { MockSocket.pageState = saved }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let bridge = PageBridge(
+            model: model, topic: "t-coach", page: PageRef(blob: "page-training", title: "Training log", page: "2026-10-31-training-log"))
+        let stored = await bridge.receive(["muxscope": "save", "id": "1", "value": #"{"sets":[{"kg":62.5,"reps":8}]}"#])
+        XCTAssertEqual(stored, PageBridge.Answer(id: "1", ok: true))
+        let loaded = await bridge.receive(["muxscope": "load", "id": "2"])
+        XCTAssertEqual(loaded, PageBridge.Answer(id: "2", ok: true, value: ["sets": [["kg": .number(62.5), "reps": 8]]]))
+        // Neither a value too large nor one that is not JSON reaches the server.
+        let large = await bridge.receive(["muxscope": "save", "id": "3", "value": "\"" + String(repeating: "x", count: 300_000) + "\""])
+        XCTAssertEqual(large?.ok, false)
+        let broken = await bridge.receive(["muxscope": "save", "id": "4", "value": "{"])
+        XCTAssertEqual(broken?.ok, false)
+        let again = await bridge.receive(["muxscope": "load", "id": "5"])
+        XCTAssertEqual(again?.value, ["sets": [["kg": .number(62.5), "reps": 8]]])
+    }
+
+    func testAPageSendsOnlyRightAfterATap() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let bridge = PageBridge(
+            model: model, topic: "t-coach", page: PageRef(blob: "page-training", title: "Training log", page: "2026-10-31-training-log"))
+        var sent: [String] = []
+        bridge.onSent = { sent.append($0) }
+        let untapped = await bridge.receive(["muxscope": "send", "id": "1", "text": "Dips: 12, 10"])
+        XCTAssertEqual(untapped?.ok, false)
+        bridge.gesture(at: Date().addingTimeInterval(-6))
+        let late = await bridge.receive(["muxscope": "send", "id": "2", "text": "Dips: 12, 10"])
+        XCTAssertEqual(late?.ok, false)
+        XCTAssertEqual(sent, [])
+        XCTAssertFalse(model.state.messages["t-coach"]?.contains { $0.text == "Dips: 12, 10" } ?? true)
+
+        bridge.gesture()
+        let accepted = await bridge.receive(["muxscope": "send", "id": "3", "text": "Dips: 12, 10"])
+        XCTAssertEqual(accepted, PageBridge.Answer(id: "3", ok: true))
+        XCTAssertEqual(sent.count, 1)
+        let message = try XCTUnwrap(model.state.sent(clientId: sent[0], in: "t-coach"))
+        XCTAssertEqual(message.text, "Dips: 12, 10")
+        XCTAssertEqual(message.page, "Training log")
+        XCTAssertFalse(message.id.hasPrefix("local-"))
+
+        // The older reply handler sends too, and answers nothing.
+        bridge.gesture()
+        let reply = await bridge.receive(["reply": "Starting my next set"])
+        XCTAssertNil(reply)
+        let replied = await wait {
+            model.state.messages["t-coach"]?.contains { $0.from == .owner && $0.text == "Starting my next set" && $0.page == "Training log" } == true
+        }
+        XCTAssertTrue(replied)
+
+        // The agent answers.
+        let answered = await wait(8) {
+            PageReply(model.state.replies(after: message.id, in: "t-coach")).isReply
+        }
+        XCTAssertTrue(answered)
+    }
+
     func testHistoryPersistsAcrossLaunches() async {
         let first = model()
         first.start()
@@ -138,6 +200,13 @@ final class AppModelTests: XCTestCase {
         first.flush()
         let second = model()
         XCTAssertEqual(second.state.messages["t-running"]?.count, first.state.messages["t-running"]?.count)
+    }
+}
+
+extension PageReply {
+    var isReply: Bool {
+        if case .reply = self { return true }
+        return false
     }
 }
 

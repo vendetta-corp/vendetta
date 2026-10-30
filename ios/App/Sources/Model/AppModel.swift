@@ -168,6 +168,8 @@ final class AppModel {
     @ObservationIgnored private var refreshing: [CheckedContinuation<Bool, Never>] = []
     @ObservationIgnored private var refreshes = 0
     @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
+    /// Messages sent from pages, by client ID, waiting to hear whether Muxscope took them.
+    @ObservationIgnored private var sendWaiters: [String: CheckedContinuation<SendOutcome, Never>] = [:]
     /// Narrations being read, by request: where each piece's audio goes.
     @ObservationIgnored private var narrations: [String: @MainActor (Data, TimeInterval?) -> Void] = [:]
 
@@ -296,6 +298,9 @@ final class AppModel {
             for id in Array(requests.keys) {
                 settle(id, .uncertain("The connection dropped before Muxscope replied."))
             }
+            for id in Array(sendWaiters.keys) {
+                settleSend(id, .uncertain("The connection dropped before Muxscope confirmed it. Check the chat before sending again."))
+            }
         }
         switch state {
         case .online:
@@ -347,9 +352,12 @@ final class AppModel {
                 if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
             case .toast(let text):
                 toast = Toast(text: text)
-            case .sendFailed(_, let message):
+            case .sendFailed(let client, let message):
                 toast = Toast(text: message, isError: true)
                 Haptics.error()
+                settleSend(client, .failed(message))
+            case .sent(let client, let id):
+                settleSend(client, .accepted(id))
             case .incoming(let message):
                 lastIncoming = message
                 // A finished turn's responses and reply, ready before the chat opens.
@@ -391,7 +399,7 @@ final class AppModel {
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
                 prerenderRecent()
-            case .sent, .pushRegistered:
+            case .pushRegistered:
                 break
             }
         }
@@ -430,9 +438,52 @@ final class AppModel {
     func send(
         text: String, topic: String?, replyTo: String? = nil, attachments: [OutgoingAttachment] = [], mentions: JSON = []
     ) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        post(text: text, topic: topic, replyTo: replyTo, attachments: attachments, mentions: mentions)
+    }
+
+    /// How a message sent from a page ended: Muxscope took it under its ID,
+    /// refused it, or may have; nothing is ever resent.
+    enum SendOutcome: Equatable {
+        case accepted(String)
+        case failed(String)
+        case uncertain(String)
+    }
+
+    static let sendTimeout: UInt64 = 30_000_000_000
+
+    /// Sends a message from an agent's page, as `muxscope.send` does, and
+    /// waits until Muxscope accepts or refuses it. `sending` hears its client
+    /// ID as soon as it shows in the chat.
+    func send(
+        text: String, topic: String?, page: PageRef, title: String, sending: (String) -> Void
+    ) async -> SendOutcome {
         let clientId = UUID().uuidString
+        return await withCheckedContinuation { continuation in
+            sendWaiters[clientId] = continuation
+            guard post(text: text, topic: topic, page: (page.blob, title), clientId: clientId) else {
+                settleSend(clientId, .failed("Nothing to send"))
+                return
+            }
+            sending(clientId)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: Self.sendTimeout)
+                self?.settleSend(clientId, .uncertain("Muxscope did not confirm it in time. Check the chat before sending again."))
+            }
+        }
+    }
+
+    private func settleSend(_ clientId: String, _ outcome: SendOutcome) {
+        sendWaiters.removeValue(forKey: clientId)?.resume(returning: outcome)
+    }
+
+    /// Adds the message to its chat and sends it; false when there is nothing to send.
+    @discardableResult
+    private func post(
+        text: String, topic: String?, replyTo: String? = nil, attachments: [OutgoingAttachment] = [], mentions: JSON = [],
+        page: (blob: String, title: String)? = nil, clientId: String = UUID().uuidString
+    ) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         let kind: MessageKind
         switch (attachments.count, attachments.first?.kind) {
         case (0, _): kind = .text
@@ -448,12 +499,14 @@ final class AppModel {
                 id: id, mime: attachment.mime, size: attachment.data.count,
                 fileName: attachment.fileName, duration: attachment.duration)
         }
-        state.addOutgoing(clientId: clientId, topic: topic, text: trimmed, kind: kind, blobs: local, replyTo: replyTo)
+        state.addOutgoing(
+            clientId: clientId, topic: topic, text: trimmed, kind: kind, blobs: local, replyTo: replyTo, page: page?.title)
         localUploads[clientId] = attachments.isEmpty ? nil : attachments
         var frame: [String: JSON] = [
             "type": "send", "client_id": .string(clientId), "topic": topic.map(JSON.string) ?? .null,
         ]
         if !trimmed.isEmpty { frame["text"] = .string(trimmed) }
+        if let page { frame["page"] = .string(page.blob) }
         if mentions != [] { frame["mentions"] = mentions }
         if let replyTo { frame["reply_to"] = .string(replyTo) }
         if !attachments.isEmpty {
@@ -476,11 +529,13 @@ final class AppModel {
             }
         }
         scheduleSave()
+        return true
     }
 
     private func failLocal(clientId: String, message: String) {
         _ = state.apply(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)]))
         Haptics.error()
+        settleSend(clientId, .failed(message))
     }
 
     /// Send a failed or refused message again as a new message. A failed one
@@ -1102,6 +1157,13 @@ final class AppModel {
             }
         }
         return pending
+    }
+
+    // MARK: Pages
+
+    /// One `page` request, such as a page's saved state.
+    func pageRequest(_ action: PageAction, timeout: Double = 30) async -> RequestOutcome {
+        await request(action.fields, timeout: timeout)
     }
 
     // MARK: Narration

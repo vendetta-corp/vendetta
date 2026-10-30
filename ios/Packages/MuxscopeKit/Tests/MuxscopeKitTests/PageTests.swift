@@ -52,6 +52,23 @@ final class PageTests: XCTestCase {
         XCTAssertNil(Blob(id: "p", mime: "image/png", size: 1, fileName: "log.html").pageName)
     }
 
+    func testPageLinksNameTheirPage() throws {
+        func name(_ link: String) throws -> String? { PageLink.name(try XCTUnwrap(URL(string: link))) }
+        XCTAssertEqual(try name("https://desk.tail1234.ts.net:8743/?page=2026-10-31-training-log"), "2026-10-31-training-log")
+        XCTAssertEqual(try name("http://127.0.0.1:8743?page=log.html"), "log")
+        XCTAssertEqual(try name("file:///home/me/.local/state/muxscope/pages/2026-10-31-training-log.html"), "2026-10-31-training-log")
+        XCTAssertNil(try name("https://example.com/articles?page=2"), "other paths are ordinary links")
+        XCTAssertNil(try name("https://desk:8743/?page="))
+        XCTAssertNil(try name("file:///home/me/notes.md"))
+        XCTAssertNil(try name("mailto:me@example.com"))
+        let blobs = [
+            Blob(id: "img", mime: "image/png", size: 1, fileName: "training-log.html"),
+            Blob(id: "b1", mime: "text/html", size: 1, fileName: "training-log.html"),
+        ]
+        XCTAssertEqual(PageLink.page(try XCTUnwrap(URL(string: "https://desk:8743/?page=training-log")), in: blobs)?.id, "b1")
+        XCTAssertNil(PageLink.page(try XCTUnwrap(URL(string: "https://desk:8743/?page=other")), in: blobs))
+    }
+
     func testPageActionsBuildTheirRequests() {
         XCTAssertEqual(
             JSON.object(PageAction.pin(topic: "t1", blob: "b1").fields),

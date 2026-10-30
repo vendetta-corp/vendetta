@@ -38,6 +38,35 @@ public enum PageAction: Equatable, Sendable {
     public var fields: [String: JSON] { ["type": "page", "action": .string(name), "args": args] }
 }
 
+/// A link in an agent's reply to one of its pages: the server's
+/// `https://<host>:8743/?page=<name>`, or the page file's `file://` path.
+public enum PageLink {
+    /// The page's name, its file name without `.html`, when the link is to a page.
+    public static func name(_ url: URL) -> String? {
+        let name: String?
+        switch url.scheme?.lowercased() {
+        case "file":
+            name = url.pathExtension.lowercased() == "html" ? url.deletingPathExtension().lastPathComponent : nil
+        case "http", "https":
+            // The web client's root, with the page named; other paths are ordinary links.
+            guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.path.isEmpty || parts.path == "/"
+            else { return nil }
+            name = parts.queryItems?.first { $0.name == "page" }?.value.map {
+                $0.hasSuffix(".html") ? String($0.dropLast(5)) : $0
+            }
+        default:
+            name = nil
+        }
+        return name?.isEmpty == false ? name : nil
+    }
+
+    /// The page among a message's blobs that a link names.
+    public static func page(_ url: URL, in blobs: [Blob]) -> Blob? {
+        guard let name = name(url) else { return nil }
+        return blobs.first { $0.isPage && $0.pageName == name }
+    }
+}
+
 /// What an agent made of a message sent from a page, as the page's viewer
 /// shows it below what was sent.
 public enum PageReply: Equatable, Sendable {
