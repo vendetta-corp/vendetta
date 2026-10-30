@@ -35,7 +35,11 @@ struct MessageRow: View, Equatable {
                 if let target {
                     ReplyQuote(message: target)
                 }
-                if !cardOnly { bubble }
+                if message.isThinking == true {
+                    ThinkingNote(text: message.text)
+                } else if !cardOnly {
+                    bubble
+                }
                 if !message.buttons.isEmpty {
                     if let card = QuestionCard(message: message) {
                         QuestionCardView(card: card, message: message)
@@ -463,5 +467,39 @@ struct ChoiceButtons: View {
         }
         .frame(maxWidth: 360)
         .onChange(of: message.buttons) { _, _ in pressed = nil }
+    }
+}
+
+/// The agent's thinking: dimmed, under its own label beside a thin rule, and
+/// folded to a few lines until opened, so it never reads as a reply.
+struct ThinkingNote: View {
+    let text: String
+    @State private var open = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Color.purple.opacity(0.35))
+                .frame(width: 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Thinking", systemImage: "brain")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.purple.opacity(0.85))
+                Text(RenderedMarkdown.inline(text))
+                    .font(.callout)
+                    .italic()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(open ? nil : 3)
+                if !open && text.count > 200 {
+                    Button("Show more") { withAnimation(.snappy) { open = true } }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 4)
+        .padding(.leading, 4)
+        .accessibilityElement(children: .combine)
     }
 }

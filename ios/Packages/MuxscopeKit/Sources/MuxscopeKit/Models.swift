@@ -218,6 +218,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var transcript: String?
     /// Each separate agent response of a running turn.
     public var responses: [String]?
+    /// Which `responses` are the agent's thinking, by index.
+    public var thinking: [Int]?
+    /// One response that is the agent's thinking, as `displayed` shows it.
+    public var isThinking: Bool?
     /// The agent's todo list during a turn.
     public var plan: WirePlan?
     /// A question menu as a card.
@@ -241,15 +245,22 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// of its text, or of each response of a running turn.
     public var spokenText: String {
         guard from == .agent, kind == .text else { return "" }
-        let parts = format == .progress ? responses ?? [] : [text]
+        // Thinking is the agent's own, never read aloud.
+        guard isThinking != true else { return "" }
+        let parts = format == .progress ? spoken(responses ?? []) : [text]
         return parts.map(Speakable.text).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// Whether it may have prose to read aloud, without deriving it as
     /// `spokenText` does, for views that ask on every redraw.
     public var mayBeSpoken: Bool {
-        guard from == .agent, kind == .text else { return false }
-        return format == .progress ? (responses ?? []).contains { !$0.isEmpty } : !text.isEmpty
+        guard from == .agent, kind == .text, isThinking != true else { return false }
+        return format == .progress ? spoken(responses ?? []).contains { !$0.isEmpty } : !text.isEmpty
+    }
+
+    /// Responses without the agent's thinking.
+    func spoken(_ parts: [String]) -> [String] {
+        parts.enumerated().filter { thinking?.contains($0.offset) != true }.map(\.element)
     }
 
     public var webLinks: [URL] { (links ?? []).compactMap(URL.init(string:)) }
@@ -278,6 +289,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             response.text = part
             response.format = .markdown
             response.responses = nil
+            response.thinking = nil
+            response.isThinking = thinking?.contains(index) == true ? true : nil
             response.plan = nil
             response.footer = nil
             response.buttons = []
@@ -383,6 +396,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             blobs: (wire.blobs ?? []).map(Blob.init(wire:)), clientId: wire.client_id, edited: wire.edited,
             delivery: delivery, history: history ? true : nil, transcript: wire.transcript)
         responses = wire.responses
+        thinking = wire.thinking?.map(Int.init)
         plan = wire.plan
         question = wire.question
         links = wire.links
@@ -408,7 +422,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         case .voice: return transcript.map { "🎤 \($0)" } ?? "Voice message"
         case .document: return blobs.first?.fileName ?? "Document"
         case .text:
-            let shown = responses?.last ?? text
+            // A turn's newest reply, never its thinking.
+            let shown = responses.map { spoken($0).last ?? "" } ?? text
             let line = shown.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             return line.replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "`", with: "")

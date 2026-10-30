@@ -425,9 +425,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown"]))
         let responses: JSON = [
             "I'll reproduce the flake first by running the scheduler tests in a loop.",
+            "**Tracing the race**\n\nThe retry helper re-arms the lease timer before the previous attempt released it, so a slow run overlaps the next. Holding the timer until the attempt settles should close the window.",
             "It fails about one run in five: the **retry** helper races the lease timer. Fixing that now.",
         ]
-        messages.append(message(4, "t-running", "agent", 4, "", ["format": "progress", "responses": responses, "plan": plan]))
+        messages.append(message(
+            4, "t-running", "agent", 4, "", ["format": "progress", "responses": responses, "thinking": [1], "plan": plan]))
         messages.append(message(5, "t-question", "agent", 5, question, ["format": "question", "buttons": .array(buttons), "question": card]))
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
         messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blobs": [chart]]))
