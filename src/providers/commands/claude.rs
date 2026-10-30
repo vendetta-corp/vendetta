@@ -227,7 +227,7 @@ const REFUSED: &[&str] = &["new", "clear"];
 /// The most command and skill files one list reads.
 const MAX_FILES: usize = 1024;
 /// How much of each file is read for its front matter.
-const MAX_HEAD_BYTES: u64 = 16 * 1024;
+const MAX_HEAD_BYTES: u64 = 8 * 1024;
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
 
 pub(super) fn list(
