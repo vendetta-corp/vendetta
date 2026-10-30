@@ -14,12 +14,14 @@ export function alertSound(value: unknown): AlertSound | undefined {
 }
 
 /**
- * The sound a message arriving as a live event makes: an agent's alert no
- * more than a minute old. Snapshots and history never come here.
+ * The sound an alert a live event first brings makes: no more than a minute
+ * after it was due, a timer's end or else the message's time. Snapshots and
+ * history never come here.
  */
 export function soundFor(message: Message, now: number): AlertSound | undefined {
   if (message.from !== "agent" || !message.alert || message.history) return undefined;
-  return now - message.ts <= ALERT_WINDOW ? message.alert : undefined;
+  const due = message.timer?.endsMs ?? message.ts;
+  return now - due <= ALERT_WINDOW ? message.alert : undefined;
 }
 
 export const alertLabel: Record<AlertSound, string> = { ping: "Ping", chime: "Chime", bell: "Bell", alarm: "Alarm" };

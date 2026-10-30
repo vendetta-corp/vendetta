@@ -260,6 +260,31 @@ describe("alerts", () => {
     expect(played).toEqual(["alarm", "ping"]);
   });
 
+  it("rings a timer once, when the edit that marks it done arrives, and never while it runs", () => {
+    const { store, receive, played } = synced();
+    const ends = Date.now() + 30_000;
+    const timer = (state: string, extra: Record<string, unknown> = {}) => ({ ...alert("110", 0), alert: undefined, ts: Date.now(), text: "Rest", timer: { id: "a1", ends_ms: ends, state }, ...extra });
+    receive({ type: "message", seq: 2, message: timer("running") });
+    expect(played).toEqual([]);
+    expect(store.toast).toBeUndefined();
+    receive({ type: "edit", seq: 3, message: timer("done", { alert: "bell", timer: { id: "a1", ends_ms: Date.now() - 500, state: "done" } }) });
+    receive({ type: "edit", seq: 4, message: timer("done", { alert: "bell", edited: 1, timer: { id: "a1", ends_ms: Date.now() - 500, state: "done" } }) });
+    expect(played).toEqual(["bell"]);
+    expect(store.toast?.text).toBe("coach: Rest");
+  });
+
+  it("cancels a timer by its ID", async () => {
+    const { store, sent, receive } = connected();
+    const cancelled = store.cancelTimer("a1");
+    expect(sent[0]).toMatchObject({ type: "timer", action: "cancel", id: "a1" });
+    receive({ type: "timer_result", request: sent[0].request, ok: true });
+    expect(await cancelled).toBe(true);
+    const late = store.cancelTimer("a1");
+    receive({ type: "timer_result", request: sent[1].request, ok: false, message: "That timer already rang" });
+    expect(await late).toBe(false);
+    expect(store.toast).toMatchObject({ text: "That timer already rang", error: true });
+  });
+
   it("stays quiet when this browser turned alert sounds off", () => {
     const { store, receive, played } = synced();
     store.setAlertSounds(false);
