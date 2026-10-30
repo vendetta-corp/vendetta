@@ -275,6 +275,18 @@ public struct WireAvatar: Codable, Equatable, Sendable {
 	}
 }
 
+/// One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
+public struct WireToolCall: Codable, Equatable, Sendable {
+	public let name: String
+	/// Its most telling input, shortened to one line.
+	public let detail: String?
+
+	public init(name: String, detail: String?) {
+		self.name = name
+		self.detail = detail
+	}
+}
+
 /// An agent chat.
 public struct WireTopic: Codable, Equatable, Sendable {
 	public let id: String
@@ -288,8 +300,11 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let created_ms: Int64
 	/// The picture the owner chose, shown in place of the chat's initials.
 	public let avatar: WireAvatar?
+	/// The tool calls the running agent has started and not yet finished,
+	/// oldest first: live state, never history.
+	public let tools: [WireToolCall]?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, read: String, created_ms: Int64, avatar: WireAvatar?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -298,6 +313,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.read = read
 		self.created_ms = created_ms
 		self.avatar = avatar
+		self.tools = tools
 	}
 }
 

@@ -138,6 +138,13 @@ export interface Avatar {
 	image?: string;
 }
 
+/** One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`. */
+export interface ToolCall {
+	name: string;
+	/** Its most telling input, shortened to one line. */
+	detail?: string;
+}
+
 /** An agent chat. */
 export interface Topic {
 	id: string;
@@ -151,6 +158,11 @@ export interface Topic {
 	created_ms: number;
 	/** The picture the owner chose, shown in place of the chat's initials. */
 	avatar?: Avatar;
+	/**
+	 * The tool calls the running agent has started and not yet finished,
+	 * oldest first: live state, never history.
+	 */
+	tools?: ToolCall[];
 }
 
 export interface QueueItem {

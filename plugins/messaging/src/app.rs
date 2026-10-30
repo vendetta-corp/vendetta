@@ -157,6 +157,8 @@ pub(crate) struct State {
     /// Queues stopped by a refused or failed send, until the owner resumes them.
     paused: std::collections::HashSet<String>,
     idle_since: HashMap<String, Instant>,
+    /// Each running chat's tool calls in flight; never persisted.
+    tools: HashMap<String, Vec<wire::ToolCall>>,
 }
 
 pub(crate) struct Hub {
@@ -191,6 +193,7 @@ impl Hub {
                 flights: HashMap::new(),
                 paused: Default::default(),
                 idle_since: HashMap::new(),
+                tools: HashMap::new(),
                 callbacks: HashMap::new(),
                 foreground: HashMap::new(),
                 push: None,
@@ -492,6 +495,11 @@ impl State {
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
             avatar: topic.avatar.clone(),
+            tools: if state == TopicState::Running {
+                self.tools.get(&topic.id).cloned().unwrap_or_default()
+            } else {
+                Vec::new()
+            },
         }
     }
 

@@ -64,7 +64,11 @@ Events (`type`):
   minutes at most, as while a long conversation resumes. History entries and
   overview agents use the same states. `avatar`, the chat's picture, holds
   exactly one of `emoji`, shown in place of the chat's initials, or `image`, a
-  blob ID `fetch` returns: a square JPEG, PNG, or WebP.
+  blob ID `fetch` returns: a square JPEG, PNG, or WebP. `tools`, only while
+  `state` is `running`, lists the tool calls the agent has started and not yet
+  finished, oldest first, each `{name,detail?}` as in `⏺ Bash(cargo test)`;
+  a `topic` event follows each change. It is live state, never history, for
+  each device to show or hide.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `messages` `{messages}`: a conversation's transcript history, added at once.

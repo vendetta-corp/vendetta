@@ -21,6 +21,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         read: read.to_string(),
         created_ms: 1_700_000_000_000,
         avatar: None,
+        tools: Vec::new(),
     }
 }
 
