@@ -94,8 +94,10 @@ The server prepares what clients show:
   `{text,bold}`. `thinking` lists the indices of `responses` that are the
   agent's readable thinking, plain text that clients style apart or hide by a
   device setting. The app always receives thinking; Telegram and Discord follow
-  `[plugins.messaging.progress] reasoning`. Final replies are `markdown`; nothing
-  else is.
+  `[plugins.messaging.progress] reasoning`. A turn whose progress outgrows a
+  message's 8,000 UTF-16 units continues in a new `progress` message below; the
+  full one keeps every response it showed and gives its plan to the new one.
+  Final replies are `markdown`; nothing else is.
 - A question menu carries `question`: `step`/`steps` (absent on the review
   page), `review`, `prompt`, `multi`, `freeform`, `options`
   `[{number,label,detail?,recommended,selected,data}]`, `actions` (custom, note,

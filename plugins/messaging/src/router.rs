@@ -227,6 +227,8 @@ struct LiveText {
     todos_baselined: bool,
     todo_dirty: bool,
     reminder_key: Option<String>,
+    /// How much of `text` the running message shows, as last sent.
+    shown: usize,
 }
 
 #[derive(Deserialize)]
@@ -2113,6 +2115,50 @@ impl Router {
         result
     }
 
+    /// A turn that outgrows its progress message continues in a new one below,
+    /// starting with what the full one never showed; the full one keeps every
+    /// response it showed, and its plan moves on with the turn. An uncertain
+    /// receipt stays as it is.
+    fn turn_page(&mut self, index: usize, live: &mut LiveText, personal: bool) -> Result<()> {
+        let Some(units) = self.transport.progress_pages() else {
+            return Ok(());
+        };
+        if live.shown == 0
+            || live.text.encode_utf16().count() <= units
+            || self.state.topics[index]
+                .running
+                .as_ref()
+                .is_none_or(|running| running.uncertain)
+        {
+            return Ok(());
+        }
+        let full = self.state.topics[index].running.take();
+        if let Err(error) = self.save() {
+            self.state.topics[index].running = full;
+            return Err(error);
+        }
+        if live.todos.is_some()
+            && let Some(id) = full.and_then(|full| full.message_id)
+            && let Some(destination) = self.state.topics[index].destination.clone()
+        {
+            let shown = &live.text[..live.shown];
+            let shown = if personal {
+                strip_reminder_marker(shown, live.reminder_key.as_deref())
+            } else {
+                shown
+            };
+            // Best effort and never retried: a plan left behind is only shown twice.
+            if let Ok(page) = self.transport.render_progress(shown) {
+                let _ = self.transport.edit(&destination, &id, &page);
+            }
+        }
+        live.text = live.text[live.shown..].trim_start_matches('\n').to_owned();
+        live.shown = 0;
+        live.sent = None;
+        live.next_edit = None;
+        Ok(())
+    }
+
     /// `due` reads new progress and todos; otherwise only pending edits publish.
     fn update_running(
         &mut self,
@@ -2202,6 +2248,7 @@ impl Router {
             }
             if batch.reset || live.turn_id != batch.turn_id {
                 live.text.clear();
+                live.shown = 0;
                 live.sent = None;
                 live.next_edit = None;
                 live.reminder_key = None;
@@ -2222,8 +2269,13 @@ impl Router {
                 } else {
                     &batch.text
                 });
+                self.turn_page(index, live, personal)?;
                 // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
+                let before = live.text.len();
                 muxscope_protocol::trim_progress(&mut live.text);
+                if live.text.len() != before {
+                    live.shown = 0;
+                }
             }
         }
         if let Some(running) = &self.state.topics[index].running
@@ -2274,7 +2326,7 @@ impl Router {
         } else {
             live.todos.as_ref().map(TodoPlan::footer)
         };
-        let tail = super::utf16_tail(&live.text, 4000);
+        let tail = super::utf16_tail(&live.text, self.transport.progress_pages().unwrap_or(4000));
         let commentary = if live.text.is_empty() && footer.is_none() && live.todo_dirty && same_turn
         {
             "No current plan."
@@ -2411,6 +2463,7 @@ impl Router {
             }
         }
         live.sent = Some(checksum);
+        live.shown = live.text.len();
         live.todo_dirty = false;
         live.next_edit = Some(Instant::now() + Duration::from_secs(2));
         Ok(())
@@ -4575,6 +4628,7 @@ impl Router {
             topic.running = None;
             if let Some(live) = self.live_text.get_mut(&topic.conversation_key) {
                 live.text.clear();
+                live.shown = 0;
                 live.sent = None;
                 live.next_edit = None;
             }

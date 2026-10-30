@@ -142,7 +142,9 @@ messaging is explicitly configured.
   commentary and provider-recorded reasoning; both default on in
   `[messaging.progress]`. The app always receives readable reasoning, each block a
   response marked as thinking, live and in history, for each device to show or hide.
-  Keep the newest 4,000 rendered UTF-16 units and throttle edits.
+  Keep the newest 4,000 rendered UTF-16 units and throttle edits; the app instead
+  continues a turn past 8,000 units in a new message below, never dropping a
+  response it showed.
   OMP/Claude thinking text and readable Codex reasoning summaries are eligible; never
   export encrypted/redacted reasoning, signatures, or tool output. Tool calls appear
   only with opt-in `tool_calls` (off by default; the app may override it), as one

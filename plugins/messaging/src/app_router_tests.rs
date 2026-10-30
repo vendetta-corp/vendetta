@@ -580,18 +580,22 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
     );
     assert_eq!(edited[0]["thinking"], json!([0, 2]));
     assert_eq!(edited[0]["same"].as_array().unwrap().len(), 4);
-    // Thinking counts toward the newest 4,000 units, and a cut one stays marked.
+    // Thinking counts toward a message's 8,000 units: the turn continues in a
+    // new message, and a block longer than that is cut and stays marked.
     thinking(
         &harness,
         "turn-1",
         &format!(
             "\n\n\u{2029}\u{FDD0}{}\u{2029}\n\n\u{2029}Newest words",
-            "long thinking ".repeat(400)
+            "long thinking ".repeat(700)
         ),
     );
     allow_progress_edit(&mut router);
     router.tick().unwrap();
-    let windowed = app_progress(&hub);
+    let pages = app_progress(&hub);
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[0], edited[0]);
+    let windowed = &pages[1..];
     let responses: Vec<&str> = windowed[0]["responses"]
         .as_array()
         .unwrap()
@@ -603,7 +607,7 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
     assert_eq!(responses[1], "Newest words");
     assert_eq!(windowed[0]["thinking"], json!([0]));
     let units: usize = responses.iter().map(|text| text.encode_utf16().count()).sum();
-    assert!(units <= 4000, "{units}");
+    assert!(units <= 8000, "{units}");
     // The final reply stays separate, and nothing of the turn persists.
     harness.lock().agents[0]["state"] = json!("idle");
     harness.lock().batches.insert(
@@ -618,6 +622,68 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
     for needle in ["Private plan", "Second thought", "long thinking", "Found it"] {
         assert!(files_containing(directory.path(), needle).is_empty(), "{needle}");
     }
+}
+
+#[test]
+fn app_progress_continues_below_a_full_message_and_never_drops_a_response() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_progress(muxscope_protocol::ProgressContent {
+        commentary: true,
+        reasoning: true,
+        tool_calls: false,
+        separate_responses: true,
+    });
+    let block = |name: &str| format!("\n\n\u{2029}\u{FDD0}{name} {}\u{2029}", "x".repeat(3000));
+    let responses = |message: &Value| -> Vec<String> {
+        message["responses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|response| response.as_str().unwrap().split(' ').next().unwrap().to_owned())
+            .collect()
+    };
+    thinking(&harness, "turn-1", "");
+    router.tick().unwrap();
+    harness.lock().todos = Some(todo_plan("Survey the data", "in_progress"));
+    for name in ["first", "second"] {
+        thinking(&harness, "turn-1", &block(name));
+        allow_progress_edit(&mut router);
+        router.tick().unwrap();
+    }
+    let full = app_progress(&hub);
+    assert_eq!(full.len(), 1);
+    assert_eq!(responses(&full[0]), ["first", "second"]);
+    assert!(full[0].get("plan").is_some());
+    // The third outgrows the message: it continues below with the plan, and
+    // the full one keeps its responses.
+    thinking(&harness, "turn-1", &block("third"));
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let pages = app_progress(&hub);
+    assert_eq!(pages.len(), 2, "{pages:?}");
+    assert_eq!(pages[0]["id"], full[0]["id"]);
+    assert_eq!(pages[0]["responses"], full[0]["responses"]);
+    assert_eq!(pages[0]["thinking"], full[0]["thinking"]);
+    assert!(pages[0].get("plan").is_none(), "the plan moves on");
+    assert_eq!(pages[1]["plan"], full[0]["plan"]);
+    assert_eq!(responses(&pages[1]), ["third"]);
+    assert_eq!(pages[1]["thinking"], json!([0]));
+    // Responses that arrive between throttled edits all reach the next page.
+    for name in ["fourth", "fifth"] {
+        thinking(&harness, "turn-1", &block(name));
+        router.tick().unwrap();
+    }
+    allow_progress_edit(&mut router);
+    thinking(&harness, "turn-1", "");
+    router.tick().unwrap();
+    let pages = app_progress(&hub);
+    assert_eq!(pages.len(), 3, "{pages:?}");
+    assert_eq!(responses(&pages[1]), ["third"]);
+    assert_eq!(responses(&pages[2]), ["fourth", "fifth"]);
+    assert!(
+        pages.iter().all(|page| !page.to_string().contains('…')),
+        "no page lost its start"
+    );
 }
 
 #[test]

@@ -37,7 +37,7 @@ const MAX_TOPIC_MESSAGES: usize = 400;
 const MAX_BLOB_BYTES: usize = 192 * 1024 * 1024;
 /// A message chunk; Markdown fences stay whole within it.
 const MAX_CHUNK_UNITS: usize = 32_000;
-const PROGRESS_UNITS: usize = 4000;
+const PROGRESS_UNITS: usize = 8000;
 const MAX_BUTTONS: usize = 64;
 const MAX_TOPICS: usize = 4096;
 /// Chat pictures, one private file per image named by its SHA-256.
@@ -1898,6 +1898,10 @@ impl Transport for App {
 
     fn progress_follows_input(&self) -> bool {
         true
+    }
+
+    fn progress_pages(&self) -> Option<usize> {
+        Some(PROGRESS_UNITS)
     }
 
     fn show_transcription(
