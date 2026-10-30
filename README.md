@@ -228,7 +228,7 @@ stay live and searchable. `?` shows the legend.
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Explicit hint mode |
 | / | Search names, paths, commands, providers, states |
-| Esc | Leave search; clear search and filters |
+| Esc | Leave search; clear search and filters and show every project, including those with no agent |
 | c | Cycle view: all → agents → each provider |
 | ! | Only agents that need you |
 | e | Hide or show exited conversations in the tree and history; remembered |

@@ -195,6 +195,8 @@ messaging is explicitly configured.
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested
   prompts in approval, unsupported versions unknown, and session IDs empty.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
+  Esc in the tree clears the search and filters and shows every project, the way
+  to reach one with no agent, whatever the configured view.
 - Compact mode defaults to auto below 100 columns or 24 rows. Preserve session
   names, agent badges/statuses, history, hints, and selection across resizing;
   hide auxiliary chrome and preview. Keep search/errors and help accessible on
