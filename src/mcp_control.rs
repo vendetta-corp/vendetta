@@ -670,6 +670,60 @@ impl Control {
         .context("Unknown conversation")
     }
 
+    /// The slash commands a message can run in the live agent or recorded
+    /// conversation a conversation key names, a live agent first. A live
+    /// Claude or OMP agent is asked through its bridge; a recorded
+    /// conversation resumes into a terminal.
+    fn commands(
+        &mut self,
+        key: &str,
+        recorded: Option<history::Entry>,
+    ) -> Result<crate::providers::commands::Commands> {
+        use crate::providers::commands;
+        let (_, panes) = self.snapshot()?;
+        let placed = panes
+            .iter()
+            .filter(|pane| !pane.dead)
+            .flat_map(|pane| pane.agents.iter().map(move |agent| (agent, Some(pane))));
+        let live = placed
+            .chain(self.unplaced.iter().map(|found| (&found.agent, None)))
+            .find(|(agent, _)| {
+                crate::names::key(agent.provider, agent.pid, &agent.session_id) == key
+            });
+        if let Some((agent, pane)) = live {
+            let start = codex::process_start(agent.pid);
+            // A bridge that cannot answer leaves the vendored list.
+            let reported = crate::interactive::read_commands(agent, &start)
+                .ok()
+                .flatten();
+            let cwd = if agent.cwd.is_empty() {
+                pane.map_or("", |pane| pane.cwd.as_str())
+            } else {
+                &agent.cwd
+            };
+            return Ok(commands::list(commands::Agent {
+                provider: agent.provider,
+                reported,
+                terminal: pane.is_some(),
+                cwd,
+            }));
+        }
+        let entry = match recorded {
+            Some(entry) => entry,
+            None => history::refresh(&panes, &self.unplaced, 2000)
+                .into_iter()
+                .find(|entry| crate::lifecycle::conversation(entry) == key)
+                .context("Unknown conversation")?,
+        };
+        let provider = Provider::parse(&entry.provider).context("Unknown provider")?;
+        Ok(commands::list(commands::Agent {
+            provider,
+            reported: None,
+            terminal: true,
+            cwd: &entry.cwd,
+        }))
+    }
+
     /// The agent and the pane that shows it, if any.
     fn resolve(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
         let expected = self
@@ -2110,6 +2164,20 @@ impl Control {
                 value["conversation_key"] = json!(conversation);
                 Ok(value)
             }
+            "agent_commands" => {
+                let args: AgentInfo = serde_json::from_value(arguments)?;
+                let (conversation, recorded) = match (&args.id, args.conversation_key) {
+                    (Some(id), None) => {
+                        (self.message_target(id)?.2, self.archives.get(id).cloned())
+                    }
+                    (None, Some(key)) => (key, None),
+                    _ => bail!("Give either id or conversation_key"),
+                };
+                let mut value = serde_json::to_value(self.commands(&conversation, recorded)?)?;
+                value["id"] = json!(args.id);
+                value["conversation_key"] = json!(conversation);
+                Ok(value)
+            }
             "idle_agent_status" => {
                 let args: Id = serde_json::from_value(arguments)?;
                 Ok(self.idle_agent_status(&args.id))
@@ -2792,6 +2860,41 @@ mod tests {
         ] {
             assert!(
                 control.call("agent_info", arguments.clone()).is_err(),
+                "{arguments}"
+            );
+        }
+    }
+
+    #[test]
+    fn agent_commands_lists_a_recorded_conversations_provider_commands() {
+        let (dir, mut control) = plugin_control(false);
+        let mut entry = crate::providers::sessions::tests::exited_entry(dir.path());
+        entry.session_id = crate::providers::info::tests::codex_id().into();
+        let key = crate::lifecycle::conversation(&entry);
+        control.archives.insert("history-1".into(), entry);
+        let listed = control
+            .call("agent_commands", json!({"id":"history-1"}))
+            .unwrap();
+        assert_eq!(listed["provider"], "codex");
+        assert_eq!(listed["id"], "history-1");
+        assert_eq!(listed["conversation_key"], key);
+        assert_eq!(listed["live"], false);
+        let commands = listed["commands"].as_array().unwrap();
+        let compact = commands
+            .iter()
+            .find(|command| command["name"] == "compact")
+            .unwrap();
+        assert_eq!(compact["source"], "builtin");
+        assert!(compact["hint"].is_null() && compact["description"].is_string());
+        assert!(!commands.iter().any(|command| command["name"] == "model"));
+        for arguments in [
+            json!({}),
+            json!({"id":"history-1","conversation_key":key}),
+            json!({"id":"history-1","lines":1}),
+            json!({"id":"unknown"}),
+        ] {
+            assert!(
+                control.call("agent_commands", arguments.clone()).is_err(),
                 "{arguments}"
             );
         }
