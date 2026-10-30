@@ -1917,6 +1917,14 @@ impl Transport for App {
         let topic = Self::check(&state, destination)?;
         let mut batch = Vec::new();
         for entry in entries {
+            let id = history_id(entry).to_string();
+            if state
+                .messages
+                .get(&topic)
+                .is_some_and(|messages| messages.iter().any(|message| message.id == id))
+            {
+                continue;
+            }
             // Prompts Muxscope delivered show as the owner wrote them; a photo
             // alone is already in the chat as the photo.
             let text = if entry.owner {
@@ -1928,7 +1936,7 @@ impl Transport for App {
                 entry.text.clone()
             };
             let mut message = wire::Message::new(
-                history_id(entry).to_string(),
+                id,
                 topic.clone(),
                 if entry.owner {
                     Sender::Owner
@@ -1951,7 +1959,15 @@ impl Transport for App {
             }
             message.history = true;
             message.derive();
-            batch.push(message);
+            // The chat already shows what it sent itself.
+            let live = state.messages.get(&topic).is_some_and(|messages| {
+                messages.iter().any(|shown| {
+                    !shown.history && shown.same.iter().any(|key| message.same.contains(key))
+                })
+            });
+            if !live {
+                batch.push(message);
+            }
         }
         // One frame for the whole backfill, so clients add it at once
         // instead of scrolling through it message by message.

@@ -101,7 +101,9 @@ The server prepares what clients show:
 When the plugin first sees a conversation, it adds that conversation's recent
 prompts, in-between responses, and final replies from the agent transcript as one `messages`
 event of messages with `history: true`; an in-between response or thinking block
-is a `progress` message with that one response, `thinking: [0]` for thinking. Their IDs follow their transcript time and stay the same across
+is a `progress` message with that one response, `thinking: [0]` for thinking. A prompt
+the chat did not send, as from the Master, the agent's terminal, or a schedule,
+joins the same way once the plugin sees its turn running or its reply. Their IDs follow their transcript time and stay the same across
 restarts. They never count as unread and never trigger a push. Each message
 carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live

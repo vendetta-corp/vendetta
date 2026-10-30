@@ -429,6 +429,79 @@ fn app_topics_show_transcript_history_once_per_process() {
     assert!(files_containing(directory.path(), "lock order").is_empty());
 }
 
+fn prompt_reads(harness: &Arc<Mutex<Harness>>) -> usize {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, args)| {
+            name == "read_agent_history" && *args == json!({"id":"live-a","limit":6})
+        })
+        .count()
+}
+
+#[test]
+fn app_chats_show_a_prompt_sent_elsewhere_once_its_turn_is_seen() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    // The chat opens before the agent's transcript holds the Master's prompt.
+    router.tick().unwrap();
+    assert!(app_messages(&hub).is_empty());
+    harness.lock().transcript_history = vec![
+        json!({"owner":false,"text":"An earlier reply","ts_ms":1_699_999_000_000_i64,"key":9}),
+        json!({"owner":true,"text":"Task from the owner: map the data","ts_ms":1_700_000_000_000_i64,"key":7}),
+    ];
+    commentary(&harness, "turn-1", "Looking at the data");
+    router.tick().unwrap();
+    commentary(&harness, "turn-1", "Still looking");
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    // Read once for the turn, not on every update.
+    assert_eq!(prompt_reads(&harness), 1);
+    let messages = app_messages(&hub);
+    let shown: Vec<_> = messages.iter().filter(|message| message["history"] == true).collect();
+    assert_eq!(shown.len(), 1, "{messages:?}");
+    assert_eq!(shown[0]["from"], "owner");
+    assert_eq!(shown[0]["text"], "Task from the owner: map the data");
+    // Above the turn it started.
+    assert_eq!(messages[0]["id"], shown[0]["id"]);
+    assert_eq!(messages[1]["format"], "progress");
+}
+
+#[test]
+fn app_chats_show_the_prompt_of_a_turn_too_short_to_be_seen_running() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    app_text(&hub, &topic, "hello from the app");
+    router.tick().unwrap();
+    harness.lock().transcript_history = vec![
+        json!({"owner":true,"text":"hello from the app","ts_ms":1_700_000_000_000_i64,"key":7}),
+        json!({"owner":true,"text":"Typed in the terminal","ts_ms":1_700_000_002_000_i64,"key":8}),
+    ];
+    harness
+        .lock()
+        .batches
+        .insert(Some("baseline".into()), batch("next", &[("m1", "Done")], false));
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(prompt_reads(&harness), 1);
+    let mut owner: Vec<_> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .map(|message| (message["text"].clone(), message["history"] == true))
+        .collect();
+    owner.sort_by_key(|(text, _)| text.to_string());
+    // What the chat sent shows once, as it sent it.
+    assert_eq!(
+        owner,
+        [
+            (json!("Typed in the terminal"), true),
+            (json!("hello from the app"), false)
+        ]
+    );
+}
+
 /// What the core sends for the app's progress content, which always selects
 /// reasoning: each thinking block a marked response of its own.
 fn thinking(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {
