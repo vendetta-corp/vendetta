@@ -98,3 +98,62 @@ describe("chat pictures", () => {
     expect(store.toast).toMatchObject({ text: "A chat picture must be at most 512 KiB", error: true });
   });
 });
+
+describe("slash commands", () => {
+  const list = { live: true, commands: [{ name: "compact", description: "Free up context", hint: null, source: "builtin" }] };
+  const commandRequests = (sent: Record<string, unknown>[]) => sent.filter((frame) => frame.type === "agents" && frame.action === "commands");
+  const online = (store: AppStore, kind: "online" | "connecting") => (store as unknown as { linkChanged: (s: { kind: string }) => void }).linkChanged({ kind });
+
+  it("asks once per chat and reuses the list for ten minutes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, sent, receive } = connected();
+      const loading = store.loadCommands("t1");
+      expect(store.commands.get("t1")).toEqual({ loading: true });
+      void store.loadCommands("t1");
+      expect(commandRequests(sent)).toHaveLength(1);
+      expect(commandRequests(sent)[0]).toMatchObject({ args: { topic: "t1" } });
+      receive({ type: "agents_result", request: commandRequests(sent)[0].request, action: "commands", ok: true, value: list });
+      await loading;
+      expect(store.commands.get("t1")).toMatchObject({ loading: false, list: { live: true, commands: [{ name: "compact" }] } });
+      vi.advanceTimersByTime(9 * 60_000);
+      await store.loadCommands("t1");
+      expect(commandRequests(sent)).toHaveLength(1);
+      // Another chat has its own list.
+      void store.loadCommands("t2");
+      expect(commandRequests(sent)).toHaveLength(2);
+      // Past ten minutes it asks again, showing the old list until the new one comes.
+      vi.advanceTimersByTime(2 * 60_000);
+      void store.loadCommands("t1");
+      expect(commandRequests(sent)).toHaveLength(3);
+      expect(store.commands.get("t1")).toMatchObject({ loading: true, list: { commands: [{ name: "compact" }] } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows nothing when refused, without a toast, and asks again next time", async () => {
+    const { store, sent, receive } = connected();
+    const refused = store.loadCommands("t1");
+    receive({ type: "agents_result", request: commandRequests(sent)[0].request, action: "commands", ok: false, message: "That chat has no conversation" });
+    await refused;
+    expect(store.commands.get("t1")).toEqual({ loading: false });
+    expect(store.toast).toBeUndefined();
+    void store.loadCommands("t1");
+    expect(commandRequests(sent)).toHaveLength(2);
+  });
+
+  it("drops every list on a new connection, and a reply from the old one", async () => {
+    const { store, sent, receive } = connected();
+    const first = store.loadCommands("t1");
+    receive({ type: "agents_result", request: commandRequests(sent)[0].request, action: "commands", ok: true, value: list });
+    await first;
+    const pending = store.loadCommands("t2");
+    online(store, "connecting");
+    online(store, "online");
+    await pending;
+    expect(store.commands.size).toBe(0);
+    void store.loadCommands("t1");
+    expect(commandRequests(sent)).toHaveLength(3);
+  });
+});

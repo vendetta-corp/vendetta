@@ -1,11 +1,13 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
 import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
 import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
 import { Recorder } from "../model/recorder";
 import { type Outgoing, store, useApp } from "../model/store";
+import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { ReplyQuote } from "./MessageRow";
 
@@ -425,6 +427,29 @@ export function Composer({
   });
   const trackCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
 
+  // The agent's slash commands while a command name is typed; not in replies, which refuse them.
+  const typingCommand = !!topic && !replyTo && !recording && slashQuery(text) !== undefined;
+  const chatCommands = useApp((s) => (topic ? s.commands.get(topic) : undefined));
+  const commandsAsked = !!chatCommands;
+  useEffect(() => {
+    // Asked the first time a command is typed, and again once a new connection dropped the list.
+    if (typingCommand && topic) void store.loadCommands(topic);
+  }, [typingCommand, topic, commandsAsked]);
+  const commandQuery = typingCommand && dismissed !== text ? slashQuery(text) : undefined;
+  const commandList = chatCommands?.list;
+  const commandMatches = useMemo(() => (commandQuery !== undefined && commandList ? matchCommands(commandList.commands, commandQuery) : []), [commandQuery, commandList]);
+  const showsCommands = commandQuery !== undefined && (commandMatches.length > 0 || !chatCommands || chatCommands.loading);
+  // No row is highlighted until an arrow key picks one, so Enter still sends what is typed.
+  const [activeCommand, setActiveCommand] = useState(-1);
+  useEffect(() => setActiveCommand(-1), [commandQuery, commandList]);
+  const highlighted = activeCommand < commandMatches.length ? activeCommand : -1;
+  const pickCommand = (command: SlashCommand) => {
+    const next = `/${command.name} `;
+    setText(next);
+    setCaret(next.length);
+    placeCaret.current = next.length;
+  };
+
   useEffect(() => {
     setText(store.draft(topic));
     setAttachments([]);
@@ -504,6 +529,7 @@ export function Composer({
         </div>
       )}
       {term !== undefined && <MentionPicker term={term} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
+      {showsCommands && <CommandPicker matches={commandMatches} loading={!chatCommands || chatCommands.loading} active={highlighted} pick={pickCommand} />}
       {attachments.length > 0 && <AttachmentTray attachments={attachments} onRemove={(i) => setAttachments((a) => a.filter((_, j) => j !== i))} />}
       <div className="composer__row">
         {recording ? (
@@ -518,8 +544,9 @@ export function Composer({
               value={text}
               placeholder={placeholder}
               aria-label={placeholder}
-              aria-controls={term !== undefined ? "mention-list" : undefined}
-              aria-activedescendant={term !== undefined ? `mention-${activeMention}` : undefined}
+              aria-autocomplete={showsCommands ? "list" : undefined}
+              aria-controls={showsCommands ? (commandMatches.length ? COMMAND_LIST : undefined) : term !== undefined ? "mention-list" : undefined}
+              aria-activedescendant={showsCommands ? (highlighted >= 0 ? commandOption(highlighted) : undefined) : term !== undefined ? `mention-${activeMention}` : undefined}
               onChange={(event) => {
                 setText(event.target.value);
                 trackCaret(event.target);
@@ -532,6 +559,32 @@ export function Composer({
               }}
               onBlur={() => setCaret(null)}
               onKeyDown={(event) => {
+                if (showsCommands) {
+                  const count = commandMatches.length;
+                  const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setDismissed(text);
+                    return;
+                  }
+                  if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                    event.preventDefault();
+                    const down = event.key === "ArrowDown";
+                    setActiveCommand(highlighted < 0 ? (down ? 0 : count - 1) : (highlighted + (down ? 1 : count - 1)) % count);
+                    return;
+                  }
+                  // Tab completes the highlighted command, or the best match.
+                  if (count && event.key === "Tab" && plain) {
+                    event.preventDefault();
+                    pickCommand(commandMatches[Math.max(0, highlighted)].command);
+                    return;
+                  }
+                  if (highlighted >= 0 && event.key === "Enter" && plain && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    pickCommand(commandMatches[highlighted].command);
+                    return;
+                  }
+                }
                 if (term !== undefined) {
                   const count = mentionMatchesFor(term).length;
                   if (event.key === "Escape") {

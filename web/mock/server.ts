@@ -364,6 +364,74 @@ function agentInfo(topic: string, at: number): J {
   return providers[topic] === "opencode" ? { provider, supported: false } : nothing;
 }
 
+/** A command as `agent_commands` lists it. */
+const cmd = (name: string, description: string, source = "builtin", hint: string | null = null): J => ({ name, description, hint, source });
+
+/** Messaging's own commands that work from the app, which replace the provider's of the same name. */
+const muxscopeCommands = [
+  cmd("photo", "Send an image file from the agent's machine to this chat", "muxscope", "<path>"),
+  cmd("queue", "Queue a prompt for after the agent's turn", "muxscope", "<prompt>"),
+  cmd("transcribe", "Read the agent's latest reply aloud", "muxscope"),
+];
+
+/** What `agents commands` answers for each fixture chat: the provider's commands that run from a chat message, then Muxscope's, by name. */
+function agentCommands(topic: string): J {
+  const provider = providers[topic] ?? "claude";
+  const lists: Record<string, { live: boolean; commands: J[] }> = {
+    // Claude: its Mod lists built-ins, skills, plugin commands, and MCP prompts itself.
+    claude: {
+      live: true,
+      commands: [
+        cmd("add-dir", "Add a new working directory", "builtin", "<path>"),
+        cmd("compact", "Clear conversation history but keep a summary in context", "builtin", "<optional custom summarization instructions>"),
+        cmd("context", "Visualize current context usage as a colored grid"),
+        cmd("init", "Initialize a new CLAUDE.md file with codebase documentation"),
+        cmd("pr-comments", "Get comments from a GitHub pull request", "builtin", "<pr number>"),
+        cmd("release-notes", "View release notes"),
+        cmd("rename", "Rename the current conversation", "builtin", "<name>"),
+        cmd("review", "Review a pull request", "builtin", "<pr number>"),
+        cmd("security-review", "Complete a security review of the pending changes on the current branch"),
+        cmd("todos", "List current todo items"),
+        cmd("systematic-debugging", "Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes", "skill"),
+        cmd("writing-plans", "Use when you have a spec or requirements for a multi-step task, before touching code", "skill"),
+        cmd("marketing-skills:copywriting", "Write, rewrite, or improve marketing copy for any page", "plugin", "<page or brief>"),
+        cmd("mcp__github__summarize_pr", "Summarize a pull request's changes and discussion", "mcp", "<repo> <number>"),
+      ],
+    },
+    // Codex: Muxscope's table of its commands, pasted into its pane.
+    codex: {
+      live: false,
+      commands: [
+        cmd("compact", "Summarize the conversation to prevent hitting the context limit"),
+        cmd("diff", "Show git diff (including untracked files)"),
+        cmd("init", "Create an AGENTS.md file with instructions for Codex"),
+        cmd("mention", "Mention a file", "builtin", "<path>"),
+        cmd("review", "Review my current changes and find issues", "builtin", "<instructions>"),
+      ],
+    },
+    // OMP: its extension lists commands, skills, and prompt templates.
+    omp: {
+      live: true,
+      commands: [
+        cmd("compact", "Summarize the session so far", "builtin", "<focus>"),
+        cmd("plan", "Plan before editing, then ask to proceed", "extension", "<goal>"),
+        cmd("fix-tests", "Run the tests and fix what fails", "prompt"),
+        cmd("skill:writing-plans", "Use when you have a spec or requirements for a multi-step task", "skill"),
+      ],
+    },
+    opencode: {
+      live: false,
+      commands: [
+        cmd("init", "Create or update AGENTS.md"),
+        cmd("compact", "Compact the session"),
+        cmd("changelog", "Write a changelog entry for the last commits", "project"),
+      ],
+    },
+  };
+  const list = lists[provider] ?? { live: false, commands: [] };
+  return { live: list.live, commands: [...list.commands, ...muxscopeCommands].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
+}
+
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 function overview(): J {
   const entries = historyEntries();
@@ -806,6 +874,14 @@ function handle(ws: any, frame: J) {
             return out(ws, JSON.stringify({ type: "error", code: "request", request: "agents", id: frame.request ?? null, message: "That chat has no conversation" }));
           }
           return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()) });
+        }
+        case "commands": {
+          // As the server: a chat with no conversation is refused; a list takes a moment to gather.
+          const topic = frame.args?.topic;
+          if (typeof topic !== "string" || !topics[topic]) {
+            return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message: "That chat has no conversation" }));
+          }
+          return later(() => ok(agentCommands(topic)), 500);
         }
         case "overview":
           return ok(overview());
