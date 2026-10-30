@@ -696,6 +696,8 @@ final class PullTracker {
     /// Until then the chat is still settling, as just opened or just changed
     /// size, and anything but the reader moving it puts it back at its end.
     @ObservationIgnored private var settlingUntil = Date.distantPast
+    /// Moving it to the end reports an offset too, which never moves it again.
+    @ObservationIgnored private var placing = false
     /// Called when a drag that began at the end holds a pull past `distance`.
     @ObservationIgnored var crossed: (() -> Void)?
     @ObservationIgnored var distance: CGFloat = 100
@@ -775,15 +777,23 @@ final class PullTracker {
     @discardableResult private func place(_ scroll: UIScrollView) -> Bool {
         let end = Self.end(of: scroll)
         // A chat shorter than the screen rests where it is.
-        guard following, !scroll.isDragging, !scroll.isDecelerating, Date.now >= heldUntil,
-            end > -scroll.adjustedContentInset.top, scroll.contentOffset.y != end
+        guard following, !placing, !scroll.isDragging, !scroll.isDecelerating, Date.now >= heldUntil,
+            end > -scroll.adjustedContentInset.top, !Self.at(end, scroll)
         else { return false }
+        placing = true
+        defer { placing = false }
         scroll.contentOffset.y = end
         return true
     }
 
     private static func end(of scroll: UIScrollView) -> CGFloat {
         scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+    }
+
+    /// Within a point of it: UIKit rounds an offset to whole pixels, so one
+    /// set to a fractional end never reads back as exactly that.
+    private static func at(_ offset: CGFloat, _ scroll: UIScrollView) -> Bool {
+        abs(scroll.contentOffset.y - offset) < 1
     }
 
     /// As rows, bars and the screen change size a following chat stays at its
@@ -795,7 +805,7 @@ final class PullTracker {
         if Date.now < heldUntil {
             // A row the reader opened grows below what shows; one they
             // closed leaves nothing past the end.
-            if !moving && end > -scroll.adjustedContentInset.top && scroll.contentOffset.y > end {
+            if !moving && end > -scroll.adjustedContentInset.top && scroll.contentOffset.y >= end + 1 {
                 scroll.contentOffset.y = end
             }
             following = scroll.contentOffset.y >= end - Self.pinned
@@ -804,7 +814,7 @@ final class PullTracker {
             keepEnd()
         } else if growingAbove && added != 0 {
             scroll.contentOffset.y += added
-        } else if !moving && end > -scroll.adjustedContentInset.top && scroll.contentOffset.y > end {
+        } else if !moving && end > -scroll.adjustedContentInset.top && scroll.contentOffset.y >= end + 1 {
             // Nothing rests past the end once content shrinks.
             scroll.contentOffset.y = end
         }
