@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.muxscope/interactive";
+import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.muxscope/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
@@ -248,11 +248,27 @@ export default function muxscope(pi: ExtensionAPI) {
     return { supported: true, todos: null };
   }
 
+  /** Extension, prompt, and skill commands; built-ins are Muxscope's table. */
+  function readCommands(): CommandInspection {
+    if (!context || !root(context)) throw rejection("stale_identity");
+    if (typeof pi.getCommands !== "function") return { supported: false, commands: null };
+    let listed: unknown;
+    try { listed = pi.getCommands(); } catch { throw rejection("unavailable"); }
+    if (!Array.isArray(listed)) throw rejection("unavailable");
+    const commands = listed.flatMap(entry => {
+      const source = entry?.source;
+      if (source !== "extension" && source !== "prompt" && source !== "skill") return [];
+      return [{ name: entry.name, description: entry.description ?? "", source }];
+    });
+    return { supported: true, commands };
+  }
+
   function startBridge() {
     if (bridge || !identity()) return;
     bridge = createInteractiveBridge({
       identity,
       todos: readTodos,
+      commands: readCommands,
       inspect: () => ({ question: approvals.size ? null : pending?.question ?? null, images_supported: typeof pi.sendUserMessage === "function" }),
       answer: async request => {
         const current = pending;

@@ -178,7 +178,7 @@ exec /bin/cat '${response}'
 
 type NativeResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
 type NativeCall = { params: unknown; signal?: AbortSignal; resolve: (result: NativeResult) => void; reject: (error: Error) => void };
-type Reply = { ok: boolean; error?: string; rejected?: boolean; question: Question | null; submitted?: boolean; images_supported: boolean; supported?: boolean; todos?: { phases: Array<{ name: string; items: Array<{ text: string; status: string }> }> } | null };
+type Reply = { ok: boolean; error?: string; rejected?: boolean; question: Question | null; submitted?: boolean; images_supported: boolean; supported?: boolean; todos?: { phases: Array<{ name: string; items: Array<{ text: string; status: string }> }> } | null; commands?: Array<{ name: string; description: string; source: string }> | null };
 
 function rpc(path: string, request: Request): Promise<Reply> {
   return new Promise((resolve, reject) => {
@@ -736,5 +736,49 @@ test("omp unavailable native branch API is unsupported and branch identity is re
     expect(await f.request({ op: "todos" })).toMatchObject({ ok: false, error: "stale_identity" });
     manager.getSessionId = () => f.address.session_id;
     manager.getBranch = getBranch;
+  } finally { await f.close(); }
+});
+
+test("omp lists its extension, prompt, and skill commands read-only and bounded", async () => {
+  const f = await interactiveFixture();
+  try {
+    expect(await f.request({ op: "commands" })).toMatchObject({ ok: true, supported: false, commands: null });
+    let reads = 0;
+    const api = f.api as typeof f.api & { getCommands?: () => unknown };
+    api.getCommands = () => {
+      reads++;
+      return [
+        { name: "deploy", description: "Ship\n  it", source: "extension" },
+        { name: "review", description: "Review a change", source: "prompt", location: "project", path: "/private/review.md" },
+        { name: "skill:writer", description: "d".repeat(500), source: "skill", path: "/private/SKILL.md" },
+        { name: "deploy", description: "duplicate", source: "extension" },
+        { name: "two words", description: "", source: "extension" },
+        { name: "/slash", description: "", source: "prompt" },
+        { name: "builtin", description: "", source: "builtin" },
+        { name: "plain", source: "prompt" },
+      ];
+    };
+    const reply = await f.request({ op: "commands" });
+    expect(reply).toMatchObject({ ok: true, supported: true });
+    expect(reply.commands!.map(command => command.name)).toEqual(["deploy", "review", "skill:writer", "plain"]);
+    expect(reply.commands![0]).toEqual({ name: "deploy", description: "Ship it", source: "extension" });
+    expect([...reply.commands![2].description].length).toBe(240);
+    expect(reply.commands![3].description).toBe("");
+    expect(JSON.stringify(reply)).not.toContain("/private");
+    expect(reads).toBe(1);
+    expect(f.messages).toEqual([]);
+    api.getCommands = () => Array.from({ length: 600 }, (_, index) => ({ name: `c${index}`, description: "d".repeat(240), source: "prompt" }));
+    const many = await f.request({ op: "commands" });
+    expect(many.commands!.length).toBe(512);
+    api.getCommands = () => { throw new Error("PRIVATE failure"); };
+    const failed = await f.request({ op: "commands" });
+    expect(failed).toMatchObject({ ok: false, error: "unavailable", rejected: true });
+    expect(JSON.stringify(failed)).not.toContain("PRIVATE");
+    api.getCommands = () => [];
+    const previous = { ...f.address };
+    await f.switchSession("replacement");
+    expect(await f.request({ op: "commands" }, previous)).toMatchObject({ ok: false, error: "stale_identity" });
+    expect(await f.request({ op: "commands" })).toMatchObject({ ok: true, supported: true, commands: [] });
+    expect(await f.request({ op: "commands", text: "extra" } as Omit<Request, "v" | "identity">)).toMatchObject({ ok: false, error: "invalid_request" });
   } finally { await f.close(); }
 });
