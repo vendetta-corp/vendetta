@@ -1,6 +1,7 @@
 // Settings and pairing.
-import { Bell, BellOff, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink, Wrench } from "lucide-react";
+import { Bell, BellOff, BellRing, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink, Volume2, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Segmented, Spinner, Switch, cx } from "./common";
@@ -147,6 +148,7 @@ export function Settings() {
   const showCurrentTools = useApp((s) => s.showCurrentTools);
   const projectLimit = useApp((s) => s.projectLimit);
   const notifications = useApp((s) => s.notificationsEnabled);
+  const alertSounds = useApp((s) => s.alertSounds);
   const narration = useApp((s) => s.state.narration);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
@@ -270,6 +272,49 @@ export function Settings() {
                   else store.disableNotifications();
                 }}
               />
+            </div>
+          </section>
+          <section className="panel">
+            <h2>alerts</h2>
+            <div className="setting">
+              {alertSounds ? <BellRing size={18} aria-hidden /> : <BellOff size={18} aria-hidden />}
+              <div className="setting__text">
+                <strong>Alert sounds</strong>
+                <span className="small muted">An agent can sound an alert, such as when to start the next set. It plays as it arrives, even with notifications off. Only this browser.</span>
+              </div>
+              <Switch checked={alertSounds} label="Alert sounds" onChange={(on) => store.setAlertSounds(on)} />
+            </div>
+            <div className="setting setting--stacked">
+              <span className="setting__text">
+                <strong>Try a sound</strong>
+              </span>
+              <div className="alert-tries">
+                {ALERT_SOUNDS.map((sound) => (
+                  <Button key={sound} size="sm" icon={<Volume2 size={14} />} onClick={() => store.alerts.play(sound)}>
+                    {alertLabel[sound]}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className="setting">
+              <Bell size={18} aria-hidden />
+              <div className="setting__text">
+                <strong>Alerts in the background</strong>
+                <span className="small muted">
+                  {permission === "granted"
+                    ? "Allowed: an alert also shows as a notification while this tab is hidden."
+                    : permission === "denied"
+                      ? "Blocked in the browser’s site settings."
+                      : permission === "unsupported"
+                        ? "This browser has no notifications."
+                        : "Allow notifications so an alert also shows while this tab is hidden."}
+                </span>
+              </div>
+              {permission === "default" && (
+                <Button size="sm" onClick={async () => setPermission(await store.allowNotifications())}>
+                  Allow notifications
+                </Button>
+              )}
             </div>
           </section>
           <section className="panel">

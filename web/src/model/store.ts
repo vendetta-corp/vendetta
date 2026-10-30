@@ -29,6 +29,8 @@ import { type Overview, parseOverview } from "../kit/overview";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import { type AgentInfo, parseAgentInfo } from "../kit/usage";
 import { COMMANDS_TTL, type CommandList, parseCommands } from "../kit/commands";
+import { type AlertSound, soundFor } from "../kit/alerts";
+import { AlertPlayer } from "./alerts";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
 import { Speaker, VoiceMode } from "./speech";
@@ -217,6 +219,9 @@ export class AppStore {
   projectLimit: number = readLocal("projectLimit", 5);
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
   notificationsEnabled: boolean = readLocal("notifications", false);
+  /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
+  alertSounds: boolean = readLocal("alertSounds", true);
+  readonly alerts = new AlertPlayer();
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
   /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
   commands: ReadonlyMap<string, ChatCommands> = new Map();
@@ -243,6 +248,7 @@ export class AppStore {
 
   constructor() {
     this.speaker.onChange = () => this.changed();
+    this.alerts.listen();
     this.speaker.narrate = (text, part) => this.narrate(text, part);
     const stored = credentials.load();
     if (stored) {
@@ -529,11 +535,14 @@ export class AppStore {
         case "sent":
           this.settlePageSend(effect.clientId, { kind: "done", value: effect.id });
           break;
-        case "incoming":
+        case "incoming": {
           this.voiceMode?.received(effect.message);
+          const sound = soundFor(effect.message, Date.now());
+          if (sound) this.alert(effect.message, sound);
           if (this.isViewing(effect.message.topic)) this.markRead(effect.message.topic);
-          else this.notify(effect.message);
+          else if (!sound) this.notify(effect.message);
           break;
+        }
         case "blob": {
           const url = this.blobs.store(effect.id, base64ToBlob(effect.data, effect.mime));
           this.blobWaiters.get(effect.id)?.forEach((resolve) => resolve(url));
@@ -942,6 +951,35 @@ export class AppStore {
       this.show({ kind: "topic", topic: message.topic });
       n.close();
     };
+  }
+
+  /** An agent's alert as it falls due: its sound, and a notification while this tab is hidden. */
+  private alert(message: Message, sound: AlertSound) {
+    if (this.alertSounds) this.alerts.play(sound);
+    if (message.topic && !this.state.topics[message.topic]) return;
+    const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
+    if (document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
+      const n = new Notification(title, { body: message.text || "Alert", tag: `muxscope-alert-${message.id}`, requireInteraction: sound === "alarm" });
+      n.onclick = () => {
+        window.focus();
+        this.show({ kind: "topic", topic: message.topic });
+        n.close();
+      };
+    } else if (!this.isViewing(message.topic)) this.showToast(`${title}: ${message.text}`);
+  }
+
+  setAlertSounds(value: boolean) {
+    this.alertSounds = value;
+    writeLocal("alertSounds", value);
+    this.changed();
+  }
+
+  /** Asks the browser to allow notifications, which alerts use while this tab is hidden. */
+  async allowNotifications(): Promise<NotificationPermission | "unsupported"> {
+    if (!("Notification" in window)) return "unsupported";
+    const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+    this.changed();
+    return permission;
   }
 
   showToast(text: string, error = false) {

@@ -1,6 +1,7 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, AppWindow, Brain, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, AppWindow, BellRing, Brain, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo, useState } from "react";
+import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
 import { type Plan, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
@@ -187,6 +188,21 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
   );
 }
 
+/** An agent's alert: a bell, which plays its sound again, and its text. */
+function AlertBubble({ message, sound, onLink, highlighted }: { message: Message; sound: AlertSound; onLink?: LinkHandler; highlighted?: boolean }) {
+  return (
+    <div className={cx("bubble bubble--agent bubble--alert", highlighted && "is-found")} role="group" aria-label="Alert">
+      <button type="button" className="alert-bubble__bell" onClick={() => store.alerts.play(sound)} aria-label={`Play the ${alertLabel[sound].toLowerCase()} again`} title={`${alertLabel[sound]}: play again`}>
+        <BellRing size={17} aria-hidden />
+      </button>
+      <div className="alert-bubble__body">
+        <span className="alert-bubble__label">Alert</span>
+        <p className="plain">{linkified(message.text, onLink)}</p>
+      </div>
+    </div>
+  );
+}
+
 /** Copy Link for each web link: one entry, or a list when there are several. */
 function copyLinks(urls: string[]): MenuItem[] {
   const copy = (url: string) => {
@@ -263,6 +279,7 @@ export const MessageRow = memo(function MessageRow({
 
   let bubble = null;
   if (message.thought) bubble = <Thinking text={message.text} onLink={onLink} />;
+  else if (message.alert && !owner) bubble = <AlertBubble message={message} sound={message.alert} onLink={onLink} highlighted={highlighted} />;
   else if (!card) {
     const content = <MessageContent message={message} active={latest && running} collapsed={collapsed} onToggle={toggle} gallery={gallery} onLink={onLink} />;
     bubble = imagesOnly ? (
