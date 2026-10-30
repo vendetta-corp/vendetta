@@ -626,6 +626,16 @@ pub(crate) trait Transport: Send {
     }
     /// Live display of a running agent's tool calls in flight, oldest first.
     fn show_tools(&mut self, _destination: &Destination, _tools: &[app_wire::ToolCall]) {}
+    /// An agent's alert: a message that sounds, in `destination` or, without
+    /// one, the root chat. Best effort and never retried; only the app sounds.
+    fn alert(
+        &mut self,
+        _destination: Option<&Destination>,
+        _text: &str,
+        _sound: app_wire::AlertSound,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 use backend::Backend;
@@ -766,7 +776,7 @@ impl Runtime {
                             );
                             // Subscribe before the first full read so no change is missed.
                             client.subscribe(&[Topic::Agents, Topic::Transcripts,
-                                Topic::History, Topic::Deletions])?;
+                                Topic::History, Topic::Deletions, Topic::Alerts])?;
                             let backend = Backend::Client(client.clone());
                             let transcriber = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging")?
                                 .map(|worker| Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>);

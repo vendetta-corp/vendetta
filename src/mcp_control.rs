@@ -1414,6 +1414,8 @@ impl Control {
                 };
                 crate::personal_hub::call(&config, operation, &arguments)
             }
+            // The worker sets it for the agent among this process's ancestors.
+            "alert" => crate::alerts::request(&serde_json::from_value(arguments)?),
             // Private plugin calls: deliberately absent from the public MCP
             // tool allowlist, particularly the arbitrary configured argv.
             "read_final" => {

@@ -155,6 +155,8 @@ pub(crate) struct State {
     pub open: HashSet<u64>,
     callbacks: HashMap<String, u64>,
     pub foreground: HashMap<u64, Option<String>>,
+    /// The paired device behind each open connection.
+    pub devices: HashMap<u64, String>,
     pub push: Option<std::sync::mpsc::SyncSender<crate::apns::Notice>>,
     directory: PathBuf,
     queues: HashMap<String, VecDeque<Queued>>,
@@ -226,6 +228,7 @@ impl Hub {
                 tools: HashMap::new(),
                 callbacks: HashMap::new(),
                 foreground: HashMap::new(),
+                devices: HashMap::new(),
                 push: None,
                 directory,
                 pages: pages_directory(),
@@ -1747,13 +1750,23 @@ fn notify(state: &mut State, message: &wire::Message) {
         return;
     };
     let topic = message.topic.clone();
-    if state
+    // An alert reaches every device not in the foreground, where the app
+    // plays it as it arrives; anything else waits while any device looks.
+    let except = if message.alert.is_some() {
+        state
+            .foreground
+            .keys()
+            .filter_map(|connection| state.devices.get(connection).cloned())
+            .collect()
+    } else if state
         .foreground
         .values()
         .any(|viewing| viewing.is_none() || *viewing == topic)
     {
         return;
-    }
+    } else {
+        Vec::new()
+    };
     let title = match topic.as_deref().and_then(|id| state.topic(id)) {
         Some(meta) => parse_name(&meta.name).1.to_owned(),
         None => "Muxscope".into(),
@@ -1781,6 +1794,8 @@ fn notify(state: &mut State, message: &wire::Message) {
         topic,
         question,
         badge: state.unread() + 1,
+        sound: message.alert,
+        except,
     });
 }
 
@@ -2488,6 +2503,37 @@ impl Transport for App {
         drop(state);
         self.hub.changed.notify_all();
         Ok(id)
+    }
+
+    /// An agent message with the alert's text that sounds: unread as usual,
+    /// and pushed with its sound to every device not in the foreground. A
+    /// chat deleted meanwhile gives way to the root chat.
+    fn alert(
+        &mut self,
+        destination: Option<&Destination>,
+        text: &str,
+        sound: wire::AlertSound,
+    ) -> Result<()> {
+        ensure!(!text.trim().is_empty(), "Empty alert");
+        let mut state = self.hub.lock();
+        let topic = destination
+            .and_then(|destination| Self::check(&state, destination).ok())
+            .flatten();
+        let id = state.next_id().to_string();
+        let mut message = wire::Message::new(
+            id,
+            topic,
+            Sender::Agent,
+            crate::app_devices::now_ms(),
+            Kind::Text,
+            text.into(),
+        );
+        message.alert = Some(sound);
+        notify(&mut state, &message);
+        state.push_message(message);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
     }
 }
 

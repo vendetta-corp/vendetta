@@ -420,11 +420,16 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
             })
             .collect(),
     };
-    shared.hub.lock().open.insert(id);
+    {
+        let mut state = shared.hub.lock();
+        state.open.insert(id);
+        state.devices.insert(id, device.clone());
+    }
     let result = session(&mut socket, shared, id, &device, &handshake);
     {
         let mut state = shared.hub.lock();
         state.foreground.remove(&id);
+        state.devices.remove(&id);
         state.open.remove(&id);
         state.direct.retain(|item| item.connection != id);
     }

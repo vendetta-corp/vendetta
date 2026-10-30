@@ -77,6 +77,10 @@ pub(crate) struct Notice {
     pub topic: Option<String>,
     pub question: bool,
     pub badge: usize,
+    /// An agent's alert plays its own sound, time-sensitive.
+    pub sound: Option<crate::app_wire::AlertSound>,
+    /// Devices that get it live instead.
+    pub except: Vec<String>,
 }
 
 pub(crate) fn start(
@@ -119,6 +123,7 @@ fn worker(
         let targets: Vec<_> = devices
             .devices
             .iter()
+            .filter(|device| !notice.except.contains(&device.id))
             .filter_map(|device| device.push.clone().map(|push| (device.id.clone(), push)))
             .collect();
         if targets.is_empty() {
@@ -218,6 +223,8 @@ pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
         truncate(&notice.body, PREVIEW_CHARS)
     } else if notice.question {
         "Question waiting".into()
+    } else if notice.sound.is_some() {
+        "Alert".into()
     } else {
         "New message".into()
     };
@@ -229,6 +236,12 @@ pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
     });
     if notice.question {
         aps["category"] = json!("QUESTION");
+        aps["interruption-level"] = json!("time-sensitive");
+    }
+    // The app bundles one sound file for each alert sound.
+    if let Some(sound) = notice.sound {
+        let name = serde_json::to_value(sound).unwrap_or_default();
+        aps["sound"] = json!(format!("alert-{}.wav", name.as_str().unwrap_or("ping")));
         aps["interruption-level"] = json!("time-sensitive");
     }
     json!({"aps": aps, "topic": notice.topic}).to_string()
@@ -380,6 +393,8 @@ mod tests {
             topic: Some("t1".into()),
             question: true,
             badge: 3,
+            sound: None,
+            except: Vec::new(),
         };
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
         assert_eq!(value["aps"]["category"], "QUESTION");
@@ -396,6 +411,54 @@ mod tests {
         settings.preview = false;
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
         assert_eq!(value["aps"]["alert"]["body"], "Question waiting");
+        assert_eq!(value["aps"]["sound"], "default");
+    }
+
+    #[test]
+    fn alerts_play_their_sound_time_sensitive() {
+        let mut settings = ApnsSettings {
+            team_id: "TEAM123456".into(),
+            key_id: "KEY1234567".into(),
+            topic: "dev.example.muxscope".into(),
+            key: TokenSource::Env {
+                env: "UNUSED".into(),
+            },
+            preview: true,
+        };
+        for (sound, file) in [
+            (crate::app_wire::AlertSound::Ping, "alert-ping.wav"),
+            (crate::app_wire::AlertSound::Chime, "alert-chime.wav"),
+            (crate::app_wire::AlertSound::Bell, "alert-bell.wav"),
+            (crate::app_wire::AlertSound::Alarm, "alert-alarm.wav"),
+        ] {
+            let notice = Notice {
+                title: "Coach".into(),
+                body: "Start set 3".into(),
+                topic: Some("t1".into()),
+                question: false,
+                badge: 1,
+                sound: Some(sound),
+                except: Vec::new(),
+            };
+            let value: serde_json::Value =
+                serde_json::from_str(&payload(&settings, &notice)).unwrap();
+            assert_eq!(value["aps"]["sound"], file);
+            assert_eq!(value["aps"]["interruption-level"], "time-sensitive");
+            assert_eq!(value["aps"]["alert"]["body"], "Start set 3");
+            assert!(value["aps"].get("category").is_none());
+        }
+        settings.preview = false;
+        let notice = Notice {
+            title: "Coach".into(),
+            body: "Start set 3".into(),
+            topic: None,
+            question: false,
+            badge: 1,
+            sound: Some(crate::app_wire::AlertSound::Bell),
+            except: Vec::new(),
+        };
+        let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
+        assert_eq!(value["aps"]["alert"]["body"], "Alert");
     }
 
     #[test]

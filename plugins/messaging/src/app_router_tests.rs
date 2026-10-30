@@ -1069,3 +1069,76 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
     assert_eq!(owner["outcome"], "accepted");
     assert!(files_containing(directory.path(), "32.5x11").is_empty());
 }
+
+fn app_alerts(hub: &crate::app::Hub) -> Vec<Value> {
+    app_messages(hub)
+        .into_iter()
+        .filter(|message| message.get("alert").is_some())
+        .collect()
+}
+
+#[test]
+fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = Some(sender);
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let fired = |id: u64, text: &str, sound: &str, conversation: Option<&str>| {
+        json!({"id": id, "text": text, "sound": sound, "conversation_key": conversation,
+               "at_ms": 1_800_000_000_000_i64, "fired_ms": 1_800_000_000_000_i64})
+    };
+    // Fired before the router started: never replayed.
+    harness.lock().alerts = vec![fired(5, "Old", "ping", Some("conversation-a"))];
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    router.tick().unwrap();
+    assert!(app_alerts(&hub).is_empty());
+
+    // A device in the foreground plays it live; the others get the push.
+    hub.lock().foreground.insert(1, Some(topic.clone()));
+    hub.lock().devices.insert(1, "watching".into());
+    harness.lock().alerts = vec![
+        fired(7, "Back to work", "chime", None),
+        fired(9, "Start set 3", "bell", Some("conversation-a")),
+        fired(8, "Lost chat", "alarm", Some("conversation-gone")),
+        fired(5, "Old", "ping", Some("conversation-a")),
+    ];
+    // Nothing is read until the worker reports a fired alert.
+    harness.lock().calls.clear();
+    router.tick().unwrap();
+    assert!(app_alerts(&hub).is_empty());
+    assert!(!harness.lock().calls.iter().any(|(name, _)| name == "alerts"));
+    inbox.push(muxscope_protocol::Event::Alerts);
+    router.tick().unwrap();
+    let alerts = app_alerts(&hub);
+    let shown: Vec<(Value, Value, Value)> = alerts
+        .iter()
+        .map(|alert| (alert["text"].clone(), alert["alert"].clone(), alert["topic"].clone()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (json!("Lost chat"), json!("alarm"), Value::Null),
+            (json!("Start set 3"), json!("bell"), json!(topic)),
+            (json!("Back to work"), json!("chime"), Value::Null),
+        ],
+        "oldest first, each in its conversation's chat or the root chat"
+    );
+    assert!(alerts.iter().all(|alert| alert["from"] == "agent" && alert["format"] == "plain"));
+    // Alerts count as unread.
+    assert!(hub.lock().unread() >= 3);
+    let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
+    assert_eq!(pushes.len(), 3);
+    let set = pushes.iter().find(|notice| notice.body == "Start set 3").unwrap();
+    assert_eq!(set.sound, Some(crate::app_wire::AlertSound::Bell));
+    assert_eq!(set.except, ["watching"]);
+    assert_eq!(set.topic.as_deref(), Some(topic.as_str()));
+
+    // Each is delivered once.
+    inbox.push(muxscope_protocol::Event::Alerts);
+    router.tick().unwrap();
+    inbox.push(muxscope_protocol::Event::Resync);
+    router.tick().unwrap();
+    assert_eq!(app_alerts(&hub).len(), 3);
+}

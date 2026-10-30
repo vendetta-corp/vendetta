@@ -42,6 +42,8 @@ const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 const NONBLOCK: i32 = libc::O_NONBLOCK;
 #[path = "album.rs"]
 mod album;
+#[path = "alerts.rs"]
+mod alerts;
 #[path = "commands.rs"]
 pub(crate) mod commands;
 #[path = "delivery_diagnostics.rs"]
@@ -1167,6 +1169,7 @@ pub(crate) struct Router {
     observed: events::Observed,
     /// When each uncertain fence or notice intent was first seen.
     fence_seen: HashMap<String, Instant>,
+    alerts: alerts::Alerts,
 }
 
 impl Router {
@@ -1246,6 +1249,7 @@ impl Router {
             observed: events::Observed::default(),
             fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
+            alerts: alerts::Alerts::default(),
         })
     }
 
@@ -2802,6 +2806,7 @@ impl Router {
     pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
         self.apply_events();
+        self.deliver_alerts();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         self.expire_fences()?;
         let session_cleanup_failed = match self.expire_session_menu() {
@@ -7835,6 +7840,8 @@ mod tests {
 
     #[derive(Default)]
     struct Harness {
+        /// The worker's fired alerts, newest first.
+        alerts: Vec<Value>,
         idle_activity: Option<String>,
         idle_eligible: bool,
         idle_state_path: Option<PathBuf>,
@@ -10307,6 +10314,7 @@ mod tests {
                     )
                 }
                 "confirm_master_start" => Ok(json!({"confirmed":true})),
+                "alerts" => Ok(json!({"alerts":harness.alerts})),
                 "deletions_list" => Ok(json!({"requests":harness.deletions})),
                 "deletions_transition" => {
                     let expected: DeletionState = serde_json::from_value(args["expected"].clone())?;

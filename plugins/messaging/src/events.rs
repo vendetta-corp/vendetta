@@ -34,6 +34,12 @@ pub(super) struct Observed {
     names: Option<HashMap<String, String>>,
 }
 
+impl Observed {
+    pub(super) fn inbox(&self) -> Option<&Arc<Inbox>> {
+        self.inbox.as_ref()
+    }
+}
+
 impl Router {
     pub(crate) fn set_inbox(&mut self, inbox: Arc<Inbox>) {
         self.transport.set_inbox(inbox.clone());
@@ -55,7 +61,10 @@ impl Router {
                         inbox,
                         ..Observed::default()
                     };
+                    // A lost event may have been an alert.
+                    self.alerts.due |= event == Event::Resync;
                 }
+                Event::Alerts => self.alerts.due = true,
                 Event::Transcript { process_key } => {
                     self.observed.current.remove(&process_key);
                     self.observed

@@ -771,6 +771,7 @@ automatically, and the Claude Master Mod reconnects it while idle.
 | `create_agent`, `resume_agent`, `bind_session_profile` | Launch or restore managed agents, optionally with an omp/Claude profile; `name` titles a new Claude session from the start. |
 | `rename_agent` | Name a live or exited conversation; every client shows the name instead of its title. Empty removes it. The Master is always "Master". |
 | `wait_for_agent` | Wait up to 30 s for a state change. |
+| `alert` | Sound an alert in the Master's own chat on your app devices, now or up to a day ahead, as `muxscope alert` does. |
 | `*_schedule`, `scheduler_status`, `start_scheduler`, `stop_scheduler`, `schedule_history` | Same rules as the CLI. Schedules take exact provider conversation IDs and project names, never handles. |
 
 Limits that keep it safe:
@@ -1085,6 +1086,14 @@ and keep its state in `<page>.state.json` beside it, which the agent can read
 and edit too. Pin a page you reuse, such as a training tracker: the chat keeps up
 to ten pinned pages above its messages, and a page the agent rewrites stays
 pinned with its new content.
+
+Agents can sound an alert, such as a gym rest timer or "back to work in 20
+minutes", with `muxscope alert TEXT [--in 90s | --at 14:30] [--sound
+ping|chime|bell|alarm]` (see the `muxscope-alerts` skill). It arrives in the
+agent's chat, or the root chat outside an agent, and plays its sound even with
+notifications muted: live on a device in the foreground, as a time-sensitive
+push on the others. Pending alerts live in the worker's memory; restarting it
+drops them.
 
 Typing `/` in a chat suggests the commands that chat can run: its agent's own,
 as the running Claude Code or OMP lists them (skills, plugins, and MCP prompts
