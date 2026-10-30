@@ -371,6 +371,8 @@ Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`,
 supervises the real `muxscope-messaging` binary on owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+Pages skill changes also run `python3 tests/page_template.py`, which runs the skill's
+starter page in headless Chrome against a stand-in page API.
 Dictation or transcription changes also run `python3 tests/dictation.py`, which has an
 owned worker supervise the real plugin, records an owned PipeWire loopback source,
 logs a scripted frontend, and prompts fixture agents on an owned tmux server through an
