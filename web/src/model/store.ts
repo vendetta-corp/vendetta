@@ -220,8 +220,6 @@ export class AppStore {
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
   /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
   commands: ReadonlyMap<string, ChatCommands> = new Map();
-  /** Text a page or action asked to put into a chat's message box. */
-  composerInsert?: { topic?: string; text: string; seq: number };
   /** Bumped on every change so `useApp` selectors re-run. */
   version = 0;
 
@@ -863,13 +861,6 @@ export class AppStore {
     writeLocal("appearance", value === "system" ? null : value);
     if (value === "system") delete document.documentElement.dataset.mode;
     else document.documentElement.dataset.mode = value;
-    this.changed();
-  }
-
-  /** Fills a chat's message box without sending; the owner still decides. */
-  insertIntoComposer(topic: string | undefined, text: string) {
-    this.composerInsert = { topic, text, seq: (this.composerInsert?.seq ?? 0) + 1 };
-    if (!this.isViewing(topic)) this.show({ kind: "topic", topic });
     this.changed();
   }
 

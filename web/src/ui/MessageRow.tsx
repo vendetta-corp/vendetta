@@ -1,5 +1,5 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, Brain, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, AppWindow, Brain, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo, useState } from "react";
 import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
 import { type Plan, questionCard } from "../kit/question";
@@ -7,7 +7,8 @@ import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
 import { type MenuItem, Menu, cx, separator, useMenu } from "./common";
 import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
-import { AudioBubble, DocumentBubble, ImageGrid, PageCard } from "./Media";
+import { AudioBubble, DocumentBubble, ImageGrid } from "./Media";
+import { PageCard } from "./Pages";
 import { ChoiceButtons, QuestionCard } from "./QuestionCard";
 
 /** Collapsed long messages show about this much; they start expanded. */
@@ -18,7 +19,7 @@ function isPage(blob: Blob) {
   return blob.mime === "text/html";
 }
 
-function DeliveryMark({ message }: { message: Message }) {
+export function DeliveryMark({ message }: { message: Message }) {
   switch (message.delivery) {
     case "sending":
       return <Loader2 className="spin" size={12} aria-label="Sending" />;
@@ -285,6 +286,11 @@ export const MessageRow = memo(function MessageRow({
     >
       <div className="message__stack">
         {target && <ReplyQuote message={target} onClick={onJump ? () => onJump(target.id) : undefined} />}
+        {owner && message.page && (
+          <span className="from-page">
+            <AppWindow size={12} aria-hidden /> from {message.page}
+          </span>
+        )}
         {bubble}
         {message.buttons.length > 0 && (card ? <QuestionCard card={card} message={message} /> : <ChoiceButtons message={message} />)}
         {message.replyPrompt && onReply && (

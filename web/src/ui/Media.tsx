@@ -1,11 +1,11 @@
-// Attachments: image collages and the gallery, voice and audio, documents, and pages.
-import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, ImageOff, Maximize2, Pause, Play, X, ZoomIn, ZoomOut } from "lucide-react";
+// Attachments: image collages and the gallery, voice and audio, and documents.
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, ImageOff, Pause, Play, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Blob, aspectRatio } from "../kit/models";
 import { fnv } from "../kit/support";
 import { clock } from "../kit/time";
-import { store, useApp } from "../model/store";
+import { store } from "../model/store";
 import { Button, Dialog, Spinner, cx, useBlobUrl } from "./common";
 
 // MARK: Images
@@ -331,129 +331,6 @@ export function DocumentBubble({ blob }: { blob: Blob }) {
         <span className="muted small">Unavailable</span>
       ) : (
         <Spinner />
-      )}
-    </div>
-  );
-}
-
-// MARK: Pages
-
-const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
-
-/**
- * A page runs sandboxed with no network: an opaque origin, inline code only.
- * The shim offers the `muxscope` handler the skill uses, and reports the height.
- */
-function pageDocument(html: string, token: string): string {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>(function(){var t=${JSON.stringify(token)};function post(m){parent.postMessage({muxscopePage:t,payload:m},"*")}window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};window.webkit.messageHandlers.muxscope={postMessage:function(m){post({kind:"message",message:m})}};function size(){post({kind:"height",height:Math.ceil(document.documentElement.getBoundingClientRect().height)})}document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(a&&a.getAttribute("href").charAt(0)!=="#")e.preventDefault()},true);document.addEventListener("submit",function(e){e.preventDefault()},true);addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)})})();</script>`;
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + head);
-  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${head}</head>`);
-  return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
-}
-
-function pageTitle(html: string, fallback: string): string {
-  const match = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
-  const title = match?.[1]?.trim();
-  return title || fallback.replace(/\.html?$/i, "").replace(/^\d{4}-\d{2}-\d{2}-/, "").replace(/-/g, " ");
-}
-
-function PageFrame({ html, topic, full, mode, onReply }: { html: string; topic?: string; full?: boolean; mode: "light" | "dark"; onReply?: () => void }) {
-  const ref = useRef<HTMLIFrameElement>(null);
-  const token = useMemo(() => crypto.randomUUID(), []);
-  // Hidden until the page says how tall it is, so it never jumps once shown.
-  const [height, setHeight] = useState<number>();
-  const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
-  useEffect(() => {
-    const fallback = setTimeout(() => setHeight((known) => known ?? 360), 1500);
-    return () => clearTimeout(fallback);
-  }, []);
-  useEffect(() => {
-    const listen = (event: MessageEvent) => {
-      if (event.source !== ref.current?.contentWindow || event.data?.muxscopePage !== token) return;
-      const payload = event.data.payload;
-      if (payload?.kind === "height" && Number(payload.height) > 0) setHeight(Math.max(120, Math.min(Number(payload.height), 20_000)));
-      else if (payload?.kind === "message" && typeof payload.message?.reply === "string") {
-        // The page's answer goes into the message box; the owner still sends it.
-        store.insertIntoComposer(topic, payload.message.reply);
-        store.showToast("The page’s reply is in the message box");
-        onReply?.();
-      }
-    };
-    window.addEventListener("message", listen);
-    return () => window.removeEventListener("message", listen);
-  }, [token, topic, onReply]);
-  return (
-    <>
-      <iframe
-        ref={ref}
-        className={cx("page-frame", full && "page-frame--full")}
-        title="Interactive page"
-        sandbox="allow-scripts allow-modals"
-        referrerPolicy="no-referrer"
-        srcDoc={srcDoc}
-        style={{ height: full ? undefined : Math.min(height ?? 360, 520), visibility: height === undefined ? "hidden" : undefined, colorScheme: mode }}
-      />
-      {height === undefined && (
-        <div className="page-frame__loading">
-          <Spinner label="Opening the page" />
-        </div>
-      )}
-    </>
-  );
-}
-
-export function useMode(): "light" | "dark" {
-  const appearance = useApp((s) => s.appearance);
-  const [system, setSystem] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
-  useEffect(() => {
-    const query = matchMedia("(prefers-color-scheme: dark)");
-    const change = () => setSystem(query.matches);
-    query.addEventListener("change", change);
-    return () => query.removeEventListener("change", change);
-  }, []);
-  return appearance === "system" ? (system ? "dark" : "light") : appearance;
-}
-
-/** An agent's interactive HTML page, shown in the chat and openable full size. */
-export function PageCard({ blob, topic }: { blob: Blob; topic?: string }) {
-  const { url, done } = useBlobUrl(blob.id);
-  const [html, setHtml] = useState<string>();
-  const [full, setFull] = useState(false);
-  const mode = useMode();
-  useEffect(() => {
-    // A link to this page in the reply opens it full size.
-    const open = (event: Event) => (event as CustomEvent<string>).detail === blob.id && setFull(true);
-    window.addEventListener("muxscope-open-page", open);
-    return () => window.removeEventListener("muxscope-open-page", open);
-  }, [blob.id]);
-  useEffect(() => {
-    if (!url) return;
-    let alive = true;
-    fetch(url)
-      .then((r) => r.text())
-      .then((text) => alive && setHtml(text))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [url]);
-  const title = html ? pageTitle(html, blob.fileName ?? "Page") : pageTitle("", blob.fileName ?? "Page");
-  return (
-    <div className="page-card">
-      <div className="page-card__bar">
-        <span className="page-card__title">{title}</span>
-        <Button variant="ghost" size="sm" label="Open full size" icon={<Maximize2 size={15} />} onClick={() => setFull(true)} disabled={!html} />
-        {url && (
-          <a className="btn btn--ghost btn--sm btn--icon" href={url} download={blob.fileName ?? "page.html"} aria-label="Download page" title="Download page">
-            <Download size={15} />
-          </a>
-        )}
-      </div>
-      {html ? <PageFrame html={html} topic={topic} mode={mode} /> : done && !url ? <p className="muted page-card__missing">This page is no longer available.</p> : <div className="page-card__loading"><Spinner /></div>}
-      {full && html && (
-        <Dialog title={title} onClose={() => setFull(false)} wide="full" className="dialog--page">
-          <PageFrame html={html} topic={topic} full mode={mode} onReply={() => setFull(false)} />
-        </Dialog>
       )}
     </div>
   );

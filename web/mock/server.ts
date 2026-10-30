@@ -41,11 +41,15 @@ const topics: Record<string, J> = {
   t5: { id: "t5", title: "Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
   // A long conversation being resumed: its provider has reported nothing yet.
   t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, read: "0", created_ms: now - 1 * minute },
+  // Two pages pinned, the training log last; its fixtures follow the others'.
+  t7: { id: "t7", title: "Training coach", state: "idle", group: "g-coach", master: false, read: "0", created_ms: now - 60 * minute },
 };
 
 const messages: J[] = [];
 const blobs: Record<string, { mime: string; data: string; file_name?: string; duration?: number }> = {};
 const queues: Record<string, { items: { id: string; text: string }[]; sending?: string; paused: boolean }> = {};
+/** Pages' saved state, by page name, as `<page>.state.json` beside each page. */
+const pageStates: Record<string, unknown> = {};
 
 function svg(hue: number, label: string, w = 1200, h = 800): string {
   const body = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 45% 32%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360} 55% 18%)"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/><text x="50%" y="50%" fill="white" font-family="sans-serif" font-size="${Math.round(h / 9)}" text-anchor="middle" dominant-baseline="middle">${label}</text></svg>`;
@@ -227,6 +231,121 @@ add({ topic: "t4", from: "agent", ts: now - 280 * minute, text: "## Copy audit\n
 add({ topic: "t5", from: "agent", ts: now - 480 * minute, kind: "album", text: "", format: "plain", blobs: [0, 1, 2, 3, 4].map((i) => blob("image/svg+xml", svg(i * 60, `Photo ${i + 1}`, 900, 900), { width: 900, height: 900 })) });
 add({ topic: "t5", from: "agent", ts: now - 470 * minute, kind: "document", text: "", format: "plain", blob: blob("text/plain", Buffer.from("SKU,Name\n1,Mug\n").toString("base64"), { file_name: "products.csv" }) });
 
+/** A page as the server attaches it: its file's content as an HTML blob. */
+const pageBlob = (html: string, file: string) => blob("text/html", Buffer.from(html).toString("base64"), { file_name: file });
+
+// A small tracker that keeps its sets with `muxscope.state` and sends the session with `muxscope.send`.
+const trainingLog = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Training log</title><style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1b22;--muted:#6c6877;--line:#e2dfe8;--chip:#f1eff5;--accent:#4b3fd1;--on-accent:#fff}
+@media (prefers-color-scheme: dark){:root{--bg:#15131a;--fg:#ece9f2;--muted:#9c98a8;--line:#2d2937;--chip:#1e1b25;--accent:#f0a24a;--on-accent:#15131a}}
+*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+h1{font-size:20px;margin:0 0 4px}p{margin:0 0 14px;color:var(--muted)}
+ol{list-style:none;padding:0;margin:0 0 16px;display:grid;gap:6px}
+li{display:flex;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--chip)}
+li .figures{color:var(--muted);font-variant-numeric:tabular-nums}li.empty{color:var(--muted);border-style:dashed;background:none}
+.fields{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;margin-bottom:12px}
+label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+input{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;min-height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--chip);color:var(--fg);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+#status{margin:12px 0 0;min-height:1.4em;font-size:13px}
+</style></head><body>
+<h1>Today’s sets</h1><p>Log each set as you finish it, then send the session to your coach.</p>
+<ol id="sets" aria-label="Sets"></ol>
+<div class="fields"><label>Exercise<input id="exercise" value="Squat"></label><label>Reps<input id="reps" type="number" inputmode="numeric" value="8"></label><label>kg<input id="weight" type="number" inputmode="decimal" value="80"></label></div>
+<div class="actions"><button id="log" class="primary">Log set</button><button id="send">Send to coach</button></div>
+<p id="status" role="status"></p>
+<script>
+const state = { sets: [] };
+const $ = (id) => document.getElementById(id);
+const say = (text) => ($("status").textContent = text);
+function render() {
+  const items = state.sets.map((set, i) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = (i + 1) + ". " + set.exercise;
+    const figures = document.createElement("span");
+    figures.className = "figures";
+    figures.textContent = set.reps + " × " + set.weight + " kg";
+    li.append(name, figures);
+    return li;
+  });
+  if (!items.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "No sets yet";
+    items.push(li);
+  }
+  $("sets").replaceChildren(...items);
+}
+$("log").addEventListener("click", async () => {
+  state.sets.push({ exercise: $("exercise").value || "Set", reps: Number($("reps").value) || 0, weight: Number($("weight").value) || 0 });
+  render();
+  try {
+    await muxscope.state.save(state);
+    say("Saved");
+  } catch (error) {
+    say("Not saved: " + error.message);
+  }
+});
+$("send").addEventListener("click", async () => {
+  const lines = state.sets.map((set, i) => (i + 1) + ". " + set.exercise + " " + set.reps + " × " + set.weight + " kg");
+  try {
+    await muxscope.send("Today's sets:\\n" + (lines.join("\\n") || "none yet"));
+    say("Sent to your coach");
+  } catch (error) {
+    say("Not sent: " + error.message);
+  }
+});
+render();
+muxscope.state.load().then((saved) => {
+  if (saved && Array.isArray(saved.sets)) state.sets = saved.sets;
+  render();
+}, (error) => say("Couldn't load: " + error.message));
+</script></body></html>`;
+
+const weeklyPlan = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Weekly plan</title><style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1b22;--muted:#6c6877;--line:#e2dfe8}
+@media (prefers-color-scheme: dark){:root{--bg:#15131a;--fg:#ece9f2;--muted:#9c98a8;--line:#2d2937}}
+body{margin:0;padding:20px;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}h1{font-size:20px;margin:0 0 12px}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
+</style></head><body><h1>This week</h1><table><tr><th>Day</th><th>Session</th></tr><tr><td>Mon</td><td>Squat, bench, row</td></tr><tr><td>Wed</td><td>Deadlift, press, pull-ups</td></tr><tr><td>Fri</td><td>Squat, bench, lunges</td></tr></table></body></html>`;
+
+add({ topic: "t7", from: "owner", ts: now - 50 * minute, text: "Make me a page to log today's sets.", format: "plain", outcome: "accepted" });
+add({
+  topic: "t7",
+  from: "agent",
+  ts: now - 48 * minute,
+  text: "Here is this week's plan, and a log for today. Tap **Log set** after each set; send it when you're done.\n\n[Weekly plan](file:///home/me/.local/state/muxscope/pages/2026-10-31-weekly-plan.html) · [Training log](file:///home/me/.local/state/muxscope/pages/2026-10-31-training-log.html)",
+  blobs: [pageBlob(weeklyPlan, "2026-10-31-weekly-plan.html"), pageBlob(trainingLog, "2026-10-31-training-log.html")],
+});
+// An alert from earlier: it shows, and never sounds again.
+add({ topic: "t7", from: "agent", ts: now - 20 * minute, text: "Rest is over: start set 3 of squats.", format: "plain", alert: "chime" });
+topics.t7.pins = [
+  { page: "2026-10-31-weekly-plan", title: "Weekly plan", blob: pageBlobId("2026-10-31-weekly-plan") },
+  { page: "2026-10-31-training-log", title: "Training log", blob: pageBlobId("2026-10-31-training-log") },
+];
+
+/** A page's name: its file name without `.html`. */
+function pageNameOf(blobId: string): string | undefined {
+  const b = blobs[blobId];
+  return b?.mime === "text/html" ? b.file_name?.replace(/\.html?$/i, "") : undefined;
+}
+
+/** The newest blob of a page, as `fetch` returns its current content. */
+function pageBlobId(name: string): string | undefined {
+  return Object.keys(blobs).filter((id) => pageNameOf(id) === name).at(-1);
+}
+
+/** A page's `<title>`, or its file name made readable. */
+function pageTitleOf(blobId: string): string | undefined {
+  const name = pageNameOf(blobId);
+  if (!name) return undefined;
+  const html = Buffer.from(blobs[blobId].data, "base64").toString();
+  return /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() || name.replace(/^\d{4}-\d{2}-\d{2}-/, "").replace(/-/g, " ");
+}
+
 const tasksZone = "Europe/Athens";
 const day = (offset: number) => new Date(now + offset * 86_400_000).toLocaleDateString("en-CA", { timeZone: tasksZone });
 let tasks: J[] = [
@@ -278,6 +397,7 @@ function reset() {
   for (const k of Object.keys(blobs)) delete blobs[k];
   Object.assign(blobs, structuredClone(initial.blobs));
   for (const k of Object.keys(queues)) delete queues[k];
+  for (const k of Object.keys(pageStates)) delete pageStates[k];
   tasks = structuredClone(initial.tasks);
   schedules = structuredClone(initial.schedules);
   schedulerRunning = true;
@@ -529,7 +649,7 @@ function setTools(topic: string, tools: J[]) {
 }
 
 function reply(topic: string | null, text: string, delay = 600, extra: J = {}) {
-  setTimeout(() => emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text, ...extra }) }), delay);
+  later(() => emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text, ...extra }) }), delay);
 }
 
 /** Runs a turn: running, a growing progress message with separate responses, then a final reply. */
@@ -542,14 +662,14 @@ function turn(topic: string, prompt: string) {
   ];
   let last = progress;
   steps.forEach((s, i) =>
-    setTimeout(() => {
+    later(() => {
       last = derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() });
       emit({ type: "edit", message: last });
       // The read starts with the first step and finishes with the second.
       setTools(topic, i === 0 ? [{ name: "Read", detail: "src/ui.rs" }] : []);
     }, 700 + i * 900),
   );
-  setTimeout(() => {
+  later(() => {
     emit({ type: "edit", message: { ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() } });
     emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
     setState(topic, "idle");
@@ -564,7 +684,7 @@ function drainQueue(topic: string) {
   const item = q.items.shift();
   if (item) {
     q.sending = item.id;
-    setTimeout(() => {
+    later(() => {
       emit({ type: "message", message: add({ topic, from: "owner", ts: Date.now(), text: item.text, format: "plain" }) });
       turn(topic, item.text);
     }, 1200);
@@ -612,6 +732,7 @@ function handle(ws: any, frame: J) {
     case "send": {
       const topic = frame.topic ?? null;
       if (topic && !topics[topic]) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));
+      if (frame.page !== undefined && !pageNameOf(frame.page)) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "That page is no longer available" }));
       const atts = frame.attachments ?? [];
       const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
       const owner = add({
@@ -624,12 +745,14 @@ function handle(ws: any, frame: J) {
         client_id: frame.client_id,
         reply_to: frame.reply_to,
         blobs: atts.map((a: J) => blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })),
+        // The chat shows the page's title; the agent gets a line naming the page first.
+        ...(frame.page ? { page: pageTitleOf(frame.page) } : {}),
       });
       out(ws, JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
       emit({ type: "message", message: owner });
-      setTimeout(() => emit({ type: "delivered", id: owner.id }), 300);
+      later(() => emit({ type: "delivered", id: owner.id }), 300);
       if (kind === "voice") {
-        setTimeout(() => emit({ type: "edit", message: derive({ ...owner, transcript: "This is what the voice note said, transcribed." }) }), 900);
+        later(() => emit({ type: "edit", message: derive({ ...owner, transcript: "This is what the voice note said, transcribed." }) }), 900);
       }
       if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
       if (topic) turn(topic, frame.text ?? "");
@@ -645,7 +768,7 @@ function handle(ws: any, frame: J) {
         message.buttons = [];
         emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
         if (frame.data.endsWith(":yes")) {
-          setTimeout(() => {
+          later(() => {
             delete topics[message.topic];
             emit({ type: "topic_deleted", topic: message.topic });
           }, 800);
@@ -657,7 +780,7 @@ function handle(ws: any, frame: J) {
         emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
         out(ws, JSON.stringify({ type: "toast", text: frame.data.includes("cancel") ? "Question cancelled" : "Answer sent" }));
         setState(message.topic, "running");
-        setTimeout(() => {
+        later(() => {
           emit({ type: "message", message: add({ topic: message.topic, from: "agent", ts: Date.now(), text: "Thanks, anchoring it top right." }) });
           setState(message.topic, "idle");
         }, 1500);
@@ -772,8 +895,48 @@ function handle(ws: any, frame: J) {
       out(ws, JSON.stringify({ type: "queue_result", request: frame.request, ok: true, id: added }));
       emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
       if (!q.items.length && !q.sending && !q.paused) delete queues[topic];
-      if (topics[topic]?.state !== "running" && !q.sending) setTimeout(() => drainQueue(topic), 2500);
+      if (topics[topic]?.state !== "running" && !q.sending) later(() => drainQueue(topic), 2500);
       return;
+    }
+    case "page": {
+      const args = frame.args ?? {};
+      const result = (fields: J) => later(() => out(ws, JSON.stringify({ type: "page_result", request: frame.request, ...fields })), 150);
+      switch (frame.action) {
+        case "pin": {
+          const topic = topics[args.topic];
+          const name = pageNameOf(args.blob);
+          if (!topic || !name) return result({ ok: false, message: !topic ? "Only agent chats keep pins" : "That page is no longer available" });
+          const pins: J[] = topic.pins ?? [];
+          if (!pins.some((p) => p.page === name)) {
+            if (pins.length >= 10) return result({ ok: false, message: "A chat keeps at most ten pinned pages" });
+            topic.pins = [...pins, { page: name, title: pageTitleOf(args.blob), blob: pageBlobId(name) }];
+          }
+          emit({ type: "topic", topic });
+          return result({ ok: true });
+        }
+        case "unpin": {
+          const topic = topics[args.topic];
+          if (!topic) return result({ ok: false, message: "Only agent chats keep pins" });
+          const pins = (topic.pins ?? []).filter((p: J) => p.page !== args.page);
+          if (pins.length) topic.pins = pins;
+          else delete topic.pins;
+          emit({ type: "topic", topic });
+          return result({ ok: true });
+        }
+        case "load": {
+          const name = pageNameOf(args.blob);
+          if (!name) return result({ ok: false, message: "That page is no longer available" });
+          return result({ ok: true, data: pageStates[name] ?? null });
+        }
+        case "save": {
+          const name = pageNameOf(args.blob);
+          if (!name) return result({ ok: false, message: "That page is no longer available" });
+          if (Buffer.byteLength(JSON.stringify(args.data ?? null)) > 256 * 1024) return result({ ok: false, message: "A page's state is at most 256 KiB" });
+          pageStates[name] = args.data ?? null;
+          return result({ ok: true });
+        }
+      }
+      return result({ ok: false, message: "Unknown page action" });
     }
     case "narrate": {
       // Pieces as the server streams them: a short one first, longer ones while it plays. Each
@@ -973,6 +1136,28 @@ Bun.serve({
       // A reply the client never received, as if its event were lost.
       add({ topic: url.searchParams.get("topic"), from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Missed reply" });
       return new Response("added");
+    }
+    if (url.pathname === "/alert") {
+      // An agent's alert falls due: `age` ms after it was raised, as a live event, or with `quiet` only in the next snapshot.
+      const topic = url.searchParams.get("topic") ?? "t4";
+      const message = add({
+        topic,
+        from: "agent",
+        ts: Date.now() - Number(url.searchParams.get("age") ?? 0),
+        text: url.searchParams.get("text") ?? "Time for the next set",
+        format: "plain",
+        alert: url.searchParams.get("sound") ?? "ping",
+      });
+      if (!url.searchParams.has("quiet")) emit({ type: "message", message });
+      return new Response(message.id);
+    }
+    if (url.pathname === "/page" && request.method === "POST") {
+      // An agent's reply carrying a page: the request's body is its HTML, `name` its file.
+      return request.text().then((html) => {
+        const page = pageBlob(html, url.searchParams.get("name") ?? "2026-10-31-test-page.html");
+        emit({ type: "message", message: add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Here is a page.", blobs: [page] }) });
+        return new Response(page.id);
+      });
     }
     if (url.pathname === "/tools") {
       // A running agent's tool calls in flight change: `tools` is their JSON list, none when left out.
