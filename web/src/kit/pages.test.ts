@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ALERT_SOUNDS, ALERT_WINDOW, alertLength, alertNotes, soundFor } from "./alerts";
 import * as chat from "./chatState";
 import { type Message, fromWire, fromWireTopic } from "./models";
-import { PAGE_STATE_LIMIT, exchange, newestFirst, pageDocument, pageName, pageTitle, pinOf, stateProblem } from "./pages";
+import { PAGE_STATE_LIMIT, exchange, linkedPageName, newestFirst, pageDocument, pageLinkTarget, pageName, pageTitle, parseOpened, pinOf, stateProblem, withoutPageLink } from "./pages";
 import type * as Wire from "./wire";
 
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
@@ -162,5 +162,28 @@ describe("a page's document", () => {
     expect(stateProblem(cyclic)).toBeDefined();
     expect(stateProblem("x".repeat(PAGE_STATE_LIMIT))).toBeDefined();
     expect(stateProblem("x".repeat(PAGE_STATE_LIMIT - 2))).toBeUndefined();
+  });
+});
+
+describe("page links", () => {
+  it("reads the page a link names, as agents link pages", () => {
+    expect(linkedPageName("?page=2026-10-29-arms-delts-core")).toBe("2026-10-29-arms-delts-core");
+    expect(linkedPageName("?pair=x&page=caf%C3%A9")).toBe("café");
+    expect(linkedPageName("?page=")).toBeUndefined();
+    expect(linkedPageName("")).toBeUndefined();
+    expect(withoutPageLink("https://a.ts.net:8743/?page=log&pair=x#/topic/t1")).toBe("/?pair=x#/topic/t1");
+    expect(withoutPageLink("https://a.ts.net:8743/?page=log#/")).toBe("/#/");
+    expect(pageLinkTarget("https://arch.ts.net:8743/?page=2026-10-31-log")).toEqual({ name: "2026-10-31-log", web: true, origin: "https://arch.ts.net:8743" });
+    expect(pageLinkTarget("file:///home/me/.local/state/muxscope/pages/2026-10-31-log.html")).toEqual({ name: "2026-10-31-log", web: false });
+    expect(pageLinkTarget("file:///home/me/notes.txt")).toBeUndefined();
+    expect(pageLinkTarget("https://example.com/docs")).toBeUndefined();
+    expect(pageLinkTarget("mailto:me@example.com")).toBeUndefined();
+  });
+
+  it("opens a page by name with its chat, or none", () => {
+    expect(parseOpened("2026-10-31-log", { blob: "b9", title: "Training log", topic: "t7" })).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7" });
+    expect(parseOpened("2026-10-31-stretches", { blob: "b2", title: "", topic: null })).toEqual({ name: "2026-10-31-stretches", blob: "b2", title: "Stretches", topic: null });
+    expect(parseOpened("x", { title: "No blob" })).toBeUndefined();
+    expect(parseOpened("x", null)).toBeUndefined();
   });
 });

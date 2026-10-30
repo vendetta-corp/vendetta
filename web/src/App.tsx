@@ -9,6 +9,7 @@ import { InspectionDialog, Inspector } from "./ui/Inspector";
 import { Overview } from "./ui/Overview";
 import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
+import { PageViewer } from "./ui/Pages";
 import { Pairing, Settings } from "./ui/Settings";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
@@ -46,6 +47,7 @@ export function App() {
   const route = useApp((s) => s.route);
   const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
   const inspection = useApp((s) => s.inspection);
+  const linkedPage = useApp((s) => s.linkedPage);
   const width = useWidth();
   const inspector = width >= 1500 && route.kind === "topic";
   const narrow = width < 900;
@@ -115,6 +117,15 @@ export function App() {
       </div>
       {inspector && <Inspector topic={route.kind === "topic" ? route.topic : undefined} />}
       {inspection && !inspectionHere && <InspectionDialog />}
+      {linkedPage && (
+        <PageViewer
+          key={linkedPage.blob}
+          page={{ id: linkedPage.blob, fileName: `${linkedPage.name}.html` }}
+          topic={linkedPage.topic}
+          title={linkedPage.title}
+          onClose={() => store.closeLinkedPage()}
+        />
+      )}
       <Toast />
     </div>
   );

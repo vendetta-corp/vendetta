@@ -974,6 +974,56 @@ test("a strip appearing or going keeps what the reader sees in place when scroll
   expect((await paragraph.boundingBox())!.y).toBeCloseTo(before.y, 0);
 });
 
+test("a page link opens its page full size once connected, bound to its chat", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.goto("/?page=2026-10-31-training-log#/topic/t4");
+  const viewer = page.getByRole("dialog", { name: "Training log" });
+  const frame = viewer.frameLocator("iframe");
+  await expect(frame.getByRole("button", { name: "Log set" })).toBeVisible();
+  // The address loses the link, so a reload doesn't open it again.
+  await expect(page).toHaveURL(/\/#\/topic\/t4$/);
+  await frame.getByRole("button", { name: "Log set" }).click();
+  await expect(frame.getByRole("status")).toHaveText("Saved");
+  await frame.getByRole("button", { name: "Send to coach" }).click();
+  const panel = viewer.getByRole("region", { name: "Sent from this page" });
+  await expect(panel.locator(".sent-panel__label")).toHaveText("Sent to Training coach");
+  await expect(panel.getByLabel("Reply")).toContainText("Here is my answer to", { timeout: 8000 });
+  await panel.getByRole("button", { name: "Open chat" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t7$/);
+  await expect(page.locator(".message--owner", { hasText: "1. Squat 8 × 80 kg" }).locator(".from-page")).toHaveText("from Training log");
+});
+
+test("a page link waits through pairing, and a page without a chat keeps its state but cannot send", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/?page=2026-10-31-stretches");
+  await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByRole("button", { name: "Pair", exact: true }).last().click();
+  const viewer = page.getByRole("dialog", { name: "Stretches" });
+  const frame = viewer.frameLocator("iframe");
+  await frame.getByLabel("Hips, 60 seconds a side").check();
+  await expect(frame.getByRole("status")).toHaveText("Saved");
+  await frame.getByRole("button", { name: "Done" }).click();
+  await expect(frame.getByRole("status")).toHaveText("Not sent: This page was opened from a link without its chat, so it cannot send to an agent");
+  await expect(viewer.getByRole("button", { name: "Pin to chat" })).toHaveCount(0);
+  await viewer.getByRole("button", { name: "Close" }).click();
+  await page.goto("/?page=2026-10-31-stretches");
+  await expect(page.getByRole("dialog", { name: "Stretches" }).frameLocator("iframe").getByLabel("Hips, 60 seconds a side")).toBeChecked();
+});
+
+test("a link in a message opens the page the reply carries, or the one Muxscope's address names", async ({ page }) => {
+  await open(page, "#/topic/t7");
+  await page.locator(".message", { hasText: "Here is this week's plan" }).getByRole("link", { name: "Training log" }).click();
+  const viewer = page.getByRole("dialog", { name: "Training log" });
+  await expect(viewer.frameLocator("iframe").getByRole("button", { name: "Log set" })).toBeVisible();
+  await viewer.getByRole("button", { name: "Close" }).click();
+  // A link to a page this chat never carried opens it by name.
+  const address = new URL("/?page=2026-10-31-stretches", page.url()).href;
+  expect((await fetch(`${MOCK}/say?topic=t7&text=${encodeURIComponent(`Stretch after: [Stretches](${address})`)}`)).ok).toBe(true);
+  await page.getByRole("main").getByRole("link", { name: "Stretches", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Stretches" }).frameLocator("iframe").getByRole("heading", { name: "Cool-down stretches" })).toBeVisible();
+  expect(page.context().pages()).toHaveLength(1);
+});
+
 /** Records the tones Web Audio starts, by frequency, and lets a test hide the tab and see notifications. */
 async function watchAlerts(page: Page) {
   await page.addInitScript(() => {

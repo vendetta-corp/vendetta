@@ -49,7 +49,7 @@ function usePage(id: string): { url?: string; html?: string; missing: boolean } 
 }
 
 /** The pin of this page in its chat, and pinning or unpinning it. */
-function usePin(topic: string | undefined, page: PageRef) {
+function usePin(topic: string | null | undefined, page: PageRef) {
   const pins = useApp((s) => (topic ? s.state.topics[topic]?.pins : undefined));
   const pin = pinOf(pins, page);
   const [busy, setBusy] = useState(false);
@@ -60,7 +60,7 @@ function usePin(topic: string | undefined, page: PageRef) {
     else await store.pinPage(topic, page.id);
     setBusy(false);
   }, [topic, pin, page.id]);
-  return { pinned: !!pin, busy, toggle, canPin: !!topic };
+  return { pinned: !!pin, busy, toggle, canPin: typeof topic === "string" };
 }
 
 function download(url: string, name: string) {
@@ -76,8 +76,9 @@ const answer = (port: MessagePort, id: unknown, outcome: RequestOutcome) =>
 /**
  * A page running sandboxed, offline, and without storage of its own. Its
  * script asks for sends and saved state on a private channel; this answers.
+ * It sends to `topic`, the root chat without one, and nowhere with `null`.
  */
-function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; page: PageRef; topic?: string; full?: boolean; mode: "light" | "dark"; onSent?: (clientId: string) => void }) {
+function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; page: PageRef; topic?: string | null; full?: boolean; mode: "light" | "dark"; onSent?: (clientId: string) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const token = useMemo(() => crypto.randomUUID(), []);
   // Hidden until the page says how tall it is, so it never jumps once shown.
@@ -102,6 +103,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
           return;
         }
         case "send": {
+          if (topic === null) return answer(from, data.id, { kind: "failed", message: "This page was opened from a link without its chat, so it cannot send to an agent" });
           const sending = store.sendFromPage(topic, String(data.text ?? ""), { blob: page.id, title });
           if (sending.clientId) onSent?.(sending.clientId);
           const outcome = await sending.accepted;
@@ -200,8 +202,8 @@ function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string;
   );
 }
 
-/** A page full size, still interactive, with its pin and what it sends. */
-export function PageViewer({ page, topic, title: known, onClose }: { page: PageRef; topic?: string; title?: string; onClose: () => void }) {
+/** A page full size, still interactive, with its pin and what it sends; `topic` is its chat, `null` for none. */
+export function PageViewer({ page, topic, title: known, onClose }: { page: PageRef; topic?: string | null; title?: string; onClose: () => void }) {
   const { url, html, missing } = usePage(page.id);
   const mode = useMode();
   const pin = usePin(topic, page);
@@ -228,7 +230,7 @@ export function PageViewer({ page, topic, title: known, onClose }: { page: PageR
           </div>
         )}
       </div>
-      {sent && (
+      {sent && topic !== null && (
         <SentPanel
           key={sent}
           topic={topic}
