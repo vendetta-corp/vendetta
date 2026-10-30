@@ -7,10 +7,10 @@ Uses isolated state, a loopback port, and no credentials, tmux server, or
 network. Pairs with the CLI, resumes with the issued token, sends a root
 command through the router, catches up on missed events in one batch, checks
 that message text never reaches disk, lists an owned agent's chat commands,
-gives its chat an emoji and an image picture, pins a page to it, saves and
-loads the page's state, sends from the page, sounds alerts from the agent and
-from outside every agent, stops that agent through the
-app, deletes the exited conversation from history with its app chat and
+gives its chat an emoji and an image picture, pins a page to it, opens it by
+its web link, saves and loads the page's state, sends from the page, sounds
+alerts from the agent and from outside every agent, stops that agent through
+the app, deletes the exited conversation from history with its app chat and
 picture, and revokes the device.
 """
 import argparse
@@ -225,7 +225,7 @@ def delete_history(client, env, root, binary):
         print(f'PASS a rename retitles the chat in {time.monotonic() - started:.2f}s')
         chat_commands(agents, chat)
         picture = chat_pictures(agents, client, seen, env, chat)
-        page_api(client, seen, env, chat)
+        page_api(client, seen, env, chat, binary)
         alerts(client, seen, env, root, binary, chat)
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
@@ -310,7 +310,7 @@ def chat_pictures(agents, client, seen, env, chat):
 PAGE_SENTINEL = 'page smoke private sentinel'
 
 
-def page_api(client, seen, env, chat):
+def page_api(client, seen, env, chat, binary):
     """A page pins to a chat by its blob, keeps its JSON state beside it, follows
     a rewrite, and sends text the chat shows with the page's title."""
     pages = Path(env['XDG_STATE_HOME']) / 'muxscope/pages'
@@ -337,6 +337,14 @@ def page_api(client, seen, env, chat):
     reply = page('pin', {'topic': chat, 'blob': first})
     assert reply['type'] == 'page_result' and reply['ok'], reply
     shown([{'page': 'smoke-tracker', 'title': 'Smoke & Tracker', 'blob': first}])
+    # Its web link, from the endpoint's public URL, opens it with its chat.
+    link = subprocess.run([str(binary), 'page', 'link', str(pages / 'smoke-tracker.html')], env=env,
+                          capture_output=True, text=True, timeout=20, check=True).stdout
+    port = re.search(r':(\d+)/v1', (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').read_text()).group(1)
+    assert link == f'https://example.invalid:{port}/?page=smoke-tracker\n', link
+    opened = page('open', {'page': 'smoke-tracker'})
+    assert opened['ok'] and opened['data'] == {'blob': first, 'title': 'Smoke & Tracker', 'topic': chat}, opened
+    assert not page('open', {'page': 'missing'})['ok']
     reply = page('load', {'blob': first})
     assert reply['ok'] and 'data' in reply and reply['data'] is None, reply
     data = {'sets': [{'exercise': 'EZ curl', 'kg': 32.5, 'reps': 12}]}
@@ -349,7 +357,7 @@ def page_api(client, seen, env, chat):
     for blob in ('p0011223344556677../escape', 'p0011223344556677.missing'):
         refused = page('load', {'blob': blob})
         assert not refused['ok'], refused
-    print('PASS a page pins to its chat and saves its state beside it')
+    print('PASS a page pins to its chat, opens by its web link, and saves its state beside it')
 
     # The agent rewrites the page: the pin follows with a blob for the new content,
     # and the old blob still names the page's state.

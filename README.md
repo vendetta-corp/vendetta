@@ -1085,7 +1085,10 @@ page can send the agent a message, which the chat shows with the page's name,
 and keep its state in `<page>.state.json` beside it, which the agent can read
 and edit too. Pin a page you reuse, such as a training tracker: the chat keeps up
 to ten pinned pages above its messages, and a page the agent rewrites stays
-pinned with its new content.
+pinned with its new content. Agents link a page by its web link, which
+`muxscope page link FILE` prints: `https://<public_url's host>/?page=<name>`.
+In a terminal it opens the page in the web client, sending and saving
+included; in the apps it shows the page in the chat.
 
 Agents can sound an alert, such as a gym rest timer or "back to work in 20
 minutes", with `muxscope alert TEXT [--in 90s | --at 14:30] [--sound

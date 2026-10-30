@@ -1295,3 +1295,135 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
         (&json!("Squat 100x5"), &json!("Tracker"), &json!("owner"))
     );
 }
+
+#[test]
+fn web_links_with_exactly_the_endpoint_base_attach_pages_from_the_folder() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app
+        .with_pages(pages.clone())
+        .with_public_url("wss://host.ts.net:8743/v1");
+    let destination = topic(&mut app);
+    write_page(&pages, "tcp handshake", "<title>TCP</title>");
+    write_page(&pages, "arms", "<title>Arms</title>");
+    write_page(&pages, "legs", "<title>Legs</title>");
+    fs::write(
+        directory.path().join("outside.html"),
+        "<title>secret</title>",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        directory.path().join("outside.html"),
+        pages.join("escape.html"),
+    )
+    .unwrap();
+    let reply = "See [TCP](https://host.ts.net:8743/?page=tcp%20handshake), \
+        then https://host.ts.net:8743/?page=arms. Not \
+        [elsewhere](https://other.ts.net:8743/?page=legs), \
+        [plain http](http://host.ts.net:8743/?page=legs), \
+        [up](https://host.ts.net:8743/?page=..%2Foutside), \
+        [link](https://host.ts.net:8743/?page=escape), or \
+        [missing](https://host.ts.net:8743/?page=gone).";
+    let rendered = app.render(reply, Format::Markdown).unwrap();
+    let linked: Vec<String> = serde_json::from_value(rendered[0].payload["pages"].clone()).unwrap();
+    let canonical = |name: &str| {
+        fs::canonicalize(pages.join(format!("{name}.html")))
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    assert_eq!(linked, [canonical("tcp handshake"), canonical("arms")]);
+    app.send(&destination, &rendered[0]).unwrap();
+    let message =
+        serde_json::to_value(hub.lock().messages.values().flatten().last().unwrap()).unwrap();
+    let names: Vec<&str> = message["blobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|blob| blob["file_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["tcp handshake", "arms"]);
+    // `file://` links keep working beside them.
+    let file = format!(
+        "[Legs](file://{}) and [Arms](https://host.ts.net:8743/?page=arms)",
+        pages.join("legs.html").display()
+    );
+    let linked: Vec<String> = serde_json::from_value(
+        app.render(&file, Format::Markdown).unwrap()[0].payload["pages"].clone(),
+    )
+    .unwrap();
+    assert_eq!(linked, [canonical("legs"), canonical("arms")]);
+    // Without a public URL a web link is only a link.
+    let (_other, _hub, plain) = self::hub();
+    let plain = plain.with_pages(pages.clone());
+    assert!(
+        plain.render(reply, Format::Markdown).unwrap()[0]
+            .payload
+            .get("pages")
+            .is_none()
+    );
+}
+
+#[test]
+fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app.with_pages(pages.clone());
+    let first = topic(&mut app);
+    let second = app.create("✓ Master", None).unwrap();
+    let blob = write_page(&pages, "tracker", "<title>Tracker</title>");
+    let open = |hub: &Hub| hub.lock().open_page("tracker").unwrap();
+    assert_eq!(
+        open(&hub),
+        json!({"blob": blob, "title": "Tracker", "topic": null}),
+        "never delivered"
+    );
+    let reply = format!("[Tracker](file://{})", pages.join("tracker.html").display());
+    let rendered = app.render(&reply, Format::Markdown).unwrap();
+    app.send(&first, &rendered[0]).unwrap();
+    assert_eq!(open(&hub)["topic"], json!(first.thread));
+    hub.lock()
+        .pin_page(second.thread.as_deref().unwrap(), &blob)
+        .unwrap();
+    assert_eq!(open(&hub)["topic"], json!(second.thread));
+    // Kept across restarts.
+    let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
+    reopened.lock().pages = pages.clone();
+    assert_eq!(
+        reopened.lock().open_page("tracker").unwrap()["topic"],
+        json!(second.thread)
+    );
+    // A reply in the root chat, and a deleted chat, leave no chat.
+    let root = hub.lock().destination(None).unwrap();
+    app.send(&root, &rendered[0]).unwrap();
+    assert_eq!(open(&hub)["topic"], Value::Null);
+    hub.lock()
+        .pin_page(first.thread.as_deref().unwrap(), &blob)
+        .unwrap();
+    app.delete_topic(&first).unwrap();
+    assert_eq!(open(&hub)["topic"], Value::Null);
+    // The page's current content, by name.
+    let rewritten = write_page(&pages, "tracker", "<title>Tracker v2</title>");
+    assert_eq!(open(&hub)["blob"], rewritten);
+    assert_eq!(open(&hub)["title"], "Tracker v2");
+    for refused in ["missing", "../tracker", ".hidden", ""] {
+        assert!(hub.lock().open_page(refused).is_err(), "{refused}");
+    }
+    // Only the newest pages are remembered.
+    {
+        let mut state = hub.lock();
+        for index in 0..MAX_PAGE_CHATS {
+            state.page_seen(&format!("page-{index}"), None);
+        }
+        state.save().unwrap();
+        assert_eq!(state.persisted.page_chats.len(), MAX_PAGE_CHATS);
+        assert!(
+            state
+                .persisted
+                .page_chats
+                .iter()
+                .all(|chat| chat.page != "tracker")
+        );
+    }
+    Hub::open(directory.path().to_path_buf()).unwrap();
+}

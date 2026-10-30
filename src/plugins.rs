@@ -46,7 +46,7 @@ pub struct Plugin {
     #[serde(default = "enabled")]
     pub enabled: bool,
     #[serde(flatten)]
-    _settings: toml::Table,
+    settings: toml::Table,
 }
 
 fn enabled() -> bool {
@@ -54,6 +54,13 @@ fn enabled() -> bool {
 }
 
 impl Plugin {
+    /// A value from the plugin's own table, by its key path.
+    pub(crate) fn setting(&self, path: &[&str]) -> Option<&toml::Value> {
+        let (first, rest) = path.split_first()?;
+        rest.iter()
+            .try_fold(self.settings.get(*first)?, |value, key| value.get(*key))
+    }
+
     /// The argv for this plugin: configured, else `muxscope-<name>` beside the
     /// running executable for built-in plugins.
     fn argv(&self, name: &str) -> Result<Vec<String>> {
