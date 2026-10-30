@@ -1,4 +1,4 @@
-use crate::{codex::Agent, media::Image};
+use crate::{codex::Agent, media::Image, providers::commands::Reported};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
 use muxscope_protocol::{
@@ -17,6 +17,8 @@ use std::{
 };
 
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
+/// A command list is larger than any other reply.
+const MAX_COMMANDS_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -113,6 +115,8 @@ struct Response {
     supported: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_todos")]
     todos: Option<Option<TodoSnapshot>>,
+    #[serde(default)]
+    commands: Option<Vec<Reported>>,
 }
 
 fn deserialize_todos<'de, D: serde::Deserializer<'de>>(
@@ -134,6 +138,7 @@ struct Request<'a> {
 enum Operation<'a> {
     Inspect,
     Todos,
+    Commands,
     Submit {
         text: &'a str,
         require_idle: bool,
@@ -228,6 +233,15 @@ pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<Tod
         todos.validate()?;
     }
     Ok((supported, todos))
+}
+
+/// The slash commands the running agent reports, `None` when its bridge
+/// reports none. Read-only.
+pub(crate) fn read_commands(agent: &Agent, start: &str) -> Result<Option<Vec<Reported>>> {
+    if !matches!(agent.provider, Provider::Omp | Provider::Claude) {
+        return Ok(None);
+    }
+    Client::new(agent, start, directory()?)?.commands()
 }
 
 pub(crate) fn answer(
@@ -367,6 +381,31 @@ impl Client {
         }))
     }
 
+    fn commands(&self) -> Result<Option<Vec<Reported>>> {
+        let Some(response) =
+            self.exchange_bounded(Operation::Commands, MAX_COMMANDS_RESPONSE_BYTES)?
+        else {
+            return Ok(None);
+        };
+        ensure!(
+            response.submitted.is_none() && response.question.is_none(),
+            "Unexpected native command acknowledgement"
+        );
+        let supported = response
+            .supported
+            .context("Missing native command support status")?;
+        if !supported {
+            ensure!(
+                response.commands.is_none(),
+                "Unsupported native command payload"
+            );
+            return Ok(None);
+        }
+        let commands = response.commands.context("Missing native commands")?;
+        Reported::validate(&commands)?;
+        Ok(Some(commands))
+    }
+
     fn answer(&self, question_id: &str, answers: &[Answer], cancel: bool) -> Result<()> {
         let preflight = || -> Result<()> {
             ensure!(valid_nonce(question_id), "Invalid native question identity");
@@ -450,6 +489,10 @@ impl Client {
     }
 
     fn exchange(&self, operation: Operation<'_>) -> Result<Option<Response>> {
+        self.exchange_bounded(operation, MAX_RESPONSE_BYTES)
+    }
+
+    fn exchange_bounded(&self, operation: Operation<'_>, limit: usize) -> Result<Option<Response>> {
         self.current_process()?;
         let path = self.socket_path();
         let Some(before) = secure_socket(&self.directory, &path)? else {
@@ -483,7 +526,7 @@ impl Client {
                 .and_then(|()| writer.flush())
                 .map_err(|_| anyhow!("Cannot write native interaction request"))?;
         }
-        let body = read_response(&mut stream, deadline)
+        let body = read_response(&mut stream, deadline, limit)
             .map_err(|_| anyhow!("Cannot read bounded native interaction response"))?;
         self.current_process()?;
         same_socket(&self.directory, &path, &before)?;
@@ -679,12 +722,12 @@ impl Write for DeadlineWriter<'_> {
     }
 }
 
-fn read_response(stream: &mut UnixStream, deadline: Instant) -> io::Result<Vec<u8>> {
+fn read_response(stream: &mut UnixStream, deadline: Instant, limit: usize) -> io::Result<Vec<u8>> {
     let mut body = Vec::with_capacity(8192);
     let mut chunk = [0; 8192];
     loop {
         stream.set_read_timeout(Some(remaining(deadline)?))?;
-        let capacity = chunk.len().min(MAX_RESPONSE_BYTES + 1 - body.len());
+        let capacity = chunk.len().min(limit + 1 - body.len());
         let read = match stream.read(&mut chunk[..capacity]) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             result => result?,
@@ -695,7 +738,7 @@ fn read_response(stream: &mut UnixStream, deadline: Instant) -> io::Result<Vec<u
                 "Incomplete native response",
             ));
         }
-        if body.len() + read > MAX_RESPONSE_BYTES {
+        if body.len() + read > limit {
             return Err(io::Error::other("Native response size limit"));
         }
         if let Some(newline) = chunk[..read].iter().position(|byte| *byte == b'\n') {
@@ -952,6 +995,42 @@ mod tests {
         assert!(inspection.images_supported);
         let requests = server.join().unwrap();
         assert_eq!(requests[0]["op"], "inspect");
+        fixture.no_dispatch();
+    }
+
+    #[test]
+    fn reads_bounded_native_commands_without_emitting_mutations() {
+        let fixture = Fixture::new();
+        let mut listed = fixture.response(None, None);
+        listed["supported"] = json!(true);
+        // Longer than any other reply, within the command list's own bound.
+        listed["commands"] = json!((0..500)
+            .map(|index| json!({"name": format!("skill:c{index}"), "description": "d".repeat(240), "source": "skill"}))
+            .collect::<Vec<_>>());
+        let mut unsupported = fixture.response(None, None);
+        unsupported["supported"] = json!(false);
+        unsupported["commands"] = Value::Null;
+        let mut contradictory = unsupported.clone();
+        contradictory["commands"] = json!([]);
+        let mut invalid = listed.clone();
+        invalid["commands"] = json!([{"name":"two words","source":"skill"}]);
+        let mut missing = listed.clone();
+        missing["commands"] = Value::Null;
+        let server = fixture.serve(vec![listed, unsupported, contradictory, invalid, missing]);
+        let commands = fixture.client.commands().unwrap().unwrap();
+        assert_eq!(commands.len(), 500);
+        assert_eq!(commands[0].name, "skill:c0");
+        assert!(fixture.client.commands().unwrap().is_none());
+        for _ in 0..3 {
+            assert!(fixture.client.commands().is_err());
+        }
+        let requests = server.join().unwrap();
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["op"] == "commands"
+                    && request.as_object().unwrap().len() == 3)
+        );
         fixture.no_dispatch();
     }
 
@@ -1218,7 +1297,9 @@ mod tests {
                 thread::sleep(Duration::from_millis(10));
             }
         });
-        let error = read_response(&mut reader, deadline).err().unwrap();
+        let error = read_response(&mut reader, deadline, MAX_RESPONSE_BYTES)
+            .err()
+            .unwrap();
         assert!(matches!(
             error.kind(),
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
