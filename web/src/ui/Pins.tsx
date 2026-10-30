@@ -1,6 +1,6 @@
 // The pages pinned to a chat, in a strip beneath its header as Telegram pins
 // messages: one opens at a click, several list for picking.
-import { AppWindow, ChevronDown, Pin as PinIcon, PinOff } from "lucide-react";
+import { AppWindow, ChevronDown, PinOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Pin } from "../kit/models";
 import { newestFirst } from "../kit/pages";
@@ -30,35 +30,35 @@ export function PinnedStrip({ topic, pins, onOpen }: { topic: string; pins: Pin[
   }, [open]);
   if (!newest) return null;
   return (
-    <div className="pins" ref={ref} role="region" aria-label="Pinned pages">
-      <div className="pins__bar">
+    <div className="page-pins" ref={ref} role="region" aria-label="Pinned pages">
+      <div className="page-pins__bar">
         <button
           type="button"
-          className="pins__main"
+          className="page-pins__main"
           aria-expanded={several ? open : undefined}
           aria-label={several ? `${pins.length} pinned pages, newest ${newest.title}` : `Open ${newest.title}`}
           onClick={() => (several ? setOpen(!open) : onOpen(newest))}
         >
-          <span className="pins__marks" aria-hidden>
+          <span className="page-pins__marks" aria-hidden>
             {pins.slice(-4).map((pin) => (
               <span key={pin.page} />
             ))}
           </span>
-          <span className="pins__text">
-            <span className="pins__label">{several ? `${pins.length} pinned pages` : "Pinned page"}</span>
-            <span className="pins__title">{newest.title}</span>
+          <span className="page-pins__text">
+            <span className="page-pins__label">{several ? `${pins.length} pinned pages` : "Pinned page"}</span>
+            <span className="page-pins__title">{newest.title}</span>
           </span>
-          {several ? <ChevronDown size={16} className={cx("pins__chevron", open && "is-open")} aria-hidden /> : <PinIcon size={15} className="pins__glyph" aria-hidden />}
+          {several && <ChevronDown size={16} className={cx("page-pins__chevron", open && "is-open")} aria-hidden />}
         </button>
         {!several && <Button variant="ghost" size="sm" label={`Unpin ${newest.title}`} icon={<PinOff size={15} />} onClick={() => void store.unpinPage(topic, newest.page)} />}
       </div>
       {open && several && (
-        <ul className="pins__list">
+        <ul className="page-pins__list">
           {newestFirst(pins).map((pin) => (
-            <li key={pin.page} className="pins__item">
+            <li key={pin.page} className="page-pins__item">
               <button
                 type="button"
-                className="pins__entry"
+                className="page-pins__entry"
                 onClick={() => {
                   setOpen(false);
                   onOpen(pin);

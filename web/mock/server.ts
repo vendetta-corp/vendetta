@@ -243,7 +243,7 @@ h1{font-size:20px;margin:0 0 4px}p{margin:0 0 14px;color:var(--muted)}
 ol{list-style:none;padding:0;margin:0 0 16px;display:grid;gap:6px}
 li{display:flex;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--chip)}
 li .figures{color:var(--muted);font-variant-numeric:tabular-nums}li.empty{color:var(--muted);border-style:dashed;background:none}
-.fields{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;margin-bottom:12px}
+.fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(4.5em,1fr) minmax(4.5em,1fr);gap:8px;margin-bottom:12px}
 label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
 input{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
@@ -686,7 +686,7 @@ function turn(topic: string, prompt: string) {
   );
   later(() => {
     emit({ type: "edit", message: { ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() } });
-    emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
+    emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.split("\n")[0].slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
     setState(topic, "idle");
     drainQueue(topic);
   }, 700 + steps.length * 900 + 600);
