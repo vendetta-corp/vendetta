@@ -141,9 +141,15 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     store.sendPresence();
   }, [topic]);
 
+  // Where following the end last put the scroller: its scroll event can
+  // arrive after the content grew again, as when pages load, and must not
+  // read as the reader leaving the end.
+  const followed = useRef(-1);
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scroller.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    followed.current = smooth ? -1 : el.scrollTop;
   }, []);
 
   // Open at the bottom, and follow new content while the reader is there or just sent something.
@@ -362,6 +368,10 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         }}
         onScroll={(e) => {
           const el = e.currentTarget;
+          if (bottom.current && Math.abs(el.scrollTop - followed.current) < 1) {
+            if (el.scrollHeight - el.scrollTop - el.clientHeight >= 1) scrollToBottom();
+            return;
+          }
           const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           bottom.current = near;
           if (near !== atBottom) setAtBottom(near);
