@@ -3976,10 +3976,14 @@ impl Router {
                 &format!("{}\n{idle}", status(agent.state)),
             );
         }
-        let snapshot = self.read_snapshot(&agent);
-        let snapshot = self.input_preflight(update, snapshot)?;
-        if command == Some("/read") {
-            return self.notice(&update.destination, &format!("Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n{}", if snapshot.is_empty() { "(empty)" } else { &snapshot }));
+        // An agent outside tmux has no terminal to read; its input goes through
+        // its native channel, which send_message guards.
+        if command == Some("/read") || !agent.pane.is_empty() {
+            let snapshot = self.read_snapshot(&agent);
+            let snapshot = self.input_preflight(update, snapshot)?;
+            if command == Some("/read") {
+                return self.notice(&update.destination, &format!("Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n{}", if snapshot.is_empty() { "(empty)" } else { &snapshot }));
+            }
         }
         // Exact list/read/list: the snapshot is data, never authorization or a prompt.
         let current = self.target(&key, root && initial.is_none());
@@ -10327,6 +10331,13 @@ mod tests {
                     Ok(json!({"target":"$1:@1.%1","server_key":"server-exact"}))
                 }
                 "read_agent" => {
+                    ensure!(
+                        harness
+                            .agents
+                            .iter()
+                            .any(|agent| agent["id"] == args["id"] && agent["pane"] != ""),
+                        "This agent has no terminal that Muxscope can type into."
+                    );
                     if let Some(agents) = harness.after_read.take() {
                         harness.agents = agents;
                     }
@@ -13024,6 +13035,25 @@ mod tests {
             .filter(|value| value["markdown"] == true)
             .map(|value| value["text"].as_str().unwrap().into())
             .collect()
+    }
+
+    #[test]
+    fn an_agent_outside_tmux_takes_input_without_a_terminal_to_read() {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().agents[0]["pane"] = json!("");
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "owner input", false);
+        router.tick().unwrap();
+        assert_eq!(
+            mutations(&harness),
+            [(
+                "send_message".to_owned(),
+                json!({"id":"live-a","text":"owner input"})
+            )]
+        );
+        update(&mut router, &harness, 2, "/read", false);
+        let _ = router.tick();
+        assert_eq!(mutations(&harness).len(), 1);
     }
 
     #[test]
