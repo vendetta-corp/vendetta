@@ -67,8 +67,9 @@ In the Muxscope app and web client, the page has `window.muxscope`:
   page readable and say that sending and saving need the app.
 
 A page cannot make sounds or notify a locked phone. For a rest timer or a
-reminder, set it yourself with `muxscope alert` (the `muxscope-alerts` skill),
-for example when a logged set arrives: `muxscope alert "Start set 3" --in 90s`.
+reminder, start it yourself (the `muxscope-alerts` skill), for example when a
+logged set arrives: `muxscope timer 90s "Start set 3"`. The chat counts it down
+and rings.
 
 ## The page's saved state
 

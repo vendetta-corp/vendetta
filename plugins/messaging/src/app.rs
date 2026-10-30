@@ -1231,6 +1231,17 @@ impl State {
         id
     }
 
+    /// The chat and message of alert `id`'s timer, and its state.
+    pub(crate) fn timer(&self, id: u64) -> Option<(Option<String>, String, wire::TimerState)> {
+        let id = id.to_string();
+        self.messages.iter().find_map(|(topic, messages)| {
+            messages.iter().rev().find_map(|message| {
+                let timer = message.timer.as_ref().filter(|timer| timer.id == id)?;
+                Some((topic.clone(), message.id.clone(), timer.state))
+            })
+        })
+    }
+
     /// Unread agent messages across topics, for the app icon badge.
     pub(crate) fn unread(&self) -> usize {
         self.messages
@@ -1248,6 +1259,11 @@ impl State {
                     .filter(|message| {
                         message.from != Sender::Owner
                             && message.id.parse::<u64>().is_ok_and(|id| id > read)
+                            // A timer counts once it rings.
+                            && message
+                                .timer
+                                .as_ref()
+                                .is_none_or(|timer| timer.state == wire::TimerState::Done)
                     })
                     .count()
             })
@@ -2618,23 +2634,80 @@ impl Transport for App {
         Ok(id)
     }
 
+    /// A countdown to alert `id`, posted quietly: no push, and not unread
+    /// until it rings.
+    fn timer_started(
+        &mut self,
+        destination: Option<&Destination>,
+        id: u64,
+        text: &str,
+        ends_ms: i64,
+        _sound: wire::AlertSound,
+    ) -> Result<()> {
+        ensure!(!text.trim().is_empty(), "Empty timer");
+        let mut state = self.hub.lock();
+        ensure!(state.timer(id).is_none(), "That timer is already shown");
+        let topic = destination
+            .and_then(|destination| Self::check(&state, destination).ok())
+            .flatten();
+        let message_id = state.next_id().to_string();
+        let mut message = wire::Message::new(
+            message_id,
+            topic,
+            Sender::Agent,
+            crate::app_devices::now_ms(),
+            Kind::Text,
+            text.into(),
+        );
+        message.timer = Some(wire::Timer {
+            id: id.to_string(),
+            ends_ms,
+            state: wire::TimerState::Running,
+        });
+        state.push_message(message);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
     /// An agent message with the alert's text that sounds: unread as usual,
     /// and pushed with its sound to every device not in the foreground. A
-    /// chat deleted meanwhile gives way to the root chat.
+    /// running timer for it rings in place; otherwise it is a new message, in
+    /// the root chat when its chat was deleted meanwhile.
     fn alert(
         &mut self,
         destination: Option<&Destination>,
+        id: u64,
         text: &str,
         sound: wire::AlertSound,
     ) -> Result<()> {
         ensure!(!text.trim().is_empty(), "Empty alert");
         let mut state = self.hub.lock();
+        if let Some((topic, message_id, wire::TimerState::Running)) = state.timer(id) {
+            let mut rung = state
+                .message(&topic, &message_id)
+                .context("Unknown timer message")?
+                .clone();
+            rung.alert = Some(sound);
+            if let Some(timer) = rung.timer.as_mut() {
+                timer.state = wire::TimerState::Done;
+            }
+            // Pushed before it counts, so the badge counts it once.
+            notify(&mut state, &rung);
+            *state
+                .message_mut(&topic, &message_id)
+                .context("Unknown timer message")? = rung;
+            state.emit_edit(&topic, &message_id);
+            drop(state);
+            self.hub.changed.notify_all();
+            return Ok(());
+        }
         let topic = destination
             .and_then(|destination| Self::check(&state, destination).ok())
             .flatten();
-        let id = state.next_id().to_string();
+        let message_id = state.next_id().to_string();
         let mut message = wire::Message::new(
-            id,
+            message_id,
             topic,
             Sender::Agent,
             crate::app_devices::now_ms(),
@@ -2644,6 +2717,24 @@ impl Transport for App {
         message.alert = Some(sound);
         notify(&mut state, &message);
         state.push_message(message);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    /// Stops alert `id`'s running timer, silently.
+    fn timer_cancelled(&mut self, _destination: Option<&Destination>, id: u64) -> Result<()> {
+        let mut state = self.hub.lock();
+        let Some((topic, message_id, wire::TimerState::Running)) = state.timer(id) else {
+            return Ok(());
+        };
+        if let Some(timer) = state
+            .message_mut(&topic, &message_id)
+            .and_then(|message| message.timer.as_mut())
+        {
+            timer.state = wire::TimerState::Cancelled;
+        }
+        state.emit_edit(&topic, &message_id);
         drop(state);
         self.hub.changed.notify_all();
         Ok(())

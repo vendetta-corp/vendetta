@@ -1,39 +1,47 @@
 ---
 name: muxscope-alerts
-description: Sound an alert on the owner's phone and Muxscope web app with `muxscope alert`, now or up to a day ahead — gym rest and set timers ("start the next set in 90 seconds"), "ping me in 20 minutes", "remind me at 14:30", "tell me when the build finishes", or whenever the owner needs to hear from you while their notifications are muted.
+description: Sound an alert or start a countdown timer on the owner's phone and Muxscope web app with `muxscope alert` and `muxscope timer` — gym rest and set timers ("start the next set in 90 seconds"), pomodoros, "back to work in 25 minutes", "ping me in 20 minutes", "remind me at 14:30", "tell me when the build finishes", or whenever the owner needs to hear from you while their notifications are muted.
 ---
 
-# Alerts for Muxscope
+# Alerts and timers for Muxscope
 
 `muxscope alert` sends the owner a short message that plays a sound in the
-Muxscope app, even with notifications muted. It arrives in your own chat (the
-root chat when run outside an agent).
+Muxscope app, even with notifications muted. `muxscope timer` starts a
+countdown the chat shows at once and rings when it ends. Both arrive in your
+own chat (the root chat when run outside an agent).
 
 ```sh
-muxscope alert "Start set 3: incline curl 14 kg x 12" --in 90s --sound bell
-muxscope alert "Back to work" --in 20m
+muxscope timer 90s "Start set 3: incline curl 14 kg x 12" --sound bell
+muxscope timer 25m "Pomodoro done: take 5"
 muxscope alert "Standup in 5 minutes" --at 09:55 --sound chime
 muxscope alert "Build finished: all 512 tests pass"
+muxscope alert --cancel 1793400457188000
 ```
 
-- `--in DURATION`: `90s`, `5m`, `1h30m`. `--at TIME`: `HH:MM` local time
-  (today, or tomorrow once that has passed) or an RFC 3339 instant. Neither:
-  now. At most a day ahead.
+- `muxscope timer DURATION [TEXT]`: `90s`, `25m`, `1h30m`, at most a day.
+  Without text it says "Time's up". It is an alert set DURATION ahead.
+- `muxscope alert TEXT [--in DURATION | --at TIME]`: `--at` takes `HH:MM`
+  local time (today, or tomorrow once that has passed) or an RFC 3339 instant.
+  Neither: now. At most a day ahead.
+- One set ten seconds or more ahead shows in the chat as a countdown, which the
+  owner can cancel there.
 - `--sound`: `ping` (default), `chime`, `bell`, or `alarm`. Keep `alarm` for
   what the owner asked to be interrupted for.
 - The text is one line of at most 300 characters. Say what to do next, not
   just "timer done".
-- It prints the alert's ID and when it fires. Pending alerts live in the
-  Muxscope worker's memory and cannot be cancelled; a worker restart drops
+- Each prints its ID and when it fires. `muxscope alert --cancel ID` cancels
+  one that has not sounded, such as a rest timer the owner no longer needs.
+- Pending alerts live in the Muxscope worker's memory; a worker restart drops
   them.
 
-The Master can use the `alert` tool of its Muxscope MCP server instead, with
-the same arguments.
+The Master can use the `timer`, `alert`, and `cancel_alert` tools of its
+Muxscope MCP server instead, with the same arguments.
 
 ## When
 
-- Rest and set timers: when the owner logs a set, as from a page, alert them
-  when to start the next one.
+- Gym rest: when the owner logs a set, as from a page, start a timer for the
+  rest before the next one. If they log the next set early, cancel it.
+- Focus blocks: a pomodoro, "back to work in 25 minutes", a break's end.
 - The owner asks to be pinged, reminded, or told about something later.
 - Long work: when a build, test run, or deploy you started finishes, alert right
   after it completes, never on a guessed delay.

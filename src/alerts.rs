@@ -1,7 +1,8 @@
 //! Agents' alerts: a short text that sounds on the owner's devices, now or up
-//! to a day ahead, in the chat of the agent that set it. The worker keeps
-//! pending alerts in memory only, so none survive a restart; when one comes
-//! due, it publishes an `alerts` event and lists it through `alerts`.
+//! to a day ahead, in the chat of the agent that set it; a timer is one set a
+//! while ahead, which the app counts down. The worker keeps alerts in memory
+//! only, so none survive a restart. Each one set, fired, or cancelled
+//! publishes an `alerts` event, and `alerts` lists it with its state.
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration as Span, Local, NaiveTime, TimeZone};
@@ -11,8 +12,10 @@ use std::collections::{HashMap, VecDeque};
 
 /// Alerts waiting to fire.
 pub(crate) const MAX_PENDING: usize = 64;
-/// Fired alerts `alerts` lists, newest first.
-const MAX_FIRED: usize = 64;
+/// Fired or cancelled alerts `alerts` lists, the newest first.
+const MAX_ENDED: usize = 64;
+/// What `muxscope timer` says without text of its own.
+const TIMER_TEXT: &str = "Time's up";
 pub(crate) const MAX_TEXT_CHARS: usize = 300;
 /// The furthest ahead an alert may be set.
 const MAX_AHEAD_MS: i64 = 24 * 60 * 60 * 1000;
@@ -29,6 +32,14 @@ pub(crate) enum Sound {
     Alarm,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AlertState {
+    Pending,
+    Fired,
+    Cancelled,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Alert {
     /// Unique and increasing in the order alerts were set, across restarts.
@@ -37,17 +48,20 @@ pub(crate) struct Alert {
     pub sound: Sound,
     /// The conversation of the agent that set it; `null` for the root chat.
     pub conversation_key: Option<String>,
+    pub set_ms: i64,
     pub at_ms: i64,
+    pub state: AlertState,
+    /// When it fired or was cancelled.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fired_ms: Option<i64>,
+    pub ended_ms: Option<i64>,
 }
 
 #[derive(Default)]
 pub(crate) struct Alerts {
     last_id: u64,
     pending: Vec<Alert>,
-    /// Newest first.
-    fired: VecDeque<Alert>,
+    /// Fired and cancelled, the most recently ended first.
+    ended: VecDeque<Alert>,
 }
 
 impl Alerts {
@@ -73,8 +87,10 @@ impl Alerts {
             text,
             sound,
             conversation_key,
+            set_ms: now_ms,
             at_ms,
-            fired_ms: None,
+            state: AlertState::Pending,
+            ended_ms: None,
         };
         self.pending.push(alert.clone());
         Ok(alert)
@@ -88,17 +104,43 @@ impl Alerts {
         self.pending = waiting;
         due.sort_by_key(|alert| (alert.at_ms, alert.id));
         let fired = !due.is_empty();
-        for mut alert in due {
-            alert.fired_ms = Some(now_ms);
-            self.fired.push_front(alert);
+        for alert in due {
+            self.end(alert, AlertState::Fired, now_ms);
         }
-        self.fired.truncate(MAX_FIRED);
         fired
     }
 
-    /// The recent fired alerts, newest first.
-    pub(crate) fn fired(&self) -> Vec<&Alert> {
-        self.fired.iter().collect()
+    /// Cancels a pending alert; one that already fired or was cancelled stays.
+    pub(crate) fn cancel(&mut self, id: u64, now_ms: i64) -> Result<Alert> {
+        let Some(index) = self.pending.iter().position(|alert| alert.id == id) else {
+            match self.ended.iter().find(|alert| alert.id == id) {
+                Some(alert) if alert.state == AlertState::Fired => {
+                    bail!("Alert {id} already sounded")
+                }
+                Some(_) => bail!("Alert {id} was already cancelled"),
+                None => bail!("No alert {id} is waiting"),
+            }
+        };
+        let alert = self.pending.remove(index);
+        Ok(self.end(alert, AlertState::Cancelled, now_ms))
+    }
+
+    fn end(&mut self, mut alert: Alert, state: AlertState, now_ms: i64) -> Alert {
+        alert.state = state;
+        alert.ended_ms = Some(now_ms);
+        self.ended.push_front(alert.clone());
+        self.ended.truncate(MAX_ENDED);
+        alert
+    }
+
+    /// Pending alerts and the recent fired or cancelled ones, each in its
+    /// state, the most recently changed first.
+    pub(crate) fn list(&self) -> Vec<&Alert> {
+        let mut alerts: Vec<&Alert> = self.pending.iter().chain(&self.ended).collect();
+        alerts.sort_by_key(|alert| {
+            std::cmp::Reverse((alert.ended_ms.unwrap_or(alert.set_ms), alert.id))
+        });
+        alerts
     }
 }
 
@@ -259,6 +301,41 @@ pub(crate) struct Request {
     pub sound: Sound,
 }
 
+/// Arguments of `muxscope timer` and the `timer` MCP tool: an alert set
+/// `duration` ahead.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Timer {
+    pub duration: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub sound: Sound,
+}
+
+impl From<Timer> for Request {
+    fn from(timer: Timer) -> Self {
+        Self {
+            text: timer.text.unwrap_or_else(|| TIMER_TEXT.into()),
+            after: Some(timer.duration),
+            at: None,
+            sound: timer.sound,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Cancel {
+    pub id: u64,
+}
+
+fn worker() -> Result<muxscope_protocol::Client> {
+    let socket = muxscope_protocol::socket_path()?;
+    muxscope_protocol::Client::connect(&socket, "alert")
+        .context("The Muxscope worker is not running; start it with `muxscope notify start`")
+}
+
 /// Sets an alert through the worker, which routes it to the caller's chat.
 pub(crate) fn request(request: &Request) -> Result<Value> {
     let text = text(&request.text)?;
@@ -267,17 +344,20 @@ pub(crate) fn request(request: &Request) -> Result<Value> {
         request.at.as_deref(),
         Local::now(),
     )?;
-    let socket = muxscope_protocol::socket_path()?;
-    let client = muxscope_protocol::Client::connect(&socket, "alert")
-        .context("The Muxscope worker is not running; start it with `muxscope notify start`")?;
-    client.call(
+    worker()?.call(
         "alert",
         json!({"text": text, "sound": request.sound, "at_ms": at_ms}),
     )
 }
 
-/// `muxscope alert`: prints the alert's ID and when it fires.
-pub(crate) fn command(alert: &Request) -> Result<()> {
+/// Cancels a pending alert through the worker.
+pub(crate) fn cancel(cancel: &Cancel) -> Result<Value> {
+    worker()?.call("cancel_alert", json!({"id": cancel.id}))
+}
+
+/// `muxscope alert` and `muxscope timer`: print the alert's ID and when it
+/// fires.
+pub(crate) fn command(alert: &Request, noun: &str) -> Result<()> {
     let set = request(alert)?;
     let at = set["at_ms"]
         .as_i64()
@@ -289,10 +369,18 @@ pub(crate) fn command(alert: &Request) -> Result<()> {
         "the root chat"
     };
     println!(
-        "Alert {} fires at {} in {chat}.",
+        "{noun} {} fires at {} in {chat}; cancel it with muxscope alert --cancel {}.",
         set["id"],
-        at.format("%Y-%m-%d %H:%M:%S %:z")
+        at.format("%Y-%m-%d %H:%M:%S %:z"),
+        set["id"]
     );
+    Ok(())
+}
+
+/// `muxscope alert --cancel ID`.
+pub(crate) fn cancel_command(id: u64) -> Result<()> {
+    cancel(&Cancel { id })?;
+    println!("Alert {id} is cancelled; it will not sound.");
     Ok(())
 }
 
@@ -368,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_alerts_fire_once_in_time_order_and_are_bounded() {
+    fn alerts_fire_once_in_time_order_or_are_cancelled_and_are_bounded() {
         let mut alerts = Alerts::default();
         let now = 1_800_000_000_000;
         let later = alerts
@@ -384,24 +472,53 @@ mod tests {
             .add("Sooner".into(), Sound::Ping, now + 1000, None, now)
             .unwrap();
         assert!(sooner.id > later.id, "IDs follow the order alerts are set");
-        assert!(!alerts.fire(now + 999));
-        assert!(alerts.fired().is_empty());
-        assert!(alerts.fire(now + 1000));
-        assert_eq!(alerts.fired()[0].text, "Sooner");
-        assert_eq!(alerts.fired()[0].fired_ms, Some(now + 1000));
-        assert!(!alerts.fire(now + 1500), "nothing fires twice");
-        assert!(alerts.fire(now + 5000));
-        let fired: Vec<&str> = alerts
-            .fired()
-            .iter()
-            .map(|alert| alert.text.as_str())
-            .collect();
-        assert_eq!(fired, ["Later", "Sooner"], "newest first");
+        let states = |alerts: &Alerts| -> Vec<(String, AlertState)> {
+            alerts
+                .list()
+                .iter()
+                .map(|alert| (alert.text.clone(), alert.state))
+                .collect()
+        };
         assert_eq!(
-            serde_json::to_value(alerts.fired()[0]).unwrap(),
-            json!({"id": later.id, "text": "Later", "sound": "bell", "conversation_key": "c",
-                   "at_ms": now + 2000, "fired_ms": now + 5000})
+            states(&alerts),
+            [
+                ("Sooner".into(), AlertState::Pending),
+                ("Later".into(), AlertState::Pending)
+            ]
         );
+        assert!(!alerts.fire(now + 999));
+        assert!(alerts.fire(now + 1000));
+        assert_eq!(alerts.list()[0].text, "Sooner");
+        assert_eq!(alerts.list()[0].ended_ms, Some(now + 1000));
+        assert!(!alerts.fire(now + 1500), "nothing fires twice");
+        assert!(alerts.cancel(sooner.id, now + 1500).is_err(), "it sounded");
+        assert!(alerts.fire(now + 5000));
+        assert_eq!(
+            states(&alerts),
+            [
+                ("Later".into(), AlertState::Fired),
+                ("Sooner".into(), AlertState::Fired)
+            ],
+            "the most recently changed first"
+        );
+        assert_eq!(
+            serde_json::to_value(alerts.list()[0]).unwrap(),
+            json!({"id": later.id, "text": "Later", "sound": "bell", "conversation_key": "c",
+                   "set_ms": now, "at_ms": now + 2000, "state": "fired", "ended_ms": now + 5000})
+        );
+        // A cancelled alert never fires, and cancels once.
+        let timer = alerts
+            .add("Rest".into(), Sound::Ping, now + 90_000, None, now + 6000)
+            .unwrap();
+        let cancelled = alerts.cancel(timer.id, now + 7000).unwrap();
+        assert_eq!(
+            (cancelled.state, cancelled.ended_ms),
+            (AlertState::Cancelled, Some(now + 7000))
+        );
+        assert!(alerts.cancel(timer.id, now + 8000).is_err());
+        assert!(alerts.cancel(12345, now + 8000).is_err());
+        assert!(!alerts.fire(now + 100_000));
+        assert_eq!(states(&alerts)[0], ("Rest".into(), AlertState::Cancelled));
         // A restart's IDs still increase, following the clock.
         let mut restarted = Alerts::default();
         let next = restarted
@@ -419,11 +536,38 @@ mod tests {
                 .add("over".into(), Sound::Ping, now, None, now)
                 .is_err()
         );
+        assert_eq!(alerts.list().len(), MAX_PENDING + 3);
         assert!(alerts.fire(now + 60_000));
-        assert_eq!(alerts.fired().len(), MAX_FIRED);
+        assert_eq!(alerts.list().len(), MAX_ENDED);
         alerts
             .add("room".into(), Sound::Ping, now, None, now)
             .unwrap();
+    }
+
+    #[test]
+    fn timers_are_alerts_set_their_duration_ahead() {
+        let timer: Request = serde_json::from_value::<Timer>(json!({"duration": "90s"}))
+            .unwrap()
+            .into();
+        assert_eq!(
+            (
+                timer.text.as_str(),
+                timer.after.as_deref(),
+                timer.at,
+                timer.sound
+            ),
+            ("Time's up", Some("90s"), None, Sound::Ping)
+        );
+        let timer: Request = serde_json::from_value::<Timer>(
+            json!({"duration": "25m", "text": "Back to work", "sound": "chime"}),
+        )
+        .unwrap()
+        .into();
+        assert_eq!(
+            (timer.text.as_str(), timer.sound),
+            ("Back to work", Sound::Chime)
+        );
+        assert!(serde_json::from_value::<Timer>(json!({"text": "x"})).is_err());
     }
 
     #[test]
