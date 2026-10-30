@@ -56,7 +56,15 @@ struct Composer: View {
                 AttachmentTray(attachments: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if let term = focused && !recorder.active ? Mention.typing(in: text) : nil {
+            // Commands do not go as replies, so none are offered while replying.
+            if let topic, let query = focused && !recorder.active && replyTo == nil ? SlashCommand.typing(in: text) : nil,
+               CommandPicker.shows(model.slashCommands(topic: topic), query) {
+                CommandPicker(topic: topic, query: query) { command in
+                    Haptics.select()
+                    text = command.inserted
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let term = focused && !recorder.active ? Mention.typing(in: text) : nil {
                 MentionPicker(term: term) { mention in
                     Haptics.select()
                     text = mention.inserted(into: text)
@@ -275,6 +283,86 @@ struct MentionPicker: View {
 
 extension Mention {
     var kindAndId: String { "\(kind.rawValue):\(id)" }
+}
+
+/// The slash commands the chat's agent runs, as their name is typed after a
+/// `/`; picking one fills it in, ready for what it takes.
+struct CommandPicker: View {
+    @Environment(AppModel.self) private var model
+    var topic: String
+    var query: String
+    var pick: (SlashCommand) -> Void
+
+    /// Loading, or with something matching; nothing shows after a failure.
+    static func shows(_ commands: AppModel.SlashCommands?, _ query: String) -> Bool {
+        switch commands {
+        case nil, .loading: true
+        case .loaded(let all, _): !SlashCommand.matching(query, in: all).isEmpty
+        case .failed: false
+        }
+    }
+
+    var body: some View {
+        Group {
+            if case .loaded(let all, _) = model.slashCommands(topic: topic) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(SlashCommand.matching(query, in: all)) { command in
+                            Button { pick(command) } label: { row(command) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel([command.name, command.hint, command.description].compactMap { $0 }
+                                    .filter { !$0.isEmpty }.joined(separator: ", "))
+                                .accessibilityHint("Fills in this command")
+                        }
+                    }
+                }
+                .frame(maxHeight: 250)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Loading commands…").font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+        }
+        .background(.bar)
+        .task(id: topic) { model.loadSlashCommands(topic: topic) }
+        .accessibilityIdentifier("command-picker")
+    }
+
+    private func row(_ command: SlashCommand) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                // One line that takes what the badge leaves; a long hint gives way first.
+                (name(command).font(.subheadline)
+                    + Text(command.hint.map { "  " + $0 } ?? "").font(.caption).foregroundColor(.secondary))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let label = command.sourceLabel {
+                    Text(label)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                }
+            }
+            if !command.description.isEmpty {
+                Text(command.description).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    /// `/name`, the part typed in bold.
+    private func name(_ command: SlashCommand) -> Text {
+        guard let range = command.matched(query) else { return Text("/" + command.name) }
+        let name = command.name
+        return Text("/" + name[..<range.lowerBound]) + Text(name[range]).bold() + Text(name[range.upperBound...])
+    }
 }
 
 struct AttachmentTray: View {

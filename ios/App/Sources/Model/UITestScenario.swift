@@ -242,6 +242,28 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
+            case "commands":
+                // As a Claude agent's live list, with Muxscope's own.
+                func command(_ name: String, _ description: String, _ hint: String? = nil, _ source: String = "builtin") -> JSON {
+                    ["name": .string(name), "description": .string(description), "hint": hint.map(JSON.string) ?? .null,
+                     "source": .string(source)]
+                }
+                value = ["live": true, "commands": [
+                    command("add-dir", "Add a new working directory", "<path>"),
+                    command("compact", "Free up context by summarizing the conversation so far",
+                            "<optional custom summarization instructions>"),
+                    command("context", "Visualize current context usage as a colored grid"),
+                    command("init", "Initialize a new CLAUDE.md file with codebase documentation"),
+                    command("pr-comments", "Get comments from a GitHub pull request"),
+                    command("rename", "Rename the current conversation", "[name]"),
+                    command("review", "Review a pull request"),
+                    command("security-review", "Complete a security review of the pending changes on the current branch"),
+                    command("frontend-design", "Create distinctive, production-grade frontend interfaces", nil, "skill"),
+                    command("marketing-skills:copywriting", "Write or improve marketing copy for any page", nil, "plugin"),
+                    command("gateway:search", "Search the homelab gateway's tools", "<query>", "mcp"),
+                    command("queue", "Queue a prompt to send after this turn", "<prompt>", "muxscope"),
+                    command("transcribe", "Transcribe the voice note you reply to", nil, "muxscope"),
+                ]]
             case "stop":
                 // As the server: the agent exits and its chat says so; nothing is added to it.
                 let topic = frame["args"]["topic"].string ?? ""
