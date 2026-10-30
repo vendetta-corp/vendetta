@@ -284,8 +284,9 @@ final class ChatStateTests: XCTestCase {
             "id": "200", "topic": "t1", "from": "agent", "ts": 2, "format": "progress",
             "responses": ["Only thinking"], "thinking": [0], "history": true,
         ]))!
-        XCTAssertEqual(thought.preview, "")
+        XCTAssertEqual(thought.preview, "Thinking…")
         XCTAssertEqual(thought.displayed.first?.isThinking, true)
+        XCTAssertEqual(thought.displayed.first?.preview, "Thinking…")
     }
 
     func testEchoBeforeSentReplacesThePlaceholder() {
