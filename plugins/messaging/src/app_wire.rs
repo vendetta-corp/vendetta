@@ -249,6 +249,30 @@ pub struct Message {
     /// The title of the page an owner message was sent from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// An agent's timer: a countdown to an alert, edited when it rings or
+    /// is cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<Timer>,
+}
+
+/// A countdown an agent set: the alert it ends with sounds at `ends_ms`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Timer {
+    /// The alert's ID, which `timer` requests name.
+    pub id: String,
+    pub ends_ms: Millis,
+    pub state: TimerState,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerState {
+    Running,
+    Done,
+    Cancelled,
 }
 
 /// The sounds an agent's alert can make.
@@ -702,6 +726,7 @@ impl Message {
             same: Vec::new(),
             alert: None,
             page: None,
+            timer: None,
         }
     }
 
