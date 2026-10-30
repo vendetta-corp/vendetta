@@ -155,6 +155,7 @@ main() {
         install_schedule_service integrations/muxscope-schedule.service
     fi
     install_skill integrations/skills/muxscope-pages
+    install_skill integrations/skills/muxscope-alerts
     install_web web
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/config.toml"
     if [ ! -e "$config_path" ]; then
