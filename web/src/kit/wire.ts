@@ -85,6 +85,9 @@ export type TextFormat = "plain" | "markdown" | "question" | "progress" | "style
 
 export type Outcome = "accepted" | "rejected";
 
+/** The sounds an agent's alert can make. */
+export type AlertSound = "ping" | "chime" | "bell" | "alarm";
+
 export interface Message {
 	id: string;
 	/** Absent for the root chat. */
@@ -121,6 +124,13 @@ export interface Message {
 	 * the same message.
 	 */
 	same?: string[];
+	/**
+	 * An agent's alert: clients play this sound when the message arrives
+	 * live, even with notifications muted.
+	 */
+	alert?: AlertSound;
+	/** The title of the page an owner message was sent from. */
+	page?: string;
 }
 
 export interface Group {
@@ -145,6 +155,19 @@ export interface ToolCall {
 	detail?: string;
 }
 
+/** A page pinned to a chat, as its file now is. */
+export interface Pin {
+	/**
+	 * The page's file name without `.html`; it stays the same as the agent
+	 * rewrites the page.
+	 */
+	page: string;
+	/** The page's `<title>`, or its file name made readable. */
+	title: string;
+	/** The blob ID `fetch` returns the page's current content for. */
+	blob: string;
+}
+
 /** An agent chat. */
 export interface Topic {
 	id: string;
@@ -163,6 +186,8 @@ export interface Topic {
 	 * oldest first: live state, never history.
 	 */
 	tools?: ToolCall[];
+	/** The pages pinned to this chat, in the order they were pinned. */
+	pins?: Pin[];
 }
 
 export interface QueueItem {

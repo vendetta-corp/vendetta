@@ -242,6 +242,25 @@ pub struct Message {
     /// the same message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same: Vec<String>,
+    /// An agent's alert: clients play this sound when the message arrives
+    /// live, even with notifications muted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<AlertSound>,
+    /// The title of the page an owner message was sent from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+}
+
+/// The sounds an agent's alert can make.
+#[typeshare]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertSound {
+    #[default]
+    Ping,
+    Chime,
+    Bell,
+    Alarm,
 }
 
 #[typeshare]
@@ -272,6 +291,23 @@ pub struct Topic {
     /// oldest first: live state, never history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
+    /// The pages pinned to this chat, in the order they were pinned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<Pin>,
+}
+
+/// A page pinned to a chat, as its file now is.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    /// The page's file name without `.html`; it stays the same as the agent
+    /// rewrites the page.
+    pub page: String,
+    /// The page's `<title>`, or its file name made readable.
+    pub title: String,
+    /// The blob ID `fetch` returns the page's current content for.
+    pub blob: String,
 }
 
 /// One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
@@ -664,6 +700,8 @@ impl Message {
             history: false,
             links: Vec::new(),
             same: Vec::new(),
+            alert: None,
+            page: None,
         }
     }
 

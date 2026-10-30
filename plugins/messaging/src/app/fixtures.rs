@@ -22,6 +22,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         created_ms: 1_700_000_000_000,
         avatar: None,
         tools: Vec::new(),
+        pins: Vec::new(),
     }
 }
 
