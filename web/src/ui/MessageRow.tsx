@@ -109,21 +109,33 @@ function Long({ text, collapsed, onToggle, children }: { text: string; collapsed
 const THINKING_LINES = 3;
 const THINKING_EXCERPT = 280;
 
-/** The agent's thinking: set apart from what it says, plain, and short until opened. */
+/** The agent's thinking: set apart from what it says, plain, and short until clicked. */
 function Thinking({ text, onLink }: { text: string; onLink?: LinkHandler }) {
   const [open, setOpen] = useState(false);
   const long = text.length > THINKING_EXCERPT || text.split("\n").length > THINKING_LINES;
+  // A click anywhere on it opens or closes it, except on a link or while selecting its text.
+  const toggle = (event: React.MouseEvent) => {
+    if ((event.target as Element).closest("a") || window.getSelection()?.toString()) return;
+    setOpen(!open);
+  };
+  const label = (
+    <>
+      <Brain size={13} /> Thinking
+    </>
+  );
   return (
-    <div className="thinking" role="group" aria-label="Thinking">
-      <span className="thinking__label" aria-hidden>
-        <Brain size={13} /> Thinking
-      </span>
-      <p className={cx("thinking__text", long && !open && "is-clamped")}>{linkified(text, onLink)}</p>
-      {long && (
-        <MoreButton expand={!open} onClick={() => setOpen(!open)}>
-          {open ? "Show less" : "Show more"}
-        </MoreButton>
+    <div className={cx("thinking", long && "is-toggle")} role="group" aria-label="Thinking" onClick={long ? toggle : undefined}>
+      {long ? (
+        // The label is the toggle for the keyboard and screen readers.
+        <button type="button" className="thinking__label" aria-expanded={open} onClick={(event) => { event.stopPropagation(); setOpen(!open); }}>
+          {label}
+        </button>
+      ) : (
+        <span className="thinking__label" aria-hidden>
+          {label}
+        </span>
       )}
+      <p className={cx("thinking__text", long && !open && "is-clamped")}>{linkified(text, onLink)}</p>
     </div>
   );
 }

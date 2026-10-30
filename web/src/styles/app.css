@@ -1839,8 +1839,14 @@ span.row__delete {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.thinking .more-button {
-  font-size: var(--text-xs);
+.thinking.is-toggle {
+  cursor: pointer;
+}
+button.thinking__label {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }
 .folded__line.is-thinking {
   font-style: italic;
