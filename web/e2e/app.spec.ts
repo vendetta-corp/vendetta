@@ -808,6 +808,8 @@ test("renders an interactive page offline, and its older reply handler sends fro
   await expect(page.locator(".page-card__title")).toHaveText("HUD anchor options");
   // The page shows once it has said how tall it is.
   await expect(page.locator(".page-card iframe")).toBeVisible();
+  // The chat settles at its end as its photos load; a click while it moves can miss.
+  await page.waitForTimeout(1000);
   await frame.getByRole("button", { name: "Top right" }).click();
   const sent = page.locator(".message--owner", { hasText: "Use the top right anchor" });
   await expect(sent.locator(".from-page")).toHaveText("from HUD anchor options");
@@ -913,8 +915,8 @@ test("pins a page from its card, opens it from the strip, and unpins it from the
   const before = (await last.boundingBox())!;
   await page.locator(".page-card").getByRole("button", { name: "Page actions" }).click();
   await page.getByRole("menuitem", { name: "Pin to chat" }).click();
-  await expect(strip.locator(".pins__label")).toHaveText("Pinned page");
-  await expect(strip.locator(".pins__title")).toHaveText("HUD anchor options");
+  await expect(strip.locator(".page-pins__label")).toHaveText("Pinned page");
+  await expect(strip.locator(".page-pins__title")).toHaveText("HUD anchor options");
   await expect(page.locator(".page-card").getByLabel("Pinned")).toBeVisible();
   // The chat's end stays where it was.
   await page.waitForTimeout(300);
@@ -926,7 +928,7 @@ test("pins a page from its card, opens it from the strip, and unpins it from the
   await expect(strip).toHaveCount(0);
   // The viewer stays open; pinning again from it brings the strip back.
   await viewer.getByRole("button", { name: "Pin to chat" }).click();
-  await expect(strip.locator(".pins__title")).toHaveText("HUD anchor options");
+  await expect(strip.locator(".page-pins__title")).toHaveText("HUD anchor options");
   await viewer.getByRole("button", { name: "Close" }).click();
   await strip.getByRole("button", { name: "Unpin HUD anchor options" }).click();
   await expect(strip).toHaveCount(0);
@@ -936,21 +938,21 @@ test("pins a page from its card, opens it from the strip, and unpins it from the
 test("lists several pins newest first, opens one, and unpins from the list", async ({ page }) => {
   await open(page, "#/topic/t7");
   const strip = page.getByRole("region", { name: "Pinned pages" });
-  await expect(strip.locator(".pins__label")).toHaveText("2 pinned pages");
-  await expect(strip.locator(".pins__title")).toHaveText("Training log");
+  await expect(strip.locator(".page-pins__label")).toHaveText("2 pinned pages");
+  await expect(strip.locator(".page-pins__title")).toHaveText("Training log");
   const toggle = strip.getByRole("button", { name: "2 pinned pages, newest Training log" });
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(strip.locator(".pins__entry")).toHaveText(["Training log", "Weekly plan"]);
+  await expect(strip.locator(".page-pins__entry")).toHaveText(["Training log", "Weekly plan"]);
   await strip.getByRole("button", { name: "Weekly plan", exact: true }).click();
   const viewer = page.getByRole("dialog", { name: "Weekly plan" });
   await expect(viewer.frameLocator("iframe").getByRole("heading", { name: "This week" })).toBeVisible();
   await viewer.getByRole("button", { name: "Close" }).click();
-  await expect(strip.locator(".pins__entry")).toHaveCount(0);
+  await expect(strip.locator(".page-pins__entry")).toHaveCount(0);
   await toggle.click();
   await strip.getByRole("button", { name: "Unpin Weekly plan" }).click();
-  await expect(strip.locator(".pins__label")).toHaveText("Pinned page");
-  await expect(strip.locator(".pins__title")).toHaveText("Training log");
+  await expect(strip.locator(".page-pins__label")).toHaveText("Pinned page");
+  await expect(strip.locator(".page-pins__title")).toHaveText("Training log");
   await strip.getByRole("button", { name: "Open Training log" }).click();
   await expect(page.getByRole("dialog", { name: "Training log" }).frameLocator("iframe").getByRole("button", { name: "Log set" })).toBeVisible();
 });
