@@ -27,8 +27,13 @@ const BUILTINS: &[Builtin] = &[
         hint: Some("<instruction>"),
     },
     Builtin {
-        name: "brief",
-        description: "Toggle brief-only mode",
+        name: "branch",
+        description: "Create a branch of the current conversation at this point",
+        hint: Some("[name]"),
+    },
+    Builtin {
+        name: "code-review",
+        description: "Review the current diff, or a PR number/branch/path target, for correctness bugs",
         hint: None,
     },
     Builtin {
@@ -52,6 +57,11 @@ const BUILTINS: &[Builtin] = &[
         hint: None,
     },
     Builtin {
+        name: "fork",
+        description: "Copy this conversation into a new background session and keep working here",
+        hint: Some("[prompt]"),
+    },
+    Builtin {
         name: "goal",
         description: "Set a goal Claude checks before stopping",
         hint: Some("[<condition> | clear]"),
@@ -70,6 +80,11 @@ const BUILTINS: &[Builtin] = &[
         name: "list-agents",
         description: "List subagents, teammates, and other Claude sessions you can message",
         hint: None,
+    },
+    Builtin {
+        name: "loop",
+        description: "Run a prompt or slash command on a recurring interval (e.g. /loop 5m /foo). Omit the interval to let the model self-pace.",
+        hint: Some("[interval] <prompt>"),
     },
     Builtin {
         name: "plan",
@@ -92,18 +107,26 @@ const BUILTINS: &[Builtin] = &[
         hint: Some("[name]"),
     },
     Builtin {
+        name: "security-review",
+        description: "Complete a security review of the pending changes on the current branch",
+        hint: None,
+    },
+    Builtin {
+        name: "simplify",
+        description: "Review the changed code for reuse, simplification, efficiency, and altitude cleanups, then apply the fixes.",
+        hint: None,
+    },
+    Builtin {
         name: "team-onboarding",
         description: "Help teammates ramp on Claude Code with a guide from your usage",
         hint: None,
     },
 ];
 
-/// Hints for built-ins the Mod lists that are not in `BUILTINS`.
-const HINTS: &[(&str, &str)] = &[("branch", "[name]")];
-
-/// Built-ins left out: they open a terminal picker, dialog, or panel, are
-/// terminal-only, quit, sign in or out, set up accounts or the terminal, or
-/// only manage background and cloud sessions.
+/// Built-ins and Claude's own mods' commands left out, as are names starting
+/// with `_`: they open a terminal picker, dialog, or panel, are terminal-only,
+/// quit, sign in or out, set up accounts or the terminal, only manage
+/// background and cloud sessions, or are hidden from Claude's own menu.
 const HIDDEN: &[&str] = &[
     "advisor",
     "agents",
@@ -113,6 +136,7 @@ const HIDDEN: &[&str] = &[
     "autofix-pr",
     "background",
     "btw",
+    "bug",
     "cd",
     "chrome",
     "cloud-plugins",
@@ -142,6 +166,7 @@ const HIDDEN: &[&str] = &[
     "install-github-app",
     "install-slack-app",
     "keybindings",
+    "keybindings-help",
     "login",
     "logout",
     "loops",
@@ -176,6 +201,7 @@ const HIDDEN: &[&str] = &[
     "statusline",
     "stickers",
     "stop",
+    "subtask",
     "tasks",
     "teleport",
     "terminal-setup",
@@ -213,13 +239,8 @@ pub(super) fn list(
         let commands = BUILTINS
             .iter()
             .map(builtin)
-            .chain(
-                files
-                    .into_iter()
-                    .filter(|found| !HIDDEN.contains(&found.name.as_str()))
-                    .map(Found::command),
-            )
-            .filter(|command| !REFUSED.contains(&command.name.as_str()))
+            .chain(files.into_iter().map(Found::command))
+            .filter(|command| !hidden(&command.name))
             .collect();
         return (false, commands);
     };
@@ -234,7 +255,7 @@ pub(super) fn list(
                 _ => return None,
             };
             let name = entry.name.as_str();
-            if REFUSED.contains(&name) || source == "builtin" && HIDDEN.contains(&name) {
+            if hidden(name) {
                 return None;
             }
             let found = files.iter().find(|found| found.name == entry.name);
@@ -243,7 +264,6 @@ pub(super) fn list(
                     .iter()
                     .find(|builtin| builtin.name == name)
                     .and_then(|builtin| builtin.hint)
-                    .or_else(|| HINTS.iter().find(|(n, _)| *n == name).map(|(_, h)| *h))
                     .map(str::to_owned),
                 _ => found.and_then(|found| found.hint.clone()),
             };
@@ -261,6 +281,12 @@ pub(super) fn list(
         })
         .collect();
     (true, commands)
+}
+
+/// Left out whatever defines it: a file by a hidden built-in's name runs the
+/// built-in, and the bridge refuses a reset.
+fn hidden(name: &str) -> bool {
+    name.starts_with('_') || HIDDEN.contains(&name) || REFUSED.contains(&name)
 }
 
 /// Claude Code's configuration directory.
@@ -751,6 +777,8 @@ mod tests {
             reported("compact", "builtin"),
             reported("branch", "builtin"),
             reported("model", "builtin"),
+            reported("__remote-workflow", "builtin"),
+            reported("diff", "plugin"),
             reported("resume", "builtin"),
             reported("clear", "builtin"),
             reported("new", "user"),
@@ -810,9 +838,6 @@ mod tests {
         }
         assert!(BUILTINS.windows(2).all(|pair| pair[0].name < pair[1].name));
         assert!(HIDDEN.windows(2).all(|pair| pair[0] < pair[1]));
-        for (name, _) in HINTS {
-            assert!(!HIDDEN.contains(name) && BUILTINS.iter().all(|b| b.name != *name));
-        }
     }
 
     #[test]
