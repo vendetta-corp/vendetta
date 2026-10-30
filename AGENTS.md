@@ -394,7 +394,9 @@ of each card, which `MUXSCOPE_PANEL_SNAPSHOTS` saves.
 Claude launch changes also run `python3 tests/claude_trust.py`, which launches real
 Claude Code into fresh folders with an isolated config and synthetic loopback model.
 Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, which
-has real Claude Code with the installed Mod continue a turn its synthetic model cut off.
+has real Claude Code with the installed Mod continue a turn its synthetic model cut off,
+and `python3 tests/claude_subagent.py`, which checks a turn that ran a background
+subagent reads idle and takes the next prompt once it ends.
 Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
 session started by hand is renamed before its first Muxscope prompt's turn ends.
 Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a
