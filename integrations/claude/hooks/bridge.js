@@ -5,6 +5,34 @@ import { generateTitle } from './titles.js';
 
 const MAX_HELD = 16;
 const steering = text => `The user sent a new message while you were working:\n${text}`;
+const MAX_COMMANDS = 512;
+const MAX_COMMAND_BYTES = 200000;
+const COMMAND_SOURCES = new Set(['builtin', 'plugin', 'user', 'mcp']);
+// Heartbeats between rereads of an unchanged session's commands.
+const COMMAND_TICKS = 30;
+const clip = (text, limit) => {
+  const line = (typeof text === 'string' ? text : '').split(/\s+/).filter(Boolean).join(' ');
+  const chars = [...line];
+  return chars.length <= limit ? line : chars.slice(0, limit - 1).join('').trimEnd() + '\u2026';
+};
+
+/** The native command list as the helper takes it: bounded, and only names a
+ * message can run (one word, no aliases; the native list has none). */
+export function commandList(list) {
+  if (!Array.isArray(list)) return null;
+  const seen = new Set();
+  const commands = [];
+  for (const entry of list) {
+    if (commands.length >= MAX_COMMANDS) break;
+    const name = entry?.name;
+    if (typeof name !== 'string' || !name || name.startsWith('/') || /[\s\p{Cc}\p{Z}]/u.test(name) ||
+        new TextEncoder().encode(name).length > 128 || seen.has(name) || !COMMAND_SOURCES.has(entry.source)) continue;
+    seen.add(name);
+    commands.push({ name, description: clip(entry.description, 240), source: entry.source });
+  }
+  while (commands.length && new TextEncoder().encode(JSON.stringify(commands)).length > MAX_COMMAND_BYTES) commands.pop();
+  return commands;
+}
 
 export class NativeBridge {
   constructor() {
@@ -38,6 +66,11 @@ export class NativeBridge {
     // session last named so, once.
     this.naming = false;
     this.firstNamed = null;
+    // The command list last delivered, and to which helper and session.
+    this.commandsKey = null;
+    this.commandsFor = null;
+    this.commandTicks = 0;
+    this.commandsStale = true;
   }
   cleared(id) {
     if (this.named === id) this.namedNext = true;
@@ -121,8 +154,32 @@ export class NativeBridge {
       if (!this.suspended) await this.refresh(api);
       if (!this.child && this.session && !this.suspended) this.spawn(api);
       await this.publish(api);
+      await this.syncCommands(api);
     } catch { this.state = 'unknown'; }
     finally { this.heartbeatBusy = false; }
+  }
+  // The helper keeps the session's command list for Muxscope to read: sent to
+  // each new helper or session, then again only when it changes. Reading it
+  // never runs anything.
+  async syncCommands(api) {
+    const socket = this.socket;
+    const session = this.session;
+    if (!socket || !session || this.suspended) return;
+    const target = `${socket}\n${session}`;
+    if (target === this.commandsFor && !this.commandsStale && ++this.commandTicks < COMMAND_TICKS) return;
+    // A failed read or delivery waits for the next reread.
+    this.commandTicks = 0;
+    this.commandsStale = false;
+    this.commandsFor = target;
+    let commands;
+    try { commands = commandList(await api.command.list()); } catch { return; }
+    if (!commands || socket !== this.socket || session !== this.session) return;
+    const key = `${target}\n${JSON.stringify(commands)}`;
+    if (key === this.commandsKey) return;
+    try {
+      await this.post(api, socket, 'commands', { v: 1, session_id: session, commands });
+      this.commandsKey = key;
+    } catch { /* Delivered at the next reread. */ }
   }
   spawn(api) {
     const bootstrapSession = this.session;

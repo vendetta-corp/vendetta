@@ -135,6 +135,8 @@ export const register = on => {
       }
       await bridge.completeTurn(api, e, epoch);
       await bridge.flushHeld(api);
+      // A turn can add skills or commands; the next heartbeat rereads them.
+      bridge.commandsStale = true;
       // Any prompt, turn or tool since this completion supersedes the continuation.
       const settled = readiness.generation;
       continuation.ended(api, e.reason, () => settled === readiness.generation);
