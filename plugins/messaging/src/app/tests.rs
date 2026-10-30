@@ -205,6 +205,7 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
             topic: topic.clone(),
             text: Some("answer".into()),
             reply_to: Some(target),
+            page: None,
             attachments: Vec::new(),
         })
         .unwrap();
@@ -220,6 +221,7 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
             topic: None,
             text: Some("answer".into()),
             reply_to: Some(prompt),
+            page: None,
             attachments: Vec::new(),
         })
         .is_err()
@@ -237,6 +239,7 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
             topic: topic.clone(),
             text: text.map(str::to_owned),
             reply_to: Some(reply_to.into()),
+            page: None,
             attachments: Vec::new(),
         })
         .map(|_| hub.lock().incoming.pop_front().unwrap())
@@ -257,6 +260,7 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
             topic: topic.clone(),
             text: Some("Opening a chat is slow".into()),
             reply_to: None,
+            page: None,
             attachments: Vec::new(),
         })
         .unwrap();
@@ -390,6 +394,7 @@ fn deleted_topics_reject_output_and_input() {
             topic: destination.thread.clone(),
             text: Some("hi".into()),
             reply_to: None,
+            page: None,
             attachments: Vec::new(),
         })
         .is_err()
@@ -422,6 +427,7 @@ fn albums_share_a_group_and_exact_member_ids() {
             topic: destination.thread.clone(),
             text: Some("two files".into()),
             reply_to: None,
+            page: None,
             attachments: vec![document("a.txt"), document("b.txt")],
         })
         .unwrap();
@@ -759,28 +765,60 @@ fn thinking_responses_are_marked_and_never_pushed() {
 
 #[test]
 fn history_shows_owner_prompts_as_written() {
+    fn shown(prompt: &str) -> Option<String> {
+        let (text, page) = owner_text(prompt)?;
+        assert_eq!(page, None);
+        Some(text)
+    }
     let album = "Album member 1 caption (quoted): \"Add these in a new XDealer Todo\"\nAlbum member 2 caption (quoted): \"\"\n\n\nMessaging photo delivered as a private local image file (not a native attachment): \"/tmp/a.jpg\"\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.\n\nMessaging photo delivered as a private local image file (not a native attachment): \"/tmp/b.jpg\"\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.";
     assert_eq!(
-        owner_text(album).as_deref(),
+        shown(album).as_deref(),
         Some("Add these in a new XDealer Todo")
     );
     let photo = "Messaging photo delivered as a private local image file (not a native attachment): \"/tmp/a.jpg\"\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.";
     assert_eq!(
-        owner_text(photo),
+        shown(photo),
         None,
         "a photo alone is already shown as the photo"
     );
     let captioned = format!("What is this?\n\n{photo}");
-    assert_eq!(owner_text(&captioned).as_deref(), Some("What is this?"));
+    assert_eq!(shown(&captioned).as_deref(), Some("What is this?"));
     let reply = "Replied-to voice message (transcribed, quoted context):\n\"call me\"\n\nCurrent message:\nDone?";
-    assert_eq!(owner_text(reply).as_deref(), Some("Done?"));
+    assert_eq!(shown(reply).as_deref(), Some("Done?"));
     let quoted = "Replied-to message from the agent (quoted context):\n\"Fixed\\nit\"\n\nCurrent message:\nWhy?";
-    assert_eq!(owner_text(quoted).as_deref(), Some("Why?"));
+    assert_eq!(shown(quoted).as_deref(), Some("Why?"));
     let album = "Album member 1 caption (quoted): \"First\"\nAlbum member 2 caption (quoted): \"\"\n\nAlbum member 2 replied-to message from the user (quoted context): \"Earlier\"\n";
-    assert_eq!(owner_text(album).as_deref(), Some("First"));
+    assert_eq!(shown(album).as_deref(), Some("First"));
+    assert_eq!(shown("Plain\n\nprompt").as_deref(), Some("Plain\n\nprompt"));
+    // Text sent from a page shows as written, with the page's title.
+    let page = page_prompt(
+        "Arms \"+\" core",
+        Path::new("/pages/2026-10-29-arms (v2).html"),
+        "EZ curl 32.5x12\nDone",
+    );
     assert_eq!(
-        owner_text("Plain\n\nprompt").as_deref(),
-        Some("Plain\n\nprompt")
+        page.lines().next(),
+        Some(
+            r#"Sent from the Muxscope page "Arms \"+\" core" (/pages/2026-10-29-arms (v2).html):"#
+        )
+    );
+    assert_eq!(
+        owner_text(&page),
+        Some((
+            "EZ curl 32.5x12\nDone".to_owned(),
+            Some("Arms \"+\" core".to_owned())
+        ))
+    );
+    let replied = format!(
+        "Replied-to message from the agent (quoted context):\n\"Log it\"\n\nCurrent message:\n{page}"
+    );
+    assert_eq!(
+        owner_text(&replied).unwrap().1.as_deref(),
+        Some("Arms \"+\" core")
+    );
+    assert_eq!(
+        shown("Sent from the Muxscope page nowhere\nhi").as_deref(),
+        Some("Sent from the Muxscope page nowhere\nhi")
     );
 }
 
@@ -927,4 +965,333 @@ fn chat_pictures_reach_devices_persist_and_their_files_follow_the_chats() {
     for bad in ["avatar-../app-topics.json", "avatar-ABC", "b1"] {
         assert!(app.hub.lock().avatar(bad).is_none());
     }
+}
+
+/// A page in `pages` and its current blob ID.
+fn write_page(pages: &Path, name: &str, html: &str) -> String {
+    fs::create_dir_all(pages).unwrap();
+    let path = pages.join(format!("{name}.html"));
+    fs::write(&path, html).unwrap();
+    page_blob_id(&read_page(&path, pages).unwrap())
+}
+
+fn last_topic(hub: &Hub) -> Value {
+    let state = hub.lock();
+    let (_, event) = state.events.back().unwrap();
+    let event: Value = serde_json::from_str(event).unwrap();
+    assert_eq!(event["type"], "topic", "{event}");
+    event["topic"].clone()
+}
+
+#[test]
+fn page_titles_come_from_the_head_or_the_file_name() {
+    let title = |html: &str| page_title(html.as_bytes(), "2026-10-29-arms-delts_core");
+    assert_eq!(
+        title("<html><head><TITLE>\n Arms &amp; Delts &#43; Core &#x2014; Thu\n</TITLE></head>"),
+        "Arms & Delts + Core — Thu"
+    );
+    assert_eq!(
+        title("<title lang=\"en\">A&nbsp;&unknown; B</title>"),
+        "A &unknown; B"
+    );
+    assert_eq!(
+        title("<head></head><body><svg><title>Tooltip</title></svg></body>"),
+        "Arms delts core",
+        "an SVG's title is not the page's"
+    );
+    assert_eq!(title("<titlebar>x</titlebar>"), "Arms delts core");
+    assert_eq!(title("<title>  </title>"), "Arms delts core");
+    assert_eq!(
+        title(&format!("<title>{}</title>", "x".repeat(500))).len(),
+        120
+    );
+    assert_eq!(page_title(b"", "notes"), "Notes");
+    assert_eq!(page_title(b"", "2026-10-29"), "2026 10 29");
+    assert_eq!(page_title(b"", "-"), "-");
+}
+
+#[test]
+fn blob_ids_name_pages_inside_the_folder_only() {
+    assert_eq!(
+        page_name("p0011223344556677.tcp handshake"),
+        Some("tcp handshake")
+    );
+    assert_eq!(page_name("p0011223344556677.a.b"), Some("a.b"));
+    for bad in [
+        "p0011223344556677.",
+        "p0011223344556677..hidden",
+        "p0011223344556677.a/b",
+        "p001122334455667.short",
+        "pGG11223344556677.hex",
+        "b0011223344556677.x",
+        "avatar-x",
+    ] {
+        assert_eq!(page_name(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn pinned_pages_persist_follow_their_files_and_stop_at_ten() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app.with_pages(pages.clone());
+    let chat = topic(&mut app).thread.unwrap();
+    let first = write_page(
+        &pages,
+        "2026-10-29-arms",
+        "<head><title>Arms &amp; Delts</title></head>",
+    );
+    hub.lock().pin_page(&chat, &first).unwrap();
+    let pin = json!({"page": "2026-10-29-arms", "title": "Arms & Delts", "blob": first});
+    assert_eq!(last_topic(&hub)["pins"], json!([pin]));
+    // Pinning again changes nothing, and still answers with the topic.
+    let seq = hub.lock().seq;
+    hub.lock().pin_page(&chat, &first).unwrap();
+    assert_eq!(hub.lock().seq, seq + 1);
+    assert_eq!(last_topic(&hub)["pins"], json!([pin]));
+    assert!(
+        hub.lock()
+            .pin_page(&chat, "p0011223344556677.missing")
+            .is_err()
+    );
+    assert!(hub.lock().pin_page("t1", &first).is_err());
+
+    // Pins persist with the chat as page names.
+    let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
+    assert!(raw.contains("\"pins\":[\"2026-10-29-arms\"]"), "{raw}");
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    reopened.lock().pages = pages.clone();
+    assert_eq!(
+        reopened.lock().snapshot_json()["topics"][0]["pins"],
+        json!([pin])
+    );
+
+    // A rewritten page gets a new blob, which fetches its current content;
+    // any of its blob IDs still names the page.
+    std::thread::sleep(Duration::from_millis(10));
+    let second = write_page(&pages, "2026-10-29-arms", "<title>Arms, logged</title>");
+    assert_ne!(first, second);
+    let seq = hub.lock().seq;
+    app.poll(None, &[], &[]).unwrap();
+    assert_eq!(hub.lock().seq, seq + 1, "a rewrite is announced once");
+    assert_eq!(
+        last_topic(&hub)["pins"],
+        json!([{"page": "2026-10-29-arms", "title": "Arms, logged", "blob": second}])
+    );
+    app.poll(None, &[], &[]).unwrap();
+    assert_eq!(hub.lock().seq, seq + 1);
+    assert_eq!(
+        stored_page(&second, &pages).unwrap().bytes.as_slice(),
+        b"<title>Arms, logged</title>"
+    );
+    assert!(stored_page(&first, &pages).is_none());
+    hub.lock().pin_page(&chat, &first).unwrap();
+    assert_eq!(last_topic(&hub)["pins"].as_array().unwrap().len(), 1);
+
+    // At most ten; a page whose file is gone drops out and makes room.
+    let blobs: Vec<String> = (1..=10)
+        .map(|index| write_page(&pages, &format!("page-{index}"), "<title>x</title>"))
+        .collect();
+    for blob in &blobs[..9] {
+        hub.lock().pin_page(&chat, blob).unwrap();
+    }
+    let full = hub.lock().pin_page(&chat, &blobs[9]).unwrap_err();
+    assert!(full.to_string().contains("at most ten"), "{full}");
+    fs::remove_file(pages.join("page-3.html")).unwrap();
+    app.poll(None, &[], &[]).unwrap();
+    let shown: Vec<Value> = last_topic(&hub)["pins"].as_array().unwrap().clone();
+    assert_eq!(shown.len(), 9);
+    assert!(shown.iter().all(|pin| pin["page"] != "page-3"));
+    hub.lock().pin_page(&chat, &blobs[9]).unwrap();
+    let shown = last_topic(&hub)["pins"].as_array().unwrap().clone();
+    assert_eq!(shown.len(), 10);
+    assert_eq!(shown[0]["page"], "2026-10-29-arms");
+    assert_eq!(shown[9]["page"], "page-10");
+
+    // Unpinning by name, and deleting the chat, drop pins.
+    hub.lock().unpin_page(&chat, "2026-10-29-arms").unwrap();
+    assert_eq!(last_topic(&hub)["pins"][0]["page"], "page-1");
+    hub.lock().unpin_page(&chat, "not-pinned").unwrap();
+    let destination = hub.lock().destination(Some(&chat)).unwrap();
+    app.delete_topic(&destination).unwrap();
+    let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
+    assert!(!raw.contains("page-1"), "{raw}");
+    assert!(hub.lock().pin_page(&chat, &blobs[0]).is_err());
+}
+
+#[test]
+fn page_state_loads_saves_and_stays_beside_its_page() {
+    let directory = tempfile::tempdir().unwrap();
+    let pages = directory.path().join("pages");
+    let blob = write_page(&pages, "tracker", "<title>Tracker</title>");
+    assert_eq!(load_page_state(&pages, &blob).unwrap(), Value::Null);
+    let data = json!({"sets": [{"exercise": "EZ curl", "kg": 32.5, "reps": 12}]});
+    save_page_state(&pages, &blob, &data).unwrap();
+    assert_eq!(load_page_state(&pages, &blob).unwrap(), data);
+    let file = pages.join("tracker.state.json");
+    assert_eq!(fs::read(&file).unwrap(), serde_json::to_vec(&data).unwrap());
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // Any blob ID of the page reaches the same state, also after a rewrite.
+    write_page(&pages, "tracker", "<title>Tracker v2</title>");
+    assert_eq!(load_page_state(&pages, &blob).unwrap(), data);
+    // The agent may write it too, as an ordinary file.
+    fs::write(&file, "{\"next\": \"35x10\"}").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        load_page_state(&pages, &blob).unwrap(),
+        json!({"next": "35x10"})
+    );
+    fs::write(&file, "{not json").unwrap();
+    assert!(load_page_state(&pages, &blob).is_err());
+
+    let large = json!({"text": "x".repeat(MAX_PAGE_STATE)});
+    let error = save_page_state(&pages, &blob, &large).unwrap_err();
+    assert!(error.to_string().contains("256 KiB"), "{error}");
+    fs::write(&file, serde_json::to_vec(&large).unwrap()).unwrap();
+    assert!(load_page_state(&pages, &blob).is_err());
+
+    // Only pages inside the folder have state.
+    fs::write(directory.path().join("outside.html"), "<title>x</title>").unwrap();
+    std::os::unix::fs::symlink(
+        directory.path().join("outside.html"),
+        pages.join("escape.html"),
+    )
+    .unwrap();
+    for refused in [
+        "p0011223344556677.escape",
+        "p0011223344556677.missing",
+        "p0011223344556677../outside",
+        "not-a-page",
+    ] {
+        assert!(load_page_state(&pages, refused).is_err(), "{refused}");
+        assert!(
+            save_page_state(&pages, refused, &json!(1)).is_err(),
+            "{refused}"
+        );
+    }
+    assert!(!directory.path().join("outside.state.json").exists());
+    assert!(!pages.join("escape.state.json").exists());
+    // A state file that is a link is never followed.
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(directory.path().join("outside.html"), &file).unwrap();
+    assert!(load_page_state(&pages, &blob).is_err());
+    let leftovers: Vec<_> = fs::read_dir(&pages)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty());
+}
+
+#[test]
+fn pages_send_text_with_their_title_and_file() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app.with_pages(pages.clone());
+    let chat = topic(&mut app).thread.unwrap();
+    let blob = write_page(&pages, "2026-10-29-arms", "<title>Arms + Core</title>");
+    let input = |text: Option<&str>, page: &str| OwnerInput {
+        client_id: "from-page".into(),
+        topic: Some(chat.clone()),
+        text: text.map(str::to_owned),
+        reply_to: None,
+        attachments: Vec::new(),
+        page: Some(page.into()),
+    };
+    let id = hub.submit(input(Some("EZ curl 32.5x12"), &blob)).unwrap();
+    let state = hub.lock();
+    let message = state.message_json(&Some(chat.clone()), &id).unwrap();
+    assert_eq!(message["page"], "Arms + Core");
+    assert_eq!(message["text"], "EZ curl 32.5x12");
+    assert_eq!(message["from"], "owner");
+    let path = fs::canonicalize(pages.join("2026-10-29-arms.html")).unwrap();
+    assert_eq!(
+        state.incoming.back().unwrap().text.as_deref(),
+        Some(
+            format!(
+                "Sent from the Muxscope page \"Arms + Core\" ({}):\nEZ curl 32.5x12",
+                path.display()
+            )
+            .as_str()
+        )
+    );
+    drop(state);
+    assert!(hub.submit(input(None, &blob)).is_err());
+    assert!(
+        hub.submit(input(Some("x"), "p0011223344556677.missing"))
+            .is_err()
+    );
+    assert!(hub.submit(input(Some("x"), "b123")).is_err());
+    // An ordinary message has no page.
+    let plain = hub
+        .submit(OwnerInput {
+            page: None,
+            ..input(Some("plain"), &blob)
+        })
+        .unwrap();
+    assert!(
+        hub.lock()
+            .message_json(&Some(chat), &plain)
+            .unwrap()
+            .get("page")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_page_prompt_in_history_is_the_message_the_page_sent() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app.with_pages(pages.clone());
+    let destination = topic(&mut app);
+    let chat = destination.thread.clone().unwrap();
+    let blob = write_page(&pages, "tracker", "<title>Tracker</title>");
+    hub.submit(OwnerInput {
+        client_id: "page".into(),
+        topic: Some(chat.clone()),
+        text: Some("Squat 100x5".into()),
+        reply_to: None,
+        attachments: Vec::new(),
+        page: Some(blob),
+    })
+    .unwrap();
+    let prompt = hub.lock().incoming.back().unwrap().text.clone().unwrap();
+    let entry = crate::HistoryEntry {
+        owner: true,
+        text: prompt,
+        ts_ms: 1_700_000_000_000,
+        key: 3,
+        response: false,
+        thinking: false,
+    };
+    app.show_history(&destination, std::slice::from_ref(&entry))
+        .unwrap();
+    let shown = |hub: &Hub| -> Vec<Value> {
+        hub.lock().messages[&Some(chat.clone())]
+            .iter()
+            .map(|message| serde_json::to_value(message).unwrap())
+            .collect()
+    };
+    assert_eq!(shown(&hub).len(), 1, "the chat already shows it");
+    // A device that never saw it gets the history copy with its page.
+    let (_other, fresh, mut app) = self::hub();
+    let destination = topic(&mut app);
+    let chat = destination.thread.clone().unwrap();
+    app.show_history(&destination, &[entry]).unwrap();
+    let messages: Vec<Value> = fresh.lock().messages[&Some(chat)]
+        .iter()
+        .map(|message| serde_json::to_value(message).unwrap())
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        (
+            &messages[0]["text"],
+            &messages[0]["page"],
+            &messages[0]["from"]
+        ),
+        (&json!("Squat 100x5"), &json!("Tracker"), &json!("owner"))
+    );
 }

@@ -1079,6 +1079,13 @@ terminal, or a schedule, shows in its chat too.
 Replying to a message, an in-between response included, works as in
 [Talking to agents](#talking-to-agents): the agent gets its text as quoted context.
 
+Pages an agent links (see the `muxscope-pages` skill) open inside the chat. A
+page can send the agent a message, which the chat shows with the page's name,
+and keep its state in `<page>.state.json` beside it, which the agent can read
+and edit too. Pin a page you reuse, such as a training tracker: the chat keeps up
+to ten pinned pages above its messages, and a page the agent rewrites stays
+pinned with its new content.
+
 Typing `/` in a chat suggests the commands that chat can run: its agent's own,
 as the running Claude Code or OMP lists them (skills, plugins, and MCP prompts
 included), or as its provider's release defines them, and Muxscope's. Commands
