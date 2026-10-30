@@ -233,6 +233,52 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(both)
     }
 
+    /// The mock's running timer, due that many seconds after the next snapshot.
+    func freshTimer(_ seconds: Double) -> () -> Void {
+        let saved = (MockSocket.timerSeconds, MockSocket.timerEnds, MockSocket.timerState)
+        let sounds = UserDefaults.standard.object(forKey: AlertPlayer.soundsKey)
+        UserDefaults.standard.set(false, forKey: AlertPlayer.soundsKey)
+        (MockSocket.timerSeconds, MockSocket.timerEnds, MockSocket.timerState) = (seconds, nil, "running")
+        return {
+            (MockSocket.timerSeconds, MockSocket.timerEnds, MockSocket.timerState) = saved
+            UserDefaults.standard.set(sounds, forKey: AlertPlayer.soundsKey)
+        }
+    }
+
+    func testATimerRingsWhenDueAndOnlyThen() async {
+        let restore = freshTimer(1.5)
+        defer { restore() }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        XCTAssertEqual(model.state.messages["t-coach"]?.compactMap(\.timer).map(\.state), [.cancelled, .done, .running])
+        // The one that rang before is history.
+        XCTAssertNil(model.alertNotice)
+        let rang = await wait(6) { model.alertNotice?.message.text == "Rest before the last set" }
+        XCTAssertTrue(rang)
+        XCTAssertEqual(model.alertNotice?.message.timer?.state, .done)
+        XCTAssertEqual(model.alertNotice?.message.alert, .alarm)
+    }
+
+    func testCancellingATimerStopsItQuietly() async throws {
+        let restore = freshTimer(60)
+        defer { restore() }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let timer = try XCTUnwrap(model.state.messages["t-coach"]?.last { $0.timer?.state == .running }?.timer)
+        await model.cancelTimer(timer.id)
+        let cancelled = await wait {
+            model.state.messages["t-coach"]?.contains { $0.timer?.id == timer.id && $0.timer?.state == .cancelled } == true
+        }
+        XCTAssertTrue(cancelled)
+        XCTAssertTrue(model.cancellingTimers.isEmpty)
+        XCTAssertNil(model.alertNotice)
+        // Once it ended, another cancel is refused and changes nothing.
+        await model.cancelTimer(timer.id)
+        XCTAssertEqual(model.toast?.text, "That timer has already ended")
+    }
+
     func testHistoryPersistsAcrossLaunches() async {
         let first = model()
         first.start()

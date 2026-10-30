@@ -40,6 +40,8 @@ struct MessageRow: View, Equatable {
                 }
                 if message.isThinking == true {
                     ThinkingNote(text: message.text)
+                } else if let timer = message.timer, !owner {
+                    TimerCard(message: message, timer: timer)
                 } else if message.alert != nil && !owner {
                     AlertBubble(message: message)
                 } else if !cardOnly {
@@ -178,7 +180,8 @@ struct MessageRow: View, Equatable {
                 Image(systemName: "clock.arrow.circlepath")
                     .accessibilityLabel("From the transcript")
             }
-            if message.edited != nil && message.format != .progress { Text("edited") }
+            // A timer's edits are its state, not changed words.
+            if message.edited != nil && message.format != .progress && message.timer == nil { Text("edited") }
             Text(message.date, format: .dateTime.hour().minute())
             if owner { DeliveryMark(message: message) }
         }

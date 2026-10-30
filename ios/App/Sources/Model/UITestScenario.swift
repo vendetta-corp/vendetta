@@ -68,6 +68,24 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     ]
     /// Chats whose agent is working on a page's message, shown running.
     nonisolated(unsafe) static var running: Set<String> = []
+    /// The coach's running timer: how long it runs from the first snapshot
+    /// (MUX_TIMER seconds), when it ends, and whether it rang or was cancelled.
+    nonisolated(unsafe) static var timerSeconds = Double(ProcessInfo.processInfo.environment["MUX_TIMER"] ?? "") ?? 150
+    nonisolated(unsafe) static var timerEnds: Double?
+    nonisolated(unsafe) static var timerState = "running"
+
+    /// The running timer's message as it now is: an edit rings or cancels it.
+    static func restTimer() -> JSON {
+        let ends = timerEnds ?? base
+        var value: [String: JSON] = [
+            "id": .string(String(UInt64(base + 9 * 60_000) * 1000 + 15)), "topic": "t-coach", "from": "agent",
+            "ts": .number(base + 9 * 60_000), "kind": "text", "format": "plain", "text": "Rest before the last set",
+            "timer": ["id": "timer-rest", "ends_ms": .number(ends), "state": .string(timerState)],
+        ]
+        if timerState == "done" { value["alert"] = "alarm" }
+        if timerState != "running" { value["edited"] = .number((Date().timeIntervalSince1970 * 1000).rounded()) }
+        return .object(value)
+    }
 
     /// The mock's pages by blob: their name, title, and content.
     static func page(_ blob: String) -> JSON {
@@ -92,6 +110,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "hello":
             if frame["token"].string == MockServer.token {
                 push(snapshot())
+                ringLater()
             } else {
                 push(["type": "error", "code": "unauthorized", "message": "This device is not paired"])
             }
@@ -223,6 +242,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             push(.object(reply))
             if let changed { event(["type": "topic", "topic": snapshot()["topics"].array?.first { $0["id"].string == changed } ?? .null]) }
+        case "timer":
+            // As the server: a cancel answers, then the timer's edit says so.
+            if frame["id"].string == "timer-rest", Self.timerState == "running" {
+                Self.timerState = "cancelled"
+                push(["type": "timer_result", "request": frame["request"], "ok": true])
+                event(["type": "edit", "message": Self.restTimer()])
+            } else {
+                push(["type": "timer_result", "request": frame["request"], "ok": false, "message": "That timer has already ended"])
+            }
         case "tasks":
             push(MockPlanner.shared.tasks())
         case "task":
@@ -476,6 +504,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         </script></body></html>
         """
 
+    /// Rings the running timer by an edit once it is due, unless cancelled first.
+    private func ringLater() {
+        guard Self.timerState == "running", let ends = Self.timerEnds else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(max(0, ends / 1000 - Date().timeIntervalSince1970) * 1e9))
+            guard Self.timerEnds == ends, Self.timerState == "running" else { return }
+            Self.timerState = "done"
+            self.event(["type": "edit", "message": Self.restTimer()])
+        }
+    }
+
     /// The coach answers a set: working, then its reply, then an alert when the rest is over.
     private func coach(after text: String) {
         Task {
@@ -645,6 +684,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             11, "t-coach", "agent", 4, "Logged **3 sets**. The last one slowed down, so rest the full 90 seconds before set 4.",
             ["format": "markdown"]))
         messages.append(message(12, "t-coach", "agent", 5.5, "Rest is over: start set 4 of bench press.", ["alert": "alarm"]))
+        // Timers: one cancelled, one that rang, and one counting down.
+        messages.append(message(
+            13, "t-coach", "agent", 6, "Plank, 60 seconds",
+            ["timer": ["id": "timer-plank", "ends_ms": .number(base + 7 * 60_000), "state": "cancelled"]]))
+        messages.append(message(
+            14, "t-coach", "agent", 7, "Rest before set 5",
+            ["timer": ["id": "timer-set5", "ends_ms": .number(base + 8.5 * 60_000), "state": "done"], "alert": "chime"]))
+        if Self.timerEnds == nil { Self.timerEnds = ((Date().timeIntervalSince1970 + Self.timerSeconds) * 1000).rounded() }
+        messages.append(Self.restTimer())
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["features"] = [
