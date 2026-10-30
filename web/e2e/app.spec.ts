@@ -1632,6 +1632,19 @@ test("opens a chat fully scrolled to its newest message", async ({ page }) => {
   expect(last!.y + last!.height).toBeLessThanOrEqual(composer!.y);
 });
 
+test("a chat whose pages load as it opens still opens at its end", async ({ page }) => {
+  // Its pages grow after the chat first scrolled to its end; that scroll's late report is no reader leaving it.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await open(page, "#/topic/t7");
+    await expect(page.locator(".page-card iframe")).toHaveCount(2);
+    await page.waitForTimeout(2000);
+    const gap = await page.locator(".chat__scroll").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    expect(gap).toBeLessThan(2);
+    await expect(page.getByRole("group", { name: "Alert" })).toBeInViewport();
+  }
+});
+
 test("a chat opened from a link keeps its end in view as content grows there", async ({ page }) => {
   await open(page, "#/topic/t1");
   const scroller = page.locator(".chat__scroll");
