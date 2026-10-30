@@ -142,6 +142,9 @@ final class AppModel {
     private(set) var schedulesError: String?
     private(set) var schedulesLoading = false
     private(set) var lastIncoming: Message?
+    /// Each chat's slash commands, fetched the first time its composer starts
+    /// with `/`; a new connection fetches them again.
+    private var commandLists: [String: SlashCommands] = [:]
     var pairingError: String?
 
     @ObservationIgnored let blobs: BlobCache
@@ -296,6 +299,7 @@ final class AppModel {
         }
         switch state {
         case .online:
+            commandLists = [:]
             sendPresence()
             if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox)]) }
         case .refused(let code, let message):
@@ -962,6 +966,38 @@ final class AppModel {
 
     struct AgentInfoFailure: Error {
         var message: String
+    }
+
+    enum SlashCommands: Equatable {
+        case loading
+        case loaded([SlashCommand], at: Date)
+        case failed(at: Date)
+    }
+
+    /// A chat's slash commands while fresh: ten minutes once loaded, a
+    /// minute after a failure; nil when they are to be fetched again.
+    func slashCommands(topic: String) -> SlashCommands? {
+        switch commandLists[topic] {
+        case .loaded(_, let at) where Date().timeIntervalSince(at) < 600: commandLists[topic]
+        case .failed(let at) where Date().timeIntervalSince(at) < 60: commandLists[topic]
+        case .loading: .loading
+        default: nil
+        }
+    }
+
+    /// Fetches a chat's slash commands unless fresh ones are at hand.
+    func loadSlashCommands(topic: String) {
+        guard slashCommands(topic: topic) == nil else { return }
+        commandLists[topic] = .loading
+        Task { @MainActor in
+            switch await request("agents", "commands", ["topic": .string(topic)]) {
+            case .done(let value):
+                commandLists[topic] = (try? value.decode(SlashCommandList.self))
+                    .map { .loaded($0.commands, at: Date()) } ?? .failed(at: Date())
+            case .failed, .uncertain:
+                commandLists[topic] = .failed(at: Date())
+            }
+        }
     }
 
     /// Resumes an exited conversation from history; nothing is retried.
