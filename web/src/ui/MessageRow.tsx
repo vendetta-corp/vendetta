@@ -1,6 +1,6 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
-import { memo } from "react";
+import { AlertCircle, Brain, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { memo, useState } from "react";
 import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
 import { type Plan, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
@@ -102,6 +102,29 @@ function Long({ text, collapsed, onToggle, children }: { text: string; collapsed
         {collapsed ? "Show more" : "Show less"}
       </MoreButton>
     </>
+  );
+}
+
+/** Longer thinking starts as its first three lines. */
+const THINKING_LINES = 3;
+const THINKING_EXCERPT = 280;
+
+/** The agent's thinking: set apart from what it says, plain, and short until opened. */
+function Thinking({ text, onLink }: { text: string; onLink?: LinkHandler }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > THINKING_EXCERPT || text.split("\n").length > THINKING_LINES;
+  return (
+    <div className="thinking" role="group" aria-label="Thinking">
+      <span className="thinking__label" aria-hidden>
+        <Brain size={13} /> Thinking
+      </span>
+      <p className={cx("thinking__text", long && !open && "is-clamped")}>{linkified(text, onLink)}</p>
+      {long && (
+        <MoreButton expand={!open} onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "Show more"}
+        </MoreButton>
+      )}
+    </div>
   );
 }
 
@@ -226,7 +249,8 @@ export const MessageRow = memo(function MessageRow({
   ];
 
   let bubble = null;
-  if (!card) {
+  if (message.thought) bubble = <Thinking text={message.text} onLink={onLink} />;
+  else if (!card) {
     const content = <MessageContent message={message} active={latest && running} collapsed={collapsed} onToggle={toggle} gallery={gallery} onLink={onLink} />;
     bubble = imagesOnly ? (
       <div className="bubble bubble--bare">{content}</div>
@@ -237,7 +261,7 @@ export const MessageRow = memo(function MessageRow({
 
   return (
     <div
-      className={cx("message", owner ? "message--owner" : "message--agent", firstInRun && "is-first", highlighted && "is-found")}
+      className={cx("message", owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found")}
       data-message={message.id}
       onContextMenu={(event) => {
         // A held or right-clicked link gets the browser's own menu for that link.

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Message, displayed, fromWire } from "../kit/models";
 import { Speaker } from "./speech";
 import { narrationCache } from "./storage";
 
@@ -211,5 +212,36 @@ describe("Speaker", () => {
     expect(speaker.duration).toBe(15);
     speaker.skip(20);
     expect(speaker.elapsed).toBe(15);
+  });
+});
+
+describe("Speaker and thinking", () => {
+  it("never reads thinking: the server gets only what the turn said, and a thought is not readable", async () => {
+    const speaker = new Speaker();
+    const asked: string[] = [];
+    speaker.narrate = (text) => {
+      asked.push(text);
+      return new Promise(() => {});
+    };
+    const turn: Message = fromWire({
+      id: "7",
+      topic: "t",
+      from: "agent",
+      ts: 0,
+      kind: "text",
+      format: "progress",
+      text: "",
+      responses: ["Weighing the cache first", "Reading the logs", "Maybe the key is stale", "Found it"],
+      thinking: [0, 2],
+    });
+    expect(speaker.speak(turn)).toBe(true);
+    await flush();
+    expect(asked).toEqual(["Reading the logs\n\nFound it"]);
+    expect(speaker.current?.text).toBe("Reading the logs. Found it.");
+    const [thought] = displayed(turn);
+    expect(thought.thought).toBe(true);
+    expect(speaker.speak(thought)).toBe(false);
+    await flush();
+    expect(asked).toHaveLength(1);
   });
 });

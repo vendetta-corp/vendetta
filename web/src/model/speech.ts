@@ -1,5 +1,5 @@
 // Reading responses aloud, and hands-free voice mode.
-import { type AgentState, type Message, spoken } from "../kit/models";
+import { type AgentState, type Message, said, spoken } from "../kit/models";
 import { Recorder, type VoiceNote } from "./recorder";
 import { narrationCache } from "./storage";
 
@@ -66,8 +66,8 @@ export class Speaker {
   speak(message: Message): boolean {
     const text = spoken(message);
     if (!text) return false;
-    // The server reads the reply whole, or only its prose; the browser's voice reads the prose.
-    const whole = message.responses?.length ? message.responses.join("\n\n") : message.text;
+    // The server reads the reply whole, or only its prose; the browser's voice reads the prose. Thinking is never read.
+    const whole = message.responses?.length ? said(message).join("\n\n") : message.text;
     this.speakText(message.id, message.topic, text, whole);
     return true;
   }

@@ -105,7 +105,7 @@ export function Inspector({ topic }: { topic?: string }) {
   const gallery = useMemo(() => (list ?? []).flatMap(images), [list]);
   const status = useMemo(() => {
     if (info?.state !== "running") return undefined;
-    const expanded = (list ?? []).slice(-20).flatMap(displayed);
+    const expanded = (list ?? []).slice(-20).flatMap((m) => displayed(m));
     return [...expanded].reverse().find(isStatus);
   }, [list, info?.state]);
   const plan = status?.plan;
