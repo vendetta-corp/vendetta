@@ -32,9 +32,12 @@ struct ChatView: View {
     @State private var queueMode = false
     /// What agents write between a prompt and the final reply folds into one row, in every chat.
     @AppStorage(ChatView.foldKey) private var foldResponses = false
+    /// The agents' thinking in chats, on this device.
+    @AppStorage(ChatView.thinkingKey) private var showThinking = true
     /// Folded runs opened in this chat.
     @State private var unfolded: Set<String> = []
     static let foldKey = "foldResponses"
+    static let thinkingKey = "showThinking"
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
@@ -53,7 +56,7 @@ struct ChatView: View {
         let _ = Prerender.now(all[start...])
         let running = info?.state == .running
         let title = model.state.displayName(topic)
-        let expanded = all[start...].flatMap(\.displayed)
+        let expanded = all[start...].flatMap(\.displayed).filter { showThinking || $0.isThinking != true }
         // A finished turn's empty status says nothing; a running one shows it is working.
         // A turn's working state and plan live in a bar above the composer, not in the list.
         let status = running ? expanded.last(where: \.isStatus) : nil
@@ -1456,4 +1459,3 @@ struct AgentInfoSheet: View {
         .padding(.vertical, 4)
     }
 }
-

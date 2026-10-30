@@ -268,6 +268,26 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(bare.providerName, "OpenCode")
     }
 
+    func testThinkingResponsesAreMarkedAndNeverSpokenOrPreviewed() {
+        let progress = Message(json: wire([
+            "id": "100", "topic": "t1", "from": "agent", "ts": 1, "format": "progress",
+            "responses": ["First reply", "Weighing the options", "Second reply"], "thinking": [1],
+        ]))!
+        XCTAssertEqual(progress.thinking, [1])
+        let rows = progress.displayed.filter { !$0.isStatus }
+        XCTAssertEqual(rows.map { $0.isThinking == true }, [false, true, false])
+        XCTAssertEqual(rows[1].spokenText, "")
+        XCTAssertFalse(rows[1].mayBeSpoken)
+        XCTAssertFalse(progress.spokenText.contains("Weighing"))
+        XCTAssertEqual(progress.preview, "Second reply")
+        let thought = Message(json: wire([
+            "id": "200", "topic": "t1", "from": "agent", "ts": 2, "format": "progress",
+            "responses": ["Only thinking"], "thinking": [0], "history": true,
+        ]))!
+        XCTAssertEqual(thought.preview, "")
+        XCTAssertEqual(thought.displayed.first?.isThinking, true)
+    }
+
     func testEchoBeforeSentReplacesThePlaceholder() {
         var state = loaded()
         state.addOutgoing(clientId: "c2", topic: "t1", text: "fast")
