@@ -28,6 +28,7 @@ import { type Mention, type MentionRef, agentMention, taskMention } from "../kit
 import { type Overview, parseOverview } from "../kit/overview";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import { type AgentInfo, parseAgentInfo } from "../kit/usage";
+import { COMMANDS_TTL, type CommandList, parseCommands } from "../kit/commands";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
 import { Speaker, VoiceMode } from "./speech";
@@ -127,6 +128,13 @@ export interface Toast {
   error: boolean;
 }
 
+/** A chat's slash commands: the last list and when it came, and whether one is on its way. */
+export interface ChatCommands {
+  list?: CommandList;
+  at?: number;
+  loading: boolean;
+}
+
 /** A read-only router command whose reply the app shows in a sheet, never the chat. */
 export interface Inspection {
   token: number;
@@ -202,6 +210,8 @@ export class AppStore {
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
   notificationsEnabled: boolean = readLocal("notifications", false);
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
+  /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
+  commands: ReadonlyMap<string, ChatCommands> = new Map();
   /** Text a page or action asked to put into a chat's message box. */
   composerInsert?: { topic?: string; text: string; seq: number };
   /** Bumped on every change so `useApp` selectors re-run. */
@@ -220,6 +230,8 @@ export class AppStore {
   private shown?: { state: chat.ChatState; resuming: ReadonlyMap<string, Resuming>; view: chat.ChatState };
   private historyRecheck?: ReturnType<typeof setTimeout>;
   private foreground = document.visibilityState === "visible" && document.hasFocus();
+  /** Bumped when the commands are dropped, so a list asked for before is not kept. */
+  private commandsGeneration = 0;
 
   constructor() {
     this.speaker.onChange = () => this.changed();
@@ -420,6 +432,7 @@ export class AppStore {
     this.history = undefined;
     this.overview = undefined;
     this.projects = undefined;
+    this.dropCommands();
     this.resuming = new Map();
     this.launches = [];
     this.renaming = new Set();
@@ -446,6 +459,8 @@ export class AppStore {
       for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied." });
     }
     if (state.kind === "online") {
+      // Agents may have changed while away: each chat asks again for its commands.
+      this.dropCommands();
       this.sendPresence();
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
       this.refreshSchedules();
@@ -1211,6 +1226,31 @@ export class AppStore {
     const error = outcome.kind === "done" ? "The server sent usage this client cannot read" : outcome.message;
     this.showToast(error, true);
     return { error };
+  }
+
+  /** Asks for a chat's slash commands, unless a list from the last ten minutes is
+   *  here or one is on its way; an old list shows until the new one comes. A read:
+   *  a failure shows no commands and no toast, and the next ask tries again. */
+  async loadCommands(topic: string) {
+    const known = this.commands.get(topic);
+    if (known?.loading) return;
+    if (known?.list && known.at !== undefined && Date.now() - known.at < COMMANDS_TTL) return;
+    const generation = this.commandsGeneration;
+    this.setCommands(topic, { ...known, loading: true });
+    const outcome = await this.call("agents", "commands", { topic }, 30);
+    if (generation !== this.commandsGeneration) return;
+    const list = outcome.kind === "done" ? parseCommands(outcome.value) : undefined;
+    this.setCommands(topic, list ? { list, at: Date.now(), loading: false } : { loading: false });
+  }
+
+  private setCommands(topic: string, entry: ChatCommands) {
+    this.commands = new Map(this.commands).set(topic, entry);
+    this.changed();
+  }
+
+  private dropCommands() {
+    this.commandsGeneration++;
+    this.commands = new Map();
   }
 
   /** Sets a chat's picture for every app, or removes it with `null`; the chat's

@@ -988,6 +988,126 @@ test("mentions agents and tasks with @ and sends their references", async ({ pag
   await expect(sent).toContainText("@Renew the domain: personal hub task task-1 in project acme-art.shop");
 });
 
+/** Records the frames of the given types that the page sends. */
+function sentFrames(page: Page, types: string[]) {
+  const frames: Record<string, unknown>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (types.includes(frame.type)) frames.push(frame);
+      } catch {}
+    }),
+  );
+  return frames;
+}
+
+test("suggests the agent's slash commands while one is typed, picked by arrow and Enter, Tab, or a click", async ({ page }) => {
+  const frames = sentFrames(page, ["agents", "send"]);
+  const asked = () => frames.filter((f) => f.action === "commands").map((f) => f.args);
+  await open(page, "#/topic/t4", {}, { "agents.commands": 800 });
+  const field = page.getByLabel("Message", { exact: true });
+  const list = page.getByRole("listbox", { name: "Commands" });
+  await field.fill("/");
+  await expect(page.getByText("Loading commands…")).toBeVisible();
+  await expect(list).toBeVisible();
+  await expect(page.getByText("Loading commands…")).toHaveCount(0);
+  // Everything, by name, with arguments; a badge only for commands that aren't the agent's own.
+  await expect(list.getByRole("option").first()).toContainText("/add-dir");
+  const option = (name: string) => list.getByRole("option", { name: new RegExp(`^/${name}\\b`) });
+  await expect(option("compact")).toContainText("<optional custom summarization instructions>");
+  await expect(option("compact")).toContainText("Clear conversation history but keep a summary in context");
+  await expect(option("compact").locator(".command__source")).toHaveCount(0);
+  await expect(option("marketing-skills:copywriting").locator(".command__source")).toHaveText("plugin");
+  await expect(option("writing-plans").locator(".command__source")).toHaveText("skill");
+  await expect(option("queue").locator(".command__source")).toHaveText("Muxscope");
+  // Names starting with what is typed lead, then a part after a dash, then descriptions; the match in bold.
+  await field.fill("/re");
+  const names = list.locator(".command__name");
+  await expect(names.first()).toHaveText("/release-notes");
+  expect((await names.allTextContents()).slice(0, 4)).toEqual(["/release-notes", "/rename", "/review", "/security-review"]);
+  await expect(names.nth(0).locator("b")).toHaveText("re");
+  await expect(names.nth(3).locator("b")).toHaveText("re");
+  // Arrows highlight a row and Enter picks it, without sending.
+  await expect(field).not.toHaveAttribute("aria-activedescendant");
+  for (let i = 0; i < 3; i++) await field.press("ArrowDown");
+  await expect(option("review")).toHaveAttribute("aria-selected", "true");
+  await expect(field).toHaveAttribute("aria-activedescendant", "command-2");
+  await field.press("Enter");
+  await expect(field).toHaveValue("/review ");
+  await expect(field).toBeFocused();
+  await expect(list).toHaveCount(0);
+  // Tab completes the best match.
+  await field.fill("/comp");
+  await field.press("Tab");
+  await expect(field).toHaveValue("/compact ");
+  await expect(field).toBeFocused();
+  // Escape hides the list until the text changes.
+  await field.fill("/in");
+  await expect(list).toBeVisible();
+  await field.press("Escape");
+  await expect(list).toHaveCount(0);
+  await field.press("i");
+  await expect(list).toBeVisible();
+  // A click picks a command and keeps the focus.
+  await option("init").click();
+  await expect(field).toHaveValue("/init ");
+  await expect(field).toBeFocused();
+  // Nothing matching hides the list.
+  await field.fill("/zzz");
+  await expect(list).toHaveCount(0);
+  expect(frames.filter((f) => f.type === "send")).toEqual([]);
+  // With no row highlighted, Enter sends what is typed.
+  await field.fill("/context");
+  await expect(option("context")).toBeVisible();
+  await field.press("Enter");
+  await expect(page.locator(".message--owner", { hasText: "/context" })).toBeVisible();
+  await expect(field).toHaveValue("");
+  expect(frames.filter((f) => f.type === "send").map((f) => f.text)).toEqual(["/context"]);
+  expect(asked()).toEqual([{ topic: "t4" }]);
+});
+
+test("offers no commands in a reply, and asks each chat once until a new connection", async ({ page }) => {
+  const frames = sentFrames(page, ["agents"]);
+  const asked = () => frames.filter((f) => f.action === "commands").map((f) => f.args);
+  await open(page, "#/topic/t4");
+  const field = page.getByLabel("Message", { exact: true });
+  const list = page.getByRole("listbox", { name: "Commands" });
+  // Replies refuse slash commands, so none are offered or asked for.
+  const message = page.locator(".message--agent", { hasText: "Almost yours" });
+  await message.hover();
+  await message.getByRole("button", { name: "Reply" }).click();
+  await field.fill("/");
+  await expect(page.locator(".composer__reply")).toBeVisible();
+  // Two frames later the composer has drawn the text and run its effects.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(page.getByText("Loading commands…")).toHaveCount(0);
+  await expect(list).toHaveCount(0);
+  expect(asked()).toEqual([]);
+  await page.getByRole("button", { name: "Cancel reply" }).click();
+  await expect(list).toBeVisible();
+  await expect(list.getByRole("option", { name: /^\/review\b/ })).toBeVisible();
+  // Typed again in the same chat, the list is already here.
+  await field.fill("");
+  await field.fill("/");
+  await expect(list).toBeVisible();
+  // Another chat asks for its own agent's commands.
+  await row(page, "Fix the HUD resize").click();
+  await expect(page.getByRole("main", { name: "Fix the HUD resize" })).toBeVisible();
+  await expect(field).toHaveValue("");
+  await field.fill("/");
+  await expect(list.getByRole("option", { name: /^\/diff\b/ })).toBeVisible();
+  await row(page, "Checkout copy").click();
+  await expect(page.getByRole("main", { name: "Checkout copy" })).toBeVisible();
+  await expect(field).toHaveValue("/");
+  await expect(list.getByRole("option", { name: /^\/review\b/ })).toBeVisible();
+  expect(asked()).toEqual([{ topic: "t4" }, { topic: "t2" }]);
+  // A new connection drops the lists: the open chat asks again.
+  await fetch(`${MOCK}/reset`);
+  await expect.poll(asked).toEqual([{ topic: "t4" }, { topic: "t2" }, { topic: "t4" }]);
+  await expect(list.getByRole("option", { name: /^\/review\b/ })).toBeVisible();
+});
+
 test("shows project task counts at once and follows task changes from elsewhere", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("link", { name: "acme-art.shop tasks, 1" })).toBeVisible();
