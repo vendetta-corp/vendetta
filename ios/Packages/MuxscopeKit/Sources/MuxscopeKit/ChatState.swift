@@ -8,6 +8,9 @@ public enum Effect: Equatable, Sendable {
     case sendFailed(clientId: String, message: String)
     case sent(clientId: String, id: String)
     case incoming(Message)
+    /// A live `message` or `edit` first brought an agent's alert, such as a
+    /// timer ringing; `Message.liveAlert(at:)` says whether it still sounds.
+    case alerted(Message)
     case blob(id: String, mime: String, data: Data, fileName: String?)
     case tasks(TaskList)
     case requestFailed(request: String, message: String)
@@ -215,6 +218,14 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "queue_result":
             guard let request = frame["request"].string else { return [] }
             return [.result(RequestResult(request: request, ok: true, value: frame))]
+        case "timer_result":
+            // The timer's `edit` follows.
+            guard let request = frame["request"].string else { return [] }
+            let ok = frame["ok"].bool == true
+            return [
+                .result(
+                    RequestResult(request: request, ok: ok, message: ok ? nil : frame["message"].string ?? "Request failed"))
+            ]
         case "page_result":
             // A page's saved state, or a pin; `data` is absent when nothing was saved.
             guard let request = frame["request"].string else { return [] }
@@ -322,16 +333,22 @@ public struct ChatState: Codable, Equatable, Sendable {
             }
         case "message":
             guard let message = Message(json: frame["message"]) else { return [] }
-            let isNew = find(message.topic, id: message.id) == nil
+            let previous = find(message.topic, id: message.id)
             upsert(message)
-            if message.from == .agent && isNew && !message.isBlank && !message.isHistory {
-                return [.incoming(message)]
+            var effects: [Effect] = []
+            if message.from == .agent && previous == nil && !message.isBlank && !message.isHistory {
+                effects.append(.incoming(message))
             }
+            if Self.bringsAlert(message, over: previous) { effects.append(.alerted(message)) }
+            return effects
         case "messages":
             // A revived conversation's transcript, all at once; never incoming.
             upsert(contentsOf: (frame["messages"].array ?? []).compactMap(Message.init(json:)))
         case "edit":
-            if let message = Message(json: frame["message"]) { upsert(message) }
+            guard let message = Message(json: frame["message"]) else { return [] }
+            let previous = find(message.topic, id: message.id)
+            upsert(message)
+            if Self.bringsAlert(message, over: previous) { return [.alerted(message)] }
         case "buttons_cleared":
             if let id = frame["id"].id {
                 update(frame["topic"].string, id: id) { $0.buttons = [] }
@@ -364,6 +381,12 @@ public struct ChatState: Codable, Equatable, Sendable {
     }
 
     // MARK: Messages
+
+    /// A live agent message with an alert its earlier copy lacked, as a
+    /// timer's edit when it rings.
+    static func bringsAlert(_ message: Message, over previous: Message?) -> Bool {
+        message.from == .agent && message.alert != nil && !message.isHistory && previous?.alert == nil
+    }
 
     public func find(_ topic: String?, id: String) -> Message? {
         messages[Self.key(topic)]?.first { $0.id == id }

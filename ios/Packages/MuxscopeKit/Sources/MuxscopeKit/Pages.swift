@@ -79,10 +79,10 @@ public enum PageReply: Equatable, Sendable {
     /// The final reply, or a notice such as a refusal.
     case reply(Message)
 
-    /// From the agent's messages after the sent one, oldest first; alerts are
-    /// their own thing.
+    /// From the agent's messages after the sent one, oldest first; alerts and
+    /// timers are their own thing.
     public init(_ replies: [Message]) {
-        guard let last = replies.last(where: { $0.alert == nil && !$0.isBlank }) else {
+        guard let last = replies.last(where: { $0.alert == nil && $0.timer == nil && !$0.isBlank }) else {
             self = .waiting
             return
         }
@@ -102,5 +102,18 @@ public enum PageReply: Equatable, Sendable {
         let lines = text.split(whereSeparator: \.isNewline).map { $0.drop { $0 == ">" || $0 == " " } }
         return String(lines.last { !$0.isEmpty } ?? "").replacingOccurrences(of: "**", with: "")
             .replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// A `timer` request: cancelling an agent's running timer. Its `edit`
+/// follows the `timer_result`.
+public enum TimerAction: Equatable, Sendable {
+    case cancel(id: String)
+
+    /// The request's fields, without its `request` ID.
+    public var fields: [String: JSON] {
+        switch self {
+        case .cancel(let id): ["type": "timer", "action": "cancel", "id": .string(id)]
+        }
     }
 }

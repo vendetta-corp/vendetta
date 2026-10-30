@@ -358,9 +358,11 @@ final class AppModel {
                 settleSend(client, .failed(message))
             case .sent(let client, let id):
                 settleSend(client, .accepted(id))
+            case .alerted(let message):
+                // A new alert, or a timer's edit as it rings.
+                if let sound = message.liveAlert(at: Date()) { announce(message, sound) }
             case .incoming(let message):
                 lastIncoming = message
-                if let sound = message.liveAlert(at: Date()) { announce(message, sound) }
                 // A finished turn's responses and reply, ready before the chat opens.
                 Prerender.soon(Array((state.messages[ChatState.key(message.topic)] ?? []).suffix(ChatView.page)))
                 voiceMode?.received(message)

@@ -178,8 +178,112 @@ final class PageTests: XCTestCase {
         let effects = state.apply(messageEvent(3, live))
         guard case .incoming(let message)? = effects.first else { return XCTFail("\(effects)") }
         XCTAssertEqual(message.alert, .bell)
+        XCTAssertEqual(effects, [.incoming(message), .alerted(message)])
         // The same alert again, as an edit or a repeat, is not new.
         XCTAssertEqual(state.apply(messageEvent(4, live)), [])
         XCTAssertEqual(state.apply(messageEvent(5, live, type: "edit")), [])
+    }
+}
+
+/// Agents' timers: a countdown that rings by an edit, or is cancelled.
+final class TimerTests: XCTestCase {
+    func timer(_ id: String, _ state: String, ends: Int64, alert: String? = nil, history: Bool = false) -> [String: JSON] {
+        var fields: [String: JSON] = [
+            "id": .string(id), "topic": "t1", "from": "agent", "ts": 1_000_000, "text": "Rest before set 4",
+            "timer": ["id": "a1", "ends_ms": .number(Double(ends)), "state": .string(state)],
+        ]
+        if let alert { fields["alert"] = .string(alert) }
+        if history { fields["history"] = true }
+        return fields
+    }
+
+    func testTimersComeFromTheWire() throws {
+        let message = try XCTUnwrap(Message(json: wire(timer("1", "running", ends: 1_090_000))))
+        XCTAssertEqual(message.timer, AgentTimer(id: "a1", endsMs: 1_090_000, state: .running))
+        XCTAssertNil(message.alert)
+        XCTAssertEqual(message.preview, "⏱ Rest before set 4")
+        let done = try XCTUnwrap(Message(json: wire(timer("1", "done", ends: 1_090_000, alert: "chime"))))
+        XCTAssertEqual(done.timer?.state, .done)
+        XCTAssertEqual(done.preview, "🔔 Rest before set 4")
+        // A timer without text still shows.
+        var untitled = timer("2", "running", ends: 1_090_000)
+        untitled["text"] = ""
+        XCTAssertFalse(try XCTUnwrap(Message(json: wire(untitled))).isBlank)
+    }
+
+    func testTheCountdownReadsMinutesThenHours() {
+        let timer = AgentTimer(id: "a", endsMs: 100_000, state: .running)
+        let ends = timer.ends
+        XCTAssertEqual(timer.remaining(at: ends.addingTimeInterval(-90)), 90)
+        XCTAssertEqual(timer.remaining(at: ends.addingTimeInterval(-0.2)), 1, "rounds up until due")
+        XCTAssertEqual(timer.remaining(at: ends.addingTimeInterval(5)), 0)
+        XCTAssertEqual(AgentTimer.clock(90), "1:30")
+        XCTAssertEqual(AgentTimer.clock(5), "0:05")
+        XCTAssertEqual(AgentTimer.clock(3599), "59:59")
+        XCTAssertEqual(AgentTimer.clock(3600), "1:00:00")
+        XCTAssertEqual(AgentTimer.clock(36_061), "10:01:01")
+        XCTAssertEqual(AgentTimer.widest(90), "0:00")
+        XCTAssertEqual(AgentTimer.widest(600), "00:00")
+        XCTAssertEqual(AgentTimer.widest(7200), "0:00:00")
+        let start = ends.addingTimeInterval(-100)
+        XCTAssertEqual(timer.elapsed(at: start, since: start), 0)
+        XCTAssertEqual(timer.elapsed(at: ends.addingTimeInterval(-25), since: start), 0.75, accuracy: 0.0001)
+        XCTAssertEqual(timer.elapsed(at: ends.addingTimeInterval(9), since: start), 1)
+    }
+
+    func testATimerRingsWhenAnEditFirstBringsItsAlert() throws {
+        var state = ChatState()
+        let ends: Int64 = 1_090_000
+        // Set: a quiet new message, no alert.
+        let running = timer("100", "running", ends: ends)
+        let effects = state.apply(messageEvent(1, running))
+        XCTAssertEqual(effects.count, 1)
+        guard case .incoming = effects.first else { return XCTFail("\(effects)") }
+        // Due: the edit that brings the alert rings, measured from the end.
+        let edit = state.apply(messageEvent(2, timer("100", "done", ends: ends, alert: "alarm"), type: "edit"))
+        guard case .alerted(let rung)? = edit.first else { return XCTFail("\(edit)") }
+        let due = Date(timeIntervalSince1970: TimeInterval(ends) / 1000)
+        XCTAssertEqual(rung.liveAlert(at: due.addingTimeInterval(30)), .alarm)
+        XCTAssertNil(rung.liveAlert(at: due.addingTimeInterval(61)))
+        XCTAssertEqual(state.find("t1", id: "100")?.timer?.state, .done)
+        // Edited again, it is still the same alert.
+        XCTAssertEqual(state.apply(messageEvent(3, timer("100", "done", ends: ends, alert: "alarm"), type: "edit")), [])
+        // Cancelled, nothing sounds.
+        _ = state.apply(messageEvent(4, timer("200", "running", ends: ends)))
+        XCTAssertEqual(state.apply(messageEvent(5, timer("200", "cancelled", ends: ends), type: "edit")), [])
+        XCTAssertEqual(state.find("t1", id: "200")?.timer?.state, .cancelled)
+    }
+
+    func testRungTimersInSnapshotsHistoryOrCatchUpStayQuietOrSoundAsNew() throws {
+        var state = ChatState()
+        let ends: Int64 = 1_090_000
+        XCTAssertEqual(
+            state.apply([
+                "type": "snapshot", "epoch": "e1", "seq": 1, "groups": [], "topics": [topic("t1", "coach", "idle")],
+                "messages": [wire(timer("100", "done", ends: ends, alert: "bell"))], "root_read": "0", "queues": [],
+            ]), [.resynced])
+        XCTAssertEqual(state.apply(["type": "messages", "seq": 2, "messages": [wire(timer("101", "done", ends: ends, alert: "bell", history: true))]]), [])
+        // A catch-up batch keeps a new timer's first place with its last content.
+        let batch = state.apply(["type": "events", "seq": 4, "events": [messageEvent(3, timer("102", "done", ends: ends, alert: "bell"))]])
+        XCTAssertEqual(batch.count, 2)
+        guard case .alerted(let rung)? = batch.last else { return XCTFail("\(batch)") }
+        XCTAssertEqual(rung.id, "102")
+    }
+
+    func testCancellingNamesTheTimer() {
+        XCTAssertEqual(JSON.object(TimerAction.cancel(id: "a1").fields), ["type": "timer", "action": "cancel", "id": "a1"])
+        var state = ChatState()
+        XCTAssertEqual(
+            state.apply(["type": "timer_result", "request": "r1", "ok": true]), [.result(RequestResult(request: "r1", ok: true))])
+        XCTAssertEqual(
+            state.apply(["type": "timer_result", "request": "r2", "ok": false, "message": "Already rang"]),
+            [.result(RequestResult(request: "r2", ok: false, message: "Already rang"))])
+    }
+
+    func testAPagesViewerLooksPastTimers() {
+        var set = Message(id: "2", topic: "t1", from: .agent, ts: 2, text: "Rest 90 s")
+        set.timer = AgentTimer(id: "a", endsMs: 92_000, state: .running)
+        let reply = Message(id: "1", topic: "t1", from: .agent, ts: 1, text: "Logged.", format: .markdown)
+        XCTAssertEqual(PageReply([reply, set]), .reply(reply))
     }
 }

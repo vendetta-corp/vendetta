@@ -164,6 +164,58 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// An agent's countdown to an alert, as `muxscope timer` sets it.
+public struct AgentTimer: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case running, done, cancelled
+    }
+
+    /// The alert's ID, which cancelling names.
+    public var id: String
+    /// When it rings, in milliseconds.
+    public var endsMs: Int64
+    public var state: State
+
+    public init(id: String, endsMs: Int64, state: State) {
+        self.id = id
+        self.endsMs = endsMs
+        self.state = state
+    }
+
+    init(wire: WireTimer) {
+        self.init(id: wire.id, endsMs: wire.ends_ms, state: State(rawValue: wire.state.rawValue) ?? .running)
+    }
+
+    public var ends: Date { Date(timeIntervalSince1970: TimeInterval(endsMs) / 1000) }
+
+    /// Whole seconds left at `now`, rounded up, so it reads 0:00 only once due.
+    public func remaining(at now: Date) -> Int {
+        max(0, Int(ends.timeIntervalSince(now).rounded(.up)))
+    }
+
+    /// How much of the countdown has passed at `now`, from 0 to 1, for one
+    /// that started at `start`.
+    public func elapsed(at now: Date, since start: Date) -> Double {
+        let total = ends.timeIntervalSince(start)
+        guard total > 0 else { return 1 }
+        return min(1, max(0, now.timeIntervalSince(start) / total))
+    }
+
+    /// `m:ss`, or `h:mm:ss` from an hour.
+    public static func clock(_ seconds: Int) -> String {
+        let seconds = max(0, seconds)
+        let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
+    }
+
+    /// The widest the clock gets counting down from `seconds`, in digits that
+    /// share one width, so it can hold its width while it ticks.
+    public static func widest(_ seconds: Int) -> String {
+        clock(seconds).map { $0.isNumber ? "0" : $0 }.reduce("") { $0 + String($1) }
+    }
+}
+
 /// The sounds an agent's alert can make.
 public enum AlertSound: String, Codable, Sendable, CaseIterable {
     case ping, chime, bell, alarm
@@ -337,17 +389,20 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var alert: AlertSound?
     /// The title of the page an owner message was sent from.
     public var page: String?
+    /// An agent's countdown to the alert it ends with.
+    public var timer: AgentTimer?
 
     public var isHistory: Bool { history == true }
 
-    /// How long after an alert's time it may still sound.
+    /// How long after an alert was due it may still sound.
     public static let alertWindow: TimeInterval = 60
 
     /// The sound an agent's alert makes when it arrives live at `now`: within
-    /// a minute of its time, never as transcript history.
+    /// a minute of when it was due, a timer's end or else its time, never as
+    /// transcript history.
     public func liveAlert(at now: Date) -> AlertSound? {
         guard from == .agent, !isHistory, let alert else { return nil }
-        return now.timeIntervalSince(date) <= Self.alertWindow ? alert : nil
+        return now.timeIntervalSince(timer?.ends ?? date) <= Self.alertWindow ? alert : nil
     }
 
     /// Shown between a prompt and its final reply: a turn's response or live progress.
@@ -518,6 +573,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         same = wire.same
         alert = wire.alert.map(AlertSound.init)
         page = wire.page
+        timer = wire.timer.map(AgentTimer.init(wire:))
     }
 
     /// A message frame's payload, when it is one.
@@ -543,6 +599,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             // thought so far says so.
             if isThinking == true { return "Thinking…" }
             if alert != nil { return "🔔 \(text)" }
+            if timer != nil { return "⏱ \(text)" }
             let shown = responses.map { spoken($0).last ?? "Thinking…" } ?? text
             let line = shown.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             return line.replacingOccurrences(of: "**", with: "")
@@ -553,9 +610,11 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     public var hasChoices: Bool { !buttons.isEmpty }
 
-    /// A text message without text, media, or buttons.
+    /// A text message without text, media, or buttons; a timer or an alert
+    /// shows without text.
     public var isBlank: Bool {
         kind == .text && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && blobs.isEmpty
-            && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty
+            && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty && timer == nil
+            && alert == nil
     }
 }
