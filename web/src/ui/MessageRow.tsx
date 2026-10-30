@@ -11,6 +11,7 @@ import { type MenuItem, Menu, cx, separator, useMenu } from "./common";
 import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, DocumentBubble, ImageGrid } from "./Media";
 import { PageCard } from "./Pages";
+import { TimerCard } from "./Timer";
 import { ChoiceButtons, QuestionCard } from "./QuestionCard";
 
 /** Collapsed long messages show about this much; they start expanded. */
@@ -288,6 +289,7 @@ export const MessageRow = memo(function MessageRow({
 
   let bubble = null;
   if (message.thought) bubble = <Thinking text={message.text} onLink={onLink} />;
+  else if (message.timer && !owner) bubble = <TimerCard message={message} timer={message.timer} highlighted={highlighted} />;
   else if (message.alert && !owner) bubble = <AlertBubble message={message} sound={message.alert} onLink={onLink} highlighted={highlighted} />;
   else if (!card) {
     const content = <MessageContent message={message} active={latest && running} collapsed={collapsed} onToggle={toggle} gallery={gallery} onLink={onLink} />;
@@ -327,7 +329,7 @@ export const MessageRow = memo(function MessageRow({
         {lastInRun && (
           <div className="message__meta">
             {message.history && <History size={12} aria-label="From the transcript" />}
-            {message.edited !== undefined && message.format !== "progress" && <span>edited</span>}
+            {message.edited !== undefined && message.format !== "progress" && !message.timer && <span>edited</span>}
             <time className="num" dateTime={new Date(message.ts).toISOString()}>
               {formatTime(new Date(message.ts))}
             </time>
