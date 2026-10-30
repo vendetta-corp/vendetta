@@ -116,6 +116,7 @@ struct ChatView: View {
                             let active = index == working
                             if unfolded.contains(row.id) {
                                 FoldedResponses(run: run, active: active, open: true) {
+                                    puller.holdPlace()
                                     withAnimation(.snappy) { _ = unfolded.remove(row.id) }
                                 }
                                 .padding(.top, 8)
@@ -128,6 +129,7 @@ struct ChatView: View {
                                 }
                             } else {
                                 FoldedResponses(run: run, active: active, open: false) {
+                                    puller.holdPlace()
                                     withAnimation(.snappy) { _ = unfolded.insert(row.id) }
                                 }
                                 .padding(.top, 8)
@@ -143,6 +145,7 @@ struct ChatView: View {
                 .padding(.vertical, 8)
             }
             .chatAnchor()
+            .environment(\.chatScroll, puller)
             .onAppear {
                 if growing { puller.growingAbove = true }
                 settle(proxy)
@@ -375,6 +378,7 @@ extension ChatView {
     /// Collapsing shrinks the content under the reader; keep the message in view.
     func toggleCollapsed(_ id: String, _ proxy: ScrollViewProxy) {
         let collapsing = !model.isCollapsed(id)
+        puller.holdPlace()
         model.toggleCollapsed(id)
         guard collapsing else { return }
         Task { @MainActor in
@@ -645,9 +649,11 @@ struct PullUpToRefresh: ViewModifier {
     }
 }
 
-/// A chat's scroll view as UIKit drives it, watched for a pull past the end.
-/// Its offsets and dragging state are what the system's own pull to refresh
-/// reads; on a phone SwiftUI's scroll callbacks never reported a pull here.
+/// A chat's scroll view as UIKit drives it, watched for a pull past the end
+/// and kept at the end while it shows the end. Its offsets and dragging state
+/// are what the system's own pull to refresh reads; on a phone SwiftUI's
+/// scroll callbacks never reported a pull here, and its anchors let the view
+/// slide off the end as rows and bars changed size.
 @MainActor @Observable
 final class PullTracker {
     /// How far the content is pulled up past where it rests.
@@ -657,8 +663,13 @@ final class PullTracker {
     private(set) var nearEnd = true
     /// While a chat lays out earlier messages above what shows, what shows
     /// stays put: the end, or wherever the reader scrolled to meanwhile.
-    /// SwiftUI's own anchor let the phone's view slide up to them instead.
     @ObservationIgnored var growingAbove = false
+    /// How far above the end the chat rests; within `pinned` of it, the end
+    /// stays in view whatever changes size.
+    @ObservationIgnored private var gap: CGFloat = 0
+    static let pinned: CGFloat = 16
+    /// A row the reader opens or closes grows in place, below what shows.
+    @ObservationIgnored private var heldUntil = Date.distantPast
     /// Called when a drag that began at the end holds a pull past `distance`.
     @ObservationIgnored var crossed: (() -> Void)?
     @ObservationIgnored var distance: CGFloat = 100
@@ -672,6 +683,8 @@ final class PullTracker {
     @ObservationIgnored private weak var scrollView: UIScrollView?
     @ObservationIgnored private var observation: NSKeyValueObservation?
     @ObservationIgnored private var sizeObservation: NSKeyValueObservation?
+    @ObservationIgnored private var insetObservation: NSKeyValueObservation?
+    @ObservationIgnored private var boundsObservation: NSKeyValueObservation?
     /// How far the content's end sits above the bottom at rest, as in a chat
     /// too short to fill the screen; only a pull past it counts.
     @ObservationIgnored private var resting: CGFloat = 0
@@ -684,28 +697,50 @@ final class PullTracker {
             MainActor.assumeIsolated { self?.update(scroll) }
         }
         sizeObservation = scroll.observe(\.contentSize, options: [.old, .new]) { [weak self] scroll, change in
-            guard let old = change.oldValue?.height else { return }
-            MainActor.assumeIsolated { self?.keepPlace(scroll, from: old) }
+            guard let old = change.oldValue?.height, let new = change.newValue?.height, new != old else { return }
+            MainActor.assumeIsolated { self?.keepPlace(scroll, added: new - old) }
+        }
+        // The bars below, the keyboard and the window move the end too.
+        insetObservation = scroll.observe(\.contentInset, options: [.old, .new]) { [weak self] scroll, change in
+            guard change.oldValue?.bottom != change.newValue?.bottom else { return }
+            MainActor.assumeIsolated { self?.keepPlace(scroll, added: 0) }
+        }
+        boundsObservation = scroll.observe(\.bounds, options: [.old, .new]) { [weak self] scroll, change in
+            guard change.oldValue?.height != change.newValue?.height else { return }
+            MainActor.assumeIsolated { self?.keepPlace(scroll, added: 0) }
         }
     }
 
-    /// Content laid out above while `growingAbove` leaves what shows in place.
-    private func keepPlace(_ scroll: UIScrollView, from height: CGFloat) {
-        let added = scroll.contentSize.height - height
+    /// The row the reader opens or closes grows or shrinks below what shows,
+    /// rather than the end staying in view.
+    func holdPlace() {
+        heldUntil = .now.addingTimeInterval(1)
+    }
+
+    /// At the end, the end stays in view as rows, bars and the screen change
+    /// size; content laid out above while `growingAbove` leaves what shows in
+    /// place. A reader scrolled away stays where they are.
+    private func keepPlace(_ scroll: UIScrollView, added: CGFloat) {
         let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        let moving = scroll.isDragging || scroll.isDecelerating
         // A chat shorter than the screen rests where it is.
-        guard growingAbove, added != 0, end > -scroll.adjustedContentInset.top else { return }
-        if !scroll.isDragging && !scroll.isDecelerating && scroll.contentOffset.y >= end - added - 2 {
-            // Exactly the end, however the content moved meanwhile.
-            scroll.contentOffset.y = end
-        } else {
-            scroll.contentOffset.y += added
+        if end > -scroll.adjustedContentInset.top {
+            if !moving && gap < Self.pinned && Date.now >= heldUntil {
+                if scroll.contentOffset.y != end - gap { scroll.contentOffset.y = end - gap }
+            } else if growingAbove && added != 0 {
+                scroll.contentOffset.y += added
+            } else if !moving && scroll.contentOffset.y > end {
+                // Nothing rests past the end once a row closes.
+                scroll.contentOffset.y = end
+            }
         }
+        update(scroll)
     }
 
     private func update(_ scroll: UIScrollView) {
         let beyond = scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
             - scroll.contentSize.height
+        gap = max(0, -beyond)
         if !scroll.isDragging && !scroll.isDecelerating { resting = max(0, beyond) }
         let pulled = max(0, beyond - resting)
         if !scroll.isDragging {
@@ -729,6 +764,18 @@ final class PullTracker {
         if pulled != pull { pull = pulled }
         let near = beyond > -48
         if near != nearEnd { nearEnd = near }
+    }
+}
+
+/// The open chat's scroll view, for rows the reader opens and closes.
+private struct ChatScrollKey: EnvironmentKey {
+    static let defaultValue: PullTracker? = nil
+}
+
+extension EnvironmentValues {
+    var chatScroll: PullTracker? {
+        get { self[ChatScrollKey.self] }
+        set { self[ChatScrollKey.self] = newValue }
     }
 }
 
