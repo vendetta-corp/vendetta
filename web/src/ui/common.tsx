@@ -178,6 +178,7 @@ export function Dialog({
   className,
   closeLabel = "Close",
   dismissable = true,
+  actions,
 }: {
   title: ReactNode;
   onClose: () => void;
@@ -187,6 +188,8 @@ export function Dialog({
   className?: string;
   closeLabel?: string;
   dismissable?: boolean;
+  /** Controls in the header, before the close button. */
+  actions?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -210,6 +213,7 @@ export function Dialog({
       <div className="dialog__frame">
         <header className="dialog__head">
           <h2 id={heading}>{title}</h2>
+          {actions && <div className="dialog__actions">{actions}</div>}
           {dismissable && <Button variant="ghost" size="sm" label={closeLabel} icon={<CloseGlyph />} onClick={onClose} />}
         </header>
         <div className="dialog__body">{children}</div>

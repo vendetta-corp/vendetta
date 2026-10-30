@@ -1,0 +1,279 @@
+// Agents' interactive pages: the card in the chat, the full-size viewer, the
+// host side of the page API, and what a page sent with the agent's answer.
+import { ArrowUpRight, Download, Maximize2, MoreHorizontal, Pin as PinIcon, PinOff, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { displayName } from "../kit/chatState";
+import { type Blob, inFlight, toolText } from "../kit/models";
+import { exchange, pageDocument, pageTitle, pinOf, stateProblem } from "../kit/pages";
+import { type RequestOutcome, store, useApp } from "../model/store";
+import { Dots } from "./Bars";
+import { Button, Dialog, Menu, type MenuItem, Spinner, cx, useBlobUrl, useMenu } from "./common";
+import { Markdown, ToolLine } from "./Markdown";
+import { DeliveryMark } from "./MessageRow";
+
+/** A page by its blob: the one a message carries, or the one a pin names. */
+export interface PageRef {
+  id: string;
+  fileName?: string;
+}
+
+export function useMode(): "light" | "dark" {
+  const appearance = useApp((s) => s.appearance);
+  const [system, setSystem] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const query = matchMedia("(prefers-color-scheme: dark)");
+    const change = () => setSystem(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  return appearance === "system" ? (system ? "dark" : "light") : appearance;
+}
+
+/** A page's HTML, downloaded once and cached; `missing` once it cannot be had. */
+function usePage(id: string): { url?: string; html?: string; missing: boolean } {
+  const { url, done } = useBlobUrl(id);
+  const [loaded, setLoaded] = useState<{ url: string; html?: string; failed?: boolean }>();
+  useEffect(() => {
+    if (!url) return;
+    let alive = true;
+    fetch(url)
+      .then((r) => r.text())
+      .then((html) => alive && setLoaded({ url, html }))
+      .catch(() => alive && setLoaded({ url, failed: true }));
+    return () => {
+      alive = false;
+    };
+  }, [url]);
+  const current = loaded && loaded.url === url ? loaded : undefined;
+  return { url, html: current?.html, missing: (done && !url) || !!current?.failed };
+}
+
+/** The pin of this page in its chat, and pinning or unpinning it. */
+function usePin(topic: string | undefined, page: PageRef) {
+  const pins = useApp((s) => (topic ? s.state.topics[topic]?.pins : undefined));
+  const pin = pinOf(pins, page);
+  const [busy, setBusy] = useState(false);
+  const toggle = useCallback(async () => {
+    if (!topic) return;
+    setBusy(true);
+    if (pin) await store.unpinPage(topic, pin.page);
+    else await store.pinPage(topic, page.id);
+    setBusy(false);
+  }, [topic, pin, page.id]);
+  return { pinned: !!pin, busy, toggle, canPin: !!topic };
+}
+
+function download(url: string, name: string) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+}
+
+const answer = (port: MessagePort, id: unknown, outcome: RequestOutcome) =>
+  port.postMessage(outcome.kind === "done" ? { id, ok: true, value: outcome.value ?? null } : { id, ok: false, message: outcome.message });
+
+/**
+ * A page running sandboxed, offline, and without storage of its own. Its
+ * script asks for sends and saved state on a private channel; this answers.
+ */
+function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; page: PageRef; topic?: string; full?: boolean; mode: "light" | "dark"; onSent?: (clientId: string) => void }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const token = useMemo(() => crypto.randomUUID(), []);
+  // Hidden until the page says how tall it is, so it never jumps once shown.
+  const [height, setHeight] = useState<number>();
+  const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
+  const title = useMemo(() => pageTitle(html, page.fileName), [html, page.fileName]);
+  const latest = useRef({ page, topic, title, onSent });
+  latest.current = { page, topic, title, onSent };
+  useEffect(() => {
+    const fallback = setTimeout(() => setHeight((known) => known ?? 360), 1500);
+    return () => clearTimeout(fallback);
+  }, []);
+  // Before the page loads, so its first message finds someone listening.
+  useLayoutEffect(() => {
+    let port: MessagePort | undefined;
+    const handle = async (from: MessagePort, data: Record<string, unknown>) => {
+      const { page, topic, title, onSent } = latest.current;
+      switch (data.method) {
+        case "height": {
+          const value = Number(data.height);
+          if (value > 0) setHeight(Math.max(120, Math.min(value, 20_000)));
+          return;
+        }
+        case "send": {
+          const sending = store.sendFromPage(topic, String(data.text ?? ""), { blob: page.id, title });
+          if (sending.clientId) onSent?.(sending.clientId);
+          const outcome = await sending.accepted;
+          return answer(from, data.id, outcome.kind === "done" ? { kind: "done", value: null } : outcome);
+        }
+        case "load":
+          return answer(from, data.id, await store.loadPageState(page.id));
+        case "save": {
+          let value: unknown;
+          try {
+            value = JSON.parse(String(data.json));
+          } catch {
+            return answer(from, data.id, { kind: "failed", message: "muxscope.state.save takes plain JSON" });
+          }
+          const problem = stateProblem(value);
+          if (problem) return answer(from, data.id, { kind: "failed", message: problem });
+          return answer(from, data.id, await store.savePageState(page.id, value));
+        }
+      }
+    };
+    const listen = (event: MessageEvent) => {
+      // Only Muxscope's own script knows the token; it removes itself before the page runs.
+      if (event.source !== ref.current?.contentWindow || event.data?.muxscopePage !== token || event.data.kind !== "hello" || !event.ports[0]) return;
+      port?.close();
+      const opened = event.ports[0];
+      port = opened;
+      opened.onmessage = (message) => void handle(opened, (message.data ?? {}) as Record<string, unknown>);
+    };
+    window.addEventListener("message", listen);
+    return () => {
+      window.removeEventListener("message", listen);
+      port?.close();
+    };
+  }, [token]);
+  return (
+    <>
+      <iframe
+        ref={ref}
+        className={cx("page-frame", full && "page-frame--full")}
+        title={title}
+        sandbox="allow-scripts allow-modals"
+        referrerPolicy="no-referrer"
+        srcDoc={srcDoc}
+        style={{ height: full ? undefined : Math.min(height ?? 360, 520), visibility: height === undefined ? "hidden" : undefined, colorScheme: mode }}
+      />
+      {height === undefined && (
+        <div className="page-frame__loading">
+          <Spinner label="Opening the page" />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What the page sent and the agent's answer as it comes, from the chat itself. */
+function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string; clientId: string; onOpenChat: () => void; onDismiss: () => void }) {
+  const list = useApp((s) => s.state.messages[topic ?? ""]);
+  const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
+  const agent = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
+  const { sent, working, reply } = useMemo(() => exchange(list ?? [], clientId), [list, clientId]);
+  const tool = inFlight(info).at(-1);
+  const running = info?.state === "running";
+  if (!sent) return null;
+  return (
+    <section className="sent-panel" aria-label="Sent from this page">
+      <header className="sent-panel__head">
+        <span className="sent-panel__label">Sent to {agent}</span>
+        <button type="button" className="sent-panel__link" onClick={onOpenChat}>
+          Open chat <ArrowUpRight size={14} aria-hidden />
+        </button>
+        <Button variant="ghost" size="sm" label="Dismiss" icon={<X size={15} />} onClick={onDismiss} />
+      </header>
+      <div className="sent-panel__body">
+        <div className="sent-panel__sent">
+          <p className="sent-panel__text">{sent.text}</p>
+          <span className="sent-panel__mark">
+            <DeliveryMark message={sent} />
+          </span>
+        </div>
+        {reply ? (
+          <div className="sent-panel__reply" aria-label="Reply">
+            {reply.format === "markdown" ? <Markdown text={reply.text} /> : <p className="plain">{reply.text}</p>}
+          </div>
+        ) : running || working ? (
+          <div className="sent-panel__working" role="status">
+            <Dots />
+            {tool ? <ToolLine name={tool.name} detail={tool.detail} title={toolText(tool)} /> : <span>{working ?? "Working"}</span>}
+          </div>
+        ) : sent.delivery === "failed" ? null : (
+          <div className="sent-panel__waiting muted small" role="status">
+            {sent.delivery === "sending" ? "Sending" : "Waiting for the agent"}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** A page full size, still interactive, with its pin and what it sends. */
+export function PageViewer({ page, topic, title: known, onClose }: { page: PageRef; topic?: string; title?: string; onClose: () => void }) {
+  const { url, html, missing } = usePage(page.id);
+  const mode = useMode();
+  const pin = usePin(topic, page);
+  const [sent, setSent] = useState<string>();
+  const title = html ? pageTitle(html, page.fileName) : (known ?? pageTitle("", page.fileName));
+  const actions = (
+    <>
+      {pin.canPin && (
+        <Button variant="ghost" size="sm" label={pin.pinned ? "Unpin from chat" : "Pin to chat"} icon={pin.pinned ? <PinOff size={16} /> : <PinIcon size={16} />} onClick={pin.toggle} busy={pin.busy} pressed={pin.pinned} />
+      )}
+      {url && <Button variant="ghost" size="sm" label="Download page" icon={<Download size={16} />} onClick={() => download(url, page.fileName ?? "page.html")} />}
+    </>
+  );
+  return (
+    <Dialog title={title} onClose={onClose} wide="full" className="dialog--page" actions={actions}>
+      <div className="page-viewer__frame">
+        {html ? (
+          <PageFrame html={html} page={page} topic={topic} full mode={mode} onSent={setSent} />
+        ) : missing ? (
+          <p className="muted page-card__missing">This page is no longer available.</p>
+        ) : (
+          <div className="page-card__loading">
+            <Spinner label="Opening the page" />
+          </div>
+        )}
+      </div>
+      {sent && (
+        <SentPanel
+          key={sent}
+          topic={topic}
+          clientId={sent}
+          onDismiss={() => setSent(undefined)}
+          onOpenChat={() => {
+            onClose();
+            store.show({ kind: "topic", topic });
+          }}
+        />
+      )}
+    </Dialog>
+  );
+}
+
+/** An agent's interactive page in the chat, openable full size and pinnable to the chat. */
+export function PageCard({ blob, topic }: { blob: Blob; topic?: string }) {
+  const { url, html, missing } = usePage(blob.id);
+  const [full, setFull] = useState(false);
+  const mode = useMode();
+  const pin = usePin(topic, blob);
+  const menu = useMenu();
+  useEffect(() => {
+    // A link to this page in the reply opens it full size.
+    const open = (event: Event) => (event as CustomEvent<string>).detail === blob.id && setFull(true);
+    window.addEventListener("muxscope-open-page", open);
+    return () => window.removeEventListener("muxscope-open-page", open);
+  }, [blob.id]);
+  const title = pageTitle(html ?? "", blob.fileName);
+  const items: MenuItem[] = [
+    ...(pin.canPin ? [{ label: pin.pinned ? "Unpin from chat" : "Pin to chat", icon: pin.pinned ? <PinOff size={15} /> : <PinIcon size={15} />, disabled: pin.busy, onSelect: pin.toggle }] : []),
+    { label: "Open full size", icon: <Maximize2 size={15} />, disabled: !html, onSelect: () => setFull(true) },
+    { label: "Download page", icon: <Download size={15} />, disabled: !url, onSelect: () => url && download(url, blob.fileName ?? "page.html") },
+  ];
+  return (
+    <div className="page-card">
+      <div className="page-card__bar">
+        <span className="page-card__title">{title}</span>
+        {pin.pinned && <PinIcon size={13} className="page-card__pinned" aria-label="Pinned" />}
+        <Button variant="ghost" size="sm" label="Open full size" icon={<Maximize2 size={15} />} onClick={() => setFull(true)} disabled={!html} />
+        <Button variant="ghost" size="sm" label="Page actions" icon={<MoreHorizontal size={15} />} onClick={menu.fromButton} />
+      </div>
+      {html ? <PageFrame html={html} page={blob} topic={topic} mode={mode} /> : missing ? <p className="muted page-card__missing">This page is no longer available.</p> : <div className="page-card__loading"><Spinner /></div>}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} />}
+      {full && html && <PageViewer page={blob} topic={topic} title={title} onClose={() => setFull(false)} />}
+    </div>
+  );
+}

@@ -802,16 +802,105 @@ test("opens photos in a gallery and steps through them", async ({ page }) => {
   await expect(gallery).toHaveCount(0);
 });
 
-test("renders an interactive page offline and fills the composer from it", async ({ page }) => {
+test("renders an interactive page offline, and its older reply handler sends from it", async ({ page }) => {
   await open(page, "#/topic/t2");
   const frame = page.frameLocator(".page-card iframe");
   await expect(page.locator(".page-card__title")).toHaveText("HUD anchor options");
   // The page shows once it has said how tall it is.
   await expect(page.locator(".page-card iframe")).toBeVisible();
   await frame.getByRole("button", { name: "Top right" }).click();
-  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Use the top right anchor");
-  await expect(page.locator(".toast")).toHaveText("The page’s reply is in the message box");
+  const sent = page.locator(".message--owner", { hasText: "Use the top right anchor" });
+  await expect(sent.locator(".from-page")).toHaveText("from HUD anchor options");
+  await expect(sent.getByLabel("Delivered")).toBeVisible();
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("");
   await expect(frame.locator("body")).toHaveAttribute("data-net", "blocked");
+});
+
+/** A page the agent sends to a chat, as a reply carrying it. */
+async function postPage(html: string, topic = "t4", name = "2026-10-31-test-page.html") {
+  const response = await fetch(`${MOCK}/page?topic=${topic}&name=${name}`, { method: "POST", body: html });
+  expect(response.ok).toBe(true);
+}
+
+/** A page that tries to send at once, right after a click, and five seconds after one, and says what happened. */
+const SEND_TEST = `<!doctype html><html><head><title>Send test</title></head><body>
+<button id="now">Send now</button> <button id="later">Send later</button> <button id="old">Old handler</button>
+<p id="load"></p><p id="out"></p><p id="token"></p>
+<script>
+const say = (id, text) => (document.getElementById(id).textContent = text);
+// The page's own code never sees the token Muxscope's script used.
+say("token", document.scripts.length === 1 ? "token hidden" : "token visible");
+muxscope.send("Sent on load").then(() => say("load", "load: sent"), (e) => say("load", "load: refused"));
+window.webkit.messageHandlers.muxscope.postMessage({ reply: "Old handler on load" });
+document.getElementById("now").onclick = () => muxscope.send("Sent after a click").then((v) => say("out", "now: sent " + v), (e) => say("out", "now: " + e.message));
+document.getElementById("later").onclick = () => { say("out", "waiting"); setTimeout(() => muxscope.send("Sent too late").then(() => say("out", "later: sent"), (e) => say("out", "later: " + e.message)), 5300); };
+document.getElementById("old").onclick = () => window.webkit.messageHandlers.muxscope.postMessage({ reply: "Old handler after a click" });
+</script></body></html>`;
+
+test("a page sends only within five seconds of a click on it, and never on its own", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await postPage(SEND_TEST);
+  const card = page.locator(".page-card", { hasText: "Send test" });
+  const frame = card.frameLocator("iframe");
+  await expect(frame.locator("#load")).toHaveText("load: refused");
+  await expect(frame.locator("#token")).toHaveText("token hidden");
+  await frame.getByRole("button", { name: "Send now" }).click();
+  await expect(frame.locator("#out")).toHaveText("now: sent null");
+  const sent = page.locator(".message--owner", { hasText: "Sent after a click" });
+  await expect(sent.locator(".from-page")).toHaveText("from Send test");
+  await frame.getByRole("button", { name: "Old handler" }).click();
+  await expect(page.locator(".message--owner", { hasText: "Old handler after a click" })).toBeVisible();
+  await frame.getByRole("button", { name: "Send later" }).click();
+  await expect(frame.locator("#out")).toHaveText("later: muxscope.send works only within 5 seconds of a tap or key press on the page", { timeout: 9000 });
+  // Nothing it tried without the owner reached the chat.
+  for (const text of ["Sent on load", "Old handler on load", "Sent too late"]) await expect(page.locator(".message", { hasText: text })).toHaveCount(0);
+});
+
+test("the viewer shows what a page sent, then the agent's work and reply, and opens the chat", async ({ page }) => {
+  await open(page, "#/topic/t7");
+  await page.locator(".page-card", { hasText: "Training log" }).getByRole("button", { name: "Open full size" }).click();
+  const viewer = page.getByRole("dialog", { name: "Training log" });
+  const frame = viewer.frameLocator("iframe");
+  await expect(frame.getByText("No sets yet")).toBeVisible();
+  await frame.getByRole("button", { name: "Log set" }).click();
+  await expect(frame.getByRole("status")).toHaveText("Saved");
+  await frame.getByRole("button", { name: "Send to coach" }).click();
+  await expect(frame.getByRole("status")).toHaveText("Sent to your coach");
+  const panel = viewer.getByRole("region", { name: "Sent from this page" });
+  await expect(panel.locator(".sent-panel__label")).toHaveText("Sent to Training coach");
+  await expect(panel.locator(".sent-panel__text")).toHaveText("Today's sets:\n1. Squat 8 × 80 kg");
+  await expect(panel.locator(".sent-panel__working")).toBeVisible();
+  await expect(panel.getByLabel("Reply")).toContainText("Here is my answer to", { timeout: 8000 });
+  await expect(panel.locator(".sent-panel__working")).toHaveCount(0);
+  await expect(panel.getByLabel("Delivered")).toBeVisible();
+  // The chat holds the same exchange, with the page named.
+  await panel.getByRole("button", { name: "Open chat" }).click();
+  await expect(viewer).toHaveCount(0);
+  await expect(page.locator(".message--owner", { hasText: "1. Squat 8 × 80 kg" }).locator(".from-page")).toHaveText("from Training log");
+});
+
+test("a page's saved state comes back when it is opened again, here and after a reload", async ({ page }) => {
+  await open(page, "#/topic/t7");
+  const openLog = async () => {
+    await page.locator(".page-card", { hasText: "Training log" }).getByRole("button", { name: "Open full size" }).click();
+    return page.getByRole("dialog", { name: "Training log" });
+  };
+  let viewer = await openLog();
+  let frame = viewer.frameLocator("iframe");
+  await frame.getByLabel("Reps").fill("5");
+  await frame.getByRole("button", { name: "Log set" }).click();
+  await expect(frame.getByRole("status")).toHaveText("Saved");
+  await frame.getByLabel("Exercise").fill("Bench");
+  await frame.getByRole("button", { name: "Log set" }).click();
+  await expect(frame.getByRole("status")).toHaveText("Saved");
+  await viewer.getByRole("button", { name: "Close" }).click();
+  await expect(viewer).toHaveCount(0);
+  viewer = await openLog();
+  frame = viewer.frameLocator("iframe");
+  await expect(frame.getByRole("list", { name: "Sets" }).getByRole("listitem")).toHaveText(["1. Squat5 × 80 kg", "2. Bench5 × 80 kg"]);
+  await page.reload();
+  viewer = await openLog();
+  await expect(viewer.frameLocator("iframe").getByRole("listitem")).toHaveText(["1. Squat5 × 80 kg", "2. Bench5 × 80 kg"]);
 });
 
 /** Counts the page's `narrate` requests and lists the narration frames it receives, in order. */
@@ -1459,7 +1548,7 @@ test("adds to the queue with Ctrl+Enter", async ({ page }) => {
   await expect(page.locator(".queue-bar")).toContainText("1 queued");
 });
 
-test("a page's reply from full size closes it and replaces the draft", async ({ page }) => {
+test("a page's reply from full size sends it, keeps the page open, and leaves the draft", async ({ page }) => {
   await open(page, "#/topic/t2");
   await page.getByLabel("Message", { exact: true }).fill("old draft");
   await page.getByRole("button", { name: "Open full size" }).click();
@@ -1469,8 +1558,13 @@ test("a page's reply from full size closes it and replaces the draft", async ({ 
   await page.waitForTimeout(300);
   expect((await page.locator("dialog iframe").boundingBox())!.height).toBeGreaterThan(400);
   await frame.getByRole("button", { name: "Top right" }).click();
-  await expect(page.locator("dialog[open]")).toHaveCount(0);
-  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Use the top right anchor");
+  const panel = page.getByRole("dialog").getByRole("region", { name: "Sent from this page" });
+  await expect(panel.locator(".sent-panel__text")).toHaveText("Use the top right anchor");
+  await panel.getByRole("button", { name: "Dismiss" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator("dialog[open]")).toHaveCount(1);
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("old draft");
 });
 
 test("opens the chat a notification names by conversation hash", async ({ page }) => {

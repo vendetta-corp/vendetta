@@ -395,7 +395,6 @@ export function Composer({
   const recorder = recorderRef.current;
   const recording = useApp(() => recorder.active);
   const limit = useApp(() => recorder.limitReached);
-  const insert = useApp((s) => s.composerInsert);
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
@@ -469,14 +468,6 @@ export function Composer({
   useEffect(() => {
     if (replyTo) field.current?.focus();
   }, [replyTo]);
-  const insertSeq = useRef(insert?.seq ?? 0);
-  useEffect(() => {
-    if (!insert || insert.seq === insertSeq.current || insert.topic !== topic) return;
-    insertSeq.current = insert.seq;
-    // Like the app, the page's reply becomes the draft.
-    setText(insert.text);
-    field.current?.focus();
-  }, [insert, topic]);
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
