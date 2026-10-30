@@ -1,6 +1,6 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
 import { Crown, Loader2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentState, Avatar as ChatAvatar } from "../kit/models";
 import { stateLabel } from "../kit/models";
@@ -189,6 +189,7 @@ export function Dialog({
   dismissable?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const heading = useId();
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
@@ -196,6 +197,7 @@ export function Dialog({
   return createPortal(
     <dialog
       ref={ref}
+      aria-labelledby={heading}
       className={cx("dialog", wide === "full" ? "dialog--full" : wide && "dialog--wide", className)}
       onCancel={(event) => {
         event.preventDefault();
@@ -207,7 +209,7 @@ export function Dialog({
     >
       <div className="dialog__frame">
         <header className="dialog__head">
-          <h2>{title}</h2>
+          <h2 id={heading}>{title}</h2>
           {dismissable && <Button variant="ghost" size="sm" label={closeLabel} icon={<CloseGlyph />} onClick={onClose} />}
         </header>
         <div className="dialog__body">{children}</div>

@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
@@ -13,6 +13,7 @@ import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, 
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
+import { UsageDialog } from "./Usage";
 
 type Tab = "chats" | "history";
 
@@ -117,12 +118,16 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   /** Choosing the chat's picture. */
   const [picture, setPicture] = useState(false);
   const closePicture = useCallback(() => setPicture(false), []);
+  /** Reading the agent's usage and context. */
+  const [usage, setUsage] = useState(false);
+  const closeUsage = useCallback(() => setUsage(false), []);
   const items: MenuItem[] = [
     { label: "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) },
     { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) },
     ...(count ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) }] : []),
     separator,
     { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) },
+    { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) },
     { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
     ...(topic.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) }]),
@@ -148,6 +153,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} side={<ChatPreview topic={topic.id} />} />}
         {recording && <QuickVoiceNote topic={topic.id} title={title} onClose={closeRecording} />}
         {picture && <ChatPictureDialog topic={topic.id} onClose={closePicture} />}
+        {usage && <UsageDialog topic={topic.id} onClose={closeUsage} />}
       </>
     ),
   };

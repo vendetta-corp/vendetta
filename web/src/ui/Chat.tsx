@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, ChevronDown, FoldVertical, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Gauge, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, displayed, foldingResponses, groupingImages, images, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
@@ -12,6 +12,7 @@ import { ChatPictureDialog } from "./ChatPicture";
 import { ChatPhotos } from "./Media";
 import { MessageRow } from "./MessageRow";
 import { renameConfirmation } from "./Sidebar";
+import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";
 
 const PAGE = 60;
@@ -80,6 +81,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [reading, setReading] = useState<Message>();
   const [photos, setPhotos] = useState(false);
   const [picture, setPicture] = useState(false);
+  const [usage, setUsage] = useState(false);
   const [queueMode, setQueueMode] = useState(false);
   const [finding, setFinding] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
@@ -124,6 +126,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     setShown(PAGE);
     setFinding(null);
     setQueueMode(false);
+    setUsage(false);
     bottom.current = true;
     store.markRead(topic);
     store.sendPresence();
@@ -174,6 +177,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const onRead = useCallback((m: Message) => setReading(m), []);
   const clearPending = useCallback(() => setPending([]), []);
   const closePicture = useCallback(() => setPicture(false), []);
+  const closeUsage = useCallback(() => setUsage(false), []);
 
   const menuItems = [
     { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) },
@@ -184,6 +188,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     ...(topic
       ? [
           { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic) },
+          { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) },
           { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic) },
           ...(info?.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
           { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) },
@@ -427,6 +432,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       {reading && <Reader message={reading} onClose={() => setReading(undefined)} />}
       {photos && <ChatPhotos images={gallery} onClose={() => setPhotos(false)} />}
       {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
+      {usage && topic && <UsageDialog topic={topic} onClose={closeUsage} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
   );

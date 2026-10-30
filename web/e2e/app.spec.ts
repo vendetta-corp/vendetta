@@ -353,6 +353,109 @@ test("renames an agent from its menus, and an empty name restores its title", as
   await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
 });
 
+test("reads a Claude agent's model, context, session, and limits from its chat menu", async ({ page }) => {
+  await open(page, "#/topic/t1", {}, { "agents.info": 600 });
+  await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Usage & Context" }).click();
+  const dialog = page.getByRole("dialog", { name: "Web client parity" });
+  await expect(dialog.getByText("Reading the agent’s records")).toBeVisible();
+  const model = dialog.getByRole("region", { name: "Model" });
+  await expect(model.getByText("Opus 5.5")).toBeVisible();
+  await expect(model.locator(".usage__effort")).toHaveText("xhigh effort");
+  await expect(model.getByText("Claude", { exact: true })).toBeVisible();
+  await expect(model.getByText("thinking summarized")).toBeVisible();
+  const context = dialog.getByRole("meter", { name: "Context used" });
+  await expect(context).toHaveAttribute("aria-valuenow", "71");
+  await expect(context).toHaveAttribute("data-fill", "mid");
+  await expect(dialog.getByRole("region", { name: "Context" })).toContainText("713k of 1M tokens · 71%");
+  const session = dialog.getByRole("region", { name: "This session" });
+  await expect(session).toContainText("Input12k");
+  await expect(session).toContainText("Output340kof which reasoning 120k");
+  await expect(session).toContainText("Cache read51M");
+  await expect(session).toContainText("Responses3,848");
+  await expect(session).not.toContainText("Cost");
+  const limits = dialog.getByRole("region", { name: "Limits" }).locator(".usage__limit");
+  await expect(limits).toHaveCount(2);
+  await expect(limits.nth(0)).toContainText("5-hour");
+  await expect(limits.nth(0)).toContainText("5% used");
+  await expect(limits.nth(0)).toContainText("resets in 2h 14m");
+  await expect(limits.nth(0)).toContainText("as of 5 min ago");
+  await expect(limits.nth(1)).toContainText("Weekly · Opus");
+  await expect(limits.nth(1)).toContainText("61% used");
+  await expect(limits.nth(1)).toContainText("resets in 3d 4h");
+  await expect(dialog.getByRole("meter", { name: "Weekly · Opus" })).toHaveAttribute("data-fill", "mid");
+  await expect(dialog.getByRole("region", { name: "Limits" })).toContainText("PlanMax 20x");
+  await expect(dialog).toContainText("From the agent’s own records · as of 2 min ago");
+  // Refresh asks again, keeping what it shows until the answer comes.
+  await dialog.getByRole("button", { name: "Refresh" }).click();
+  await expect(dialog.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  await expect(model.getByText("Opus 5.5")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  // Master has it too; the Muxscope commands chat does not.
+  await row(page, "Master").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Usage & Context" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.goto("/#/root");
+  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Agents" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Usage & Context" })).toHaveCount(0);
+});
+
+test("reads a Codex agent's limits from the chat list, and says when a provider keeps no records", async ({ page }) => {
+  await open(page);
+  await row(page, "Fix the HUD resize").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Usage & Context" }).click();
+  const dialog = page.getByRole("dialog", { name: "Fix the HUD resize" });
+  await expect(dialog.getByText("GPT-5.5 Codex")).toBeVisible();
+  await expect(dialog.locator(".usage__effort")).toHaveText("high effort");
+  await expect(dialog.getByRole("region", { name: "Context" })).toContainText("182k of 272k tokens · 67%");
+  const limits = dialog.getByRole("region", { name: "Limits" });
+  await expect(limits.locator(".usage__limit")).toHaveCount(2);
+  await expect(limits.locator(".usage__limit").nth(0)).toContainText("resets in 1h 5m");
+  await expect(limits.locator(".usage__limit").nth(1)).toContainText("88% used");
+  await expect(dialog.getByRole("meter", { name: "Weekly" })).toHaveAttribute("data-fill", "high");
+  await expect(limits).toContainText("PlanPro");
+  await expect(limits).toContainText("Credits12.40");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // OMP: its cost, and a context with no known window.
+  await row(page, "Release notes").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Usage & Context" }).click();
+  const omp = page.getByRole("dialog", { name: "Release notes" });
+  await expect(omp.getByText("Sonnet 5")).toBeVisible();
+  await expect(omp.getByRole("region", { name: "Model" })).toContainText("Anthropic");
+  await expect(omp.getByRole("region", { name: "Context" })).toContainText("48.2k tokens in context");
+  await expect(omp.getByRole("meter")).toHaveCount(0);
+  await expect(omp.getByRole("region", { name: "This session" })).toContainText("Cost$1.23");
+  await expect(omp.getByRole("region", { name: "Limits" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // OpenCode keeps nothing Muxscope reads.
+  await row(page, "Product photos").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Usage & Context" }).click();
+  const unsupported = page.getByRole("dialog", { name: "Product photos" });
+  await expect(unsupported.getByText("Muxscope can’t read usage for OpenCode agents yet.")).toBeVisible();
+  await expect(unsupported.getByRole("region")).toHaveCount(0);
+});
+
+test("shows why usage could not be read, and reads it again", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/fail?request=agents.info&message=${encodeURIComponent("The agent's records are unreadable")}`);
+  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Usage & Context" }).click();
+  const dialog = page.getByRole("dialog", { name: "Checkout copy" });
+  await expect(dialog.getByRole("alert")).toContainText("The agent's records are unreadable");
+  await expect(page.locator(".toast")).toHaveText("The agent's records are unreadable");
+  await fetch(`${MOCK}/fail?request=agents.info&clear=1`);
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  // A Claude agent with nothing recorded yet.
+  await expect(dialog.getByRole("region", { name: "Model" })).toContainText("Not recorded");
+  await expect(dialog.getByRole("region", { name: "Context" })).toContainText("Not recorded");
+  await expect(dialog.getByRole("region", { name: "This session" })).toContainText("Not recorded");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
 test("replaces the connection when the page returns after a while hidden", async ({ page }) => {
   await page.addInitScript(() => {
     const Native = window.WebSocket;

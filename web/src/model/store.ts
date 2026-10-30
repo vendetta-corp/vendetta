@@ -27,6 +27,7 @@ import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
 import { type Overview, parseOverview } from "../kit/overview";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
+import { type AgentInfo, parseAgentInfo } from "../kit/usage";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
 import { Speaker, VoiceMode } from "./speech";
@@ -1191,6 +1192,17 @@ export class AppStore {
     this.renaming = renaming;
     if (outcome.kind !== "done") this.showToast(outcome.message, true);
     this.changed();
+  }
+
+  /** What a chat's agent's own records say about its model, context, and usage.
+   *  A read: a failure is a toast, and the dialog shows it too. */
+  async agentInfo(topic: string): Promise<{ info: AgentInfo } | { error: string }> {
+    const outcome = await this.call("agents", "info", { topic }, 30);
+    const info = outcome.kind === "done" ? parseAgentInfo(outcome.value) : undefined;
+    if (info) return { info };
+    const error = outcome.kind === "done" ? "The server sent usage this client cannot read" : outcome.message;
+    this.showToast(error, true);
+    return { error };
   }
 
   /** Sets a chat's picture for every app, or removes it with `null`; the chat's
