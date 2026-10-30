@@ -1,4 +1,5 @@
 // The web client against the mock endpoint: every feature the iOS app offers.
+import { readFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { type Page, expect, test } from "@playwright/test";
 
@@ -856,6 +857,32 @@ test("a page sends only within five seconds of a click on it, and never on its o
   await expect(frame.locator("#out")).toHaveText("later: muxscope.send works only within 5 seconds of a tap or key press on the page", { timeout: 9000 });
   // Nothing it tried without the owner reached the chat.
   for (const text of ["Sent on load", "Old handler on load", "Sent too late"]) await expect(page.locator(".message", { hasText: text })).toHaveCount(0);
+});
+
+test("the pages skill's starter page saves each set and sends the session from a tap", async ({ page }) => {
+  // The page agents start from, as the skill teaches it.
+  const skill = readFileSync(new URL("../../integrations/skills/muxscope-pages/SKILL.md", import.meta.url), "utf8");
+  const starter = /```html\n([^]*?)\n```/.exec(skill)![1];
+  await open(page, "#/topic/t7");
+  await postPage(starter, "t7", "2026-10-31-starter-log.html");
+  await page.locator(".page-card").last().getByRole("button", { name: "Open full size" }).click();
+  const viewer = page.getByRole("dialog").last();
+  const frame = viewer.frameLocator("iframe");
+  const row = frame.locator('[data-key="0-1"]');
+  await row.getByLabel("kg").fill("102.5");
+  await row.getByRole("button", { name: "Done" }).click();
+  await expect(frame.locator("#status")).toHaveText("1 set logged");
+  // Saved a moment after the change, it comes back when the page opens again.
+  await page.waitForTimeout(800);
+  await viewer.getByRole("button", { name: "Close" }).click();
+  await page.locator(".page-card").last().getByRole("button", { name: "Open full size" }).click();
+  await expect(page.getByRole("dialog").last().frameLocator("iframe").locator('[data-key="0-1"].is-done [data-field="kg"]')).toHaveValue("102.5");
+  const again = page.getByRole("dialog").last();
+  await again.frameLocator("iframe").getByRole("button", { name: "Send" }).click();
+  await expect(again.frameLocator("iframe").locator("#status")).toHaveText("Sent");
+  const panel = again.getByRole("region", { name: "Sent from this page" });
+  await expect(panel.locator(".sent-panel__text")).toHaveText("Logged: Squat: 102.5x5");
+  await expect(panel.getByLabel("Reply")).toContainText("Here is my answer to", { timeout: 8000 });
 });
 
 test("the viewer shows what a page sent, then the agent's work and reply, and opens the chat", async ({ page }) => {
