@@ -1,0 +1,77 @@
+import Foundation
+
+/// A `page` request: pinning an agent's page to its chat, or the page's saved
+/// state. Its `page_result` comes back as a `RequestResult` whose value is
+/// the result's `data`.
+public enum PageAction: Equatable, Sendable {
+    /// Pins the page a blob holds to a chat; pinning it again does nothing.
+    case pin(topic: String, blob: String)
+    /// Removes a pin by the page's name.
+    case unpin(topic: String, page: String)
+    /// The page's saved value, or null.
+    case load(blob: String)
+    /// Replaces the page's saved value.
+    case save(blob: String, data: JSON)
+
+    /// The most a page may save, serialized.
+    public static let maxState = 256 * 1024
+
+    public var name: String {
+        switch self {
+        case .pin: "pin"
+        case .unpin: "unpin"
+        case .load: "load"
+        case .save: "save"
+        }
+    }
+
+    public var args: JSON {
+        switch self {
+        case .pin(let topic, let blob): ["topic": .string(topic), "blob": .string(blob)]
+        case .unpin(let topic, let page): ["topic": .string(topic), "page": .string(page)]
+        case .load(let blob): ["blob": .string(blob)]
+        case .save(let blob, let data): ["blob": .string(blob), "data": data]
+        }
+    }
+
+    /// The request's fields, without its `request` ID.
+    public var fields: [String: JSON] { ["type": "page", "action": .string(name), "args": args] }
+}
+
+/// What an agent made of a message sent from a page, as the page's viewer
+/// shows it below what was sent.
+public enum PageReply: Equatable, Sendable {
+    /// Nothing yet.
+    case waiting
+    /// The turn is running; its newest line, when it has said more than thinking.
+    case working(String?)
+    /// A question waiting for the owner.
+    case question(Message)
+    /// The final reply, or a notice such as a refusal.
+    case reply(Message)
+
+    /// From the agent's messages after the sent one, oldest first; alerts are
+    /// their own thing.
+    public init(_ replies: [Message]) {
+        guard let last = replies.last(where: { $0.alert == nil && !$0.isBlank }) else {
+            self = .waiting
+            return
+        }
+        switch last.format {
+        case .progress:
+            let said = last.spoken(last.responses ?? []).last { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            self = .working(said.map(Self.line))
+        case .question:
+            self = .question(last)
+        default:
+            self = .reply(last)
+        }
+    }
+
+    /// The newest line of a response, as plain text.
+    static func line(_ text: String) -> String {
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.drop { $0 == ">" || $0 == " " } }
+        return String(lines.last { !$0.isEmpty } ?? "").replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespaces)
+    }
+}
