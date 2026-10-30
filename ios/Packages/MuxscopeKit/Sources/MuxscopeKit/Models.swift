@@ -422,8 +422,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         case .voice: return transcript.map { "🎤 \($0)" } ?? "Voice message"
         case .document: return blobs.first?.fileName ?? "Document"
         case .text:
-            // A turn's newest reply, never its thinking.
-            let shown = responses.map { spoken($0).last ?? "" } ?? text
+            // A turn's newest reply, never its thinking; one that has only
+            // thought so far says so.
+            if isThinking == true { return "Thinking…" }
+            let shown = responses.map { spoken($0).last ?? "Thinking…" } ?? text
             let line = shown.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             return line.replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "`", with: "")
