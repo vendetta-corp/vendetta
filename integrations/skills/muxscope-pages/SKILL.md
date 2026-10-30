@@ -1,97 +1,209 @@
 ---
 name: muxscope-pages
-description: Answer with a small interactive HTML page when a picture explains better than text — comparisons, flows, architecture, plans with decisions, data, timelines, or whenever the owner asks for a page. The Muxscope app shows the page inside the chat; terminals get a link.
+description: Answer with a small HTML page when a picture or an interactive tool works better than text — comparisons, flows, architecture, plans with decisions, data, timelines, or forms, trackers, checklists, and training logs the owner fills in and sends back. The Muxscope app shows the page inside the chat, where it can send to you and keep its state; terminals get a link to the web client.
 ---
 
 # Pages for Muxscope
 
-Some answers read better as a page: a comparison table with a verdict, a
-sequence or flow, a module map, a plan whose open decisions the owner picks,
-numbers worth a chart, a step-by-step walkthrough. For those, write one small
-self-contained HTML page and link it at the end of your reply. Muxscope's app
-renders it in the chat, where the owner can tap, scroll, and interact with it.
-A one-line question still gets a one-line answer: no page.
+Some answers read better as a page: a comparison table with a verdict, a flow,
+a module map, a plan whose open decisions the owner picks, numbers worth a
+chart. Others are tools the owner uses: a training log, a checklist, a form.
+For those, write one small self-contained HTML page and link it at the end of
+your reply. Muxscope's app renders it in the chat, where the owner can tap,
+fill it in, and send results to you. A one-line question still gets a one-line
+answer: no page.
 
 ## When
 
 - The owner asks for a page, a diagram, a visual, or "show me".
 - The answer relates several things: a flow, an architecture, a timeline, a
   multi-way comparison, a plan with choices, data with a shape.
+- The owner should fill something in or tick things off and send it back: a
+  session to log, a checklist, a form, a tracker they come back to.
 - Not for short answers, command output, casual chat, or code the owner will
   paste.
 
 ## Write the page
 
-Save exactly one file at `~/.local/state/muxscope/pages/<yyyy-mm-dd>-<short-kebab-name>.html`
-(create the folder if needed). Muxscope only attaches pages from that folder.
+Save one file at `~/.local/state/muxscope/pages/<yyyy-mm-dd>-<short-kebab-name>.html`
+(create the folder if needed). Muxscope only shows pages from that folder. To
+update a page, rewrite the same file: the chat, and a pinned copy, show the new
+content.
 
 The page must be:
 
 - **Self-contained.** Inline `<style>` and `<script>` only. No external URLs:
-  no CDNs, web fonts, images, iframes, or network requests. The app blocks the
-  network, so anything external silently breaks. Draw diagrams with inline SVG.
+  no CDNs, web fonts, images, iframes, `fetch`, `XMLHttpRequest`, or
+  `WebSocket`. The app blocks the network, so anything external silently
+  breaks. Draw diagrams with inline SVG. Links the owner taps are fine.
+- **Without browser storage.** `localStorage`, `sessionStorage`, and IndexedDB
+  are not kept. Use `muxscope.state` (below).
 - **Phone first.** `<meta name="viewport" content="width=device-width,initial-scale=1">`,
   a single fluid column that also works wide, body text at least 16px, tap
-  targets at least 44px, and no horizontal page scroll (let wide tables and
+  targets at least 44px, no horizontal page scroll (let wide tables and
   diagrams scroll inside their own box).
 - **Light and dark.** Colors as CSS variables, switched with
   `@media (prefers-color-scheme: dark)`. Use the system font stack
   (`-apple-system, system-ui, sans-serif`).
+- **Titled.** A `<title>`: the app shows it on pins and on what the page sends.
 - **Small.** Aim under 100 KB; never over 1 MB.
-- **Content first.** A clear title, the answer up top, then panels. Prefer
-  real structure (tables, lists, SVG) over decoration. Keep text short and
-  plain.
-- **Interactive when it helps.** Tabs, toggles, a step-through, a slider, or
-  sortable columns are welcome. Keep scripts small and dependency-free.
+- **Content first.** The answer up top, then panels. Prefer real structure
+  (tables, lists, SVG) over decoration. Keep text short and plain.
 - **Never** include secrets, tokens, or private keys.
 
-### Letting the owner answer on the page
+## The page API
 
-When the page asks the owner to decide something, offer choices and a reply
-button. In the Muxscope app the button can put the answer into the message
-box; elsewhere it copies it:
+In the Muxscope app and web client, the page has `window.muxscope`:
 
-```js
-function reply(text) {
-  const bridge = window.webkit?.messageHandlers?.muxscope;
-  if (bridge) bridge.postMessage({ reply: text });
-  else navigator.clipboard?.writeText(text);
-}
+- `await muxscope.send(text)` sends `text` to you as the owner's message. Call
+  it right in a tap or key handler; it works only within five seconds of one.
+  The chat shows what was sent under the page's title, and the page's viewer
+  shows your reply as it comes. You get the text after a line naming the page
+  and its file: `Sent from the Muxscope page "TITLE" (/path/to/page.html):`.
+- `await muxscope.state.load()` gives the page's saved JSON value, or `null`
+  before the first save. `await muxscope.state.save(value)` replaces it, up to
+  256 KiB. Save on every change; every device sees the same state.
+- Opened from a file outside the app, `window.muxscope` is undefined. Keep the
+  page readable and say that sending and saving need the app.
+
+A page cannot make sounds or notify a locked phone. For a rest timer or a
+reminder, set it yourself with `muxscope alert` (the `muxscope-alerts` skill),
+for example when a logged set arrives: `muxscope alert "Start set 3" --in 90s`.
+
+## The page's saved state
+
+The state lives beside the page as `<page>.state.json` (same name, `.state.json`
+instead of `.html`). Read it to see what the owner entered, such as last
+session's sets. Write it to prefill the next one, keeping the shape the page
+expects: write a temporary file and rename it over the old one. The page reads
+it with `muxscope.state.load()` when it next opens.
+
+For a page the owner will reuse (a tracker, a checklist, a log), tell them they
+can pin it in the chat: pinned pages stay above the chat's messages, and
+rewriting the file updates the pinned page.
+
+## Check and link
+
+Run `muxscope page check FILE` before linking a page and fix every line it
+reports. When the page passes, it prints the page's link (`muxscope page link
+FILE` prints it alone). End your reply with a Markdown link to it:
+
+```
+[Arms + delts log](https://workstation.example.ts.net:8743/?page=2026-10-29-arms-delts)
 ```
 
-### Starting point
+In a terminal the link opens the page in the Muxscope web client, sending and
+saving included; in the app the page appears right in the chat. If the link is
+a `file://` URL, link that. Do not open a browser yourself.
+
+## Starter: a tracker
+
+Loads its state, saves on every change, and sends a summary. Replace `PLAN`
+and the summary with what the page tracks; for a page without input, keep the
+head and styles and drop the script.
 
 ```html
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TITLE</title>
+<title>Training log</title>
 <style>
-:root { --bg:#fff; --fg:#1c1c1e; --muted:#6b7280; --card:#f4f4f6; --line:#e5e7eb; --accent:#0a84ff; }
-@media (prefers-color-scheme: dark) { :root { --bg:#000; --fg:#f2f2f7; --muted:#9ca3af; --card:#1c1c1e; --line:#2c2c2e; --accent:#0a84ff; } }
-* { box-sizing: border-box; }
-body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:16px/1.5 -apple-system,system-ui,sans-serif; }
+:root { --bg:#fff; --fg:#1c1c1e; --muted:#6b7280; --card:#f4f4f6; --line:#e5e7eb; --accent:#0a84ff; --ok:#16a34a; }
+@media (prefers-color-scheme: dark) { :root { --bg:#000; --fg:#f2f2f7; --muted:#9ca3af; --card:#1c1c1e; --line:#2c2c2e; --accent:#0a84ff; --ok:#30d158; } }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px 16px 96px; background:var(--bg); color:var(--fg); font:16px/1.5 -apple-system,system-ui,sans-serif; }
 h1 { font-size:22px; margin:0 0 4px; } .lede { color:var(--muted); margin:0 0 16px; }
-.card { background:var(--card); border-radius:14px; padding:14px; margin:0 0 12px; }
-.scroll { overflow-x:auto; } table { border-collapse:collapse; width:100%; }
-th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); }
+.card { background:var(--card); border-radius:14px; padding:6px 14px; margin:0 0 12px; }
+.row { display:grid; grid-template-columns:minmax(0,1fr) 76px 64px 48px; gap:8px; align-items:center; padding:6px 0; }
+input { font:inherit; min-height:44px; width:100%; padding:0 8px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); text-align:center; }
 button { font:inherit; min-height:44px; padding:0 16px; border-radius:10px; border:0; background:var(--accent); color:#fff; }
+button.done { padding:0; background:transparent; border:2px solid var(--line); color:var(--muted); }
+.row.is-done button.done { background:var(--ok); border-color:var(--ok); color:#fff; }
+.bar { position:fixed; left:0; right:0; bottom:0; display:flex; gap:8px; align-items:center; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--line); }
+.bar span { flex:1; color:var(--muted); }
 </style></head>
 <body>
-<h1>TITLE</h1><p class="lede">ONE-LINE ANSWER</p>
-<div class="card">…</div>
-<script>/* optional, small */</script>
+<h1>Training log</h1>
+<p class="lede">Tick each set as you finish it, then send the session.</p>
+<p class="lede" id="offline" hidden>Open this page in the Muxscope app to save and send; entries here are not kept.</p>
+<div class="card" id="sets"></div>
+<div class="bar"><span id="status">Nothing logged yet</span><button id="send">Send</button></div>
+<script>
+// What to do; the owner's entries are the page's saved state.
+const PLAN = [
+  { name: 'Squat', sets: 3, kg: 100, reps: 5 },
+  { name: 'Bench press', sets: 3, kg: 70, reps: 8 },
+];
+const app = window.muxscope; // undefined outside the Muxscope app
+let state = { sets: {} };
+let loaded = false; // never save over state the page could not read
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+function render() {
+  $('sets').innerHTML = PLAN.map((exercise, e) => Array.from({ length: exercise.sets }, (_, i) => {
+    const key = `${e}-${i}`, set = state.sets[key] || {};
+    return `<div class="row${set.done ? ' is-done' : ''}" data-key="${key}">
+      <span>${esc(exercise.name)} · ${i + 1}</span>
+      <input inputmode="decimal" data-field="kg" value="${esc(set.kg ?? exercise.kg)}" aria-label="kg">
+      <input inputmode="numeric" data-field="reps" value="${esc(set.reps ?? exercise.reps)}" aria-label="reps">
+      <button class="done" aria-label="Done">✓</button></div>`;
+  }).join('')).join('');
+  const done = Object.values(state.sets).filter((set) => set.done).length;
+  $('status').textContent = done ? `${done} set${done > 1 ? 's' : ''} logged` : 'Nothing logged yet';
+}
+
+let pending;
+function save() { // every change, a moment after the last one
+  if (!loaded) return;
+  clearTimeout(pending);
+  pending = setTimeout(() => app?.state.save(state).catch(() => { $('status').textContent = 'Not saved'; }), 300);
+}
+
+function entry(row) {
+  const set = (state.sets[row.dataset.key] ??= {});
+  row.querySelectorAll('input').forEach((input) => { set[input.dataset.field] = input.value.trim(); });
+  return set;
+}
+
+document.addEventListener('input', (event) => {
+  const row = event.target.closest('.row');
+  if (row) { entry(row); save(); }
+});
+document.addEventListener('click', (event) => {
+  const row = event.target.closest('button.done')?.closest('.row');
+  if (!row) return;
+  const set = entry(row);
+  set.done = !set.done;
+  save();
+  render();
+});
+
+$('send').addEventListener('click', async () => {
+  const lines = PLAN.map((exercise, e) => {
+    const done = Array.from({ length: exercise.sets }, (_, i) => state.sets[`${e}-${i}`]).filter((set) => set?.done);
+    return done.length ? `${exercise.name}: ${done.map((set) => `${set.kg}x${set.reps}`).join(', ')}` : '';
+  }).filter(Boolean);
+  if (!lines.length) return;
+  if (!app) { $('offline').hidden = false; return; }
+  try {
+    await app.send(`Logged:\n${lines.join('\n')}`); // inside the tap handler
+    $('status').textContent = 'Sent';
+  } catch (error) {
+    $('status').textContent = `Not sent: ${error?.message ?? error}`;
+  }
+});
+
+(async () => {
+  try {
+    if (!app) throw new Error('outside the app');
+    state = { sets: {}, ...(await app.state.load()) };
+    loaded = true;
+  } catch {
+    $('offline').hidden = false;
+  }
+  render();
+})();
+</script>
 </body></html>
 ```
-
-## Reply
-
-Give the answer in your reply as usual, kept concise, then end with a link to
-the page using its absolute path:
-
-```
-[TCP handshake, step by step](file:///home/you/.local/state/muxscope/pages/2026-10-25-tcp-handshake.html)
-```
-
-In a terminal the owner opens the link; in the Muxscope app the page appears
-right in the chat. Do not open a browser yourself.

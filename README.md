@@ -59,7 +59,9 @@ bash install.sh
 `install.sh` builds `muxscope` and its plugins (`muxscope-messaging`,
 `muxscope-hud-kitty`, `muxscope-tabs`) into `~/.local/bin` and creates
 `~/.config/muxscope/config.toml` if it is absent. It also installs every provider
-integration, keeps your existing settings, and backs up any file it replaces. Put
+integration, keeps your existing settings, and backs up any file it replaces. It
+also installs the `muxscope-pages` and `muxscope-alerts` agent skills into
+`~/.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills`. Put
 `~/.local/bin` on your `PATH`.
 
 For a binary-only install, run `cargo build --release --locked`, copy the binaries
@@ -1088,7 +1090,10 @@ to ten pinned pages above its messages, and a page the agent rewrites stays
 pinned with its new content. Agents link a page by its web link, which
 `muxscope page link FILE` prints: `https://<public_url's host>/?page=<name>`.
 In a terminal it opens the page in the web client, sending and saving
-included; in the apps it shows the page in the chat.
+included; in the apps it shows the page in the chat. `muxscope page check FILE`
+reports, one fixable line each, what would keep a page from working: a file
+outside the pages folder, network loads, browser storage, or a missing
+viewport, title, or dark colours.
 
 Agents can sound an alert, such as a gym rest timer or "back to work in 20
 minutes", with `muxscope alert TEXT [--in 90s | --at 14:30] [--sound
@@ -1460,6 +1465,7 @@ bun test tests/omp.test.ts tests/opencode.test.ts
 cargo build --release --locked
 python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
 python3 tests/hostless_mcp.py    # agents in a plain terminal, no tmux server
+python3 tests/page_template.py   # the pages skill's starter, in headless Chrome
 cd web && bun run test && bun run e2e   # web client, against its mock endpoint
 swift test --package-path ios/Packages/MuxscopeKit   # iOS protocol state
 UPDATE_WIRE=1 cargo test -p muxscope-messaging wire_types fixtures   # regenerate client types and fixtures
