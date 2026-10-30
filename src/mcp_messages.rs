@@ -802,6 +802,8 @@ pub(crate) fn read(
 pub(crate) struct ProgressResult {
     pub cursor: String,
     pub text: String,
+    /// The open turn's tool calls not yet answered, oldest first.
+    pub tools: Vec<ToolCall>,
     pub supported: bool,
     pub turn_id: Option<String>,
     pub reminder_key: Option<String>,
@@ -827,7 +829,31 @@ struct ProgressCursor {
     closed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reminder_key: Option<String>,
+    /// The open turn's tool calls not yet answered, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    calls: Vec<PendingCall>,
 }
+
+/// A tool call of the open turn awaiting its result.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PendingCall {
+    id: String,
+    #[serde(flatten)]
+    call: ToolCall,
+}
+
+/// A tool call as shown: `⏺ Bash(cargo test)` is `Bash` and `cargo test`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub(crate) struct ToolCall {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// The most tool calls a turn has open at once that progress keeps, the
+/// newest, so the cursor stays within its bound.
+const MAX_OPEN_CALLS: usize = 4;
 
 pub(crate) fn read_progress(
     provider: &str,
@@ -843,6 +869,7 @@ pub(crate) fn read_progress(
         return Ok(ProgressResult {
             cursor: String::new(),
             text: String::new(),
+            tools: Vec::new(),
             supported: false,
             turn_id: None,
             reminder_key: None,
@@ -918,6 +945,7 @@ pub(crate) fn read_progress(
                 turn_id: None,
                 closed: true,
                 reminder_key: None,
+                calls: Vec::new(),
             };
             let turn_start = baseline_progress(&mut file, len, provider, &mut cursor)?;
             if from_turn_start
@@ -956,9 +984,11 @@ pub(crate) fn read_progress(
         encoded.len() <= MAX_CURSOR_BYTES,
         "Progress cursor exceeds bounded size"
     );
+    let tools = cursor.calls.iter().map(|open| open.call.clone()).collect();
     Ok(ProgressResult {
         cursor: encoded,
         text,
+        tools,
         supported: true,
         turn_id: cursor.turn_id,
         reminder_key: cursor.reminder_key,
@@ -1068,9 +1098,14 @@ fn scan_progress(
                 if content.tool_calls {
                     append_tool_calls(provider, &value, text);
                 }
+                track_calls(provider, &value, &mut cursor.calls);
             }
             if progress_turn(provider, &value, cursor.offset, cursor) {
                 text.clear();
+                cursor.calls.clear();
+            }
+            if cursor.closed {
+                cursor.calls.clear();
             }
         } else {
             // A malformed record might hide a boundary: never associate later
@@ -1078,6 +1113,7 @@ fn scan_progress(
             cursor.turn_id = None;
             cursor.reminder_key = None;
             cursor.closed = true;
+            cursor.calls.clear();
             text.clear();
             *reset = true;
         }
@@ -1230,15 +1266,39 @@ fn agent_text(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Opens a record's tool calls and closes those it answers.
+fn track_calls(provider: Provider, value: &Value, open: &mut Vec<PendingCall>) {
+    let answered = providers::answered(provider, value);
+    open.retain(|call| !answered.contains(&call.id.as_str()));
+    for (id, name, input) in providers::calls(provider, value) {
+        let Some(id) = id.filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES) else {
+            continue;
+        };
+        let (name, detail) = providers::tool_call(name, &tool_input(provider, input));
+        open.retain(|call| call.id != id);
+        open.push(PendingCall {
+            id: id.into(),
+            call: ToolCall { name, detail },
+        });
+    }
+    if open.len() > MAX_OPEN_CALLS {
+        open.drain(..open.len() - MAX_OPEN_CALLS);
+    }
+}
+
+/// A tool call's input as an object where Codex sends its arguments as JSON text.
+fn tool_input(provider: Provider, input: &Value) -> std::borrow::Cow<'_, Value> {
+    input
+        .as_str()
+        .filter(|_| provider == Provider::Codex)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object)
+        .map_or(std::borrow::Cow::Borrowed(input), std::borrow::Cow::Owned)
+}
+
 fn append_tool_calls(provider: Provider, value: &Value, text: &mut String) {
     for (name, input) in providers::tool_calls(provider, value) {
-        // Codex function arguments arrive as JSON text.
-        let parsed = input
-            .as_str()
-            .filter(|_| provider == Provider::Codex)
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .filter(Value::is_object);
-        let line = providers::tool_line(name, parsed.as_ref().unwrap_or(input));
+        let line = providers::tool_line(name, &tool_input(provider, input));
         append_progress_suffix(text, "\n\n");
         append_progress_suffix(text, &agent_text(&line));
     }
@@ -3789,6 +3849,113 @@ mod tests {
             "\n\n⏺ Shell(rg tool_line)\n\n⏺ Apply_patch(*** Begin Patch)"
         );
         assert!(!codex.text.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn progress_lists_the_turns_tool_calls_until_answered() {
+        let call = |name: &str, detail: &str| ToolCall {
+            name: name.into(),
+            detail: Some(detail.into()),
+        };
+        let dir = crate::test_support::tempdir().unwrap();
+        let read = |path: &Path, provider: &str, session: &str, cursor: Option<&str>| {
+            read_progress(
+                provider,
+                session,
+                "conversation",
+                Some(path),
+                cursor,
+                true,
+                ProgressContent::default(),
+            )
+            .unwrap()
+        };
+
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(
+            file,
+            "{}{}",
+            omp_header("open", dir.path()),
+            progress_user()
+        )
+        .unwrap();
+        write!(file, "{}", omp_message(None, "toolUse", json!([
+            {"type":"toolCall","id":"a","name":"bash","arguments":{"command":"cargo test"}},
+            {"type":"toolCall","id":"b","name":"read","intent":"Reading the router","arguments":{"path":"src/router.rs"}}
+        ]))).unwrap();
+        let first = read(file.path(), "omp", "open", None);
+        assert_eq!(
+            first.tools,
+            [
+                call("Bash", "cargo test"),
+                call("Read", "Reading the router")
+            ],
+            "whatever content is picked"
+        );
+        let mut answer: Value = serde_json::from_str(&omp_tool_result(
+            "r",
+            json!([{"type":"text","text":"PRIVATE_OUTPUT"}]),
+        ))
+        .unwrap();
+        answer["message"]["toolCallId"] = json!("a");
+        writeln!(file, "{answer}").unwrap();
+        let next = read(file.path(), "omp", "open", Some(&first.cursor));
+        assert_eq!(next.tools, [call("Read", "Reading the router")]);
+        let still = read(file.path(), "omp", "open", Some(&next.cursor));
+        assert_eq!(still.tools, next.tools, "an unchanged poll keeps them");
+        write!(
+            file,
+            "{}",
+            omp_message(None, "stop", json!([{"type":"text","text":"Done"}]))
+        )
+        .unwrap();
+        assert!(
+            read(file.path(), "omp", "open", Some(&still.cursor))
+                .tools
+                .is_empty(),
+            "the turn ended"
+        );
+
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(file, "{}", codex_header("open", dir.path())).unwrap();
+        for record in [
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}),
+            json!({"type":"response_item","payload":{"type":"function_call","call_id":"c1","name":"shell","arguments":"{\"command\":[\"rg\",\"tool_line\"]}"}}),
+            json!({"type":"response_item","payload":{"type":"custom_tool_call","call_id":"c2","name":"apply_patch","input":"*** Begin Patch"}}),
+            json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"PRIVATE_OUTPUT"}}),
+        ] {
+            writeln!(file, "{record}").unwrap();
+        }
+        assert_eq!(
+            read(file.path(), "codex", "open", None).tools,
+            [call("Apply_patch", "*** Begin Patch")]
+        );
+
+        let claude = crate::test_support::tempdir().unwrap();
+        let (path, mut file) = claude_file(claude.path());
+        let base = read(&path, "claude", CLAUDE_SESSION, None);
+        assert!(base.tools.is_empty());
+        writeln!(file, "{}", claude_record(claude.path(), "step", "assistant", "tool_use",
+            json!([{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cargo build"}}]))).unwrap();
+        let running = read(&path, "claude", CLAUDE_SESSION, Some(&base.cursor));
+        assert_eq!(running.tools, [call("Bash", "cargo build")]);
+        writeln!(
+            file,
+            "{}",
+            claude_record(
+                claude.path(),
+                "tool",
+                "user",
+                "",
+                json!([{"type":"tool_result","tool_use_id":"toolu_1","content":"PRIVATE_OUTPUT"}])
+            )
+        )
+        .unwrap();
+        assert!(
+            read(&path, "claude", CLAUDE_SESSION, Some(&running.cursor))
+                .tools
+                .is_empty()
+        );
     }
 
     #[test]

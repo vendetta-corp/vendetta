@@ -2008,6 +2008,7 @@ impl Control {
                     "supported": result.supported,
                     "cursor": result.cursor,
                     "text": result.text,
+                    "tools": result.tools,
                     "turn_id": result.turn_id,
                     "reminder_key": result.reminder_key,
                     "reset": result.reset,

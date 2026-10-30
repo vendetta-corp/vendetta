@@ -375,11 +375,28 @@ pub(crate) fn progress_blocks(provider: Provider, value: &Value) -> Option<Progr
 
 /// The tool calls a record makes, as `(name, input)`, for one-line summaries.
 pub(crate) fn tool_calls(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
+    calls(provider, value)
+        .into_iter()
+        .map(|(_, name, input)| (name, input))
+        .collect()
+}
+
+/// A record's tool calls as `(id, name, input)`; the ID pairs each with the
+/// record that answers it.
+pub(crate) fn calls(provider: Provider, value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     match provider {
-        Provider::Claude => claude::tool_calls(value),
-        Provider::Omp => omp::tool_calls(value),
-        Provider::Codex => codex::tool_calls(value),
+        Provider::Claude => claude::calls(value),
+        Provider::Omp => omp::calls(value),
+        Provider::Codex => codex::calls(value),
         _ => Vec::new(),
+    }
+}
+
+/// The IDs of the tool calls a record answers.
+pub(crate) fn answered(provider: Provider, value: &Value) -> Vec<&str> {
+    match provider {
+        Provider::Codex => codex::answered(value),
+        _ => result_ids(provider, value),
     }
 }
 
@@ -402,8 +419,16 @@ pub(crate) fn call_inputs(provider: Provider, value: &Value) -> Vec<(&str, &Valu
 }
 
 /// A Claude Code style line for one tool call, such as `⏺ Bash(cargo test)`.
-/// Only the most telling input field survives, as a single shortened line.
 pub(crate) fn tool_line(name: &str, input: &Value) -> String {
+    match tool_call(name, input) {
+        (title, Some(detail)) => format!("⏺ {title}({detail})"),
+        (title, None) => format!("⏺ {title}"),
+    }
+}
+
+/// One tool call's shown name and detail: only the most telling input field
+/// survives, as a single shortened line.
+pub(crate) fn tool_call(name: &str, input: &Value) -> (String, Option<String>) {
     const LIMIT: usize = 100;
     const KEYS: [&str; 14] = [
         "command",
@@ -446,7 +471,7 @@ pub(crate) fn tool_line(name: &str, input: &Value) -> String {
         title.replace_range(..1, &first.to_ascii_uppercase().to_string());
     }
     let Some(detail) = detail else {
-        return format!("⏺ {title}");
+        return (title, None);
     };
     let mut detail = detail
         .lines()
@@ -462,11 +487,7 @@ pub(crate) fn tool_line(name: &str, input: &Value) -> String {
     if detail.chars().count() > LIMIT {
         detail = detail.chars().take(LIMIT - 1).collect::<String>() + "…";
     }
-    if detail.is_empty() {
-        format!("⏺ {title}")
-    } else {
-        format!("⏺ {title}({detail})")
-    }
+    (title, Some(detail).filter(|detail| !detail.is_empty()))
 }
 
 /// Tool results persist as records of their own; only their images are exported.

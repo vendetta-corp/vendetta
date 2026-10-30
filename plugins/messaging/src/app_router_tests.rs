@@ -621,6 +621,53 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
 }
 
 #[test]
+fn app_chats_show_only_the_tool_calls_in_flight() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    let progress = |tools: Value| {
+        let mut harness = harness.lock();
+        let cursor = format!("progress-{}", harness.calls.len());
+        harness.commentary.push_back(json!({
+            "supported":true,"cursor":cursor,"turn_id":"turn-1","text":"","reset":false,"tools":tools,
+        }));
+    };
+    progress(json!([]));
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("tools").is_none());
+    let build = json!([{"name":"Bash","detail":"cargo build"}]);
+    progress(build.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["tools"], build);
+    let both = json!([{"name":"Bash","detail":"cargo build"},{"name":"Read"}]);
+    progress(both.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["tools"], both);
+    let shown = |tools: &Value| {
+        let hub = hub.lock();
+        hub.events
+            .iter()
+            .filter_map(|(_, text)| serde_json::from_str::<Value>(text).ok())
+            .filter(|event| event["type"] == "topic" && event["topic"]["tools"] == *tools)
+            .count()
+    };
+    progress(both.clone());
+    router.tick().unwrap();
+    assert_eq!(shown(&both), 1, "an unchanged list sends nothing");
+    progress(json!([]));
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("tools").is_none(), "answered calls leave");
+    progress(build.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["tools"], build);
+    harness.lock().agents = vec![agent("idle")];
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("tools").is_none(), "a chat not running has none");
+    assert!(
+        app_messages(&hub).iter().all(|message| !message.to_string().contains("cargo build")),
+        "never history"
+    );
+}
+
+#[test]
 fn app_progress_after_an_owner_prompt_starts_below_it() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
     commentary(&harness, "turn-1", "");

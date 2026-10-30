@@ -472,7 +472,7 @@ pub(super) fn call_inputs(value: &Value) -> Vec<(&str, &Value)> {
 
 /// Tool calls of an assistant record, summarized by their stated intent when
 /// there is one.
-pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
+pub(super) fn calls(value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     let message = &value["message"];
     if value["type"] != "message" || message["role"] != "assistant" {
         return Vec::new();
@@ -488,7 +488,7 @@ pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
             } else {
                 &block["arguments"]
             };
-            Some((block["name"].as_str()?, input))
+            Some((block["id"].as_str(), block["name"].as_str()?, input))
         })
         .collect()
 }

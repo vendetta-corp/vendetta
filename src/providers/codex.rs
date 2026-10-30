@@ -381,19 +381,36 @@ pub(super) fn turn_event(value: &Value) -> TurnEvent {
 }
 
 /// A record that is itself a tool call: function, custom tool, or local shell.
-pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
+pub(super) fn calls(value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     let call = &value["payload"];
     if value["type"] != "response_item" {
         return Vec::new();
     }
+    let id = call["call_id"].as_str();
     match call["type"].as_str() {
-        Some("function_call") => call["name"].as_str().map(|name| (name, &call["arguments"])),
-        Some("custom_tool_call") => call["name"].as_str().map(|name| (name, &call["input"])),
-        Some("local_shell_call") => Some(("shell", &call["action"]["command"])),
+        Some("function_call") => call["name"]
+            .as_str()
+            .map(|name| (id, name, &call["arguments"])),
+        Some("custom_tool_call") => call["name"].as_str().map(|name| (id, name, &call["input"])),
+        Some("local_shell_call") => Some((id, "shell", &call["action"]["command"])),
         _ => None,
     }
     .into_iter()
     .collect()
+}
+
+/// The tool call a tool-output record answers.
+pub(super) fn answered(value: &Value) -> Vec<&str> {
+    let output = &value["payload"];
+    if value["type"] != "response_item"
+        || !matches!(
+            output["type"].as_str(),
+            Some("function_call_output" | "custom_tool_call_output")
+        )
+    {
+        return Vec::new();
+    }
+    output["call_id"].as_str().into_iter().collect()
 }
 
 /// Readable reasoning summaries and commentary messages; encrypted reasoning is never eligible.

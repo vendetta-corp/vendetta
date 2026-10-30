@@ -451,7 +451,7 @@ pub(super) fn call_inputs(value: &Value) -> Vec<(&str, &Value)> {
 }
 
 /// The root agent's tool calls; a subagent's stay with the subagent.
-pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
+pub(super) fn calls(value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     if !(root(value) && value["type"] == "assistant" && value["message"]["role"] == "assistant") {
         return Vec::new();
     }
@@ -460,7 +460,13 @@ pub(super) fn tool_calls(value: &Value) -> Vec<(&str, &Value)> {
         .into_iter()
         .flatten()
         .filter(|block| block["type"] == "tool_use")
-        .filter_map(|block| Some((block["name"].as_str()?, &block["input"])))
+        .filter_map(|block| {
+            Some((
+                block["id"].as_str(),
+                block["name"].as_str()?,
+                &block["input"],
+            ))
+        })
         .collect()
 }
 

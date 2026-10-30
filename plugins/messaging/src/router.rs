@@ -239,6 +239,8 @@ struct Commentary {
     reset: bool,
     #[serde(default)]
     reminder_key: Option<String>,
+    #[serde(default)]
+    tools: Vec<crate::app_wire::ToolCall>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -2173,6 +2175,14 @@ impl Router {
                         && batch.cursor.len() <= 16 * 1024
                         && batch.text.len() <= 64 * 1024
                         && batch.turn_id.as_deref().is_none_or(|id| bounded(id, 256))
+                        && batch.tools.len() <= 4
+                        && batch.tools.iter().all(|tool| {
+                            bounded(&tool.name, 256)
+                                && tool
+                                    .detail
+                                    .as_deref()
+                                    .is_none_or(|detail| bounded(detail, 1024))
+                        })
                 });
             if batch.is_none() {
                 self.read_failed(&agent.process_key);
@@ -2182,6 +2192,14 @@ impl Router {
             None
         };
         if let Some(batch) = batch {
+            if let Some(destination) = &self.state.topics[index].destination {
+                let tools = if batch.turn_id.is_some() {
+                    batch.tools.as_slice()
+                } else {
+                    &[]
+                };
+                self.transport.show_tools(destination, tools);
+            }
             if batch.reset || live.turn_id != batch.turn_id {
                 live.text.clear();
                 live.sent = None;

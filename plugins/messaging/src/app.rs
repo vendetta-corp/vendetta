@@ -1647,8 +1647,12 @@ impl Transport for App {
             return Err(error);
         }
         let previous_state = previous.map(|previous| parse_name(&previous.name).0);
-        state.emit_topic(&meta);
         let (current, _) = parse_name(name);
+        // A chat no longer running has nothing in flight, so its next turn starts empty.
+        if current != TopicState::Running {
+            state.tools.remove(&topic);
+        }
+        state.emit_topic(&meta);
         state.observe_state(&topic, current);
         if current == TopicState::Approval && previous_state != Some(TopicState::Approval) {
             let notice = wire::Message::new(
@@ -1683,6 +1687,7 @@ impl Transport for App {
         state.save()?;
         state.forget_avatar(avatar.as_ref());
         state.messages.remove(&Some(topic.clone()));
+        state.tools.remove(&topic);
         state.emit(json!({"type": "topic_deleted", "topic": topic}));
         drop(state);
         self.hub.changed.notify_all();
@@ -1988,6 +1993,28 @@ impl Transport for App {
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
+    }
+
+    fn show_tools(&mut self, destination: &Destination, tools: &[wire::ToolCall]) {
+        let mut state = self.hub.lock();
+        let Ok(Some(topic)) = Self::check(&state, destination) else {
+            return;
+        };
+        if state.tools.get(&topic).map_or(&[][..], Vec::as_slice) == tools {
+            return;
+        }
+        if tools.is_empty() {
+            state.tools.remove(&topic);
+        } else {
+            state.tools.insert(topic.clone(), tools.to_vec());
+        }
+        let meta = state.persisted.topics.get(&topic).expect("checked").clone();
+        // A chat not shown running yet gets them with its state.
+        if parse_name(&meta.name).0 == TopicState::Running {
+            state.emit_topic(&meta);
+            drop(state);
+            self.hub.changed.notify_all();
+        }
     }
 
     fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String> {

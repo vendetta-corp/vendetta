@@ -618,6 +618,8 @@ pub(crate) trait Transport: Send {
     ) -> Result<()> {
         Ok(())
     }
+    /// Live display of a running agent's tool calls in flight, oldest first.
+    fn show_tools(&mut self, _destination: &Destination, _tools: &[app_wire::ToolCall]) {}
 }
 
 use backend::Backend;
