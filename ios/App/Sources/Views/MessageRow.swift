@@ -475,6 +475,7 @@ struct ChoiceButtons: View {
 struct ThinkingNote: View {
     let text: String
     @State private var open = false
+    @Environment(\.chatScroll) private var scroll
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -497,8 +498,14 @@ struct ThinkingNote: View {
         .padding(.leading, 4)
         // A tap anywhere on it opens or closes it.
         .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.snappy) { open.toggle() } }
+        .onTapGesture {
+            scroll?.holdPlace()
+            withAnimation(.snappy) { open.toggle() }
+        }
         .accessibilityElement(children: .combine)
-        .accessibilityAction(named: open ? "Collapse" : "Expand") { open.toggle() }
+        .accessibilityAction(named: open ? "Collapse" : "Expand") {
+            scroll?.holdPlace()
+            open.toggle()
+        }
     }
 }
