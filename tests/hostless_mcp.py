@@ -244,7 +244,13 @@ def main():
             for bad in ({'text': ''}, {'text': 'x', 'in': '2d'}, {'text': 'x', 'at': 'noon'},
                         {'text': 'x', 'in': '1m', 'at': '10:00'}, {'text': 'x', 'sound': 'siren'}):
                 rpc.call('alert', bad, error=True)
-            print('PASS the alert tool sets an alert through the worker for the root chat')
+            timer = rpc.call('timer', {'duration': '25m', 'text': 'Back to work'})
+            assert timer['conversation_key'] is None and timer['id'] > alert['id'], timer
+            for id in (alert['id'], timer['id']):
+                assert rpc.call('cancel_alert', {'id': id}) == {'id': id}
+            rpc.call('cancel_alert', {'id': timer['id']}, error=True)
+            rpc.call('timer', {'duration': '2d'}, error=True)
+            print('PASS the alert and timer tools set alerts through the worker for the root chat, and cancel them')
 
             rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir), 'project': 'x',
                                       'placement': 'terminal'}, error=True)

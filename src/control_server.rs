@@ -457,7 +457,8 @@ fn serve(
                     json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
                 ),
                 "alert" => alert(hub, &mut control, peer_pid, params),
-                "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.fired()})),
+                "cancel_alert" => cancel_alert(hub, params),
+                "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.list()})),
                 _ => control.call(&method, params),
             };
             respond(&writer, id, result)?;
@@ -622,7 +623,7 @@ struct AlertRequest {
 
 /// Sets an alert for the agent among the peer and its ancestors, matched to
 /// a listed agent by pid and start time; without one, for the root chat.
-/// One due now fires at once.
+/// One due now fires at once. Subscribers hear of it either way.
 fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: u32, params: Value) -> Result<Value> {
     let request: AlertRequest = serde_json::from_value(params)?;
     let text = crate::alerts::text(&request.text)?;
@@ -643,10 +644,20 @@ fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: u32, params: Value) -> R
     let alert = hub
         .alerts
         .add(text, request.sound, at_ms, conversation, now)?;
-    if hub.alerts.fire(now) {
-        hub.publish(&Event::Alerts);
-    }
+    hub.alerts.fire(now);
+    hub.publish(&Event::Alerts);
     Ok(json!({"id": alert.id, "at_ms": alert.at_ms, "conversation_key": alert.conversation_key}))
+}
+
+/// Cancels a pending alert by its ID, so it never sounds.
+fn cancel_alert(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
+    let request: crate::alerts::Cancel = serde_json::from_value(params)?;
+    let mut hub = hub.lock().unwrap();
+    let alert = hub
+        .alerts
+        .cancel(request.id, chrono::Utc::now().timestamp_millis())?;
+    hub.publish(&Event::Alerts);
+    Ok(json!({"id": alert.id}))
 }
 
 fn dictation_state(hub: &Mutex<Hub>) -> Value {
@@ -1341,7 +1352,7 @@ mod tests {
     }
 
     #[test]
-    fn alerts_fire_when_due_and_are_listed_newest_first() {
+    fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
         let (_directory, server) = server();
         let display = Client::connect(server.path(), "messaging").unwrap();
         display.subscribe(&[Topic::Alerts]).unwrap();
@@ -1363,6 +1374,20 @@ mod tests {
             let error = agent.call("alert", bad.clone()).unwrap_err();
             assert!(!muxscope_protocol::uncertain(&error), "{bad}");
         }
+        let event = || display.next_event(Duration::from_secs(5)).unwrap();
+        let listed = || -> Vec<(String, String)> {
+            display.call("alerts", json!({})).unwrap()["alerts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|alert| {
+                    (
+                        alert["text"].as_str().unwrap().to_owned(),
+                        alert["state"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect()
+        };
         let later = agent
             .call(
                 "alert",
@@ -1370,33 +1395,58 @@ mod tests {
             )
             .unwrap();
         assert_eq!(later["at_ms"], now + 600);
+        assert_eq!(event(), Some(Event::Alerts));
+        assert_eq!(listed(), [("Back to work".into(), "pending".into())]);
+        let timer = agent
+            .call("alert", json!({"text": "Rest over", "at_ms": now + 60_000}))
+            .unwrap();
+        assert_eq!(event(), Some(Event::Alerts));
+        // One due now fires at once.
         let set = agent.call("alert", json!({"text": "Next set"})).unwrap();
-        assert!(set["id"].as_u64() > later["id"].as_u64());
-        // One due now fires at once; the later one when its time comes.
+        assert!(set["id"].as_u64() > timer["id"].as_u64());
+        assert_eq!(event(), Some(Event::Alerts));
+        let read = display.call("alerts", json!({})).unwrap();
+        let first = &read["alerts"][0];
         assert_eq!(
-            display.next_event(Duration::from_secs(5)).unwrap(),
-            Some(Event::Alerts)
+            (
+                &first["id"],
+                &first["text"],
+                &first["sound"],
+                &first["state"]
+            ),
+            (
+                &set["id"],
+                &json!("Next set"),
+                &json!("ping"),
+                &json!("fired")
+            )
         );
-        let fired = display.call("alerts", json!({})).unwrap();
-        assert_eq!(fired["alerts"].as_array().unwrap().len(), 1, "{fired}");
-        assert_eq!(fired["alerts"][0]["id"], set["id"]);
+        assert!(first["set_ms"].as_i64() <= first["ended_ms"].as_i64());
+        // The later one fires when its time comes; a cancelled one never does.
+        assert_eq!(event(), Some(Event::Alerts));
         assert_eq!(
-            (&fired["alerts"][0]["text"], &fired["alerts"][0]["sound"]),
-            (&json!("Next set"), &json!("ping"))
+            agent
+                .call("cancel_alert", json!({"id": timer["id"]}))
+                .unwrap(),
+            json!({"id": timer["id"]})
         );
+        assert_eq!(event(), Some(Event::Alerts));
         assert_eq!(
-            display.next_event(Duration::from_secs(5)).unwrap(),
-            Some(Event::Alerts)
+            listed(),
+            [
+                ("Rest over".into(), "cancelled".into()),
+                ("Back to work".into(), "fired".into()),
+                ("Next set".into(), "fired".into()),
+            ]
         );
-        let fired = display.call("alerts", json!({})).unwrap();
-        let texts: Vec<&str> = fired["alerts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|alert| alert["text"].as_str().unwrap())
-            .collect();
-        assert_eq!(texts, ["Back to work", "Next set"]);
-        assert!(fired["alerts"][0]["fired_ms"].as_i64().unwrap() >= now + 600);
+        for (id, refusal) in [
+            (&timer["id"], "already cancelled"),
+            (&set["id"], "already sounded"),
+            (&json!(7), "No alert 7"),
+        ] {
+            let error = agent.call("cancel_alert", json!({"id": id})).unwrap_err();
+            assert!(error.to_string().contains(refusal), "{error}");
+        }
     }
 
     #[test]

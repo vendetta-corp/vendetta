@@ -775,6 +775,10 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                                "id":added.map(|id| id.to_string())}),
                 ))
             }
+            "timer" => {
+                cancel_timer(shared, connection, value)?;
+                Ok(None)
+            }
             "page" => {
                 let request = value["request"]
                     .as_str()
@@ -1138,33 +1142,46 @@ fn spawn_request(
     action: String,
     work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
 ) -> Result<()> {
+    let reply_type = format!("{kind}_result");
+    spawn_reply(shared, connection, move |worker| {
+        let mut payload = json!({"type":reply_type,"request":request,"action":action});
+        match work(worker) {
+            Ok(value) => {
+                payload["ok"] = json!(true);
+                payload["value"] = value;
+            }
+            Err(error) => {
+                let uncertain = error
+                    .downcast_ref::<muxscope_protocol::Uncertain>()
+                    .is_some();
+                if uncertain {
+                    forget_client(worker);
+                }
+                payload["ok"] = json!(false);
+                payload["uncertain"] = json!(uncertain);
+                payload["message"] = json!(error.to_string());
+            }
+        }
+        payload
+    })
+}
+
+/// Runs `work` off the connection thread, counted among the calls running
+/// at once, and answers that connection alone with what it returns.
+fn spawn_reply(
+    shared: &Arc<Shared>,
+    connection: u64,
+    work: impl FnOnce(&Shared) -> Value + Send + 'static,
+) -> Result<()> {
     if shared.calls.fetch_add(1, Ordering::AcqRel) >= MAX_CALLS {
         shared.calls.fetch_sub(1, Ordering::AcqRel);
         bail!("Too many requests at once; try again shortly");
     }
-    let reply_type = format!("{kind}_result");
     let worker = shared.clone();
     let spawned = thread::Builder::new()
         .name("app-call".into())
         .spawn(move || {
-            let mut payload = json!({"type":reply_type,"request":request,"action":action});
-            match work(&worker) {
-                Ok(value) => {
-                    payload["ok"] = json!(true);
-                    payload["value"] = value;
-                }
-                Err(error) => {
-                    let uncertain = error
-                        .downcast_ref::<muxscope_protocol::Uncertain>()
-                        .is_some();
-                    if uncertain {
-                        forget_client(&worker);
-                    }
-                    payload["ok"] = json!(false);
-                    payload["uncertain"] = json!(uncertain);
-                    payload["message"] = json!(error.to_string());
-                }
-            }
+            let payload = work(&worker);
             worker.hub.lock().reply(connection, payload);
             worker.hub.changed.notify_all();
             worker.calls.fetch_sub(1, Ordering::AcqRel);
@@ -1174,6 +1191,66 @@ fn spawn_request(
         bail!("Could not start the request");
     }
     Ok(())
+}
+
+/// The owner cancels a running timer the chat shows: the worker cancels its
+/// alert, and the chat's `edit` follows from the router. One that rang or was
+/// cancelled is refused, as is one not shown in the chat a request names.
+fn cancel_timer(shared: &Arc<Shared>, connection: u64, value: &Value) -> Result<()> {
+    let request = value["request"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 64)
+        .context("Missing request ID")?
+        .to_owned();
+    let refuse = |message: String| {
+        shared.hub.lock().reply(
+            connection,
+            json!({"type":"timer_result","request":request,"ok":false,"message":message}),
+        );
+        shared.hub.changed.notify_all();
+        Ok(())
+    };
+    if value["action"] != "cancel" {
+        return refuse("Unsupported timer action".into());
+    }
+    let Some(id) = value["id"].as_str().and_then(|id| id.parse::<u64>().ok()) else {
+        return refuse("Invalid timer".into());
+    };
+    let shown = shared.hub.lock().timer(id);
+    let chat = match &value["topic"] {
+        Value::String(topic) => Some(Some(topic.clone())),
+        _ => None,
+    };
+    match shown {
+        Some((topic, _, _)) if chat.as_ref().is_some_and(|chat| *chat != topic) => {
+            return refuse("That timer is not in this chat".into());
+        }
+        Some((_, _, wire::TimerState::Running)) => {}
+        Some((_, _, wire::TimerState::Done)) => return refuse("That timer already rang".into()),
+        Some((_, _, wire::TimerState::Cancelled)) => {
+            return refuse("That timer was already cancelled".into());
+        }
+        None => return refuse("That timer is not in any chat".into()),
+    }
+    let answer = request.clone();
+    spawn_reply(shared, connection, move |worker| {
+        let mut payload = json!({"type":"timer_result","request":answer});
+        match client(worker)
+            .and_then(|client| client.call_timeout("cancel_alert", json!({"id": id}), CALL_TIMEOUT))
+        {
+            Ok(_) => payload["ok"] = json!(true),
+            Err(error) => {
+                payload["ok"] = json!(false);
+                payload["message"] = if muxscope_protocol::uncertain(&error) {
+                    forget_client(worker);
+                    json!("The cancel's outcome is unknown; check the timer before trying again.")
+                } else {
+                    json!(error.to_string())
+                };
+            }
+        }
+        payload
+    })
 }
 
 /// Drops the shared control connection after a lost reply, so the next

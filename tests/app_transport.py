@@ -9,9 +9,10 @@ command through the router, catches up on missed events in one batch, checks
 that message text never reaches disk, lists an owned agent's chat commands,
 gives its chat an emoji and an image picture, pins a page to it, opens it by
 its web link, saves and loads the page's state, sends from the page, sounds
-alerts from the agent and from outside every agent, stops that agent through
-the app, deletes the exited conversation from history with its app chat and
-picture, and revokes the device.
+alerts from the agent and from outside every agent, runs, rings, and cancels
+timers from the app and the agent, stops that agent through the app, deletes
+the exited conversation from history with its app chat and picture, and
+revokes the device.
 """
 import argparse
 import base64
@@ -406,7 +407,8 @@ def alerts(client, seen, env, root, binary, chat):
     outcome = json.loads(wait_for(lambda: result.exists() and result.read_text(), 'the agent ran no alert'))
     result.unlink()
     assert outcome['code'] == 0, outcome
-    assert re.fullmatch(r"Alert \d+ fires at .+ in this agent's chat\.\n", outcome['out']), outcome
+    assert re.fullmatch(r"Alert (\d+) fires at .+ in this agent's chat; cancel it with muxscope alert --cancel \1\.\n",
+                        outcome['out']), outcome
     message = arrived('Start set 3')
     assert (message['topic'], message['alert'], message['from']) == (chat, 'bell', 'agent'), message
     print("PASS an agent's alert sounds in its own chat")
@@ -414,7 +416,7 @@ def alerts(client, seen, env, root, binary, chat):
     started = time.monotonic()
     printed = subprocess.run([str(binary), 'alert', 'Back to work', '--in', '2s', '--sound', 'chime'], env=env,
                              capture_output=True, text=True, timeout=20, check=True).stdout
-    assert "in the root chat." in printed, printed
+    assert "in the root chat;" in printed, printed
     message = arrived('Back to work')
     assert time.monotonic() - started >= 1.5, 'the alert fired early'
     assert message.get('topic') is None and message['alert'] == 'chime', message
@@ -423,6 +425,63 @@ def alerts(client, seen, env, root, binary, chat):
         refused = subprocess.run([str(binary), *argv], env=env, capture_output=True, text=True, timeout=20)
         assert refused.returncode != 0, (argv, refused.stdout)
     print('PASS an alert outside every agent sounds in the root chat when its time comes')
+    timers(client, seen, env, root, binary, chat)
+
+
+def timers(client, seen, env, root, binary, chat):
+    """A timer shows its countdown at once and rings in place; the app or the
+    agent cancels one, which then stops without a sound."""
+    def frame(predicate, description, timeout=20):
+        found = next((f for f in seen if predicate(f)), None)
+        return found or client.until(lambda f: seen.append(f) or predicate(f), description, timeout=timeout)
+
+    def shown(id, state, kind):
+        return frame(lambda f: f['type'] == kind and (f['message'].get('timer') or {}).get('id') == id
+                     and f['message']['timer']['state'] == state, f'timer {id} {state}')['message']
+
+    def agent(*argv):
+        command, result = root / 'agent-command.json', root / 'agent-result.json'
+        command.write_text(json.dumps([str(binary), *argv]))
+        outcome = json.loads(wait_for(lambda: result.exists() and result.read_text(), 'the agent ran nothing'))
+        result.unlink()
+        assert outcome['code'] == 0, outcome
+        return re.match(r'Timer (\d+) fires at ', outcome['out']).group(1)
+
+    started = time.monotonic()
+    rest = agent('timer', '11s', 'Rest over', '--sound', 'bell')
+    running = shown(rest, 'running', 'message')
+    assert running['topic'] == chat and running['text'] == 'Rest over' and 'alert' not in running, running
+    assert abs(running['timer']['ends_ms'] - (time.time() + 11 - (time.monotonic() - started)) * 1000) < 5000
+    print("PASS an agent's timer shows its countdown in its chat at once, without a sound")
+
+    # The owner cancels one from the app.
+    later = agent('timer', '5m', 'Cancel me')
+    shown(later, 'running', 'message')
+    for attempt, ok in (('cancel-1', True), ('cancel-2', False)):
+        client.send({'type': 'timer', 'request': attempt, 'action': 'cancel', 'id': later})
+        reply = frame(lambda f: f['type'] == 'timer_result' and f['request'] == attempt, 'timer_result')
+        assert reply['ok'] is ok, reply
+        cancelled = shown(later, 'cancelled', 'edit')
+        assert 'alert' not in cancelled, cancelled
+    assert 'already cancelled' in reply['message'], reply
+    # The agent cancels another; outside every agent it is the root chat's.
+    printed = subprocess.run([str(binary), 'timer', '5m'], env=env, capture_output=True, text=True,
+                             timeout=20, check=True).stdout
+    root_timer = re.match(r'Timer (\d+) fires at .+ in the root chat;', printed).group(1)
+    running = shown(root_timer, 'running', 'message')
+    assert running.get('topic') is None and running['text'] == "Time's up", running
+    subprocess.run([str(binary), 'alert', '--cancel', root_timer], env=env, capture_output=True,
+                   timeout=20, check=True)
+    assert 'alert' not in shown(root_timer, 'cancelled', 'edit')
+    again = subprocess.run([str(binary), 'alert', '--cancel', root_timer], env=env, capture_output=True,
+                           text=True, timeout=20)
+    assert again.returncode != 0 and 'already cancelled' in again.stderr, again
+    print('PASS the app and the agent cancel timers, which stop without a sound')
+
+    rung = shown(rest, 'done', 'edit')
+    assert rung['alert'] == 'bell' and rung['topic'] == chat, rung
+    assert time.monotonic() - started >= 10, 'the timer rang early'
+    print('PASS a timer rings in place when it ends')
 
 
 def stop_agent(agents, client, seen, chat, pid):

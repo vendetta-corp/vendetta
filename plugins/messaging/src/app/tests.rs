@@ -1427,3 +1427,66 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     }
     Hub::open(directory.path().to_path_buf()).unwrap();
 }
+
+#[test]
+fn timers_show_once_and_are_found_by_their_alert() {
+    let (_directory, hub, mut app) = hub();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = Some(sender);
+    let destination = topic(&mut app);
+    let chat = destination.thread.clone();
+    app.timer_started(
+        Some(&destination),
+        41,
+        "Rest over",
+        1_800_000_090_000,
+        wire::AlertSound::Bell,
+    )
+    .unwrap();
+    assert!(
+        app.timer_started(
+            Some(&destination),
+            41,
+            "Again",
+            1_800_000_090_000,
+            wire::AlertSound::Bell
+        )
+        .is_err(),
+        "one message per timer"
+    );
+    let (topic, message, state) = hub.lock().timer(41).unwrap();
+    assert_eq!((topic, state), (chat.clone(), wire::TimerState::Running));
+    let snapshot = hub.lock().snapshot_json();
+    let shown = snapshot["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|shown| shown["id"] == message.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(
+        shown["timer"],
+        json!({"id": "41", "ends_ms": 1_800_000_090_000_i64, "state": "running"})
+    );
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(hub.lock().unread(), 0);
+    // A deleted chat's timer starts in the root chat; unknown ones stop as nothing.
+    app.timer_cancelled(None, 99).unwrap();
+    app.delete_topic(&destination).unwrap();
+    app.timer_started(
+        Some(&destination),
+        42,
+        "Pomodoro",
+        1_800_001_500_000,
+        wire::AlertSound::Chime,
+    )
+    .unwrap();
+    assert_eq!(hub.lock().timer(42).unwrap().0, None);
+    app.timer_cancelled(Some(&destination), 42).unwrap();
+    assert_eq!(hub.lock().timer(42).unwrap().2, wire::TimerState::Cancelled);
+    assert!(
+        receiver.try_recv().is_err(),
+        "a cancelled timer never sounds"
+    );
+    assert_eq!(hub.lock().unread(), 0);
+}

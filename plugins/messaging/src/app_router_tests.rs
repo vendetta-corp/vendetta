@@ -1070,6 +1070,20 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
     assert!(files_containing(directory.path(), "32.5x11").is_empty());
 }
 
+/// An alert as the worker lists it, set `ahead_ms` before it is due.
+fn listed_alert(
+    id: u64,
+    text: &str,
+    sound: &str,
+    conversation: Option<&str>,
+    ahead_ms: i64,
+    state: &str,
+) -> Value {
+    json!({"id": id, "text": text, "sound": sound, "conversation_key": conversation,
+           "set_ms": 1_800_000_000_000_i64, "at_ms": 1_800_000_000_000_i64 + ahead_ms,
+           "state": state})
+}
+
 fn app_alerts(hub: &crate::app::Hub) -> Vec<Value> {
     app_messages(hub)
         .into_iter()
@@ -1085,8 +1099,7 @@ fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
     let inbox = Arc::new(crate::inbox::Inbox::default());
     router.set_inbox(inbox.clone());
     let fired = |id: u64, text: &str, sound: &str, conversation: Option<&str>| {
-        json!({"id": id, "text": text, "sound": sound, "conversation_key": conversation,
-               "at_ms": 1_800_000_000_000_i64, "fired_ms": 1_800_000_000_000_i64})
+        listed_alert(id, text, sound, conversation, 0, "fired")
     };
     // Fired before the router started: never replayed.
     harness.lock().alerts = vec![fired(5, "Old", "ping", Some("conversation-a"))];
@@ -1141,4 +1154,83 @@ fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
     inbox.push(muxscope_protocol::Event::Resync);
     router.tick().unwrap();
     assert_eq!(app_alerts(&hub).len(), 3);
+}
+
+#[test]
+fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = Some(sender);
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let alert = |id, text, ahead_ms, state| {
+        listed_alert(id, text, "bell", Some("conversation-a"), ahead_ms, state)
+    };
+    // Waiting before the router started: no timer.
+    harness.lock().alerts = vec![alert(3, "Earlier", 60_000, "pending")];
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let timers = |hub: &crate::app::Hub| -> Vec<Value> {
+        app_messages(hub)
+            .into_iter()
+            .filter(|message| message.get("timer").is_some())
+            .collect()
+    };
+    let mut changed = |alerts: Vec<Value>| {
+        harness.lock().alerts = alerts;
+        inbox.push(muxscope_protocol::Event::Alerts);
+        router.tick().unwrap();
+    };
+    // Set ten seconds or more ahead, a timer starts quietly; sooner, nothing shows yet.
+    changed(vec![
+        alert(6, "Back to work", 25 * 60_000, "pending"),
+        alert(5, "Soon", 9_999, "pending"),
+        alert(4, "Rest over", 90_000, "pending"),
+        alert(3, "Earlier", 60_000, "pending"),
+    ]);
+    let shown = timers(&hub);
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(
+        (&shown[0]["text"], &shown[0]["topic"], &shown[0]["timer"]),
+        (
+            &json!("Rest over"),
+            &json!(topic),
+            &json!({"id": "4", "ends_ms": 1_800_000_090_000_i64, "state": "running"})
+        )
+    );
+    assert!(shown.iter().all(|timer| timer.get("alert").is_none()));
+    assert_eq!(shown[1]["timer"]["id"], "6");
+    assert!(receiver.try_recv().is_err(), "no push");
+    assert_eq!(hub.lock().unread(), 0, "not unread");
+
+    // When due, the timer rings in place; a cancelled one stops silently.
+    changed(vec![
+        alert(6, "Back to work", 25 * 60_000, "cancelled"),
+        alert(4, "Rest over", 90_000, "fired"),
+        alert(5, "Soon", 9_999, "fired"),
+        alert(3, "Earlier", 60_000, "fired"),
+    ]);
+    let shown = timers(&hub);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[0]["timer"]["state"], "done");
+    assert_eq!(shown[0]["alert"], "bell");
+    assert_eq!(shown[1]["timer"]["state"], "cancelled");
+    assert!(shown[1].get("alert").is_none());
+    let rung: Vec<String> = app_alerts(&hub)
+        .iter()
+        .map(|message| message["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(rung, ["Rest over", "Earlier", "Soon"], "the timer keeps its place");
+    // Handed on in the order they changed.
+    let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
+    let bodies: Vec<&str> = pushes.iter().map(|notice| notice.body.as_str()).collect();
+    assert_eq!(bodies, ["Earlier", "Soon", "Rest over"]);
+    assert!(pushes.iter().all(|notice| notice.sound.is_some()));
+    assert_eq!(pushes[2].badge, 3, "a rung timer counts once");
+    assert_eq!(hub.lock().unread(), 3);
+    // Each change is handed on once.
+    inbox.push(muxscope_protocol::Event::Alerts);
+    router.tick().unwrap();
+    assert_eq!(app_alerts(&hub).len(), 3);
+    assert!(receiver.try_recv().is_err());
 }

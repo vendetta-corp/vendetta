@@ -143,7 +143,8 @@ enum Action {
     /// to a day ahead. Pending alerts live in the worker's memory only.
     Alert {
         /// What the alert says: one line of at most 300 characters.
-        text: String,
+        #[arg(required_unless_present = "cancel")]
+        text: Option<String>,
         /// Fire after this long, such as 90s, 5m, or 1h30m.
         #[arg(long = "in", value_name = "DURATION", conflicts_with = "at")]
         after: Option<String>,
@@ -151,6 +152,20 @@ enum Action {
         /// or at an RFC 3339 instant.
         #[arg(long, value_name = "TIME")]
         at: Option<String>,
+        /// The sound devices play.
+        #[arg(long, value_enum, default_value = "ping")]
+        sound: alerts::Sound,
+        /// Cancel the pending alert or timer with this ID instead.
+        #[arg(long, value_name = "ID", conflicts_with_all = ["text", "after", "at"])]
+        cancel: Option<u64>,
+    },
+    /// Start a timer the owner's app counts down, sounding when it ends: an
+    /// alert set DURATION ahead.
+    Timer {
+        /// How long, such as 90s, 25m, or 1h30m; at most a day.
+        duration: String,
+        /// What it says when it ends (default: "Time's up").
+        text: Option<String>,
         /// The sound devices play.
         #[arg(long, value_enum, default_value = "ping")]
         sound: alerts::Sound,
@@ -193,14 +208,32 @@ fn main() -> Result<()> {
         after,
         at,
         sound,
+        cancel,
     }) = cli.command
     {
-        return alerts::command(&alerts::Request {
-            text,
+        if let Some(id) = cancel {
+            return alerts::cancel_command(id);
+        }
+        let request = alerts::Request {
+            text: text.unwrap_or_default(),
             after,
             at,
             sound,
-        });
+        };
+        return alerts::command(&request, "Alert");
+    }
+    if let Some(Action::Timer {
+        duration,
+        text,
+        sound,
+    }) = cli.command
+    {
+        let timer = alerts::Timer {
+            duration,
+            text,
+            sound,
+        };
+        return alerts::command(&timer.into(), "Timer");
     }
     if let Some(Action::Hook { provider }) = &cli.command {
         let _ = hooks::record(*provider);

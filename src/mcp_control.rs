@@ -1416,6 +1416,10 @@ impl Control {
             }
             // The worker sets it for the agent among this process's ancestors.
             "alert" => crate::alerts::request(&serde_json::from_value(arguments)?),
+            "timer" => crate::alerts::request(
+                &serde_json::from_value::<crate::alerts::Timer>(arguments)?.into(),
+            ),
+            "cancel_alert" => crate::alerts::cancel(&serde_json::from_value(arguments)?),
             // Private plugin calls: deliberately absent from the public MCP
             // tool allowlist, particularly the arbitrary configured argv.
             "read_final" => {

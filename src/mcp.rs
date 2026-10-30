@@ -494,6 +494,8 @@ impl Protocol {
                         | "hub_record_change"
                         | "hub_validate_reminder"
                         | "alert"
+                        | "timer"
+                        | "cancel_alert"
                 ) {
                     return Err((-32602, "Unknown tool"));
                 }
@@ -738,6 +740,28 @@ fn tools() -> Vec<Value> {
                     "description": "Fire at HH:MM local time (today, or tomorrow once it has passed) or at an RFC 3339 instant"},
                 "sound": {"type": "string", "enum": ["ping", "chime", "bell", "alarm"], "default": "ping"}}),
             &["text"],
+            false,
+            false,
+            false,
+        ),
+        tool(
+            "timer",
+            "Start a countdown the owner's app shows in your chat, ringing with an alert when it ends: gym rest between sets, a pomodoro, \"back to work in 25 minutes\". It is an alert set duration ahead (at most a day). Returns the alert's id, which cancel_alert takes, and at_ms.",
+            json!({"duration": {"type": "string", "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+                    "description": "How long, such as 90s, 25m, or 1h30m"},
+                "text": {"type": "string", "minLength": 1, "maxLength": 300,
+                    "description": "What it says when it ends; default \"Time's up\""},
+                "sound": {"type": "string", "enum": ["ping", "chime", "bell", "alarm"], "default": "ping"}}),
+            &["duration"],
+            false,
+            false,
+            false,
+        ),
+        tool(
+            "cancel_alert",
+            "Cancel a pending alert or timer by the id alert or timer returned, so it never sounds; its timer shows cancelled. Refuses one that already sounded or was cancelled.",
+            json!({"id": {"type": "integer", "minimum": 1}}),
+            &["id"],
             false,
             false,
             false,
