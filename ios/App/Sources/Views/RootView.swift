@@ -15,6 +15,8 @@ struct RootView: View {
             .onChange(of: AccentStore.shared.custom) { _, _ in AccentStore.shared.applyToWindows() }
             .sheet(item: inspection) { InspectionSheet(request: $0) }
             .overlay(alignment: .top) { ToastView() }
+            .overlay(alignment: .top) { AlertBannerView() }
+            .animation(.snappy, value: model.alertNotice?.id)
             .overlay(alignment: .bottom) {
                 // Voice mode follows you around the app; its chat shows the full controls.
                 // Chats place it above their composer instead.

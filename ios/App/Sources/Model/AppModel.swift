@@ -360,6 +360,7 @@ final class AppModel {
                 settleSend(client, .accepted(id))
             case .incoming(let message):
                 lastIncoming = message
+                if let sound = message.liveAlert(at: Date()) { announce(message, sound) }
                 // A finished turn's responses and reply, ready before the chat opens.
                 Prerender.soon(Array((state.messages[ChatState.key(message.topic)] ?? []).suffix(ChatView.page)))
                 voiceMode?.received(message)
@@ -1163,6 +1164,8 @@ final class AppModel {
 
     /// Pages being pinned or unpinned, by blob, until the server answers.
     private(set) var pinning: Set<String> = []
+    /// Agent pages open full screen, which hide the chat behind them.
+    var pagesOpen = 0
 
     /// One `page` request: a pin, or a page's saved state.
     func pageRequest(_ action: PageAction, timeout: Double = 30) async -> RequestOutcome {
@@ -1192,6 +1195,20 @@ final class AppModel {
             toast = Toast(text: message, isError: true)
             return false
         }
+    }
+
+    // MARK: Alerts
+
+    /// An agent's alert over a screen that hides its chat.
+    var alertNotice: AlertNotice?
+    @ObservationIgnored let alerts = AlertPlayer()
+
+    /// A live alert sounds and buzzes wherever the owner is, and shows over
+    /// any screen but its own chat.
+    private func announce(_ message: Message, _ sound: AlertSound) {
+        alerts.announce(sound)
+        guard foreground, !isViewing(message.topic) || pagesOpen > 0 else { return }
+        alertNotice = AlertNotice(message: message, chat: state.displayName(message.topic))
     }
 
     // MARK: Narration
