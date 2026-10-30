@@ -239,6 +239,55 @@ final class ChatStateTests: XCTestCase {
         XCTAssertNil(state.topics["t1"]?.picture)
     }
 
+    func testTopicsCarryTheToolCallsInFlight() {
+        func running(_ tools: JSON?, state: String = "running") -> JSON {
+            var value = topic("t1", "tests", state, group: "g1")
+            if case .object(var fields) = value, let tools {
+                fields["tools"] = tools
+                value = .object(fields)
+            }
+            return value
+        }
+        var state = ChatState()
+        _ = state.apply(snapshot(topics: [running([["name": "Read", "detail": "src/lib.rs"]])]))
+        XCTAssertEqual(state.topics["t1"]?.tools, [ToolCall(name: "Read", detail: "src/lib.rs")])
+        _ = state.apply([
+            "type": "topic", "seq": 6,
+            "topic": running([["name": "Read", "detail": "src/lib.rs"], ["name": "Bash", "detail": "cargo test"], ["name": "Grep", "detail": ""]]),
+        ])
+        XCTAssertEqual(
+            state.topics["t1"]?.tools,
+            [ToolCall(name: "Read", detail: "src/lib.rs"), ToolCall(name: "Bash", detail: "cargo test"), ToolCall(name: "Grep")],
+            "oldest first; an empty detail is none")
+        let current = state.topics["t1"]?.currentTool
+        XCTAssertEqual(current?.call, ToolCall(name: "Grep"), "the newest is current")
+        XCTAssertEqual(current?.others, 2)
+        _ = state.apply(["type": "topic", "seq": 7, "topic": running([["name": "Bash", "detail": "cargo test"]])])
+        XCTAssertEqual(state.topics["t1"]?.currentTool?.call, ToolCall(name: "Bash", detail: "cargo test"))
+        XCTAssertEqual(state.topics["t1"]?.currentTool?.others, 0)
+        _ = state.apply(["type": "topic", "seq": 8, "topic": running([])])
+        XCTAssertEqual(state.topics["t1"]?.tools, [])
+        XCTAssertNil(state.topics["t1"]?.currentTool)
+        _ = state.apply(["type": "topic", "seq": 9, "topic": running([["name": "Bash"]])])
+        _ = state.apply(["type": "topic", "seq": 10, "topic": running(nil)])
+        XCTAssertEqual(state.topics["t1"]?.tools, [], "absent means none in flight")
+        var idle = Topic(id: "t2", title: "docs", state: .idle, tools: [ToolCall(name: "Bash")])
+        XCTAssertNil(idle.currentTool, "only a running agent has a current tool")
+        idle.state = .running
+        XCTAssertEqual(idle.currentTool?.call, ToolCall(name: "Bash"))
+    }
+
+    func testToolCallsInFlightAreNeverSaved() throws {
+        var state = loaded()
+        state.topics["t1"]?.tools = [ToolCall(name: "Bash", detail: "cargo test")]
+        let data = try JSONEncoder().encode(state)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("cargo test"))
+        let saved = try JSONDecoder().decode(ChatState.self, from: data)
+        XCTAssertEqual(saved.topics["t1"]?.tools, [])
+        state.topics["t1"]?.tools = []
+        XCTAssertEqual(saved, state, "everything else is kept")
+    }
+
     func testAgentInfoDecodesAndFormats() throws {
         let info = try frame(#"""
             {"provider":"claude","supported":true,"as_of_ms":1000,
