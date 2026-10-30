@@ -235,6 +235,17 @@ def main():
             subprocess.run([*screen, 'kill-server'], env=env, capture_output=True, timeout=10)
             print('PASS the chooser lists, previews, records, renames, and launches agents outside tmux with no tmux server')
 
+            # An alert from outside every agent is the root chat's, set through the worker.
+            tools = {tool['name']: tool for tool in rpc.request('tools/list')['tools']}
+            assert tools['alert']['inputSchema']['required'] == ['text'], tools['alert']
+            alert = rpc.call('alert', {'text': 'Hostless alert', 'in': '1h', 'sound': 'bell'})
+            assert alert['conversation_key'] is None and alert['id'] > 0, alert
+            assert abs(alert['at_ms'] - (time.time() + 3600) * 1000) < 60_000, alert
+            for bad in ({'text': ''}, {'text': 'x', 'in': '2d'}, {'text': 'x', 'at': 'noon'},
+                        {'text': 'x', 'in': '1m', 'at': '10:00'}, {'text': 'x', 'sound': 'siren'}):
+                rpc.call('alert', bad, error=True)
+            print('PASS the alert tool sets an alert through the worker for the root chat')
+
             rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir), 'project': 'x',
                                       'placement': 'terminal'}, error=True)
             assert not terminal_log.exists(), 'a rejected launch reached the terminal'

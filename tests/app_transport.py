@@ -8,7 +8,8 @@ network. Pairs with the CLI, resumes with the issued token, sends a root
 command through the router, catches up on missed events in one batch, checks
 that message text never reaches disk, lists an owned agent's chat commands,
 gives its chat an emoji and an image picture, pins a page to it, saves and
-loads the page's state, sends from the page, stops that agent through the
+loads the page's state, sends from the page, sounds alerts from the agent and
+from outside every agent, stops that agent through the
 app, deletes the exited conversation from history with its app chat and
 picture, and revokes the device.
 """
@@ -33,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # An owned fixture agent outside every tmux server: a process named codex
 # that reports its conversation through a status record, holding a pty.
 LAUNCHER = r'''
-import ctypes, json, os, pathlib, pty, select, sys, time
+import ctypes, json, os, pathlib, pty, select, subprocess, sys, time
 state, ready = sys.argv[1:]
 if os.fork():
     os._exit(0)
@@ -49,8 +50,18 @@ if pid == 0:
     path.with_suffix(".tmp").write_text(json.dumps(hook))
     path.with_suffix(".tmp").replace(path)
     pathlib.Path(ready).write_text(str(me))
-    while os.read(0, 4096):
-        pass
+    # A command the test leaves runs as this agent's child, as an agent's tool would.
+    command = pathlib.Path(ready).with_name("agent-command.json")
+    while True:
+        if select.select([0], [], [], .1)[0] and not os.read(0, 4096):
+            break
+        if command.exists():
+            argv = json.loads(command.read_text())
+            command.unlink()
+            run = subprocess.run(argv, capture_output=True, text=True)
+            result = command.with_name("agent-command.tmp")
+            result.write_text(json.dumps(dict(code=run.returncode, out=run.stdout, err=run.stderr)))
+            result.replace(command.with_name("agent-result.json"))
     os._exit(0)
 while True:
     try:
@@ -166,7 +177,7 @@ class Client:
         self.sock.close()
 
 
-def delete_history(client, env, root):
+def delete_history(client, env, root, binary):
     """An exited conversation is planned, deleted with its app chat, and gone from history."""
     seen = []
     counter = iter(range(1000))
@@ -215,6 +226,7 @@ def delete_history(client, env, root):
         chat_commands(agents, chat)
         picture = chat_pictures(agents, client, seen, env, chat)
         page_api(client, seen, env, chat)
+        alerts(client, seen, env, root, binary, chat)
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
         try:
@@ -372,6 +384,39 @@ def page_api(client, seen, env, chat):
     print('PASS unpinning removes the page from the chat')
 
 
+def alerts(client, seen, env, root, binary, chat):
+    """`muxscope alert` sounds in the chat of the agent that runs it, or the root
+    chat outside every agent, now or after a delay."""
+    def arrived(text):
+        matches = lambda f: f['type'] == 'message' and f['message'].get('alert') and f['message']['text'] == text
+        found = next((f for f in seen if matches(f)), None)
+        return (found or client.until(lambda f: seen.append(f) or matches(f), f'the alert {text!r}'))['message']
+
+    command = root / 'agent-command.json'
+    result = root / 'agent-result.json'
+    command.write_text(json.dumps([str(binary), 'alert', 'Start set 3', '--sound', 'bell']))
+    outcome = json.loads(wait_for(lambda: result.exists() and result.read_text(), 'the agent ran no alert'))
+    result.unlink()
+    assert outcome['code'] == 0, outcome
+    assert re.fullmatch(r"Alert \d+ fires at .+ in this agent's chat\.\n", outcome['out']), outcome
+    message = arrived('Start set 3')
+    assert (message['topic'], message['alert'], message['from']) == (chat, 'bell', 'agent'), message
+    print("PASS an agent's alert sounds in its own chat")
+
+    started = time.monotonic()
+    printed = subprocess.run([str(binary), 'alert', 'Back to work', '--in', '2s', '--sound', 'chime'], env=env,
+                             capture_output=True, text=True, timeout=20, check=True).stdout
+    assert "in the root chat." in printed, printed
+    message = arrived('Back to work')
+    assert time.monotonic() - started >= 1.5, 'the alert fired early'
+    assert message.get('topic') is None and message['alert'] == 'chime', message
+    for argv in (['alert', ''], ['alert', 'x', '--in', '2d'], ['alert', 'x', '--in', '25h'],
+                 ['alert', 'x', '--in', '1m', '--at', '10:00'], ['alert', 'x', '--sound', 'siren']):
+        refused = subprocess.run([str(binary), *argv], env=env, capture_output=True, text=True, timeout=20)
+        assert refused.returncode != 0, (argv, refused.stdout)
+    print('PASS an alert outside every agent sounds in the root chat when its time comes')
+
+
 def stop_agent(agents, client, seen, chat, pid):
     """Stop ends the exact process; the chat turns exited without any message."""
     start = len(seen)
@@ -464,7 +509,7 @@ def main():
             client.send({'type': 'ping'})
             client.until(lambda f: f['type'] == 'pong', 'pong')
 
-            delete_history(client, env, root)
+            delete_history(client, env, root, binary)
 
             # Missed events arrive as one batch after the welcome.
             behind = Client(port)

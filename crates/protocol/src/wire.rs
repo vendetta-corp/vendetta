@@ -56,6 +56,8 @@ pub enum Event {
     Dictation,
     /// A notification for the HUD arrived.
     Notifications,
+    /// An agent's alert came due; read the fired alerts through `alerts`.
+    Alerts,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -70,6 +72,7 @@ impl Event {
             Self::Tasks => Topic::Tasks,
             Self::Dictation => Topic::Dictation,
             Self::Notifications => Topic::Notifications,
+            Self::Alerts => Topic::Alerts,
             Self::Resync => Topic::Resync,
         }
     }
@@ -85,6 +88,7 @@ pub enum Topic {
     Tasks,
     Dictation,
     Notifications,
+    Alerts,
     Resync,
 }
 

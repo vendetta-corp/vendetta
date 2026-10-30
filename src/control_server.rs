@@ -118,6 +118,8 @@ struct Hub {
     /// The newest notifications for the HUD, newest first, kept in memory only.
     notifications: std::collections::VecDeque<Value>,
     notified: u64,
+    /// Agents' alerts, pending and recently fired, kept in memory only.
+    alerts: crate::alerts::Alerts,
 }
 
 impl Hub {
@@ -454,6 +456,8 @@ fn serve(
                 "notifications" => Ok(
                     json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
                 ),
+                "alert" => alert(hub, &mut control, peer_pid, params),
+                "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.fired()})),
                 _ => control.call(&method, params),
             };
             respond(&writer, id, result)?;
@@ -607,6 +611,44 @@ fn notify(hub: &Mutex<Hub>, mut notice: Value) {
     hub.publish(&Event::Notifications);
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlertRequest {
+    text: String,
+    #[serde(default)]
+    sound: crate::alerts::Sound,
+    at_ms: Option<i64>,
+}
+
+/// Sets an alert for the agent among the peer and its ancestors, matched to
+/// a listed agent by pid and start time; without one, for the root chat.
+/// One due now fires at once.
+fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: u32, params: Value) -> Result<Value> {
+    let request: AlertRequest = serde_json::from_value(params)?;
+    let text = crate::alerts::text(&request.text)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let at_ms = crate::alerts::time(request.at_ms, now)?;
+    let listing = control.call("list_agents", json!({}))?;
+    let agents = listing["agents"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let conversation = crate::alerts::caller(
+        peer,
+        &crate::codex::processes(),
+        agents,
+        crate::codex::process_start,
+    );
+    let mut hub = hub.lock().unwrap();
+    let alert = hub
+        .alerts
+        .add(text, request.sound, at_ms, conversation, now)?;
+    if hub.alerts.fire(now) {
+        hub.publish(&Event::Alerts);
+    }
+    Ok(json!({"id": alert.id, "at_ms": alert.at_ms, "conversation_key": alert.conversation_key}))
+}
+
 fn dictation_state(hub: &Mutex<Hub>) -> Value {
     match &hub.lock().unwrap().dictation {
         Some((_, state, at)) => json!({
@@ -746,6 +788,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     while !stop.load(Ordering::Acquire) {
         heartbeat.beat();
         let started = Instant::now();
+        fire_alerts(hub);
         if hub.lock().unwrap().active() {
             if control.is_none() {
                 control = crate::host::open(Some(tmux_socket.to_path_buf()))
@@ -766,6 +809,14 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             observed = Observed::default();
         }
         thread::sleep(FILE_TICK.saturating_sub(started.elapsed()));
+    }
+}
+
+/// Fires the alerts that came due and tells subscribers.
+fn fire_alerts(hub: &Mutex<Hub>) {
+    let mut hub = hub.lock().unwrap();
+    if hub.alerts.fire(chrono::Utc::now().timestamp_millis()) {
+        hub.publish(&Event::Alerts);
     }
 }
 
@@ -1287,6 +1338,65 @@ mod tests {
             display.call("dictation_state", json!({})).unwrap(),
             json!({"state": null, "age_ms": 0})
         );
+    }
+
+    #[test]
+    fn alerts_fire_when_due_and_are_listed_newest_first() {
+        let (_directory, server) = server();
+        let display = Client::connect(server.path(), "messaging").unwrap();
+        display.subscribe(&[Topic::Alerts]).unwrap();
+        assert_eq!(
+            display.call("alerts", json!({})).unwrap(),
+            json!({"alerts": []})
+        );
+        let agent = Client::connect(server.path(), "alert").unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        for bad in [
+            json!({"text": ""}),
+            json!({"text": "two\nlines"}),
+            json!({"text": "x".repeat(301)}),
+            json!({"text": "x", "sound": "siren"}),
+            json!({"text": "x", "at_ms": now + 2 * 24 * 3600 * 1000}),
+            json!({"text": "x", "at_ms": now - 3600 * 1000}),
+            json!({"text": "x", "in": "5m"}),
+        ] {
+            let error = agent.call("alert", bad.clone()).unwrap_err();
+            assert!(!muxscope_protocol::uncertain(&error), "{bad}");
+        }
+        let later = agent
+            .call(
+                "alert",
+                json!({"text": "Back to work", "sound": "bell", "at_ms": now + 600}),
+            )
+            .unwrap();
+        assert_eq!(later["at_ms"], now + 600);
+        let set = agent.call("alert", json!({"text": "Next set"})).unwrap();
+        assert!(set["id"].as_u64() > later["id"].as_u64());
+        // One due now fires at once; the later one when its time comes.
+        assert_eq!(
+            display.next_event(Duration::from_secs(5)).unwrap(),
+            Some(Event::Alerts)
+        );
+        let fired = display.call("alerts", json!({})).unwrap();
+        assert_eq!(fired["alerts"].as_array().unwrap().len(), 1, "{fired}");
+        assert_eq!(fired["alerts"][0]["id"], set["id"]);
+        assert_eq!(
+            (&fired["alerts"][0]["text"], &fired["alerts"][0]["sound"]),
+            (&json!("Next set"), &json!("ping"))
+        );
+        assert_eq!(
+            display.next_event(Duration::from_secs(5)).unwrap(),
+            Some(Event::Alerts)
+        );
+        let fired = display.call("alerts", json!({})).unwrap();
+        let texts: Vec<&str> = fired["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|alert| alert["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, ["Back to work", "Next set"]);
+        assert!(fired["alerts"][0]["fired_ms"].as_i64().unwrap() >= now + 600);
     }
 
     #[test]

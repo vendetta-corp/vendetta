@@ -493,6 +493,7 @@ impl Protocol {
                         | "hub_context"
                         | "hub_record_change"
                         | "hub_validate_reminder"
+                        | "alert"
                 ) {
                     return Err((-32602, "Unknown tool"));
                 }
@@ -723,6 +724,21 @@ fn tools() -> Vec<Value> {
                 "timeout_seconds": {"type": "integer", "minimum": 0, "maximum": 30, "default": 10}}),
             &["id"],
             true,
+            false,
+            false,
+        ),
+        tool(
+            "alert",
+            "Sound an alert on the owner's phone and web app, now or up to a day ahead: a message in your own chat that plays a sound even with notifications muted, such as \"Start your next set\" after a rest, \"Back to work\" in 20 minutes, or \"The build finished\". Give in or at, not both; without either it sounds now. Pending alerts live in the worker's memory and are lost if it restarts. Returns the alert's id and at_ms.",
+            json!({"text": {"type": "string", "minLength": 1, "maxLength": 300,
+                    "description": "What the alert says: one line of at most 300 characters"},
+                "in": {"type": "string", "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+                    "description": "Fire after this long, such as 90s, 5m, or 1h30m"},
+                "at": {"type": "string",
+                    "description": "Fire at HH:MM local time (today, or tomorrow once it has passed) or at an RFC 3339 instant"},
+                "sound": {"type": "string", "enum": ["ping", "chime", "bell", "alarm"], "default": "ping"}}),
+            &["text"],
+            false,
             false,
             false,
         ),

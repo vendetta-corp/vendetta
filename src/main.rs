@@ -1,3 +1,4 @@
+mod alerts;
 mod claude_bridge;
 mod claude_install;
 mod codex;
@@ -132,6 +133,22 @@ enum Action {
         #[command(subcommand)]
         command: notifications::Command,
     },
+    /// Sound an alert on the owner's devices, in this agent's chat, now or up
+    /// to a day ahead. Pending alerts live in the worker's memory only.
+    Alert {
+        /// What the alert says: one line of at most 300 characters.
+        text: String,
+        /// Fire after this long, such as 90s, 5m, or 1h30m.
+        #[arg(long = "in", value_name = "DURATION", conflicts_with = "at")]
+        after: Option<String>,
+        /// Fire at HH:MM local time (today, or tomorrow once that has passed)
+        /// or at an RFC 3339 instant.
+        #[arg(long, value_name = "TIME")]
+        at: Option<String>,
+        /// The sound devices play.
+        #[arg(long, value_enum, default_value = "ping")]
+        sound: alerts::Sound,
+    },
     #[command(hide = true)]
     ClaudeBridge,
     /// Record a lifecycle hook from stdin. Silent and always exits successfully.
@@ -164,6 +181,20 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     if matches!(cli.command, Some(Action::ClaudeBridge)) {
         return claude_bridge::run();
+    }
+    if let Some(Action::Alert {
+        text,
+        after,
+        at,
+        sound,
+    }) = cli.command
+    {
+        return alerts::command(&alerts::Request {
+            text,
+            after,
+            at,
+            sound,
+        });
     }
     if let Some(Action::Hook { provider }) = &cli.command {
         let _ = hooks::record(*provider);
