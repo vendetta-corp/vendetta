@@ -5,16 +5,18 @@ import WebKit
 /// An agent's interactive HTML page inside the chat: live and tappable, with
 /// a button to open it full screen.
 struct PageCard: View {
+    @Environment(AppModel.self) private var model
     let blob: Blob
     let topic: String?
     @State private var full = false
     static let height: CGFloat = 380
 
     var body: some View {
+        let page = PageRef(blob)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "doc.richtext").foregroundStyle(.tint)
-                Text(blob.fileName.map(Self.title) ?? "Page")
+                Text(page.title)
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
                 Button { full = true } label: {
@@ -32,7 +34,7 @@ struct PageCard: View {
                 ZStack {
                     Color(uiColor: .systemBackground)
                     if let url, let html = try? String(contentsOf: url, encoding: .utf8) {
-                        PageWebView(html: html, topic: topic)
+                        PageWebView(html: html, topic: topic, page: page)
                     } else if finished {
                         Label("Page unavailable", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                     } else {
@@ -46,36 +48,65 @@ struct PageCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
         .frame(maxWidth: 520)
-        .fullScreenCover(isPresented: $full) { PageViewer(blob: blob, topic: topic) }
+        .fullScreenCover(isPresented: $full) { PageViewer(page: page, topic: topic).environment(model) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Interactive page")
     }
 
     /// "2026-10-25-tcp-handshake" reads as "Tcp handshake".
     static func title(_ name: String) -> String {
-        let words = name.replacingOccurrences(of: #"^\d{4}-\d{2}-\d{2}-"#, with: "", options: .regularExpression)
+        let words = name.replacingOccurrences(of: #"\.html$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"^\d{4}-\d{2}-\d{2}-"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
         return words.prefix(1).uppercased() + words.dropFirst()
     }
 }
 
-/// A page full screen, still interactive.
+/// A page full screen, still interactive. After the page sends, a panel
+/// below it shows what was sent and the agent's answer as it comes.
 struct PageViewer: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let blob: Blob
+    let page: PageRef
     let topic: String?
+    /// The client ID of the newest message the page sent.
+    @State private var sent: String?
 
     var body: some View {
         NavigationStack {
-            BlobLoader(blob: blob) { url, _ in
-                if let url, let html = try? String(contentsOf: url, encoding: .utf8) {
-                    PageWebView(html: html, topic: topic, onReply: { dismiss() })
-                        .ignoresSafeArea(edges: .bottom)
-                } else {
-                    ProgressView()
+            VStack(spacing: 0) {
+                BlobLoader(blob: page.loadable) { url, finished in
+                    ZStack {
+                        Color(uiColor: .systemBackground)
+                        if let url, let html = try? String(contentsOf: url, encoding: .utf8) {
+                            PageWebView(html: html, topic: topic, page: page) { client in
+                                withAnimation(.snappy) { sent = client }
+                            }
+                        } else if finished {
+                            Label("Page unavailable", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                .ignoresSafeArea(edges: sent == nil ? .bottom : [])
+                // Below the page, never over it, so none of its own buttons hide.
+                if let sent {
+                    PageSendPanel(
+                        topic: topic, clientId: sent,
+                        openChat: {
+                            dismiss()
+                            model.show(.topic(topic))
+                        },
+                        close: { withAnimation(.snappy) { self.sent = nil } }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .navigationTitle(blob.fileName.map(PageCard.title) ?? "Page")
+            // Below the bar, clear of its buttons; the app's own are under this cover.
+            .overlay(alignment: .top) { ToastView() }
+            .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -84,62 +115,307 @@ struct PageViewer: View {
     }
 }
 
-/// Renders a page offline: every network load is blocked, so a page is only
-/// what the agent wrote. A page may hand the owner a reply through the
-/// `muxscope` message handler; it lands in the chat's message box.
+/// What a page sent and the agent's answer as it comes, below the page: the
+/// sent text as the chat shows the owner's, then the agent working, its
+/// question, or its reply.
+struct PageSendPanel: View {
+    @Environment(AppModel.self) private var model
+    let topic: String?
+    let clientId: String
+    var openChat: () -> Void
+    var close: () -> Void
+
+    var body: some View {
+        let sent = model.state.sent(clientId: clientId, in: topic)
+        let reply = sent.map { PageReply(model.state.replies(after: $0.id, in: topic)) } ?? .waiting
+        let info = topic.flatMap { model.state.topics[$0] }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "paperplane.fill").foregroundStyle(.tint).font(.caption)
+                Text("Sent to \(model.state.displayName(topic))")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Button("Open Chat", action: openChat)
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("page-open-chat")
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                }
+                .frame(minWidth: 36, minHeight: 36)
+                .accessibilityLabel("Close")
+            }
+            if let sent {
+                HStack(alignment: .bottom, spacing: 4) {
+                    Spacer(minLength: 40)
+                    Text(sent.text)
+                        .font(.subheadline)
+                        .lineLimit(3)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(Color.app, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    PanelDelivery(message: sent)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("page-sent")
+                if let error = sent.error, sent.delivery == .failed {
+                    Text(error).font(.caption).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            answer(reply, sent: sent, running: info?.state == .running, tool: info?.currentTool)
+                .accessibilityIdentifier("page-reply")
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityIdentifier("page-send-panel")
+    }
+
+    @ViewBuilder
+    private func answer(_ reply: PageReply, sent: Message?, running: Bool, tool: (call: ToolCall, others: Int)?) -> some View {
+        switch reply {
+        case .reply(let message):
+            ScrollView {
+                MarkdownView(text: message.text)
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 160)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .padding(.trailing, 32)
+        case .question:
+            agentLine {
+                Image(systemName: "questionmark.bubble").foregroundStyle(.orange)
+                Text("The agent asked you a question").font(.subheadline)
+                Spacer(minLength: 0)
+                Button("Answer", action: openChat).font(.subheadline.weight(.semibold))
+            }
+        case .working(let line) where running:
+            agentLine {
+                WorkingDots().foregroundStyle(.tint)
+                if let tool {
+                    CurrentToolLine(call: tool.call, others: tool.others)
+                } else {
+                    Text(line ?? "Working").font(.subheadline).foregroundStyle(line == nil ? .secondary : .primary)
+                        .lineLimit(2)
+                }
+            }
+        case .working(let line):
+            agentLine {
+                Text(line ?? "The agent finished without a reply").font(.subheadline)
+                    .foregroundStyle(line == nil ? .secondary : .primary).lineLimit(2)
+            }
+        case .waiting:
+            agentLine {
+                if running || sent?.delivery == .sending {
+                    WorkingDots().foregroundStyle(.secondary)
+                }
+                Text(waiting(sent)).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func waiting(_ sent: Message?) -> String {
+        switch sent?.delivery {
+        case .sending: "Sending…"
+        case .failed: "Not sent"
+        case .rejected: "The agent didn't take it"
+        default: "Waiting for the agent…"
+        }
+    }
+
+    private func agentLine(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: 8) { content() }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .padding(.trailing, 32)
+    }
+}
+
+/// A sent message's progress as one small mark, without the chat's resend.
+private struct PanelDelivery: View {
+    let message: Message
+
+    var body: some View {
+        Group {
+            switch message.delivery {
+            case .sending: Image(systemName: "clock").accessibilityLabel("Sending")
+            case .queued: Image(systemName: "checkmark").accessibilityLabel("Sent")
+            case .delivered: Image(systemName: "checkmark.circle").accessibilityLabel("Delivered")
+            case .accepted: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Accepted")
+            case .rejected: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Rejected")
+            case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Not sent")
+            case .none: EmptyView()
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// Renders a page offline: every network load is blocked and nothing is
+/// stored in the browser, so a page is only what the agent wrote. Its script
+/// gets `muxscope.send(text)` and `muxscope.state.load()`/`save(value)`,
+/// answered through the `muxscope` message handler; the older
+/// `webkit.messageHandlers.muxscope.postMessage({reply})` sends too. A
+/// script in its own world, out of the page's reach, reports the owner's taps
+/// and key presses, without which a page cannot send.
 struct PageWebView: UIViewRepresentable {
     @Environment(AppModel.self) private var model
     let html: String
     let topic: String?
-    var onReply: (() -> Void)? = nil
+    let page: PageRef
+    /// A message the page sent, by client ID, as it shows in the chat.
+    var onSent: ((String) -> Void)? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    static let world = WKContentWorld.world(name: "muxscope")
+    static let gestureHandler = "muxscopeGesture"
+
+    func makeCoordinator() -> Coordinator { Coordinator(bridge: PageBridge(model: nil, topic: topic, page: page)) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.userContentController.add(context.coordinator, name: "muxscope")
+        let content = configuration.userContentController
+        content.addUserScript(WKUserScript(source: Self.api, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.addUserScript(
+            WKUserScript(source: Self.gestures, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
+        content.add(context.coordinator, name: "muxscope")
+        content.add(context.coordinator, contentWorld: Self.world, name: Self.gestureHandler)
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.navigationDelegate = context.coordinator
-        context.coordinator.reply = { [weak model] text in
-            guard let model else { return }
-            model.setDraft(text, for: topic)
-            model.toast = .init(text: "The page's reply is in the message box")
-            Haptics.success()
-            onReply?()
-        }
+        let coordinator = context.coordinator
+        coordinator.webView = view
+        coordinator.bridge.model = model
+        coordinator.bridge.onSent = onSent
+        coordinator.bridge.documentTitle = { [weak view] in view?.title }
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "muxscope-offline", encodedContentRuleList: Self.offline
         ) { list, _ in
             if let list { configuration.userContentController.add(list) }
             view.loadHTMLString(html, baseURL: nil)
         }
-        context.coordinator.loaded = html
+        coordinator.loaded = html
         return view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.bridge.page = page
+        context.coordinator.bridge.onSent = onSent
         guard context.coordinator.loaded != html else { return }
         context.coordinator.loaded = html
         view.loadHTMLString(html, baseURL: nil)
     }
 
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
+    }
+
     /// Blocks every load that leaves the page.
     static let offline = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp)://"},"action":{"type":"block"}}]"#
 
+    /// The page's `muxscope` API, in the page's own world. Each call waits
+    /// for the answer that names its ID.
+    static let api = """
+        (() => {
+          if (window.muxscope) return;
+          const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.muxscope;
+          if (!handler) return;
+          const pending = new Map();
+          let next = 0;
+          const call = (kind, fields) => new Promise((resolve, reject) => {
+            const id = String(++next);
+            pending.set(id, { resolve, reject });
+            try {
+              handler.postMessage(Object.assign({ muxscope: kind, id }, fields));
+            } catch (error) {
+              pending.delete(id);
+              reject(error);
+            }
+          });
+          Object.defineProperty(window, '__muxscopeSettle', {
+            value(answer) {
+              const waiting = pending.get(answer.id);
+              if (!waiting) return;
+              pending.delete(answer.id);
+              if (answer.ok) waiting.resolve(answer.value);
+              else waiting.reject(new Error(answer.message || 'Muxscope refused it'));
+            },
+          });
+          const state = Object.freeze({
+            load: () => call('load', {}),
+            save(value) {
+              let text;
+              try { text = JSON.stringify(value); } catch (error) { return Promise.reject(error); }
+              if (text === undefined) return Promise.reject(new TypeError('muxscope.state.save takes a JSON value'));
+              return call('save', { value: text });
+            },
+          });
+          Object.defineProperty(window, 'muxscope', {
+            value: Object.freeze({ send: (text) => call('send', { text: String(text) }), state }),
+            enumerable: true,
+          });
+        })();
+        """
+
+    /// Reports the owner's own taps and key presses from a world the page
+    /// cannot reach; the page's handlers run after these capturing listeners.
+    /// A touch that scrolls ends in `pointercancel`, so scrolling past a page
+    /// in the chat never lets it send.
+    static let gestures = """
+        (() => {
+          let last = 0;
+          const report = (event) => {
+            if (!event.isTrusted) return;
+            const now = Date.now();
+            if (now - last < 200) return;
+            last = now;
+            window.webkit.messageHandlers.muxscopeGesture.postMessage(1);
+          };
+          for (const type of ['pointerup', 'click', 'keydown'])
+            window.addEventListener(type, report, { capture: true, passive: true });
+        })();
+        """
+
     @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        var reply: ((String) -> Void)?
+        let bridge: PageBridge
+        weak var webView: WKWebView?
         var loaded: String?
 
+        init(bridge: PageBridge) {
+            self.bridge = bridge
+        }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any], let text = body["reply"] as? String,
-                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 16_000
-            else { return }
-            reply?(text)
+            // Frames inside the page get nothing.
+            guard message.frameInfo.isMainFrame else { return }
+            if message.name == PageWebView.gestureHandler {
+                if message.world == PageWebView.world { bridge.gesture() }
+                return
+            }
+            let body = message.body
+            Task { @MainActor [weak self] in
+                guard let self, let answer = await self.bridge.receive(body) else { return }
+                self.webView?.evaluateJavaScript(
+                    "window.__muxscopeSettle && window.__muxscopeSettle(\(answer.json.serialized()))", completionHandler: nil)
+            }
         }
 
         /// Links never navigate the page away; it stays what the agent wrote.

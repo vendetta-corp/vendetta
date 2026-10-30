@@ -32,6 +32,9 @@ struct MessageRow: View, Equatable {
         HStack(alignment: .bottom, spacing: 0) {
             if owner { Spacer(minLength: 48) }
             VStack(alignment: owner ? .trailing : .leading, spacing: 4) {
+                if owner, let page = message.page {
+                    PageOrigin(title: page)
+                }
                 if let target {
                     ReplyQuote(message: target)
                 }
@@ -214,6 +217,25 @@ struct DeliveryMark: View {
     }
 }
 
+/// Above an owner's message sent from an agent's page: which page.
+struct PageOrigin: View {
+    let title: String
+
+    var body: some View {
+        Label {
+            Text("from \(title)").lineLimit(1)
+        } icon: {
+            Image(systemName: "doc.richtext")
+        }
+        .labelStyle(.titleAndIcon)
+        .font(.caption2.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+        .accessibilityLabel("Sent from the page \(title)")
+        .accessibilityIdentifier("page-origin")
+    }
+}
+
 struct ReplyQuote: View {
     let message: Message
 
@@ -242,8 +264,29 @@ struct MessageContent: View {
     var collapsed = false
     /// Nil where a message cannot collapse, such as the reader and sheets.
     var toggle: (() -> Void)?
+    /// A page one of its links names, open full screen.
+    @State private var opening: PageRef?
 
     var body: some View {
+        content
+            .environment(\.openPageLink, pageLinks)
+            .fullScreenCover(item: $opening) { PageViewer(page: $0, topic: message.topic) }
+    }
+
+    /// Its links to the pages it carries open them in the app, as the server's
+    /// `?page=` links and the pages' `file://` paths name them.
+    private var pageLinks: (@MainActor (URL) -> Bool)? {
+        let pages = message.blobs.filter(\.isPage)
+        guard !pages.isEmpty else { return nil }
+        let open = $opening
+        return { url in
+            guard let blob = PageLink.page(url, in: pages) else { return false }
+            open.wrappedValue = PageRef(blob)
+            return true
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
             switch message.kind {
             case .image, .album:

@@ -47,6 +47,10 @@ private struct SelectableTextKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct PageLinkKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (URL) -> Bool)? = nil
+}
+
 extension EnvironmentValues {
     var messageInk: MessageInk {
         get { self[MessageInkKey.self] }
@@ -57,6 +61,12 @@ extension EnvironmentValues {
     var selectableText: Bool {
         get { self[SelectableTextKey.self] }
         set { self[SelectableTextKey.self] = newValue }
+    }
+
+    /// Opens a link to one of the message's pages in the app; false leaves it to the system.
+    var openPageLink: (@MainActor (URL) -> Bool)? {
+        get { self[PageLinkKey.self] }
+        set { self[PageLinkKey.self] = newValue }
     }
 }
 
@@ -228,6 +238,7 @@ struct LinkText: UIViewRepresentable {
         view.isSelectable = selectable
         context.coordinator.enabled = !selectable
         context.coordinator.accent = accent
+        context.coordinator.openPage = context.environment.openPageLink
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
@@ -240,6 +251,12 @@ struct LinkText: UIViewRepresentable {
         weak var view: UITextView?
         var enabled = true
         var accent: UIColor = .link
+        var openPage: (@MainActor (URL) -> Bool)?
+
+        /// A link to one of the message's pages opens it here; any other leaves the app.
+        func open(_ url: URL) {
+            if openPage?(url) != true { UIApplication.shared.open(url) }
+        }
 
         func attach(to view: UITextView) {
             self.view = view
@@ -265,7 +282,7 @@ struct LinkText: UIViewRepresentable {
         }
 
         @objc func tapped(_ recognizer: UITapGestureRecognizer) {
-            if let hit = link(at: recognizer.location(in: view)) { UIApplication.shared.open(hit.url) }
+            if let hit = link(at: recognizer.location(in: view)) { open(hit.url) }
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -277,7 +294,7 @@ struct LinkText: UIViewRepresentable {
         ) -> UIContextMenuConfiguration? {
             guard let hit = link(at: location) else { return nil }
             return UIContextMenuConfiguration(identifier: NSValue(range: hit.range), previewProvider: nil) { _ in
-                UIMenu(children: Self.actions(for: hit.url))
+                UIMenu(children: Self.actions(for: hit.url) { [weak self] in self?.open(hit.url) })
             }
         }
 
@@ -324,15 +341,13 @@ struct LinkText: UIViewRepresentable {
                 view: card, parameters: parameters, target: UIPreviewTarget(container: view, center: CGPoint(x: rect.midX, y: rect.midY)))
         }
 
-        static func actions(for url: URL) -> [UIMenuElement] {
+        static func actions(for url: URL, open: @escaping @MainActor () -> Void) -> [UIMenuElement] {
             let mail = url.scheme?.lowercased() == "mailto"
             let address = mail
                 ? String(url.absoluteString.dropFirst("mailto:".count).prefix { $0 != "?" }).removingPercentEncoding
                 : nil
             return [
-                UIAction(title: "Open", image: UIImage(systemName: mail ? "envelope" : "globe")) { _ in
-                    UIApplication.shared.open(url)
-                },
+                UIAction(title: "Open", image: UIImage(systemName: mail ? "envelope" : "globe")) { _ in open() },
                 UIAction(title: mail ? "Copy Email" : "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in
                     if let address { UIPasteboard.general.string = address } else { UIPasteboard.general.url = url }
                 },
