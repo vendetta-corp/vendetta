@@ -471,7 +471,7 @@ struct ChoiceButtons: View {
 }
 
 /// The agent's thinking: dimmed, under its own label beside a thin rule, and
-/// folded to a few lines until opened, so it never reads as a reply.
+/// folded to a few lines until tapped, so it never reads as a reply.
 struct ThinkingNote: View {
     let text: String
     @State private var open = false
@@ -490,16 +490,15 @@ struct ThinkingNote: View {
                     .italic()
                     .foregroundStyle(.secondary)
                     .lineLimit(open ? nil : 3)
-                if !open && text.count > 200 {
-                    Button("Show more") { withAnimation(.snappy) { open = true } }
-                        .font(.caption.weight(.medium))
-                        .buttonStyle(.borderless)
-                }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 4)
         .padding(.leading, 4)
+        // A tap anywhere on it opens or closes it.
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.snappy) { open.toggle() } }
         .accessibilityElement(children: .combine)
+        .accessibilityAction(named: open ? "Collapse" : "Expand") { open.toggle() }
     }
 }
