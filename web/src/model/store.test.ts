@@ -217,3 +217,39 @@ describe("pages", () => {
     expect(store.toast).toMatchObject({ text: "A chat keeps at most ten pins", error: true });
   });
 });
+
+describe("alerts", () => {
+  const features = { personal_hub: false, narration: false, narration_rewrite: false };
+  const topic = { id: "t1", title: "coach", state: "idle", master: false, read: "0", created_ms: 0 };
+  const alert = (id: string, age: number, sound = "alarm") => ({ id, topic: "t1", from: "agent", ts: Date.now() - age, kind: "text", text: "Start the next set", format: "plain", alert: sound });
+
+  function synced() {
+    const connection = connected();
+    const played: string[] = [];
+    connection.store.alerts.play = (sound) => void played.push(sound);
+    connection.receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [topic], messages: [alert("90", 0, "bell")], root_read: "0", queues: [] });
+    return { ...connection, played };
+  }
+
+  it("sounds an alert that arrives live within a minute, never one from a snapshot or an older one", () => {
+    const { store, receive, played } = synced();
+    expect(played).toEqual([]);
+    receive({ type: "message", seq: 2, message: alert("100", 2_000) });
+    expect(played).toEqual(["alarm"]);
+    // Elsewhere in the app, it also says so.
+    expect(store.toast?.text).toBe("coach: Start the next set");
+    receive({ type: "message", seq: 3, message: alert("101", 61_000, "chime") });
+    receive({ type: "messages", seq: 4, messages: [{ ...alert("102", 0, "ping"), history: true }] });
+    // A catch-up after a reconnect sounds only what is still fresh.
+    receive({ type: "events", seq: 6, events: [{ type: "message", seq: 5, message: alert("103", 90_000, "bell") }, { type: "message", seq: 6, message: alert("104", 10_000, "ping") }] });
+    expect(played).toEqual(["alarm", "ping"]);
+  });
+
+  it("stays quiet when this browser turned alert sounds off", () => {
+    const { store, receive, played } = synced();
+    store.setAlertSounds(false);
+    receive({ type: "message", seq: 2, message: alert("100", 0) });
+    expect(played).toEqual([]);
+    expect(store.toast?.text).toBe("coach: Start the next set");
+  });
+});

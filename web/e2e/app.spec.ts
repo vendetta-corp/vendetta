@@ -974,6 +974,95 @@ test("a strip appearing or going keeps what the reader sees in place when scroll
   expect((await paragraph.boundingBox())!.y).toBeCloseTo(before.y, 0);
 });
 
+/** Records the tones Web Audio starts, by frequency, and lets a test hide the tab and see notifications. */
+async function watchAlerts(page: Page) {
+  await page.addInitScript(() => {
+    const seen = { tones: [] as number[], notes: [] as { title: string; body?: string }[], hidden: false };
+    (window as unknown as { seen: typeof seen }).seen = seen;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (when?: number) {
+      seen.tones.push(Math.round(this.frequency.value));
+      return start.call(this, when);
+    };
+    Object.defineProperty(document, "visibilityState", { get: () => (seen.hidden ? "hidden" : "visible") });
+    class FakeNotification {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      onclick: (() => void) | null = null;
+      constructor(title: string, options?: { body?: string }) {
+        seen.notes.push({ title, body: options?.body });
+      }
+      close() {}
+    }
+    (window as unknown as { Notification: unknown }).Notification = FakeNotification;
+  });
+  type Seen = { tones: number[]; notes: { title: string; body?: string }[] };
+  return {
+    seen: () => page.evaluate(() => (window as unknown as { seen: Seen }).seen),
+    clear: () => page.evaluate(() => ((window as unknown as { seen: Seen }).seen.tones.length = 0)),
+    hide: (hidden: boolean) => page.evaluate((value) => ((window as unknown as { seen: { hidden: boolean } }).seen.hidden = value), hidden),
+  };
+}
+
+/** An agent's alert falls due: live now, `age` ms after it was raised, or only in the next snapshot. */
+async function fireAlert(topic: string, text: string, options: { sound?: string; age?: number; quiet?: boolean } = {}) {
+  const query = new URLSearchParams({ topic, text, sound: options.sound ?? "ping", age: String(options.age ?? 0) });
+  if (options.quiet) query.set("quiet", "1");
+  expect((await fetch(`${MOCK}/alert?${query}`)).ok).toBe(true);
+}
+
+test("an agent's alert shows with a bell and sounds when it arrives live, never when old or from a snapshot", async ({ page }) => {
+  const alerts = await watchAlerts(page);
+  await open(page, "#/topic/t7");
+  const row = (text: string) => page.getByRole("group", { name: "Alert" }).filter({ hasText: text });
+  // The fixture's alert came with the snapshot: it shows and stays quiet.
+  await expect(row("Rest is over: start set 3 of squats.")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect((await alerts.seen()).tones).toEqual([]);
+  await fireAlert("t7", "Start set 4", { sound: "alarm" });
+  await expect(row("Start set 4")).toBeVisible();
+  await expect.poll(async () => (await alerts.seen()).tones.length).toBe(12);
+  expect(new Set((await alerts.seen()).tones)).toEqual(new Set([988, 1319]));
+  await alerts.clear();
+  // Raised two minutes ago, as after the phone slept: it shows without a sound.
+  await fireAlert("t7", "Late alert", { age: 120_000, sound: "bell" });
+  await expect(row("Late alert")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect((await alerts.seen()).tones).toEqual([]);
+  // So does one the next snapshot brings.
+  await fireAlert("t7", "Snapshot alert", { quiet: true, sound: "chime" });
+  await page.reload();
+  await expect(row("Snapshot alert")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect((await alerts.seen()).tones).toEqual([]);
+  // The bell plays it again.
+  await row("Snapshot alert").getByRole("button", { name: "Play the chime again" }).click();
+  await expect.poll(async () => (await alerts.seen()).tones.length).toBeGreaterThan(0);
+});
+
+test("an alert sounds in another chat and, while the tab is hidden, notifies; Settings can quiet it", async ({ page }) => {
+  const alerts = await watchAlerts(page);
+  await open(page, "#/topic/t4");
+  await fireAlert("t7", "Back to work", { sound: "chime" });
+  await expect(page.locator(".toast")).toHaveText("Training coach: Back to work");
+  await expect.poll(async () => (await alerts.seen()).tones.length).toBeGreaterThan(0);
+  await alerts.hide(true);
+  await fireAlert("t7", "Next set now", { sound: "ping" });
+  await expect.poll(async () => (await alerts.seen()).notes).toEqual([{ title: "Training coach", body: "Next set now" }]);
+  await alerts.hide(false);
+  await alerts.clear();
+  await page.goto("/#/settings");
+  await page.getByRole("switch", { name: "Alert sounds" }).click();
+  await expect(page.getByRole("switch", { name: "Alert sounds" })).toHaveAttribute("aria-checked", "false");
+  await fireAlert("t7", "Quiet alert");
+  await expect(page.locator(".toast")).toHaveText("Training coach: Quiet alert");
+  await page.waitForTimeout(500);
+  expect((await alerts.seen()).tones).toEqual([]);
+  // Trying a sound still plays it.
+  await page.getByRole("button", { name: "Alarm" }).click();
+  await expect.poll(async () => (await alerts.seen()).tones.length).toBe(12);
+});
+
 /** Counts the page's `narrate` requests and lists the narration frames it receives, in order. */
 function watchNarration(page: Page) {
   const seen = { sent: 0, received: [] as string[] };
