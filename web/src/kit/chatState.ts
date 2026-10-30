@@ -71,7 +71,7 @@ export function restoreState(saved: unknown): ChatState {
   return { ...emptyState(), ...state };
 }
 
-/** The reply to a schedule, task, agents, queue, or narration request. */
+/** The reply to a schedule, task, agents, queue, narration, or page request. */
 export interface RequestResult {
   request: string;
   ok: boolean;
@@ -172,7 +172,8 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
     case "queue_result":
     case "schedule_result":
     case "task_result":
-    case "agents_result": {
+    case "agents_result":
+    case "page_result": {
       const request = str(f.request);
       if (!request) return [state, []];
       const type = str(f.type);
@@ -186,7 +187,7 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
             result: {
               request,
               ok,
-              value: whole ? f : f.value ?? null,
+              value: whole ? f : type === "page_result" ? f.data ?? null : f.value ?? null,
               message: ok ? undefined : str(f.message) ?? "Request failed",
               uncertain: bool(f.uncertain) === true,
             },
@@ -451,7 +452,7 @@ export function upsert(state: ChatState, incoming: Message): ChatState {
 /** A local placeholder for a message being sent. */
 export function addOutgoing(
   state: ChatState,
-  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string },
+  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string },
 ): ChatState {
   return upsert(state, {
     id: `local-${outgoing.clientId}`,
@@ -468,6 +469,7 @@ export function addOutgoing(
     blobs: outgoing.blobs,
     clientId: outgoing.clientId,
     delivery: "sending",
+    ...(outgoing.page ? { page: outgoing.page } : {}),
   });
 }
 

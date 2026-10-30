@@ -117,6 +117,12 @@ export interface Outgoing {
   duration?: number;
 }
 
+/** The page a message is sent from: its blob, and its title for the chat. */
+export interface PageOrigin {
+  blob: string;
+  title: string;
+}
+
 /** A narration's piece of audio, base64, with the server's estimate of the whole reading's seconds. */
 type NarrationPart = { index: number; mime: string; data: string; length?: number };
 
@@ -223,6 +229,8 @@ export class AppStore {
   private session?: Session;
   private saveTimer?: ReturnType<typeof setTimeout>;
   private requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void }>();
+  /** Pages' sends waiting for Muxscope to take them, by client ID. */
+  private pageSends = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
   private localUploads = new Map<string, Outgoing[]>();
   /** Callers waiting for the full state a refresh asked for. */
@@ -459,6 +467,7 @@ export class AppStore {
       // Replies to fetches and requests on the old connection will not arrive.
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied." });
+      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied; check the chat before sending again." });
     }
     if (state.kind === "online") {
       // Agents may have changed while away: each chat asks again for its commands.
@@ -517,6 +526,10 @@ export class AppStore {
           break;
         case "sendFailed":
           this.showToast(effect.message, true);
+          this.settlePageSend(effect.clientId, { kind: "failed", message: effect.message });
+          break;
+        case "sent":
+          this.settlePageSend(effect.clientId, { kind: "done", value: effect.id });
           break;
         case "incoming":
           this.voiceMode?.received(effect.message);
@@ -598,9 +611,10 @@ export class AppStore {
 
   // MARK: Sending
 
-  send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = [], mentions: MentionRef[] = []) {
+  /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
+  send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin): string | undefined {
     const trimmed = text.trim();
-    if (!trimmed && !attachments.length) return;
+    if (!trimmed && !attachments.length) return undefined;
     const clientId = crypto.randomUUID();
     let kind: MessageKind = "text";
     if (attachments.length === 1) kind = attachments[0].kind === "photo" ? "image" : attachments[0].kind;
@@ -610,7 +624,7 @@ export class AppStore {
       this.blobs.store(id, a.data);
       return { id, mime: a.mime, size: a.data.size, fileName: a.fileName, duration: a.duration };
     });
-    this.state = chat.addOutgoing(this.state, { clientId, topic, text: trimmed, kind, blobs: local, replyTo });
+    this.state = chat.addOutgoing(this.state, { clientId, topic, text: trimmed, kind, blobs: local, replyTo, page: page?.title });
     if (attachments.length) this.localUploads.set(clientId, attachments);
     this.changed();
     (async () => {
@@ -618,6 +632,7 @@ export class AppStore {
       if (trimmed) frame.text = trimmed;
       if (mentions.length) frame.mentions = mentions;
       if (replyTo) frame.reply_to = replyTo;
+      if (page) frame.page = page.blob;
       if (attachments.length) {
         frame.attachments = await Promise.all(
           attachments.map(async (a) => {
@@ -631,6 +646,35 @@ export class AppStore {
       if (!this.sendFrame(frame)) this.failLocal(clientId, "Offline. Not sent.");
     })();
     this.scheduleSave();
+    return clientId;
+  }
+
+  /**
+   * Sends what a page asked to, as the owner, from that page. `accepted`
+   * settles once Muxscope took it or refused it; it is never resent.
+   */
+  sendFromPage(topic: string | undefined, text: string, page: PageOrigin): { clientId?: string; accepted: Promise<RequestOutcome> } {
+    let settle: (outcome: RequestOutcome) => void = () => {};
+    const accepted = new Promise<RequestOutcome>((resolve) => (settle = resolve));
+    const clientId = this.send(text, topic, undefined, [], [], page);
+    if (!clientId) {
+      settle({ kind: "failed", message: "Nothing to send" });
+      return { accepted };
+    }
+    const timer = setTimeout(() => this.settlePageSend(clientId, { kind: "uncertain", message: "Muxscope did not answer; check the chat before sending again." }), 30_000);
+    // An offline send fails before this is set; its outcome is already in the chat.
+    const failed = chat.find(this.state, topic, `local-${clientId}`)?.delivery === "failed";
+    this.pageSends.set(clientId, { resolve: settle, timer });
+    if (failed) this.settlePageSend(clientId, { kind: "failed", message: "Offline. Not sent." });
+    return { clientId, accepted };
+  }
+
+  private settlePageSend(clientId: string, outcome: RequestOutcome) {
+    const pending = this.pageSends.get(clientId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pageSends.delete(clientId);
+    pending.resolve(outcome);
   }
 
   sendVoice(topic: string | undefined, note: VoiceNote, replyTo?: string) {
@@ -639,6 +683,7 @@ export class AppStore {
 
   private failLocal(clientId: string, message: string) {
     this.state = chat.apply(this.state, { type: "send_failed", client_id: clientId, message })[0];
+    this.settlePageSend(clientId, { kind: "failed", message });
     this.changed();
   }
 
@@ -1108,6 +1153,38 @@ export class AppStore {
     this.changed();
     if (!again) return;
     for (const item of items) await this.queue("add", topic, { text: item.text });
+  }
+
+  // MARK: Pages
+
+  /** Pins a page to its chat; the chat's topic event brings the pin. False after a failure, which is a toast. */
+  async pinPage(topic: string, blob: string): Promise<boolean> {
+    return this.pageChange("pin", { topic, blob }, "Pinned to this chat");
+  }
+
+  /** Removes a page's pin by its name; the chat's topic event shows it gone. */
+  async unpinPage(topic: string, page: string): Promise<boolean> {
+    return this.pageChange("unpin", { topic, page }, "Unpinned");
+  }
+
+  private async pageChange(action: "pin" | "unpin", args: Record<string, string>, success: string): Promise<boolean> {
+    const outcome = await this.call("page", action, args, 20);
+    if (outcome.kind === "done") {
+      this.showToast(success);
+      return true;
+    }
+    this.showToast(outcome.kind === "uncertain" ? `${outcome.message} Check the chat's pins.` : outcome.message, true);
+    return false;
+  }
+
+  /** A page's saved state, `null` before it saved any. */
+  loadPageState(blob: string): Promise<RequestOutcome> {
+    return this.call("page", "load", { blob }, 20);
+  }
+
+  /** Replaces a page's saved state, which the agent and every device see. */
+  savePageState(blob: string, data: unknown): Promise<RequestOutcome> {
+    return this.call("page", "save", { blob, data }, 20);
   }
 
   // MARK: Agents

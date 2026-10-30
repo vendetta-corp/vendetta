@@ -1,5 +1,6 @@
 // Local views of the app protocol's generated wire types (wire.ts).
 import type * as Wire from "./wire";
+import { alertSound } from "./alerts";
 import { speakable } from "./speakable";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -68,6 +69,27 @@ export interface Topic {
   avatar?: Avatar;
   /** The tool calls the running agent has in flight, oldest first: live state, never history. */
   tools?: ToolCall[];
+  /** The pages pinned to this chat, in the order they were pinned. */
+  pins?: Pin[];
+}
+
+/** A page pinned to a chat, as its file now is. */
+export interface Pin {
+  /** The page's file name without `.html`, the same as the agent rewrites the page. */
+  page: string;
+  /** Its `<title>`, or its file name made readable. */
+  title: string;
+  /** The blob `fetch` returns its current content for. */
+  blob: string;
+}
+
+function parsePins(value: unknown): Pin[] {
+  return arr(value).flatMap((entry): Pin[] => {
+    const fields = obj(entry);
+    const page = str(fields.page);
+    const blob = str(fields.blob);
+    return page && blob ? [{ page, blob, title: str(fields.title)?.trim() || page }] : [];
+  });
 }
 
 /** One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`. */
@@ -118,6 +140,7 @@ export function parseAvatar(value: unknown): Avatar | undefined {
 export function fromWireTopic(topic: Wire.Topic): Topic {
   const avatar = parseAvatar(topic.avatar);
   const tools = parseTools(topic.tools);
+  const pins = parsePins(topic.pins);
   return {
     id: topic.id,
     title: topic.title,
@@ -128,6 +151,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     createdMs: topic.created_ms,
     ...(avatar ? { avatar } : {}),
     ...(tools.length ? { tools } : {}),
+    ...(pins.length ? { pins } : {}),
   };
 }
 
@@ -209,6 +233,10 @@ export interface Message {
   links?: string[];
   /** Content keys: a history message sharing one with a live message is the same message. */
   same?: string[];
+  /** An agent's alert, which sounds when it arrives live. */
+  alert?: Wire.AlertSound;
+  /** The title of the page an owner message was sent from. */
+  page?: string;
   /** What it reads aloud: the prose of its text, or of each response. */
   /** One response of a running turn, as `displayed` shows it. */
   step?: boolean;
@@ -243,6 +271,8 @@ export function fromWire(message: Wire.Message): Message {
     transcript: message.transcript,
     links: message.links,
     same: message.same,
+    alert: message.from === "agent" ? alertSound(message.alert) : undefined,
+    page: message.from === "owner" ? message.page || undefined : undefined,
   };
 }
 
