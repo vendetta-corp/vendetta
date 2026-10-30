@@ -107,6 +107,8 @@ export const register = on => {
     finally { bridge.activePrompts--; }
   });
   on('turn.start', async ($, e, next) => {
+    // A subagent's run is not the main loop's turn, which its end must close.
+    if (e.agentId !== undefined) return next(e);
     const api = nativeApi($);
     readiness.activity();
     bridge.activity++;

@@ -892,6 +892,22 @@ test('generated titles are single bounded lines with a prompt fallback', () => {
 });
 
 const steered = text => `The user sent a new message while you were working:\n${text}`;
+test('a subagent run during the turn leaves its end to make the session idle', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    let received;
+    harness.$.prompt.submit = async args => { received = args; return { text: args.text }; };
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'research' }, async () => ({ turnId: 'turn' }));
+    await harness.invoke('turn.start', { turnId: 'child-turn', text: 'survey', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'done' }));
+    assert.equal(harness.states.at(-1).state, 'idle');
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'next', require_idle: true });
+    assert.equal((await harness.settled.promise).status, 'accepted');
+    assert.deepEqual(received, { text: 'next', asUser: true });
+    assert.equal(harness.store.get('held'), undefined);
+  } finally { await harness.close(); }
+});
+
 const toolRow = (extra = {}) => ({ door: 'tool-result', uuid: 'row', origin: { kind: 'tool', tool: 'Bash' },
   message: { type: 'user', role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'done' }] }, ...extra });
 const append = (harness, e) => harness.invoke('session.append', e, async row => row, { door: 'tool-result' });
