@@ -215,6 +215,16 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "queue_result":
             guard let request = frame["request"].string else { return [] }
             return [.result(RequestResult(request: request, ok: true, value: frame))]
+        case "page_result":
+            // A page's saved state, or a pin; `data` is absent when nothing was saved.
+            guard let request = frame["request"].string else { return [] }
+            let ok = frame["ok"].bool == true
+            return [
+                .result(
+                    RequestResult(
+                        request: request, ok: ok, value: frame["data"],
+                        message: ok ? nil : frame["message"].string ?? "Request failed"))
+            ]
         case "schedule_result", "task_result", "agents_result":
             guard let request = frame["request"].string else { return [] }
             let ok = frame["ok"].bool == true
@@ -492,16 +502,32 @@ public struct ChatState: Codable, Equatable, Sendable {
         rank(left) >= rank(right) ? left : right
     }
 
-    /// A local placeholder for a message being sent.
+    /// A local placeholder for a message being sent; `page` is the title of
+    /// the page it is sent from.
     public mutating func addOutgoing(
         clientId: String, topic: String?, text: String, kind: MessageKind = .text,
-        blobs: [Blob] = [], replyTo: String? = nil, now: Date = Date()
+        blobs: [Blob] = [], replyTo: String? = nil, page: String? = nil, now: Date = Date()
     ) {
-        upsert(
-            Message(
-                id: "local-\(clientId)", topic: topic, from: .owner,
-                ts: Int64(now.timeIntervalSince1970 * 1000), kind: kind, text: text,
-                replyTo: replyTo, blobs: blobs, clientId: clientId, delivery: .sending))
+        var message = Message(
+            id: "local-\(clientId)", topic: topic, from: .owner,
+            ts: Int64(now.timeIntervalSince1970 * 1000), kind: kind, text: text,
+            replyTo: replyTo, blobs: blobs, clientId: clientId, delivery: .sending)
+        message.page = page
+        upsert(message)
+    }
+
+    /// The owner's message a client sent, as a local placeholder or as the server's copy.
+    public func sent(clientId: String, in topic: String?) -> Message? {
+        messages[Self.key(topic)]?.last { $0.clientId == clientId && $0.from == .owner }
+    }
+
+    /// What the agent has said since a message: every agent message after it,
+    /// oldest first, without transcript copies.
+    public func replies(after id: String, in topic: String?) -> [Message] {
+        guard let list = messages[Self.key(topic)], let index = list.lastIndex(where: { $0.id == id }) else {
+            return []
+        }
+        return list[(index + 1)...].filter { $0.from == .agent && !$0.isHistory }
     }
 
     mutating func confirmSent(clientId: String, id: String) {

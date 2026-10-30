@@ -69,6 +69,28 @@ public struct ToolCall: Equatable, Hashable, Sendable {
     }
 }
 
+/// A page pinned to a chat, as its file now is.
+public struct PagePin: Codable, Equatable, Hashable, Sendable, Identifiable {
+    /// The page's file name without `.html`; it stays as the agent rewrites the page.
+    public var page: String
+    /// Its `<title>`, or its file name made readable.
+    public var title: String
+    /// The blob ID `fetch` returns the page's current content for.
+    public var blob: String
+
+    public var id: String { page }
+
+    public init(page: String, title: String, blob: String) {
+        self.page = page
+        self.title = title
+        self.blob = blob
+    }
+
+    init(wire: WirePin) {
+        self.init(page: wire.page, title: wire.title, blob: wire.blob)
+    }
+}
+
 public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     /// The agent's name, without status symbols, icons, or the project.
@@ -83,15 +105,17 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// The tool calls the running agent has started and not yet finished,
     /// oldest first: live state, never saved.
     public var tools: [ToolCall] = []
+    /// The pages pinned to the chat, in the order they were pinned; the last is the newest.
+    public var pins: [PagePin] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, title, state, group, master, read, createdMs, picture
+        case id, title, state, group, master, read, createdMs, picture, pins
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, read: UInt64 = 0, createdMs: Int64 = 0, picture: ChatPicture? = nil,
-        tools: [ToolCall] = []
+        tools: [ToolCall] = [], pins: [PagePin] = []
     ) {
         self.id = id
         self.title = title
@@ -102,13 +126,29 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.createdMs = createdMs
         self.picture = picture
         self.tools = tools
+        self.pins = pins
     }
 
     public init(wire: WireTopic) {
         self.init(
             id: wire.id, title: wire.title, state: AgentState(wire.state), group: wire.group,
             master: wire.master, read: UInt64(wire.read) ?? 0, createdMs: wire.created_ms,
-            picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)))
+            picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
+            pins: (wire.pins ?? []).map(PagePin.init(wire:)))
+    }
+
+    /// Saved chats keep their pins, so a resumed connection, which sends no
+    /// topics, still shows them; a chat saved without pins has none.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(String.self, forKey: .id), title: try values.decode(String.self, forKey: .title),
+            state: try values.decode(AgentState.self, forKey: .state),
+            group: try values.decodeIfPresent(String.self, forKey: .group),
+            master: try values.decode(Bool.self, forKey: .master), read: try values.decode(UInt64.self, forKey: .read),
+            createdMs: try values.decode(Int64.self, forKey: .createdMs),
+            picture: try values.decodeIfPresent(ChatPicture.self, forKey: .picture),
+            pins: try values.decodeIfPresent([PagePin].self, forKey: .pins) ?? [])
     }
 
     /// The newest call in flight while the agent runs, and how many others are.
@@ -116,6 +156,26 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         guard state == .running, let call = tools.last else { return nil }
         return (call, tools.count - 1)
     }
+
+    /// The pin of the page a blob holds: the same blob, or a later version of
+    /// the same page file.
+    public func pin(for blob: Blob) -> PagePin? {
+        pins.first { $0.blob == blob.id || (blob.pageName != nil && $0.page == blob.pageName) }
+    }
+}
+
+/// The sounds an agent's alert can make.
+public enum AlertSound: String, Codable, Sendable, CaseIterable {
+    case ping, chime, bell, alarm
+
+    public init(_ wire: WireAlertSound) {
+        self = AlertSound(rawValue: wire.rawValue) ?? .ping
+    }
+
+    /// The bundled sound's name without its `.wav`, as the server's push names it.
+    public var file: String { "alert-\(rawValue)" }
+
+    public var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 }
 
 public enum MessageKind: String, Codable, Sendable {
@@ -161,6 +221,15 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     public var aspectRatio: Double? {
         guard let width, let height, width > 0, height > 0 else { return nil }
         return Double(width) / Double(height)
+    }
+
+    /// An interactive page an agent linked.
+    public var isPage: Bool { mime == "text/html" }
+
+    /// A page's file name without `.html`, as pins name it.
+    public var pageName: String? {
+        guard isPage, let fileName, !fileName.isEmpty else { return nil }
+        return fileName.hasSuffix(".html") ? String(fileName.dropLast(5)) : fileName
     }
 }
 
@@ -264,8 +333,22 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var same: [String]?
     /// One response of a running turn, as `displayed` shows it.
     public var step: Bool?
+    /// An agent's alert, with the sound it makes.
+    public var alert: AlertSound?
+    /// The title of the page an owner message was sent from.
+    public var page: String?
 
     public var isHistory: Bool { history == true }
+
+    /// How long after an alert's time it may still sound.
+    public static let alertWindow: TimeInterval = 60
+
+    /// The sound an agent's alert makes when it arrives live at `now`: within
+    /// a minute of its time, never as transcript history.
+    public func liveAlert(at now: Date) -> AlertSound? {
+        guard from == .agent, !isHistory, let alert else { return nil }
+        return now.timeIntervalSince(date) <= Self.alertWindow ? alert : nil
+    }
 
     /// Shown between a prompt and its final reply: a turn's response or live progress.
     public var isInBetween: Bool { step == true || (format == .progress && !text.isEmpty) }
@@ -433,6 +516,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         question = wire.question
         links = wire.links
         same = wire.same
+        alert = wire.alert.map(AlertSound.init)
+        page = wire.page
     }
 
     /// A message frame's payload, when it is one.
@@ -457,6 +542,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             // A turn's newest reply, never its thinking; one that has only
             // thought so far says so.
             if isThinking == true { return "Thinking…" }
+            if alert != nil { return "🔔 \(text)" }
             let shown = responses.map { spoken($0).last ?? "Thinking…" } ?? text
             let line = shown.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             return line.replacingOccurrences(of: "**", with: "")
