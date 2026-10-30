@@ -3,7 +3,7 @@ import SwiftUI
 import WebKit
 
 /// An agent's interactive HTML page inside the chat: live and tappable, with
-/// a button to open it full screen.
+/// a menu to pin it to the chat and a button to open it full screen.
 struct PageCard: View {
     @Environment(AppModel.self) private var model
     let blob: Blob
@@ -13,12 +13,33 @@ struct PageCard: View {
 
     var body: some View {
         let page = PageRef(blob)
+        let pin = topic.flatMap { model.state.topics[$0]?.pin(for: blob) }
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "doc.richtext").foregroundStyle(.tint)
                 Text(page.title)
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
+                if pin != nil {
+                    Image(systemName: "pin.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Pinned")
+                }
                 Spacer(minLength: 0)
+                Menu {
+                    Button { full = true } label: {
+                        Label("Open Full Screen", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    if let topic {
+                        PinMenuButton(page: page, pin: pin, topic: topic)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 40, minHeight: 36)
+                }
+                .accessibilityLabel("Page actions")
+                .accessibilityIdentifier("page-menu")
                 Button { full = true } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.subheadline.weight(.semibold))
@@ -62,6 +83,26 @@ struct PageCard: View {
     }
 }
 
+/// Pin to Chat, or Unpin, for a page's menu.
+struct PinMenuButton: View {
+    @Environment(AppModel.self) private var model
+    let page: PageRef
+    let pin: PagePin?
+    let topic: String
+
+    var body: some View {
+        if let pin {
+            Button { Task { await model.unpin(pin, topic: topic) } } label: {
+                Label("Unpin", systemImage: "pin.slash")
+            }
+        } else {
+            Button { Task { await model.pin(page, topic: topic) } } label: {
+                Label("Pin to Chat", systemImage: "pin")
+            }
+        }
+    }
+}
+
 /// A page full screen, still interactive. After the page sends, a panel
 /// below it shows what was sent and the agent's answer as it comes.
 struct PageViewer: View {
@@ -73,6 +114,7 @@ struct PageViewer: View {
     @State private var sent: String?
 
     var body: some View {
+        let pin = topic.flatMap { model.state.topics[$0]?.pin(for: page.loadable) }
         NavigationStack {
             VStack(spacing: 0) {
                 BlobLoader(blob: page.loadable) { url, finished in
@@ -106,9 +148,29 @@ struct PageViewer: View {
             }
             // Below the bar, clear of its buttons; the app's own are under this cover.
             .overlay(alignment: .top) { ToastView() }
-            .navigationTitle(page.title)
+            .navigationTitle(pin?.title ?? page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let topic {
+                    ToolbarItem(placement: .topBarLeading) {
+                        if model.pinning.contains(pin?.blob ?? page.blob) {
+                            ProgressView()
+                        } else if let pin {
+                            // Lit while pinned, as toolbar toggles show their state.
+                            Button { Task { await model.unpin(pin, topic: topic) } } label: {
+                                Image(systemName: "pin.fill")
+                            }
+                            .accessibilityLabel("Unpin")
+                            .accessibilityIdentifier("page-unpin")
+                        } else {
+                            Button { Task { await model.pin(page, topic: topic) } } label: {
+                                Image(systemName: "pin")
+                            }
+                            .accessibilityLabel("Pin to Chat")
+                            .accessibilityIdentifier("page-pin")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }

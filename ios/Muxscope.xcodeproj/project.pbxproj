@@ -16,6 +16,7 @@
 		296A855FD57D4640C591C3CD /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07DA5A796A5398430F004D60 /* ChatView.swift */; };
 		3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B296681346AA7BA5A7560838 /* ProjectView.swift */; };
 		444EDC4610AA1D2D2900127F /* HomeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */; };
+		459C780CC8CF9D334D81A5A5 /* PinnedPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46EE59086ED1CC3104401589 /* PinnedPages.swift */; };
 		4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56923ECE9202866D0A11B2 /* TopicListView.swift */; };
 		54C76DE2E76098C26335CEE1 /* Accent.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE13AC499B1CAECEC4FE969 /* Accent.swift */; };
 		554F2AEF051209AFCC9B6DD7 /* LinkText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE12EAEF2AE27DD2C2204438 /* LinkText.swift */; };
@@ -65,6 +66,7 @@
 		245A99635447638EECE9CD04 /* AppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTests.swift; sourceTree = "<group>"; };
 		3F35C793765A895806471AEC /* MuxscopeKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MuxscopeKit; path = Packages/MuxscopeKit; sourceTree = SOURCE_ROOT; };
 		46AFF7C462168BABA2843C9E /* Media.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Media.swift; sourceTree = "<group>"; };
+		46EE59086ED1CC3104401589 /* PinnedPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedPages.swift; sourceTree = "<group>"; };
 		501EA88741B3CE4CC419D329 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		681ADABBC0EDB12B59791424 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		77AF0E3A3CA47F661DB315C9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
@@ -142,6 +144,7 @@
 				CF13CEA12F9642022B693B8C /* MessageRow.swift */,
 				8D00547046B8ED7E12A7F0F9 /* PageViews.swift */,
 				B18BDE941713A45EFF480E3B /* PairingView.swift */,
+				46EE59086ED1CC3104401589 /* PinnedPages.swift */,
 				B296681346AA7BA5A7560838 /* ProjectView.swift */,
 				A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */,
 				8896837EDC557B6434599A82 /* RootView.swift */,
@@ -342,6 +345,7 @@
 				A1963802716EA2B45EEA6F7E /* PageViews.swift in Sources */,
 				5AA8E8CC206F15633D80E40E /* Pages.swift in Sources */,
 				E83A951DEA1E8E270485E6C9 /* PairingView.swift in Sources */,
+				459C780CC8CF9D334D81A5A5 /* PinnedPages.swift in Sources */,
 				3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */,
 				C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */,
 				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,

@@ -57,6 +57,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var pictureData: [String: Data] = [:]
     /// History entries deleted in this run.
     nonisolated(unsafe) static var deleted: Set<String> = []
+    /// Pages pinned to each chat, in pin order, as the server keeps them.
+    nonisolated(unsafe) static var pins: [String: [JSON]] = [
+        "t-running": [page("page-retry")],
+        "t-coach": [page("page-training"), page("page-rest")],
+    ]
     /// Each page's saved value, by page name.
     nonisolated(unsafe) static var pageState: [String: JSON] = [
         "2026-10-31-training-log": ["sets": [["exercise": "Bench press", "kg": 60, "reps": 8]]]
@@ -190,11 +195,25 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(png.base64EncodedString())])
         case "page":
-            // As the server: a page's state lives beside it.
+            // As the server: pins answer with the chat's topic event; state lives beside the page.
             let args = frame["args"]
-            let name = Self.page(args["blob"].string ?? "")["page"].string ?? ""
+            let info = Self.page(args["blob"].string ?? "")
+            let name = info["page"].string ?? ""
             var reply: [String: JSON] = ["type": "page_result", "request": frame["request"], "ok": true]
+            var changed: String?
             switch frame["action"].string {
+            case "pin":
+                let topic = args["topic"].string ?? ""
+                if Self.pins[topic, default: []].count >= 10 {
+                    reply = ["type": "page_result", "request": frame["request"], "ok": false, "message": "A chat holds at most ten pins"]
+                } else if !Self.pins[topic, default: []].contains(where: { $0["page"].string == name }) {
+                    Self.pins[topic, default: []].append(info)
+                    changed = topic
+                }
+            case "unpin":
+                let topic = args["topic"].string ?? ""
+                Self.pins[topic]?.removeAll { $0["page"] == args["page"] }
+                changed = topic
             case "load":
                 reply["data"] = Self.pageState[name] ?? .null
             case "save":
@@ -203,6 +222,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 reply = ["type": "page_result", "request": frame["request"], "ok": false, "message": "Unknown page action"]
             }
             push(.object(reply))
+            if let changed { event(["type": "topic", "topic": snapshot()["topics"].array?.first { $0["id"].string == changed } ?? .null]) }
         case "tasks":
             push(MockPlanner.shared.tasks())
         case "task":
@@ -540,6 +560,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topic["avatar"] = pictures[id]
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
+        if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         return .object(topic)
     }
 

@@ -38,6 +38,10 @@ struct ChatView: View {
     @AppStorage(ChatView.toolsKey) private var showTools = true
     /// Folded runs opened in this chat.
     @State private var unfolded: Set<String> = []
+    /// A pinned page open full screen.
+    @State private var openPage: PageRef?
+    /// The list of the chat's pinned pages, opened from its bar.
+    @State private var pinsOpen = false
     static let foldKey = "foldResponses"
     static let thinkingKey = "showThinking"
     static let toolsKey = "showTools"
@@ -192,6 +196,20 @@ struct ChatView: View {
                     .transition(.scale.combined(with: .opacity))
                 }
             }
+            // Over the messages, below the bar it opens from, so nothing moves.
+            .overlay(alignment: .top) {
+                if pinsOpen, let topic, let pins = info?.pins, pins.count > 1 {
+                    PinnedPagesList(
+                        topic: topic, pins: pins,
+                        open: { pin in
+                            pinsOpen = false
+                            openPage = PageRef(pin)
+                        },
+                        close: { withAnimation(.snappy) { pinsOpen = false } }
+                    )
+                    .transition(.opacity)
+                }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     if finding != nil {
@@ -208,6 +226,18 @@ struct ChatView: View {
                     }
                     ConnectionBanner()
                     if let info, info.state == .approval { ApprovalBanner() }
+                    if let topic, let pins = info?.pins, !pins.isEmpty {
+                        PinnedPagesBar(
+                            pins: pins, expanded: pinsOpen && pins.count > 1,
+                            tap: {
+                                if pins.count == 1 {
+                                    openPage = PageRef(pins[0])
+                                } else {
+                                    withAnimation(.snappy) { pinsOpen.toggle() }
+                                }
+                            },
+                            unpin: { pin in Task { await model.unpin(pin, topic: topic) } })
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -248,6 +278,10 @@ struct ChatView: View {
             }
         }
         .sheet(item: $reading) { MessageReader(message: $0) }
+        .fullScreenCover(item: $openPage) { PageViewer(page: $0, topic: topic).environment(model) }
+        .onChange(of: info?.pins.count ?? 0) { _, count in
+            if count < 2 { pinsOpen = false }
+        }
         .sheet(isPresented: $photos) { ChatPhotos(images: chatImages) }
         .environment(\.chatImages, chatImages)
         .navigationTitle(title)

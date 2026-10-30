@@ -131,6 +131,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.state.topics.isEmpty)
     }
 
+    func testPagesPinToTheirChat() async throws {
+        let saved = MockSocket.pins
+        defer { MockSocket.pins = saved }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        XCTAssertEqual(model.state.topics["t-coach"]?.pins.map(\.title), ["Training log", "Rest timer"])
+        XCTAssertEqual(model.state.topics["t-running"]?.pins.map(\.title), ["Retry race"])
+        let retry = PageRef(blob: "page-retry", title: "Retry race", page: nil)
+        let pinned = await model.pin(retry, topic: "t-coach")
+        XCTAssertTrue(pinned)
+        let shown = await wait { model.state.topics["t-coach"]?.pins.count == 3 }
+        XCTAssertTrue(shown)
+        // Pinning again does nothing.
+        _ = await model.pin(retry, topic: "t-coach")
+        XCTAssertEqual(model.state.topics["t-coach"]?.pins.map(\.title), ["Training log", "Rest timer", "Retry race"])
+        let rest = try XCTUnwrap(model.state.topics["t-coach"]?.pins[1])
+        let unpinned = await model.unpin(rest, topic: "t-coach")
+        XCTAssertTrue(unpinned)
+        let gone = await wait { model.state.topics["t-coach"]?.pins.map(\.title) == ["Training log", "Retry race"] }
+        XCTAssertTrue(gone)
+        XCTAssertTrue(model.pinning.isEmpty)
+    }
+
     func testAPageSavesAndLoadsItsState() async {
         let saved = MockSocket.pageState
         defer { MockSocket.pageState = saved }
