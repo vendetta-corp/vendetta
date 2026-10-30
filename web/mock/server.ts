@@ -317,7 +317,7 @@ add({
   topic: "t7",
   from: "agent",
   ts: now - 48 * minute,
-  text: "Here is this week's plan, and a log for today. Tap **Log set** after each set; send it when you're done.\n\n[Weekly plan](file:///home/me/.local/state/muxscope/pages/2026-10-31-weekly-plan.html) · [Training log](file:///home/me/.local/state/muxscope/pages/2026-10-31-training-log.html)",
+  text: "Here is this week's plan, and a log for today. Tap **Log set** after each set; send it when you're done.\n\n[Weekly plan](https://arch.example.ts.net:8743/?page=2026-10-31-weekly-plan) · [Training log](https://arch.example.ts.net:8743/?page=2026-10-31-training-log)",
   blobs: [pageBlob(weeklyPlan, "2026-10-31-weekly-plan.html"), pageBlob(trainingLog, "2026-10-31-training-log.html")],
 });
 // An alert from earlier: it shows, and never sounds again.
@@ -326,6 +326,21 @@ topics.t7.pins = [
   { page: "2026-10-31-weekly-plan", title: "Weekly plan", blob: pageBlobId("2026-10-31-weekly-plan") },
   { page: "2026-10-31-training-log", title: "Training log", blob: pageBlobId("2026-10-31-training-log") },
 ];
+
+// A page in the pages folder that no chat carries: a link opens it without one.
+pageBlob(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Stretches</title><style>
+:root{color-scheme:light dark}body{margin:0;padding:20px;font:15px/1.45 system-ui,sans-serif}h1{font-size:20px;margin:0 0 12px}
+label{display:flex;gap:8px;align-items:center;min-height:36px}button{font:inherit;min-height:40px;padding:0 16px;margin-top:8px}
+</style></head><body><h1>Cool-down stretches</h1>
+<label><input type="checkbox" id="hips"> Hips, 60 seconds a side</label>
+<button id="done">Done</button><p id="status" role="status"></p>
+<script>
+const box = document.getElementById("hips");
+const say = (text) => (document.getElementById("status").textContent = text);
+muxscope.state.load().then((saved) => (box.checked = !!saved?.hips));
+box.addEventListener("change", () => muxscope.state.save({ hips: box.checked }).then(() => say("Saved"), (e) => say("Not saved: " + e.message)));
+document.getElementById("done").addEventListener("click", () => muxscope.send("Stretches done").then(() => say("Sent"), (e) => say("Not sent: " + e.message)));
+</script></body></html>`, "2026-10-31-stretches.html");
 
 /** A page's name: its file name without `.html`. */
 function pageNameOf(blobId: string): string | undefined {
@@ -923,6 +938,13 @@ function handle(ws: any, frame: J) {
           emit({ type: "topic", topic });
           return result({ ok: true });
         }
+        case "open": {
+          // A page by name, as `?page=` links name it: its current blob, title, and the chat it was sent in.
+          const blobId = typeof args.page === "string" ? pageBlobId(args.page) : undefined;
+          if (!blobId) return result({ ok: false, message: "No page has that name" });
+          const carrier = messages.findLast((m) => m.topic && topics[m.topic] && m.blobs?.some((b: J) => pageNameOf(b.id) === args.page));
+          return result({ ok: true, data: { blob: blobId, title: pageTitleOf(blobId), topic: carrier?.topic ?? null } });
+        }
         case "load": {
           const name = pageNameOf(args.blob);
           if (!name) return result({ ok: false, message: "That page is no longer available" });
@@ -1158,6 +1180,12 @@ Bun.serve({
         emit({ type: "message", message: add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Here is a page.", blobs: [page] }) });
         return new Response(page.id);
       });
+    }
+    if (url.pathname === "/say") {
+      // An agent's Markdown reply, as a live event.
+      const message = add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "" });
+      emit({ type: "message", message });
+      return new Response(message.id);
     }
     if (url.pathname === "/tools") {
       // A running agent's tool calls in flight change: `tools` is their JSON list, none when left out.

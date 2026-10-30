@@ -209,6 +209,21 @@ describe("pages", () => {
     ]);
   });
 
+  it("opens a page by name, bound to its chat, or says why not", async () => {
+    const { store, sent, receive } = connected();
+    const opening = store.openPageLink("2026-10-31-log");
+    expect(sent[0]).toMatchObject({ type: "page", action: "open", args: { page: "2026-10-31-log" } });
+    receive({ type: "page_result", request: sent[0].request, ok: true, data: { blob: "b9", title: "Training log", topic: "t7" } });
+    expect(await opening).toBe(true);
+    expect(store.linkedPage).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7" });
+    store.closeLinkedPage();
+    const missing = store.openPageLink("gone");
+    receive({ type: "page_result", request: sent[1].request, ok: false, message: "No page has that name" });
+    expect(await missing).toBe(false);
+    expect(store.linkedPage).toBeUndefined();
+    expect(store.toast).toMatchObject({ text: "No page has that name", error: true });
+  });
+
   it("shows a refused pin as an error", async () => {
     const { store, sent, receive } = connected();
     const refused = store.pinPage("t1", "b7");

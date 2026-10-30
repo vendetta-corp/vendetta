@@ -30,6 +30,7 @@ import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import { type AgentInfo, parseAgentInfo } from "../kit/usage";
 import { COMMANDS_TTL, type CommandList, parseCommands } from "../kit/commands";
 import { type AlertSound, soundFor } from "../kit/alerts";
+import { type OpenedPage, linkedPageName, parseOpened, withoutPageLink } from "../kit/pages";
 import { AlertPlayer } from "./alerts";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
@@ -222,6 +223,11 @@ export class AppStore {
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
   alertSounds: boolean = readLocal("alertSounds", true);
   readonly alerts = new AlertPlayer();
+  /** The page a `?page=<name>` link opened, full size over whatever shows. */
+  linkedPage?: OpenedPage;
+  /** A page the address names, opened once connected, even after pairing. */
+  private pageLink = linkedPageName(location.search);
+  private openingLink = false;
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
   /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
   commands: ReadonlyMap<string, ChatCommands> = new Map();
@@ -477,6 +483,7 @@ export class AppStore {
       // Agents may have changed while away: each chat asks again for its commands.
       this.dropCommands();
       this.sendPresence();
+      if (this.pageLink) void this.openPageLink(this.pageLink);
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
       this.refreshSchedules();
       if (this.state.personalHub || this.tasks) this.refreshTasks();
@@ -1204,6 +1211,46 @@ export class AppStore {
     }
     this.showToast(outcome.kind === "uncertain" ? `${outcome.message} Check the chat's pins.` : outcome.message, true);
     return false;
+  }
+
+  /**
+   * Opens a page by name full size, bound to the chat it was sent in, as a
+   * `?page=<name>` link asks. The address loses the parameter once it is
+   * open or refused; a dropped connection tries again on the next.
+   */
+  async openPageLink(name: string): Promise<boolean> {
+    if (this.openingLink) return false;
+    this.openingLink = true;
+    const outcome = await this.call("page", "open", { page: name }, 20);
+    this.openingLink = false;
+    if (outcome.kind === "uncertain") return false;
+    if (this.pageLink === name) {
+      this.pageLink = undefined;
+      if (linkedPageName(location.search) === name) history.replaceState(history.state, "", withoutPageLink(location.href));
+    }
+    const opened = outcome.kind === "done" ? parseOpened(name, outcome.value) : undefined;
+    if (!opened) {
+      this.showToast(outcome.kind === "failed" ? outcome.message : "The server sent a page this client cannot open", true);
+      return false;
+    }
+    this.linkedPage = opened;
+    this.changed();
+    return true;
+  }
+
+  /** Whether a web link points at this app or the server it pairs with, as agents link pages. */
+  isOwnOrigin(origin: string): boolean {
+    if (origin === location.origin) return true;
+    try {
+      return !!this.server && new URL(this.server.replace(/^ws/, "http")).origin === origin;
+    } catch {
+      return false;
+    }
+  }
+
+  closeLinkedPage() {
+    this.linkedPage = undefined;
+    this.changed();
   }
 
   /** A page's saved state, `null` before it saved any. */

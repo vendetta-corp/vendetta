@@ -3,6 +3,7 @@ import { AlertCircle, AppWindow, BellRing, Brain, Link, Loader2, Check, CheckChe
 import { memo, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
+import { pageLinkTarget, pageName } from "../kit/pages";
 import { type Plan, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
@@ -252,12 +253,20 @@ export const MessageRow = memo(function MessageRow({
   const canListen = !owner && !!spoken(message);
   const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
   const onLink: LinkHandler = (href) => {
-    if (!href.startsWith("file:")) return false;
-    // A page link opens the page the reply carries; other local paths go nowhere.
-    const name = decodeURIComponent(href.split("/").pop() ?? "");
-    const page = message.blobs.find((b) => isPage(b) && (b.fileName === name || !b.fileName));
-    if (page) window.dispatchEvent(new CustomEvent("muxscope-open-page", { detail: page.id }));
-    return true;
+    // A page link, `file://` or `?page=`, opens the page the reply carries;
+    // a web link to Muxscope opens the page it names. Other local paths go nowhere.
+    const target = pageLinkTarget(href);
+    if (!target) return href.startsWith("file:");
+    const page = message.blobs.find((b) => isPage(b) && (pageName(b) === target.name || (!target.web && !b.fileName)));
+    if (page) {
+      window.dispatchEvent(new CustomEvent("muxscope-open-page", { detail: page.id }));
+      return true;
+    }
+    if (target.web && target.origin && store.isOwnOrigin(target.origin)) {
+      void store.openPageLink(target.name);
+      return true;
+    }
+    return !target.web;
   };
 
   const items: MenuItem[] = [

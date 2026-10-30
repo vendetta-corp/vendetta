@@ -28,6 +28,55 @@ export function pinOf(pins: Pin[] | undefined, blob: { id: string; fileName?: st
   return pins?.find((pin) => (name ? pin.page === name : pin.blob === blob.id));
 }
 
+/** The page a `?page=<name>` address names, as agents link pages for the desktop. */
+export function linkedPageName(search: string): string | undefined {
+  const name = new URLSearchParams(search).get("page")?.trim();
+  return name || undefined;
+}
+
+/** The address without its `?page=` parameter, once the page it named is open. */
+export function withoutPageLink(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete("page");
+  return url.pathname + url.search + url.hash;
+}
+
+/**
+ * The page a link in a message names: a `file://` link's file without
+ * `.html`, or a web link's `?page=` parameter.
+ */
+export function pageLinkTarget(href: string): { name: string; web: boolean; origin?: string } | undefined {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol === "file:") {
+    const file = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+    return /\.html?$/i.test(file) ? { name: file.replace(/\.html?$/i, ""), web: false } : undefined;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  const name = linkedPageName(url.search);
+  return name ? { name, web: true, origin: url.origin } : undefined;
+}
+
+/** What `open` answers for a page by name: its current blob, title, and chat, if it has one. */
+export interface OpenedPage {
+  name: string;
+  blob: string;
+  title: string;
+  /** The chat it was sent in; `null` when none, so it cannot send. */
+  topic: string | null;
+}
+
+export function parseOpened(name: string, value: unknown): OpenedPage | undefined {
+  const fields = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  if (typeof fields.blob !== "string" || !fields.blob) return undefined;
+  const title = typeof fields.title === "string" && fields.title.trim() ? fields.title.trim() : pageTitle("", `${name}.html`);
+  return { name, blob: fields.blob, title, topic: typeof fields.topic === "string" && fields.topic ? fields.topic : null };
+}
+
 /** Pins newest first, as the strip lists them. */
 export function newestFirst(pins: Pin[]): Pin[] {
   return pins.slice().reverse();
