@@ -273,11 +273,14 @@ function reset() {
   for (const ws of sockets) ws.close();
 }
 
+/** The fixture chats' providers; others take turns. */
+const providers: Record<string, string> = { master: "claude", t1: "claude", t2: "codex", t3: "omp", t4: "claude", t5: "opencode", t6: "omp" };
+
 /** History as the server lists it: live first, running leading, then by activity; one entry per conversation. */
 const historyEntries = (): J[] => {
   const live = Object.values(topics)
     .filter((t) => !t.master)
-    .map((t, i) => ({ id: `history-live-${t.id}`, provider: ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id }))
+    .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id }))
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
   const ended = [
     // An agent still starting: no activity yet.
@@ -287,6 +290,61 @@ const historyEntries = (): J[] => {
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))].filter((e) => !deletedHistory.has(e.conversation_key));
 };
+
+/** What `agent_info` reads from each fixture agent's own records, as of `at`. */
+function agentInfo(topic: string, at: number): J {
+  const provider = providers[topic] ?? "claude";
+  const nothing = { provider, supported: true, as_of_ms: null, model: null, context: null, session: null, limits: [], plan: null, credits: null };
+  switch (topic) {
+    case "master":
+    case "t1":
+      // Claude: the model and effort from its settings, plan limits from its status line.
+      return {
+        provider,
+        supported: true,
+        as_of_ms: at - 2 * minute,
+        model: { id: "claude-opus-5-5", name: "Opus 5.5", provider: null, effort: "xhigh", detail: "thinking summarized" },
+        context: { used: 713_695, window: 1_000_000 },
+        session: { input: 12_000, output: 340_000, cache_read: 51_000_000, cache_write: 900_000, reasoning: 120_000, cost_usd: null, responses: 3848 },
+        limits: [
+          { name: "5-hour", scope: null, used_percent: 5, window_minutes: 300, resets_at_ms: at + (2 * 60 + 14) * minute + 30_000, as_of_ms: at - 5 * minute },
+          { name: "Weekly", scope: "Opus", used_percent: 61, window_minutes: 10_080, resets_at_ms: at + (3 * 24 + 4) * 60 * minute + 30_000, as_of_ms: at - 5 * minute },
+        ],
+        plan: "max 20x",
+        credits: null,
+      };
+    case "t2":
+      // Codex: its own rate-limit records, plan, and credits.
+      return {
+        provider,
+        supported: true,
+        as_of_ms: at - 1 * minute,
+        model: { id: "gpt-5.5-codex", name: "GPT-5.5 Codex", provider: null, effort: "high", detail: "summaries auto" },
+        context: { used: 182_340, window: 272_000 },
+        session: { input: 2_140_000, output: 84_200, cache_read: 9_800_000, cache_write: 0, reasoning: 41_000, cost_usd: null, responses: 212 },
+        limits: [
+          { name: "5-hour", scope: null, used_percent: 37, window_minutes: 300, resets_at_ms: at + (1 * 60 + 5) * minute + 30_000, as_of_ms: at - 1 * minute },
+          { name: "Weekly", scope: null, used_percent: 88, window_minutes: 10_080, resets_at_ms: at + 2 * 24 * 60 * minute + 30_000, as_of_ms: at - 1 * minute },
+        ],
+        plan: "pro",
+        credits: { balance: "12.40", unlimited: false },
+      };
+    case "t3":
+      // OMP: the model it routes to and the session's cost; no window recorded.
+      return {
+        provider,
+        supported: true,
+        as_of_ms: at - 12 * minute,
+        model: { id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", effort: "medium", detail: null },
+        context: { used: 48_210, window: null },
+        session: { input: 310_500, output: 22_800, cache_read: 1_200_000, cache_write: 64_000, reasoning: null, cost_usd: 1.23, responses: 57 },
+        limits: [],
+        plan: null,
+        credits: null,
+      };
+  }
+  return providers[topic] === "opencode" ? { provider, supported: false } : nothing;
+}
 
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 function overview(): J {
@@ -720,6 +778,14 @@ function handle(ws: any, frame: J) {
           emit({ type: "topic", topic });
           return ok({});
         }
+        case "info": {
+          // As the server: a chat with no conversation behind it is refused before anything runs.
+          const topic = frame.args?.topic;
+          if (typeof topic !== "string" || !topics[topic]) {
+            return out(ws, JSON.stringify({ type: "error", code: "request", request: "agents", id: frame.request ?? null, message: "That chat has no conversation" }));
+          }
+          return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()) });
+        }
         case "overview":
           return ok(overview());
         case "create": {
@@ -816,7 +882,13 @@ Bun.serve({
     }
     if (url.pathname === "/fail") {
       // Refuses a request, as "<type>.<action>", with the given message; a narration ("narrate") first sends `after` pieces.
-      failures[url.searchParams.get("request") ?? ""] = { message: url.searchParams.get("message") ?? "Refused", after: Number(url.searchParams.get("after") ?? 0) };
+      const key = url.searchParams.get("request") ?? "";
+      // `clear` lets it through again.
+      if (url.searchParams.has("clear")) {
+        delete failures[key];
+        return new Response("cleared");
+      }
+      failures[key] = { message: url.searchParams.get("message") ?? "Refused", after: Number(url.searchParams.get("after") ?? 0) };
       return new Response("failing");
     }
     if (new URL(request.url).pathname === "/hub-task") {
