@@ -87,11 +87,14 @@ where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
-sharing one with a live message is the same message, `alert`, and `page`.
-`alert` (`ping`, `chime`, `bell`, or `alarm`) marks an agent's alert: clients
-play that sound when the message arrives as a live event no more than a minute
-after its `ts`, even with notifications muted, and never for a snapshot or
-history copy. `page` is the title of the page an owner message was sent from. Clients derive what agent
+sharing one with a live message is the same message, `alert`, `page`, and
+`timer`. `alert` (`ping`, `chime`, `bell`, or `alarm`) marks an agent's alert:
+clients play that sound when a live `message` or `edit` event first brings it,
+no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
+even with notifications muted, and never for a snapshot or history copy.
+`page` is the title of the page an owner message was sent from. `timer`
+`{id,ends_ms,state}` is an agent's countdown: clients count down to `ends_ms`
+while `state` is `running`; `done` and `cancelled` end it. Clients derive what agent
 text reads aloud when they read it, as `fixtures/speakable.json` shows.
 
 The server prepares what clients show:
@@ -142,6 +145,7 @@ with the state clients must reach.
 | `narrate {request, text}` | `narration_part {request, index, mime, data, length}` per piece, then `narration_result {request, ok, parts?, message?}` |
 | `agents {request, action, args?}` | later `agents_result` |
 | `page {request, action, args}` | `page_result {request, ok, data?, message?}` |
+| `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `ping` | `pong` |
 
 `mentions` lists the agent chats (`{kind:"agent", id}`) and hub tasks
@@ -349,7 +353,13 @@ each page this script API:
 ### Alerts
 
 An agent sounds an alert with `muxscope alert TEXT [--in DURATION | --at TIME]
-[--sound ping|chime|bell|alarm]`, now or up to a day ahead. When it is due, its
-chat gets an agent message with that text and `alert` set, which counts as
-unread, and devices not in the foreground get a time-sensitive push with the
-alert's sound.
+[--sound ping|chime|bell|alarm]`, now or up to a day ahead, or starts a
+countdown with `muxscope timer DURATION [TEXT]`, which is the same alert set
+`--in DURATION`. An alert due now is an agent message with that text and
+`alert` set, which counts as unread. One due ten seconds or more ahead is a
+timer: its chat gets the message at once with `timer` `running`, quietly; when
+it is due, an `edit` sets `timer.state` `done` and `alert`, and counts it
+unread. Either way, devices not in the foreground get a time-sensitive push
+with the alert's sound when it is due. The owner cancels a running timer with
+`timer {action:"cancel", id}` and the agent with `muxscope alert --cancel ID`;
+an `edit` then sets `cancelled`, and nothing sounds.

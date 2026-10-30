@@ -186,6 +186,26 @@ public enum WireAlertSound: String, Codable, Equatable, Sendable {
 	case alarm
 }
 
+public enum WireTimerState: String, Codable, Equatable, Sendable {
+	case running
+	case done
+	case cancelled
+}
+
+/// A countdown an agent set: the alert it ends with sounds at `ends_ms`.
+public struct WireTimer: Codable, Equatable, Sendable {
+	/// The alert's ID, which `timer` requests name.
+	public let id: String
+	public let ends_ms: Int64
+	public let state: WireTimerState
+
+	public init(id: String, ends_ms: Int64, state: WireTimerState) {
+		self.id = id
+		self.ends_ms = ends_ms
+		self.state = state
+	}
+}
+
 public struct WireMessage: Codable, Equatable, Sendable {
 	public let id: String
 	/// Absent for the root chat.
@@ -225,8 +245,11 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let alert: WireAlertSound?
 	/// The title of the page an owner message was sent from.
 	public let page: String?
+	/// An agent's timer: a countdown to an alert, edited when it rings or
+	/// is cancelled.
+	public let timer: WireTimer?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -253,6 +276,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.same = same
 		self.alert = alert
 		self.page = page
+		self.timer = timer
 	}
 }
 

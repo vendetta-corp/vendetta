@@ -88,6 +88,16 @@ export type Outcome = "accepted" | "rejected";
 /** The sounds an agent's alert can make. */
 export type AlertSound = "ping" | "chime" | "bell" | "alarm";
 
+export type TimerState = "running" | "done" | "cancelled";
+
+/** A countdown an agent set: the alert it ends with sounds at `ends_ms`. */
+export interface Timer {
+	/** The alert's ID, which `timer` requests name. */
+	id: string;
+	ends_ms: number;
+	state: TimerState;
+}
+
 export interface Message {
 	id: string;
 	/** Absent for the root chat. */
@@ -131,6 +141,11 @@ export interface Message {
 	alert?: AlertSound;
 	/** The title of the page an owner message was sent from. */
 	page?: string;
+	/**
+	 * An agent's timer: a countdown to an alert, edited when it rings or
+	 * is cancelled.
+	 */
+	timer?: Timer;
 }
 
 export interface Group {
