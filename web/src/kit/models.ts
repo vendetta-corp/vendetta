@@ -1,6 +1,7 @@
 // Local views of the app protocol's generated wire types (wire.ts).
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
+import { type Timer, parseTimer } from "./timers";
 import { speakable } from "./speakable";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -237,6 +238,8 @@ export interface Message {
   alert?: Wire.AlertSound;
   /** The title of the page an owner message was sent from. */
   page?: string;
+  /** An agent's countdown to its alert, edited when it rings or is cancelled. */
+  timer?: Timer;
   /** What it reads aloud: the prose of its text, or of each response. */
   /** One response of a running turn, as `displayed` shows it. */
   step?: boolean;
@@ -273,6 +276,7 @@ export function fromWire(message: Wire.Message): Message {
     same: message.same,
     alert: message.from === "agent" ? alertSound(message.alert) : undefined,
     page: message.from === "owner" ? message.page || undefined : undefined,
+    timer: message.from === "agent" ? parseTimer(message.timer) : undefined,
   };
 }
 

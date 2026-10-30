@@ -17,6 +17,7 @@ import {
   str,
 } from "./models";
 import type { Launch } from "./support";
+import { isQuiet } from "./timers";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 
@@ -89,6 +90,8 @@ export type Effect =
   | { type: "sendFailed"; clientId: string; message: string }
   | { type: "sent"; clientId: string; id: string }
   | { type: "incoming"; message: Message }
+  /** A live message or edit first brought an agent's alert, as a timer that rang. */
+  | { type: "alerted"; message: Message }
   | { type: "blob"; id: string; mime: string; data: string; fileName?: string }
   | { type: "tasks"; list: TaskList }
   | { type: "requestFailed"; request: string; message: string }
@@ -173,7 +176,8 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
     case "schedule_result":
     case "task_result":
     case "agents_result":
-    case "page_result": {
+    case "page_result":
+    case "timer_result": {
       const request = str(f.request);
       if (!request) return [state, []];
       const type = str(f.type);
@@ -294,12 +298,13 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
     }
     case "message": {
       const message = fromWire(f.message as unknown as Wire.Message);
-      const isNew = !find(state, message.topic, message.id);
+      const previous = find(state, message.topic, message.id);
       const next = upsert(state, message);
-      if (message.from === "agent" && isNew && !isBlank(message) && !message.history) {
-        return [next, [{ type: "incoming", message }]];
-      }
-      return [next, []];
+      const effects: Effect[] = [];
+      // A timer counts as news only once it rings.
+      if (message.from === "agent" && !previous && !isBlank(message) && !message.history && !isQuiet(message.timer)) effects.push({ type: "incoming", message });
+      if (bringsAlert(previous, message)) effects.push({ type: "alerted", message });
+      return [next, effects];
     }
     case "messages": {
       // A revived conversation's transcript, all at once; never incoming.
@@ -307,8 +312,11 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       for (const message of Array.isArray(f.messages) ? (f.messages as unknown as Wire.Message[]) : []) next = upsert(next, fromWire(message));
       return [next, []];
     }
-    case "edit":
-      return [upsert(state, fromWire(f.message as unknown as Wire.Message)), []];
+    case "edit": {
+      const message = fromWire(f.message as unknown as Wire.Message);
+      const previous = find(state, message.topic, message.id);
+      return [upsert(state, message), bringsAlert(previous, message) ? [{ type: "alerted", message }] : []];
+    }
     case "buttons_cleared": {
       const messageId = id(f.id);
       if (!messageId) return [state, []];
@@ -347,6 +355,11 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
 }
 
 // MARK: Messages
+
+/** An agent's alert this live message or edit brings for the first time, as when a timer rings. */
+function bringsAlert(previous: Message | undefined, message: Message): boolean {
+  return message.from === "agent" && !!message.alert && !message.history && !previous?.alert;
+}
 
 /** Content keys of the messages held, newest first: a snapshot leaves out
  *  transcript history the client already has. */
@@ -539,7 +552,7 @@ export function markAllRead(state: ChatState, topic?: string): [ChatState, numbe
 
 export function unread(state: ChatState, topic?: string): number {
   const read = readMarker(state, topic);
-  return (state.messages[key(topic)] ?? []).filter((m) => m.from === "agent" && !m.history && numericId(m) > read).length;
+  return (state.messages[key(topic)] ?? []).filter((m) => m.from === "agent" && !m.history && !isQuiet(m.timer) && numericId(m) > read).length;
 }
 
 /** Unread across agent chats and Master; the root command chat is not shown. */

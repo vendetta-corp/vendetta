@@ -102,7 +102,10 @@ describe("messages from pages and alerts", () => {
     const [, historyEffects] = chat.apply(state, { type: "messages", seq: 2, messages: [{ ...fresh, id: "10", history: true }] });
     expect(historyEffects).toEqual([]);
     const [, live] = chat.apply(state, { type: "message", seq: 3, message: { ...fresh, id: "11" } });
-    expect(live).toMatchObject([{ type: "incoming", message: { id: "11", alert: "bell" } }]);
+    expect(live).toMatchObject([
+      { type: "incoming", message: { id: "11", alert: "bell" } },
+      { type: "alerted", message: { id: "11", alert: "bell" } },
+    ]);
   });
 
   it("has four distinct sounds, the alarm the most insistent", () => {

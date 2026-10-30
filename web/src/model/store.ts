@@ -542,12 +542,16 @@ export class AppStore {
         case "sent":
           this.settlePageSend(effect.clientId, { kind: "done", value: effect.id });
           break;
-        case "incoming": {
+        case "incoming":
           this.voiceMode?.received(effect.message);
+          if (this.isViewing(effect.message.topic)) this.markRead(effect.message.topic);
+          // An alert that sounds says so itself.
+          else if (!soundFor(effect.message, Date.now())) this.notify(effect.message);
+          break;
+        case "alerted": {
           const sound = soundFor(effect.message, Date.now());
           if (sound) this.alert(effect.message, sound);
           if (this.isViewing(effect.message.topic)) this.markRead(effect.message.topic);
-          else if (!sound) this.notify(effect.message);
           break;
         }
         case "blob": {
@@ -1251,6 +1255,14 @@ export class AppStore {
   closeLinkedPage() {
     this.linkedPage = undefined;
     this.changed();
+  }
+
+  /** Cancels an agent's running timer; its message's edit then shows it cancelled. False after a failure, which is a toast. */
+  async cancelTimer(id: string): Promise<boolean> {
+    const outcome = await this.request({ type: "timer", action: "cancel", id }, 20);
+    if (outcome.kind === "done") return true;
+    this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The timer may still ring.` : outcome.message, true);
+    return false;
   }
 
   /** A page's saved state, `null` before it saved any. */
