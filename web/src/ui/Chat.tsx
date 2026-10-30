@@ -2,7 +2,7 @@
 import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Gauge, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, displayed, foldingResponses, groupingImages, images, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
+import { type ChatRow, type Message, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
@@ -76,6 +76,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const speakingHere = useApp((s) => !!s.speaker.current && s.speaker.current.topic === topic);
   const foldResponses = useApp((s) => s.foldResponses);
   const showThinking = useApp((s) => s.showThinking);
+  const showCurrentTools = useApp((s) => s.showCurrentTools);
   /** Folded runs opened in this chat. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [replyTo, setReplyTo] = useState<Message>();
@@ -429,7 +430,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
         {topic && hasQueue && <QueueBar topic={topic} />}
-        {running && <WorkingBar status={status} accessory={!voiceHere ? <ComposerModes topic={topic} queueMode={queueMode} setQueueMode={setQueueMode} compact /> : undefined} />}
+        {running && <WorkingBar status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere ? <ComposerModes topic={topic} queueMode={queueMode} setQueueMode={setQueueMode} compact /> : undefined} />}
         {voiceHere ? (
           <VoicePanel />
         ) : (

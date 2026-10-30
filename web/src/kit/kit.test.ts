@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
 import { blocks } from "./markdown";
-import { type Message, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken } from "./models";
+import { type Message, currentTool, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, inFlight, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken, toolText } from "./models";
 import { questionCard } from "./question";
 import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
 import { parseRuns, parseStatus } from "./schedules";
@@ -632,6 +632,49 @@ describe("starting agents", () => {
       ["muxscope", 2, []],
     ]);
     expect(placed.master).toBe(tree.master);
+  });
+});
+
+describe("tools in flight", () => {
+  const bash = { name: "Bash", detail: "cargo test" };
+  const read = { name: "Read", detail: "src/ui.rs" };
+
+  it("reads each call's name and detail, and leaves out calls without a name", () => {
+    const base = topic("t1", "tests", "running", "g1");
+    expect(fromWireTopic({ ...base, tools: [bash, { name: "Glob" }] }).tools).toEqual([bash, { name: "Glob" }]);
+    expect(fromWireTopic({ ...base, tools: [{ name: " " }, { name: "Grep", detail: "" }] as Wire.ToolCall[] }).tools).toEqual([{ name: "Grep" }]);
+    expect("tools" in fromWireTopic(base)).toBe(false);
+    expect("tools" in fromWireTopic({ ...base, tools: [] })).toBe(false);
+  });
+
+  it("follows a running chat's calls through snapshots and topic events", () => {
+    let state = step(chat.emptyState(), { ...snapshot, topics: [{ ...topic("t1", "tests", "running", "g1"), tools: [bash] }, topic("t3", "cart", "idle", "g2")] });
+    const messages = state.messages.t1;
+    expect(inFlight(state.topics.t1)).toEqual([bash]);
+    state = step(state, { type: "topic", seq: 6, topic: { ...topic("t1", "tests", "running", "g1"), tools: [bash, read] } });
+    expect(inFlight(state.topics.t1)).toEqual([bash, read]);
+    // Each finished, the next topic event has none.
+    state = step(state, { type: "topic", seq: 7, topic: topic("t1", "tests", "running", "g1") });
+    expect(inFlight(state.topics.t1)).toEqual([]);
+    expect(state.topics.t1.tools).toBeUndefined();
+    // Never messages: calls leave the chat's history as it was.
+    expect(state.messages.t1).toBe(messages);
+  });
+
+  it("are none unless the chat is running", () => {
+    const state = step(chat.emptyState(), { ...snapshot, topics: [{ ...topic("t1", "tests", "running", "g1"), tools: [bash] }] });
+    expect(inFlight({ ...state.topics.t1, state: "idle" })).toEqual([]);
+    // A chat read as starting while it resumes shows none.
+    expect(inFlight(chat.starting(state, ["t1"]).topics.t1)).toEqual([]);
+    expect(inFlight(undefined)).toEqual([]);
+  });
+
+  it("shows the newest call and how many more are in flight", () => {
+    expect(currentTool([])).toBeUndefined();
+    expect(currentTool([bash])).toEqual({ call: bash, more: 0 });
+    expect(currentTool([bash, read])).toEqual({ call: read, more: 1 });
+    expect(toolText(bash)).toBe("Bash(cargo test)");
+    expect(toolText({ name: "Glob" })).toBe("Glob");
   });
 });
 

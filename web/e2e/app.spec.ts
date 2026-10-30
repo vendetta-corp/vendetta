@@ -20,6 +20,12 @@ async function open(page: Page, route = "#/", prefs: Record<string, string> = {}
 
 const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });
 
+/** The running agent's tool calls in flight, as the server's next topic event lists them. */
+async function inFlight(topic: string, tools: { name: string; detail?: string }[]) {
+  const response = await fetch(`${MOCK}/tools?topic=${topic}&tools=${encodeURIComponent(JSON.stringify(tools))}`);
+  expect(response.ok).toBe(true);
+}
+
 test("pairs with a code and shows the chat list", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
@@ -147,6 +153,121 @@ test("shows the agent's thinking set apart, never to listen to, and hides it fro
   await expect(master.locator(".folded")).toHaveCount(0);
   await page.goto("/#/settings");
   await expect(page.getByRole("switch", { name: "Show thinking" })).toHaveAttribute("aria-checked", "false");
+});
+
+test("shows the running agent's current tool call in its working line as calls start and finish", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  const working = chat.locator(".working");
+  const tool = working.locator(".working__tool");
+  const scroller = chat.locator(".chat__scroll");
+  await expect(tool.locator(".tool-line__name")).toHaveText("Bash");
+  await expect(tool.locator(".tool-line__detail")).toHaveText("(bun run e2e --grep 'working line')");
+  await expect(tool.locator(".tool-line__more")).toHaveCount(0);
+  // Beside the plan's progress, not in place of it.
+  await expect(working.locator(".working__label")).toHaveText("Working");
+  await expect(working.locator(".working__step")).toHaveText("Composer and voice notes");
+  await page.waitForTimeout(1000);
+  const height = (await working.boundingBox())!.height;
+  const atEnd = () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  expect(await atEnd()).toBeLessThan(2);
+
+  // A second call starts: the newest shows, with how many more are in flight.
+  await inFlight("t1", [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }, { name: "Read", detail: "src/ui.rs" }]);
+  await expect(tool.locator(".tool-line__name")).toHaveText("Read");
+  await expect(tool.locator(".tool-line__detail")).toHaveText("(src/ui.rs)");
+  await expect(tool.locator(".tool-line__more")).toHaveText("+1 more");
+  await expect(tool).toHaveAttribute("title", "Bash(bun run e2e --grep 'working line')\nRead(src/ui.rs)");
+  // The older one finishes; a call without a detail shows its name alone.
+  await inFlight("t1", [{ name: "Read", detail: "src/ui.rs" }, { name: "TodoWrite" }]);
+  await expect(tool.locator(".tool-line__name")).toHaveText("TodoWrite");
+  await expect(tool.locator(".tool-line__detail")).toHaveCount(0);
+  // However long, it stays one line, so the chat above never moves.
+  await inFlight("t1", [{ name: "Bash", detail: "cargo test --workspace --locked -- --nocapture ".repeat(8).trim() }]);
+  await expect(tool.locator(".tool-line__name")).toHaveText("Bash");
+  await expect(tool.locator(".tool-line__detail")).toHaveCSS("text-overflow", "ellipsis");
+  expect((await working.boundingBox())!.height).toBe(height);
+  expect(await atEnd()).toBeLessThan(2);
+  // Nothing in flight: the line reads as before.
+  await inFlight("t1", []);
+  await expect(tool).toHaveCount(0);
+  await expect(working.locator(".working__toggle")).not.toHaveClass(/has-tool/);
+  await expect(working.locator(".working__step")).toHaveText("Composer and voice notes");
+  expect((await working.boundingBox())!.height).toBe(height);
+  expect(await atEnd()).toBeLessThan(2);
+
+  // On a phone the call takes the line, beside the dots, and the height holds as calls come and go.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(working.locator(".working__step")).toBeVisible();
+  const narrow = (await working.boundingBox())!.height;
+  await inFlight("t1", [{ name: "Edit", detail: "web/src/ui/Bars.tsx" }, { name: "Bash", detail: "bun run check && bun run test && bun run e2e" }]);
+  await expect(tool.locator(".tool-line__name")).toHaveText("Bash");
+  await expect(working.locator(".dots")).toBeVisible();
+  for (const part of [".working__label", ".working__count", ".working__step"]) await expect(working.locator(part)).toBeHidden();
+  expect((await working.boundingBox())!.height).toBe(narrow);
+  const line = (await working.locator(".working__line").boundingBox())!;
+  const shown = (await tool.boundingBox())!;
+  expect(shown.x + shown.width).toBeLessThanOrEqual(line.x + line.width);
+  await inFlight("t1", []);
+  await expect(tool).toHaveCount(0);
+  for (const part of [".working__label", ".working__count", ".working__step"]) await expect(working.locator(part)).toBeVisible();
+  expect((await working.boundingBox())!.height).toBe(narrow);
+  expect(await atEnd()).toBeLessThan(2);
+});
+
+test("hides the current tool call from Settings for this browser", async ({ page }) => {
+  await open(page, "#/settings");
+  const toggle = page.getByRole("switch", { name: "Show current tools" });
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await page.goto("/#/topic/t1");
+  const working = page.getByRole("main", { name: "Web client parity" }).locator(".working");
+  await expect(working.locator(".working__step")).toHaveText("Composer and voice notes");
+  await expect(working.locator(".working__tool")).toHaveCount(0);
+  await expect(working.locator(".working__toggle")).not.toHaveClass(/has-tool/);
+  // Calls that start meanwhile stay hidden, and the choice holds after a reload.
+  await inFlight("t1", [{ name: "Read", detail: "src/ui.rs" }]);
+  await page.reload();
+  await expect(working.locator(".working__step")).toHaveText("Composer and voice notes");
+  await expect(working.locator(".working__tool")).toHaveCount(0);
+  // Turned back on, the call in flight shows at once.
+  await page.goto("/#/settings");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await page.goto("/#/topic/t1");
+  await expect(working.locator(".working__tool .tool-line__name")).toHaveText("Read");
+});
+
+test("shows tool calls in flight only in the open chat's working line", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const needle = "tool-needle-7f3a";
+  await inFlight("t1", [{ name: "Grep", detail: needle }]);
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  await expect(chat.locator(".working__tool")).toContainText(needle);
+  // Not in the chat list, the messages, or the details beside them.
+  await expect(page.locator(".sidebar")).not.toContainText(needle);
+  await expect(chat.locator(".chat__scroll")).not.toContainText(needle);
+  await expect(page.locator(".inspector")).toBeVisible();
+  await expect(page.locator(".inspector")).not.toContainText(needle);
+  // Searching never finds one.
+  const search = page.getByLabel("Search chats and messages");
+  await search.fill(needle);
+  await expect(row(page, "Web client parity")).toHaveCount(0);
+  await expect(page.locator(".hit")).toHaveCount(0);
+  await search.fill("");
+  await expect(row(page, "Web client parity")).toBeVisible();
+  // Nor does another chat, the overview, or history.
+  await row(page, "Checkout copy").click();
+  await expect(page.getByRole("main", { name: "Checkout copy" })).toBeVisible();
+  await expect(page.locator(".working")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(needle);
+  await page.goto("/#/");
+  await expect(page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Working" }).getByText("Web client parity")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(needle);
+  await page.getByRole("radio", { name: "History" }).click();
+  await expect(page.locator(".sidebar")).toContainText("Web client parity");
+  await expect(page.locator("body")).not.toContainText(needle);
 });
 
 test("keeps a draft per chat across navigation and reloads", async ({ page }) => {

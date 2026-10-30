@@ -2189,6 +2189,7 @@ button.thinking__label {
   color: var(--color-live);
 }
 .tool-line__name {
+  flex: none;
   font-weight: 600;
 }
 .tool-line__name + .tool-line__detail {
@@ -2202,6 +2203,12 @@ button.thinking__label {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+.tool-line__more {
+  flex: none;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-muted);
 }
 
 /* Media */
@@ -2671,6 +2678,7 @@ button.thinking__label {
 
 .working {
   padding: var(--space-2xs) var(--space-md);
+  container: working / inline-size;
 }
 .working__line {
   display: flex;
@@ -2711,7 +2719,31 @@ button.thinking__label {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The tool call in flight keeps the line one line: the plan's step gives way
+   first, down to what the tool leaves it, and on narrower screens goes. */
+.working__toggle.has-tool .working__step {
+  flex: 0 100 auto;
+}
+.working__tool {
+  flex: 0 1 auto;
+  max-width: 65%;
+}
+@container working (max-width: 720px) {
+  .working__toggle.has-tool .working__step {
+    display: none;
+  }
+  .working__tool {
+    max-width: none;
+  }
+}
+/* On a phone the call takes the word and the progress's place; the dots still say it works. */
+@container working (max-width: 480px) {
+  .working__toggle.has-tool :is(.working__label, .working__count) {
+    display: none;
+  }
+}
 .working__chevron {
+  flex: none;
   margin-left: auto;
   color: var(--color-muted);
   transition: transform var(--dur-short) var(--ease-out);

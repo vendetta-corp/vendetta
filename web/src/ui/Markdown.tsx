@@ -129,15 +129,22 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
   );
 }
 
-export function ToolLine({ name, detail }: { name: string; detail?: string }) {
+/** A tool call, as Claude Code shows it: `⏺ Bash(cargo test)`; `more` counts other calls in flight beside it. */
+export function ToolLine({ name, detail, more = 0, title, className }: { name: string; detail?: string; more?: number; title?: string; className?: string }) {
   return (
-    <div className="tool-line" title={detail ? `${name}(${detail})` : name}>
+    <span className={cx("tool-line", className)} title={title ?? (detail ? `${name}(${detail})` : name)}>
       <svg className="tool-line__dot" width="8" height="8" viewBox="0 0 8 8" aria-hidden>
         <circle cx="4" cy="4" r="4" fill="currentColor" />
       </svg>
       <span className="tool-line__name">{name}</span>
       {detail !== undefined && <span className="tool-line__detail">({detail})</span>}
-    </div>
+      {more > 0 && (
+        <span className="tool-line__more num">
+          +{more}
+          <span className="visually-hidden"> more</span>
+        </span>
+      )}
+    </span>
   );
 }
 
