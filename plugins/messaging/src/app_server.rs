@@ -860,9 +860,10 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
 }
 
 /// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
-/// chat's pins, and every device gets its `topic` event; `load {blob}` and
-/// `save {blob, data}` read and replace the page's saved JSON. Only `load`
-/// answers with data, the saved value or `null`.
+/// chat's pins, and every device gets its `topic` event; `open {page}`
+/// answers with the page's current blob, title, and chat; `load {blob}` and
+/// `save {blob, data}` read and replace the page's saved JSON, `load`
+/// answering with the saved value or `null`.
 fn page_request(shared: &Shared, action: Option<&str>, args: &Value) -> Result<Option<Value>> {
     let text = |key: &str| args[key].as_str().with_context(|| format!("Missing {key}"));
     match action {
@@ -879,6 +880,7 @@ fn page_request(shared: &Shared, action: Option<&str>, args: &Value) -> Result<O
             shared.hub.changed.notify_all();
             Ok(None)
         }
+        Some("open") => shared.hub.lock().open_page(text("page")?).map(Some),
         Some("load") => {
             let pages = shared.hub.lock().pages.clone();
             crate::app::load_page_state(&pages, text("blob")?).map(Some)

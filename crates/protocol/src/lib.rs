@@ -7,6 +7,7 @@ mod dictation;
 mod keys;
 mod master;
 mod messages;
+mod pages;
 pub mod process;
 mod provider;
 mod questions;
@@ -34,6 +35,7 @@ pub use messages::{
     MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, THINKING, inside_thinking,
     trim_progress,
 };
+pub use pages::{linked_page, page_link, web_base};
 pub use provider::Provider;
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,

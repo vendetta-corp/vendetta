@@ -309,9 +309,18 @@ the end of a reply. A final reply's links to `.html` files inside that folder
 (at most three, up to 2 MiB each, rechecked when sent) arrive as blobs with
 `mime: "text/html"` on the message; other transports keep the link. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
-restarts or drops it from memory, until the file changes. Clients
-render pages without network access or storage of their own, and give each
-page this script API:
+restarts or drops it from memory, until the file changes.
+
+A page's web link is `<web base>/?page=<name>`: `<web base>` is
+`[plugins.messaging.app] public_url` as an origin, `wss://` read as `https://`
+(`ws://` as `http://`) and its path dropped, and `<name>` the file name without
+`.html`, URL-encoded; `muxscope page link FILE` prints it. In a final reply, a
+web link with exactly that base, written as a Markdown link or bare, attaches
+its page as a `file://` link does, with the same limits. The web client opens
+such a link with `open`.
+
+Clients render pages without network access or storage of their own, and give
+each page this script API:
 
 - `muxscope.send(text)` sends `text` to the chat's agent as the owner, as `send`
   with `page` set to the page's blob ID; it works only within five seconds of
@@ -332,6 +341,10 @@ page this script API:
   `topic` event. Pins are kept across restarts.
 - `load {blob}` answers with `data`, the saved value or `null`; `save {blob,
   data}` saves it.
+- `open {page}` takes a page by its name and answers with `data` `{blob, title,
+  topic}`: its current content's blob ID, its title, and the chat it was last
+  delivered or pinned in, or `null` for the root chat or none. The server
+  remembers that chat for the newest 500 pages, across restarts.
 
 ### Alerts
 

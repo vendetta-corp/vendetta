@@ -29,6 +29,7 @@ use muxscope_media as media;
 mod notifications;
 mod overview;
 mod overview_ui;
+mod pages;
 mod personal_hub;
 mod plugins;
 mod preview;
@@ -127,6 +128,11 @@ enum Action {
     Tabs {
         #[command(subcommand)]
         command: tabs::Command,
+    },
+    /// Tools for the pages agents write for the Muxscope app.
+    Page {
+        #[command(subcommand)]
+        command: pages::Command,
     },
     /// Run optional desktop/ntfy alerts and configured agent messaging.
     Notify {
@@ -233,6 +239,9 @@ fn main() -> Result<()> {
     master_start::configure(&config.master, cli.config.clone())?;
     harnesses::configure(&config.harnesses)?;
     terminal::configure(&config.launch)?;
+    if let Some(Action::Page { command }) = cli.command {
+        return pages::command(&config, command);
+    }
     if let Some(Action::Schedule { command }) = cli.command {
         let socket = cli.socket.unwrap_or_else(|| config.master.tmux_socket());
         return scheduling::command(Some(socket), *command);

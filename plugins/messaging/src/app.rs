@@ -87,7 +87,22 @@ struct Persisted {
     root_read: u64,
     #[serde(default)]
     last_id: u64,
+    /// The chat each page was last delivered or pinned in, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    page_chats: Vec<PageChat>,
 }
+
+/// Where a page was last delivered or pinned: an agent chat, or the root chat.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageChat {
+    page: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    topic: Option<String>,
+}
+
+/// Pages whose chat is remembered; the oldest go first.
+const MAX_PAGE_CHATS: usize = 500;
 
 #[derive(Clone)]
 pub(crate) struct Blob {
@@ -271,6 +286,10 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
                     && topic.avatar.as_ref().is_none_or(valid_avatar)
                     && topic.pins.len() <= MAX_PINS
                     && topic.pins.iter().all(|page| valid_page_name(page))
+            })
+            && persisted.page_chats.len() <= MAX_PAGE_CHATS
+            && persisted.page_chats.iter().all(|chat| {
+                valid_page_name(&chat.page) && chat.topic.as_deref().is_none_or(valid_id)
             }),
         "Invalid app topic state"
     );
@@ -596,10 +615,49 @@ impl State {
             blob: page_blob_id(&read),
             title: page_title(&read.bytes, page),
         };
-        self.page_cache
-            .borrow_mut()
-            .insert(page.to_owned(), info.clone());
+        // Only pinned pages stay cached, so the cache stays bounded.
+        if self
+            .persisted
+            .topics
+            .values()
+            .any(|topic| !topic.deleted && topic.pins.iter().any(|pinned| pinned == page))
+        {
+            self.page_cache
+                .borrow_mut()
+                .insert(page.to_owned(), info.clone());
+        }
         Some(info)
+    }
+
+    /// Remembers the chat a page was delivered or pinned in, for `open`.
+    /// The caller saves.
+    fn page_seen(&mut self, page: &str, topic: Option<&str>) {
+        let chats = &mut self.persisted.page_chats;
+        chats.retain(|chat| chat.page != page);
+        chats.push(PageChat {
+            page: page.to_owned(),
+            topic: topic.map(str::to_owned),
+        });
+        let excess = chats.len().saturating_sub(MAX_PAGE_CHATS);
+        chats.drain(..excess);
+    }
+
+    /// A page by name as the web client opens it: its current blob ID and
+    /// title, and the chat it was last delivered or pinned in (`null` for
+    /// the root chat or none).
+    pub(crate) fn open_page(&self, page: &str) -> Result<Value> {
+        ensure!(valid_page_name(page), "That is not a page");
+        let info = self
+            .page_info(page)
+            .context("That page is no longer in the pages folder")?;
+        let topic = self
+            .persisted
+            .page_chats
+            .iter()
+            .find(|chat| chat.page == page)
+            .and_then(|chat| chat.topic.clone())
+            .filter(|topic| self.topic(topic).is_some());
+        Ok(json!({"blob": info.blob, "title": info.title, "topic": topic}))
     }
 
     /// Pins a page to a chat, after the chat's other pins; a page already
@@ -624,9 +682,11 @@ impl State {
                 pins.len() < MAX_PINS,
                 "A chat pins at most ten pages; unpin one first"
             );
-            pins.push(page);
+            pins.push(page.clone());
             self.set_pins(topic, pins)?;
         }
+        self.page_seen(&page, Some(topic));
+        let _ = self.save();
         let meta = self.topic(topic).expect("checked").clone();
         self.emit_topic(&meta);
         Ok(())
@@ -1209,6 +1269,8 @@ pub(crate) struct App {
     inbox: Option<Arc<Inbox>>,
     /// Where pages a reply links must live to travel with it.
     pages: PathBuf,
+    /// The endpoint's `public_url`, whose web links to pages attach them too.
+    public_url: Option<String>,
 }
 
 impl App {
@@ -1226,7 +1288,9 @@ impl App {
                 SERVICE.get_or_init(|| service).clone()
             }
         };
-        Ok(Self::with_hub(service.hub.clone(), stop))
+        let mut app = Self::with_hub(service.hub.clone(), stop);
+        app.public_url = Some(settings.public_url.clone());
+        Ok(app)
     }
 
     pub(crate) fn with_hub(hub: Arc<Hub>, stop: Arc<AtomicBool>) -> Self {
@@ -1235,7 +1299,14 @@ impl App {
             stop,
             inbox: None,
             pages: pages_directory(),
+            public_url: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_public_url(mut self, url: &str) -> Self {
+        self.public_url = Some(url.into());
+        self
     }
 
     #[cfg(test)]
@@ -1273,6 +1344,7 @@ impl App {
             String::new(),
         );
         content(&message.payload)?.apply(&mut body);
+        let mut delivered = Vec::new();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path
                 .as_str()
@@ -1293,6 +1365,7 @@ impl App {
                     duration: None,
                 },
             )?;
+            delivered.push(page.name.clone());
             body.blobs.push(wire::BlobRef {
                 id: blob,
                 mime: "text/html".into(),
@@ -1302,6 +1375,13 @@ impl App {
                 file_name: Some(page.name),
                 duration: None,
             });
+        }
+        if !delivered.is_empty() {
+            for page in &delivered {
+                state.page_seen(page, topic.as_deref());
+            }
+            // Only `open` reads it; the reply goes either way.
+            let _ = state.save();
         }
         notify(&mut state, &body);
         state.push_message(body);
@@ -1321,21 +1401,50 @@ const MAX_PAGES: usize = 3;
 const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Links in a reply to HTML pages inside the pages folder, as canonical
-/// paths. Anything outside it, or not a regular `.html` file, is ignored.
-pub(crate) fn page_links(text: &str, directory: &Path) -> Vec<String> {
+/// paths: `file://` and absolute paths, and web links exactly
+/// `<web base>?page=<name>` for the endpoint's `public_url`, also written
+/// bare. Anything outside the folder, or not a regular `.html` file, is
+/// ignored.
+pub(crate) fn page_links(text: &str, directory: &Path, public_url: Option<&str>) -> Vec<String> {
     use pulldown_cmark::{Event, Parser, Tag};
     let Ok(root) = std::fs::canonicalize(directory) else {
         return Vec::new();
     };
-    let mut pages = Vec::new();
+    let base = public_url.and_then(muxscope_protocol::web_base);
+    let web = |link: &str| {
+        let page = muxscope_protocol::linked_page(link, public_url?)?;
+        valid_page_name(&page).then(|| directory.join(format!("{page}.html")))
+    };
+    let mut targets = Vec::new();
     for event in Parser::new(text) {
-        let Event::Start(Tag::Link { dest_url, .. }) = event else {
-            continue;
-        };
-        let target = dest_url.as_ref();
-        let raw = target.strip_prefix("file://").unwrap_or(target);
-        let decoded = raw.replace("%20", " ");
-        let path = Path::new(&decoded);
+        match event {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let target = dest_url.as_ref();
+                if let Some(path) = web(target) {
+                    targets.push(path);
+                    continue;
+                }
+                let raw = target.strip_prefix("file://").unwrap_or(target);
+                targets.push(PathBuf::from(raw.replace("%20", " ")));
+            }
+            // A web link written bare.
+            Event::Text(text) => {
+                let Some(base) = &base else { continue };
+                let prefix = format!("{base}?page=");
+                for (at, _) in text.match_indices(&prefix) {
+                    let link = text[at..]
+                        .split(|ch: char| ch.is_whitespace() || "()<>[]\"'`".contains(ch))
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end_matches(['.', ',', ';', ':', '!', '?']);
+                    targets.extend(web(link));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut pages = Vec::new();
+    for path in targets {
         if !path.is_absolute() || path.extension().is_none_or(|ext| ext != "html") {
             continue;
         }
@@ -2145,6 +2254,10 @@ impl Transport for App {
         meta.deleted = true;
         let avatar = meta.avatar.take();
         meta.pins.clear();
+        state
+            .persisted
+            .page_chats
+            .retain(|chat| chat.topic.as_deref() != Some(topic.as_str()));
         state.save()?;
         state.forget_avatar(avatar.as_ref());
         state.messages.remove(&Some(topic.clone()));
@@ -2172,7 +2285,7 @@ impl Transport for App {
         // Pages the reply links travel with its last part; only their paths
         // enter the rendered payload, so delivery receipts stay small.
         let pages = if markdown {
-            page_links(text, &self.pages)
+            page_links(text, &self.pages, self.public_url.as_deref())
         } else {
             Vec::new()
         };
