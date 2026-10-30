@@ -40,6 +40,8 @@ struct MessageRow: View, Equatable {
                 }
                 if message.isThinking == true {
                     ThinkingNote(text: message.text)
+                } else if message.alert != nil && !owner {
+                    AlertBubble(message: message)
                 } else if !cardOnly {
                     bubble
                 }

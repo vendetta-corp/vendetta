@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage(ChatView.thinkingKey) private var showThinking = true
     @AppStorage(ChatView.toolsKey) private var showTools = true
     @AppStorage(TopicListView.projectLimitKey) private var projectLimit = 5
+    @AppStorage(AlertPlayer.soundsKey) private var alertSounds = true
 
     var body: some View {
         Form {
@@ -100,6 +101,12 @@ struct SettingsView: View {
                         SettingsLabel("Enable Notifications", symbol: "bell.fill", color: .red)
                     }
                 }
+                Toggle(isOn: $alertSounds) {
+                    SettingsLabel("Alert Sounds", symbol: "speaker.wave.3.fill", color: .orange)
+                }
+                .accessibilityIdentifier("alert-sounds")
+            } footer: {
+                Text("An agent's alert, such as the start of your next set, plays aloud while the app is open, even with the ring switch on silent.")
             }
             Section {
                 Button("Unpair this device", role: .destructive) { confirmUnpair = true }

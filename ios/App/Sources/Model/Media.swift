@@ -146,6 +146,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     /// and a release that comes before `start` finishes still abandons it.
     func prepare() {
         guard phase == .idle else { return }
+        AudioUse.hold(self, true)
         phase = .starting
         attempt += 1
         limitReached = false
@@ -247,6 +248,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         locked = false
         level = 0
         ticks = 0
+        AudioUse.hold(self, false)
         if !keepsSession { deactivate() }
     }
 
@@ -289,6 +291,7 @@ final class AudioPlayback: NSObject, AVAudioPlayerDelegate {
             player.play()
             self.player = player
             playing = id
+            AudioUse.hold(self, true)
             timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, let player = self.player, player.duration > 0 else { return }
@@ -307,6 +310,7 @@ final class AudioPlayback: NSObject, AVAudioPlayerDelegate {
         timer = nil
         playing = nil
         progress = 0
+        AudioUse.hold(self, false)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

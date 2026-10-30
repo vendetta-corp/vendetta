@@ -148,6 +148,8 @@ struct PageViewer: View {
             }
             // Below the bar, clear of its buttons; the app's own are under this cover.
             .overlay(alignment: .top) { ToastView() }
+            .overlay(alignment: .top) { AlertBannerView(leave: { dismiss() }) }
+            .animation(.snappy, value: model.alertNotice?.id)
             .navigationTitle(pin?.title ?? page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -174,6 +176,8 @@ struct PageViewer: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        .onAppear { model.pagesOpen += 1 }
+        .onDisappear { model.pagesOpen -= 1 }
     }
 }
 

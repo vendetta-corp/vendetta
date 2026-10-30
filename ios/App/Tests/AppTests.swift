@@ -176,10 +176,17 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(again?.value, ["sets": [["kg": .number(62.5), "reps": 8]]])
     }
 
-    func testAPageSendsOnlyRightAfterATap() async throws {
+    func testAPageSendsOnlyRightAfterATapAndItsAlertArrivesLive() async throws {
+        // Silent: tests make no sound.
+        let sounds = UserDefaults.standard.object(forKey: AlertPlayer.soundsKey)
+        UserDefaults.standard.set(false, forKey: AlertPlayer.soundsKey)
+        defer { UserDefaults.standard.set(sounds, forKey: AlertPlayer.soundsKey) }
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
+        // Alerts in a snapshot are history: no notice, no sound.
+        XCTAssertNotNil(model.state.messages["t-coach"]?.first { $0.alert == .alarm })
+        XCTAssertNil(model.alertNotice)
         let bridge = PageBridge(
             model: model, topic: "t-coach", page: PageRef(blob: "page-training", title: "Training log", page: "2026-10-31-training-log"))
         var sent: [String] = []
@@ -210,11 +217,20 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertTrue(replied)
 
-        // The agent answers.
+        // The agent answers, then its alert arrives live and shows over the chat list.
         let answered = await wait(8) {
             PageReply(model.state.replies(after: message.id, in: "t-coach")).isReply
         }
         XCTAssertTrue(answered)
+        let alerted = await wait(12) { model.alertNotice?.message.text == "Rest is over: start your next set." }
+        XCTAssertTrue(alerted)
+        XCTAssertEqual(model.alertNotice?.message.alert, .alarm)
+        XCTAssertEqual(model.alertNotice?.chat, "Training coach")
+        // The second message's alert too, so nothing arrives during later tests.
+        let both = await wait(8) {
+            model.state.messages["t-coach"]?.filter { !$0.isHistory && $0.text == "Rest is over: start your next set." }.count == 2
+        }
+        XCTAssertTrue(both)
     }
 
     func testHistoryPersistsAcrossLaunches() async {

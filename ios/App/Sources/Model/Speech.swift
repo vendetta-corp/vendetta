@@ -147,6 +147,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
 
     private func activate() {
+        AudioUse.hold(self, true)
         let audio = AVAudioSession.sharedInstance()
         if !holdsSession {
             // Not mixed with others: music and podcasts pause while the agent speaks.
@@ -280,6 +281,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
 
     private func finished(notify: Bool) {
+        AudioUse.hold(self, false)
         if !holdsSession {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -421,6 +423,7 @@ final class VoiceMode {
     }
 
     func start() {
+        AudioUse.hold(self, true)
         speaker.holdsSession = true
         speaker.onFinish = { [weak self] in self?.spoke() }
         listen()
@@ -434,6 +437,7 @@ final class VoiceMode {
         speaker.holdsSession = false
         speaker.stop()
         VoiceRecorder.deactivateSession()
+        AudioUse.hold(self, false)
     }
 
     private func listen() {

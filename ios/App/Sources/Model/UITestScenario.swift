@@ -476,7 +476,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         </script></body></html>
         """
 
-    /// The coach answers a set: working, then its reply.
+    /// The coach answers a set: working, then its reply, then an alert when the rest is over.
     private func coach(after text: String) {
         Task {
             Self.running.insert("t-coach")
@@ -501,6 +501,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "text": .string("Logged: **\(text)**. Rest 90 seconds; I'll ping you when it's time."),
             ]])
             event(["type": "topic", "topic": Self.topic("t-coach", "Training coach", "idle", group: "g-coach")])
+            try? await Task.sleep(nanoseconds: UInt64((Double(ProcessInfo.processInfo.environment["MUX_REST"] ?? "") ?? 4) * 1e9))
+            event(["type": "message", "message": [
+                "id": .string(next()), "topic": "t-coach", "from": "agent", "ts": now(), "kind": "text", "format": "plain",
+                "text": "Rest is over: start your next set.", "alert": "alarm",
+            ]])
         }
     }
 
@@ -628,7 +633,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(5, "t-question", "agent", 5, question, ["format": "question", "buttons": .array(buttons), "question": card]))
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
         messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blobs": [chart]]))
-        // The coach's page, a set sent from it, and the reply.
+        // The coach's page, a set sent from it, the reply, and the alert that ended the rest.
         let training: JSON = ["id": "page-training", "mime": "text/html", "size": 4000, "file_name": "2026-10-31-training-log.html"]
         messages.append(message(
             9, "t-coach", "agent", 1,
@@ -639,6 +644,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(
             11, "t-coach", "agent", 4, "Logged **3 sets**. The last one slowed down, so rest the full 90 seconds before set 4.",
             ["format": "markdown"]))
+        messages.append(message(12, "t-coach", "agent", 5.5, "Rest is over: start set 4 of bench press.", ["alert": "alarm"]))
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["features"] = [
