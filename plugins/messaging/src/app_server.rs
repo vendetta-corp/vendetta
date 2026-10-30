@@ -794,6 +794,8 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     ("rename_agent", rename_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "info" {
                     ("agent_info", info_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "commands" {
+                    ("agent_commands", info_args(shared, &value["args"])?)
                 } else if kind == "agents" {
                     agents_call(action, &value["args"])?
                 } else {
@@ -912,6 +914,22 @@ fn deletion_plan(value: &Value) -> Value {
     })
 }
 
+/// A chat's slash commands: the agent's, less those this router handles
+/// itself, and the router's own that work from the app.
+fn chat_commands(value: &Value) -> Value {
+    let agent = value["commands"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    json!({
+        "live": value["live"].as_bool().unwrap_or(false),
+        "commands": crate::router::commands::app_commands(
+            value["provider"].as_str().unwrap_or_default(),
+            agent,
+        ),
+    })
+}
+
 /// The app router's binding of a chat to its conversation.
 fn chat_binding(shared: &Shared, topic: &str) -> Option<Value> {
     bindings(shared)
@@ -978,7 +996,7 @@ fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
     Ok(json!({"conversation_key": conversation, "name": name}))
 }
 
-/// The conversation behind a chat, for `agent_info`.
+/// The conversation behind a chat, for `agent_info` and `agent_commands`.
 fn info_args(shared: &Shared, args: &Value) -> Result<Value> {
     let topic = args["topic"].as_str().context("Missing chat")?;
     let conversation = bindings(shared)
@@ -1025,6 +1043,8 @@ fn spawn_call(
             value = json!({"sessions": projects(&value["sessions"])});
         } else if method == "plan_history_deletion" {
             value = deletion_plan(&value);
+        } else if method == "agent_commands" {
+            value = chat_commands(&value);
         } else if method == "overview" {
             for key in ["attention", "running", "ready", "ended"] {
                 link_chats(worker, &mut value[key], |agent| &agent["conversation_key"]);

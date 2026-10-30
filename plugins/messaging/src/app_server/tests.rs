@@ -713,6 +713,89 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
 }
 
 #[test]
+fn a_chats_commands_are_its_agents_and_the_routers_own() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, _| match method {
+        "agent_commands" => Some(Ok(json!({
+            "id": null, "conversation_key": "conv-omp", "provider": "omp", "live": true,
+            "commands": [
+                {"name":"compact","description":"Manually compact the session context","hint":"[soft|remote|snapcompact] [focus]","source":"builtin"},
+                {"name":"new","description":"Start a new session","hint":null,"source":"builtin"},
+                {"name":"session","description":"Session management commands","hint":null,"source":"builtin"},
+                {"name":"todo","description":"View or modify the agent's todo list","hint":"<subcommand>","source":"builtin"},
+                {"name":"skill:writer","description":"Write well","hint":null,"source":"skill"}
+            ]
+        }))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let thread = app.create("■ omp / Worker", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-omp","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"commands","args":{"topic":thread}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["action"], "commands");
+    assert_eq!(reply["value"]["live"], true);
+    let commands = reply["value"]["commands"].as_array().unwrap();
+    let listed: Vec<(&str, &str)> = commands
+        .iter()
+        .map(|command| {
+            (
+                command["name"].as_str().unwrap(),
+                command["source"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("agents", "muxscope"),
+            ("compact", "builtin"),
+            ("delete", "muxscope"),
+            ("help", "muxscope"),
+            ("new", "muxscope"),
+            ("photo", "muxscope"),
+            ("queue", "muxscope"),
+            ("read", "muxscope"),
+            ("skill:writer", "skill"),
+            ("status", "muxscope"),
+            ("stop", "muxscope"),
+            ("todo", "muxscope"),
+            ("transcribe", "muxscope"),
+        ]
+    );
+    let photo = commands.iter().find(|c| c["name"] == "photo").unwrap();
+    assert_eq!(photo["hint"], "<path>");
+    assert!(photo["description"].as_str().is_some_and(|d| !d.is_empty()));
+    assert_eq!(commands[1]["hint"], "[soft|remote|snapcompact] [focus]");
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"u","action":"commands","args":{"topic":"t-unknown"}}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["id"], "u");
+    let calls = calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|(method, _)| method.as_str())
+            .collect::<Vec<_>>(),
+        ["agent_commands"]
+    );
+    assert_eq!(calls[0].1, json!({"conversation_key":"conv-omp"}));
+}
+
+#[test]
 fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");

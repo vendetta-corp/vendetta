@@ -6,9 +6,10 @@ After cargo build --release --locked:
 Uses isolated state, a loopback port, and no credentials, tmux server, or
 network. Pairs with the CLI, resumes with the issued token, sends a root
 command through the router, catches up on missed events in one batch, checks
-that message text never reaches disk, gives an owned agent's chat an emoji and
-an image picture, stops that agent through the app, deletes the exited
-conversation from history with its app chat and picture, and revokes the device.
+that message text never reaches disk, lists an owned agent's chat commands,
+gives its chat an emoji and an image picture, stops that agent through the
+app, deletes the exited conversation from history with its app chat and
+picture, and revokes the device.
 """
 import argparse
 import base64
@@ -210,6 +211,7 @@ def delete_history(client, env, root):
         if not any(retitled(f) for f in seen):
             client.until(retitled, 'the renamed chat was not retitled', timeout=3)
         print(f'PASS a rename retitles the chat in {time.monotonic() - started:.2f}s')
+        chat_commands(agents, chat)
         picture = chat_pictures(agents, client, seen, env, chat)
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
@@ -242,6 +244,24 @@ def delete_history(client, env, root):
     replayed = agents('delete', {'plan': plan['plan']})
     assert not replayed['ok'] and 'no longer in the history' in replayed['message'], replayed
     print('PASS history deletes an exited conversation with its app chat, and refuses live agents and replays')
+
+
+def chat_commands(agents, chat):
+    """A chat's commands: a terminal-less Codex agent has none of its own, so only the router's."""
+    reply = agents('commands', {'topic': chat})
+    assert reply['type'] == 'agents_result' and reply['ok'], reply
+    value = reply['value']
+    assert value['live'] is False, value
+    names = [command['name'] for command in value['commands']]
+    assert names == sorted(names), names
+    assert {'help', 'status', 'stop', 'delete', 'todo'} <= set(names), names
+    assert 'queue' not in names and 'session' not in names, names
+    assert all(command['source'] == 'muxscope' for command in value['commands']), value
+    photo = next(command for command in value['commands'] if command['name'] == 'photo')
+    assert photo['hint'] == '<path>' and photo['description'], photo
+    refused = agents('commands', {'topic': 'no-such-chat'})
+    assert refused['type'] == 'error', refused
+    print('PASS a chat lists the commands it can run')
 
 
 def chat_pictures(agents, client, seen, env, chat):
