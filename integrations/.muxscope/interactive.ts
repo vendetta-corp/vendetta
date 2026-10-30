@@ -22,18 +22,23 @@ export type Question = {
 };
 export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
 export type Request = {
-  v: 1; identity: Identity; op: "inspect" | "todos" | "answer" | "image" | "text";
+  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "answer" | "image" | "text";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
   images?: Array<{ mime_type: string; data: string }>; text?: string;
 };
 export type Inspection = { question: Question | null; images_supported: boolean };
 export type TodoSnapshot = { phases: Array<{ name: string; items: Array<{ text: string; status: "pending" | "in_progress" | "done" | "blocked" | "abandoned" }> }> };
 export type TodoInspection = { supported: boolean; todos: TodoSnapshot | null };
+/** A slash command the provider runs when a message types it. */
+export type Command = { name: string; description: string; source: string };
+export type CommandInspection = { supported: boolean; commands: Command[] | null };
 export type InteractiveBridge = { close(): void };
 type Options = {
   identity: () => Identity | null;
   inspect: () => Promise<Inspection> | Inspection;
   todos?: () => Promise<TodoInspection> | TodoInspection;
+  /** The provider's own slash commands, read-only. */
+  commands?: () => Promise<CommandInspection> | CommandInspection;
   answer: (request: Request) => Promise<void>;
   image?: (request: Request) => Promise<void>;
   /** Submit a text-only prompt through the provider's own input queue. */
@@ -76,7 +81,7 @@ function sameIdentity(a: Identity | null, b: Identity): boolean {
 
 function validRequest(value: unknown): value is Request {
   if (!record(value) || value.v !== 1 || !validIdentity(value.identity)) return false;
-  if (value.op === "inspect" || value.op === "todos") return keys(value, ["v", "identity", "op"]);
+  if (value.op === "inspect" || value.op === "todos" || value.op === "commands") return keys(value, ["v", "identity", "op"]);
   if (value.op === "answer") {
     if (!keys(value, ["v", "identity", "op", "question_id", "answers", "cancel"])
       || typeof value.question_id !== "string" || !/^[a-f0-9]{32}$/.test(value.question_id)
@@ -146,6 +151,32 @@ export function boundedTodos(value: unknown): value is TodoSnapshot {
       && text(item.text, 64 * 1024) && ["pending", "in_progress", "done", "blocked", "abandoned"].includes(item.status as string))) return false;
   }
   return Buffer.byteLength(JSON.stringify(value)) <= 64 * 1024;
+}
+
+const MAX_COMMANDS = 512;
+const MAX_COMMAND_BYTES = 400 * 1024;
+
+/** Commands as Muxscope takes them: one word a message can type, a one-line
+ * description of at most 240 characters, the first of each name. */
+export function boundedCommands(value: unknown): Command[] | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  const commands: Command[] = [];
+  for (const entry of value) {
+    if (commands.length >= MAX_COMMANDS) break;
+    if (!record(entry)) continue;
+    const { name, description, source } = entry;
+    if (typeof name !== "string" || !name || name.startsWith("/") || /[\s\p{Cc}\p{Z}]/u.test(name)
+      || Buffer.byteLength(name) > 128 || seen.has(name)
+      || typeof source !== "string" || !source || source.length > 32) continue;
+    seen.add(name);
+    const line = (typeof description === "string" ? description : "").split(/\s+/).filter(Boolean).join(" ");
+    const chars = [...line];
+    commands.push({ name, source,
+      description: chars.length <= 240 ? line : chars.slice(0, 239).join("").trimEnd() + "\u2026" });
+  }
+  while (commands.length && Buffer.byteLength(JSON.stringify(commands)) > MAX_COMMAND_BYTES) commands.pop();
+  return commands;
 }
 
 type Listener = { registrations: Map<object, Options>; close(): void };
@@ -223,7 +254,15 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         adapterKey = key;
       }
       if (!adapter || !adapterKey) throw rejection("stale_identity");
-      if (value.op === "todos") {
+      if (value.op === "commands") {
+        const result = adapter.commands ? await adapter.commands() : { supported: false, commands: null };
+        if (closed || registrations.get(adapterKey) !== adapter
+          || !sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
+        const commands = result.supported ? boundedCommands(result.commands) : null;
+        if (typeof result.supported !== "boolean" || (result.supported && commands === null)) throw rejection("unavailable");
+        if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true,
+          images_supported: !!adapter.image, supported: result.supported, commands }) + "\n");
+      } else if (value.op === "todos") {
         const result = adapter.todos ? await adapter.todos() : { supported: false, todos: null };
         if (closed || registrations.get(adapterKey) !== adapter
           || !sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
