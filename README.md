@@ -1075,6 +1075,11 @@ while the agent works.
 Replying to a message, an in-between response included, works as in
 [Talking to agents](#talking-to-agents): the agent gets its text as quoted context.
 
+Typing `/` in a chat suggests the commands that chat can run: its agent's own,
+as the running Claude Code or OMP lists them (skills, plugins, and MCP prompts
+included), or as its provider's release defines them, and Muxscope's. Commands
+that open a terminal picker or quit the agent are left out.
+
 <p align="center">
   <img src="docs/images/ios-list.png" width="260" alt="iOS chat list with Master, projects, and agent states">
   <img src="docs/images/ios-chat.png" width="260" alt="iOS chat with an agent's responses, its plan in the working bar, and a queue">
