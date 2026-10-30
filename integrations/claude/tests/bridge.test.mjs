@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
-import { NativeBridge, ComposerReadiness } from '../hooks/bridge.js';
+import { NativeBridge, ComposerReadiness, commandList } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
@@ -947,4 +947,67 @@ test('holding fails closed when native state is full or refuses the write', asyn
     assert.equal(submitted, 0);
     assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, status);
   }
+});
+
+test('the command list keeps one bounded word per runnable name', () => {
+  assert.equal(commandList(null), null);
+  const listed = commandList([
+    { name: 'compact', description: '  Free up\n context ', source: 'builtin' },
+    { name: 'compact', description: 'duplicate', source: 'builtin' },
+    { name: 'marketing-skills:copywriting', description: 'd'.repeat(500), source: 'plugin', plugin: 'marketing-skills' },
+    { name: 'github:pr (MCP)', description: '', source: 'mcp' },
+    { name: '/slash', description: '', source: 'user' },
+    { name: 'tab\there', description: '', source: 'user' },
+    { name: 'x'.repeat(129), description: '', source: 'user' },
+    { name: 'odd', description: '', source: 'other' },
+    { name: 'deploy', source: 'user' },
+  ]);
+  assert.deepEqual(listed.map(c => c.name), ['compact', 'marketing-skills:copywriting', 'deploy']);
+  assert.equal(listed[0].description, 'Free up context');
+  assert.equal([...listed[1].description].length, 240);
+  assert.ok(listed[1].description.endsWith('\u2026'));
+  assert.equal(listed[2].description, '');
+  assert.deepEqual(Object.keys(listed[1]), ['name', 'description', 'source']);
+  const many = commandList(Array.from({ length: 600 }, (_, i) => ({ name: `c${i}`, description: 'd'.repeat(240), source: 'user' })));
+  assert.ok(many.length <= 512);
+  assert.ok(new TextEncoder().encode(JSON.stringify(many)).length <= 200000);
+});
+
+test('the helper gets the session\'s commands once per change, helper, and session, never running one', async () => {
+  const { bridge, $, calls } = fixture();
+  let list = [{ name: 'compact', description: 'Free up context', source: 'builtin' }];
+  let reads = 0; let ran = 0;
+  $.command = { list: async () => { reads++; return list; }, run: async () => { ran++; return {}; } };
+  const posted = () => calls.filter(c => c.url.endsWith('/commands')).map(c => c.body);
+  await bridge.syncCommands($);
+  assert.deepEqual(posted(), [{ v: 1, session_id: 'session', commands: list }]);
+  // Unchanged, the list is reread only every so many heartbeats and not resent.
+  for (let i = 0; i < 29; i++) await bridge.syncCommands($);
+  assert.equal(reads, 1);
+  await bridge.syncCommands($);
+  assert.equal(reads, 2);
+  assert.equal(posted().length, 1);
+  // A turn's end rereads at once; a change is sent.
+  list = [...list, { name: 'deploy', description: 'Ship it', source: 'user' }];
+  bridge.commandsStale = true;
+  await bridge.syncCommands($);
+  assert.equal(posted().length, 2);
+  assert.equal(posted()[1].commands[1].name, 'deploy');
+  // A new helper or session gets the list again.
+  bridge.socket = '/private/replacement';
+  await bridge.syncCommands($);
+  bridge.session = 'next';
+  await bridge.syncCommands($);
+  assert.deepEqual(posted().slice(2).map(body => body.session_id), ['session', 'next']);
+  // Nothing goes out while suspended or without a helper, or when the read fails.
+  const before = posted().length;
+  bridge.suspended = true; bridge.commandsStale = true;
+  await bridge.syncCommands($);
+  bridge.suspended = false; bridge.socket = null;
+  await bridge.syncCommands($);
+  bridge.socket = '/private/control';
+  $.command.list = async () => { throw Error('unavailable'); };
+  await bridge.syncCommands($);
+  assert.equal(posted().length, before);
+  assert.equal(ran, 0);
 });

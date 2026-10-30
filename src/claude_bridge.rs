@@ -1,5 +1,7 @@
 //! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
-use crate::{codex::State, hooks::HookState, interactive::TodoSnapshot};
+use crate::{
+    codex::State, hooks::HookState, interactive::TodoSnapshot, providers::commands::Reported,
+};
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::{Answer, Provider, Question};
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,8 @@ const FRESH: Duration = Duration::from_secs(5);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
 const BODY_LIMIT: usize = 256 * 1024;
 const EXTERNAL_LIMIT: usize = 128 * 1024;
+/// A command list is larger than any other reply.
+const COMMANDS_LIMIT: usize = 512 * 1024;
 const IO_TIME: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -51,6 +55,14 @@ struct Snapshot {
     question: Option<Question>,
     todos: Option<TodoSnapshot>,
     todos_supported: bool,
+}
+/// The session's slash commands as the Mod reads them from `$.command.list()`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandList {
+    v: u8,
+    session_id: String,
+    commands: Vec<Reported>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +97,7 @@ struct External {
 enum Operation {
     Inspect,
     Todos,
+    Commands,
     Submit {
         text: String,
         require_idle: bool,
@@ -157,6 +170,8 @@ struct Host {
     hook_inode: Option<(u64, u64)>,
     /// The persisted observation and when it last changed.
     observed: Option<(State, bool, String, i64)>,
+    /// The session's slash commands, as the Mod last sent them.
+    commands: Option<Vec<Reported>>,
 }
 
 fn uid() -> u32 {
@@ -626,7 +641,7 @@ fn http(stream: &mut UnixStream) -> Result<(String, Vec<u8>)> {
         fields.len() == 3
             && fields[0] == "POST"
             && fields[2] == "HTTP/1.1"
-            && matches!(fields[1], "/state" | "/poll" | "/settle"),
+            && matches!(fields[1], "/state" | "/poll" | "/settle" | "/commands"),
         "Invalid HTTP request"
     );
     let mut length = None;
@@ -675,8 +690,13 @@ fn respond_http(stream: &mut UnixStream, result: Result<Value>) {
     }
 }
 fn respond_external(stream: &mut UnixStream, value: &Value) {
+    let limit = if value.get("commands").is_some() {
+        COMMANDS_LIMIT
+    } else {
+        EXTERNAL_LIMIT
+    };
     if let Ok(mut body) = serde_json::to_vec(value) {
-        if body.len() >= EXTERNAL_LIMIT {
+        if body.len() >= limit {
             return;
         }
         body.push(b'\n');
@@ -833,12 +853,23 @@ impl Host {
                 if snapshot.session_id != self.identity.session_id {
                     self.invalidate();
                     self.settled = None;
+                    self.commands = None;
                     self.identity.session_id = snapshot.session_id.clone();
                 }
                 self.seq = snapshot.seq;
                 self.snapshot = Some(snapshot);
                 self.healthy = Some(Instant::now());
                 self.persist()?;
+                Ok(json!({"v":1,"ok":true}))
+            }
+            "/commands" => {
+                let list: CommandList = serde_json::from_slice(bytes)?;
+                ensure!(
+                    list.v == 1 && list.session_id == self.identity.session_id,
+                    "Stale command list"
+                );
+                Reported::validate(&list.commands)?;
+                self.commands = Some(list.commands);
                 Ok(json!({"v":1,"ok":true}))
             }
             "/poll" => {
@@ -966,6 +997,13 @@ impl Host {
                 } else {
                     Value::Null
                 };
+                Ok(None)
+            }
+            Operation::Commands => {
+                // Only a live Mod's list for this session; reading runs nothing.
+                let commands = self.commands.as_ref().filter(|_| self.fresh());
+                response["supported"] = json!(commands.is_some());
+                response["commands"] = json!(commands);
                 Ok(None)
             }
             Operation::Submit { text, require_idle } => {
@@ -1147,6 +1185,7 @@ pub(crate) fn run() -> Result<()> {
         )),
         hook_inode: None,
         observed: None,
+        commands: None,
     };
     host.persist()?;
     // A session named at launch keeps its name; the mod never retitles it.
@@ -1251,7 +1290,51 @@ mod tests {
             hook: PathBuf::from("/unusable"),
             hook_inode: None,
             observed: None,
+            commands: None,
         }
+    }
+    #[test]
+    fn the_mods_command_list_is_read_only_and_follows_the_session() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        let list = |session: &str| {
+            json!({"v":1,"session_id":session,"commands":[
+                {"name":"compact","description":"Free up context","source":"builtin"}
+            ]})
+            .to_string()
+        };
+        let read = |host: &Host| {
+            let mut response = host.response();
+            let request = External {
+                v: 1,
+                identity: host.identity.clone(),
+                op: Operation::Commands,
+            };
+            assert!(host.operation(request, &mut response).unwrap().is_none());
+            response
+        };
+        let response = read(&host);
+        assert_eq!(response["supported"], false);
+        assert!(response["commands"].is_null());
+        assert!(host.control("/commands", list("other").as_bytes()).is_err());
+        assert!(host.control("/commands", br#"{"v":1,"session_id":"session","commands":[{"name":"two words","source":"user"}]}"#).is_err());
+        host.control("/commands", list("session").as_bytes())
+            .unwrap();
+        let response = read(&host);
+        assert_eq!(response["supported"], true);
+        assert_eq!(response["commands"][0]["name"], "compact");
+        assert!(host.pending.is_none());
+        // A stale Mod's list is not given out.
+        host.healthy = Some(Instant::now() - FRESH);
+        assert_eq!(read(&host)["supported"], false);
+        // A new session drops the old one's list.
+        host.healthy = Some(Instant::now());
+        host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false}"#).unwrap();
+        assert_eq!(read(&host)["supported"], false);
+        host.control("/commands", list("replacement").as_bytes())
+            .unwrap();
+        assert_eq!(read(&host)["supported"], true);
     }
     #[test]
     fn heartbeats_keep_the_activity_time_until_the_state_changes() {
