@@ -960,6 +960,17 @@ function handle(ws: any, frame: J) {
       }
       return result({ ok: false, message: "Unknown page action" });
     }
+    case "timer": {
+      // The owner cancels a running timer; an edit then shows it cancelled and nothing sounds.
+      const message = messages.find((m) => m.timer?.id === frame.id);
+      if (frame.action !== "cancel" || !message) return out(ws, JSON.stringify({ type: "timer_result", request: frame.request, ok: false, message: "No such timer" }));
+      if (message.timer.state !== "running") return out(ws, JSON.stringify({ type: "timer_result", request: frame.request, ok: false, message: message.timer.state === "done" ? "That timer already rang" : "That timer was cancelled" }));
+      message.timer = { ...message.timer, state: "cancelled" };
+      message.edited = Date.now();
+      out(ws, JSON.stringify({ type: "timer_result", request: frame.request, ok: true }));
+      emit({ type: "edit", message });
+      return;
+    }
     case "narrate": {
       // Pieces as the server streams them: a short one first, longer ones while it plays. Each
       // carries the server's estimate of the whole reading's seconds, rough at first and exact with
@@ -1172,6 +1183,29 @@ Bun.serve({
       });
       if (!url.searchParams.has("quiet")) emit({ type: "message", message });
       return new Response(message.id);
+    }
+    if (url.pathname === "/timer") {
+      // An agent's timer: it counts down `seconds` and rings with `sound`, unless cancelled; `done` and `quiet` add one
+      // that already rang, only in the next snapshot.
+      const topic = url.searchParams.get("topic") ?? "t4";
+      const seconds = Number(url.searchParams.get("seconds") ?? 5);
+      const sound = url.searchParams.get("sound") ?? "chime";
+      const id = "alert-" + newId();
+      const endsMs = Date.now() + seconds * 1000;
+      if (url.searchParams.has("done")) {
+        add({ topic, from: "agent", ts: Date.now() - 120_000, text: url.searchParams.get("text") ?? "Rest is over", format: "plain", alert: sound, timer: { id, ends_ms: Date.now() - 1000, state: "done" } });
+        return new Response(id);
+      }
+      const message = add({ topic, from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Rest", format: "plain", timer: { id, ends_ms: endsMs, state: "running" } });
+      emit({ type: "message", message });
+      later(() => {
+        if (message.timer.state !== "running") return;
+        message.timer = { ...message.timer, state: "done" };
+        message.alert = sound;
+        message.edited = Date.now();
+        emit({ type: "edit", message });
+      }, seconds * 1000);
+      return new Response(id);
     }
     if (url.pathname === "/page" && request.method === "POST") {
       // An agent's reply carrying a page: the request's body is its HTML, `name` its file.

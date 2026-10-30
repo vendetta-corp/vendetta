@@ -2668,6 +2668,68 @@ button.thinking__label {
   letter-spacing: 0.02em;
   color: var(--tone-alarm);
 }
+/* An agent's timer: the same size as it ticks, so the chat never moves. */
+.timer-card {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 340px;
+  max-width: 100%;
+  padding: 10px 12px 10px 10px;
+}
+.timer-card__ring {
+  display: block;
+}
+.timer-card__track,
+.timer-card__left {
+  fill: none;
+  stroke-width: 3.5;
+}
+.timer-card__track {
+  stroke: var(--color-rule);
+}
+.timer-card__left {
+  stroke: var(--color-accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 250ms linear;
+}
+.timer-card.is-done {
+  border-color: color-mix(in oklab, var(--tone-alarm) 45%, var(--color-rule));
+  background: color-mix(in oklab, var(--tone-alarm) 9%, var(--color-paper-2));
+}
+.timer-card.is-done .timer-card__track {
+  stroke: color-mix(in oklab, var(--tone-alarm) 55%, transparent);
+}
+.timer-card__body {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+.timer-card__readout {
+  font: 600 1.35rem / 1.2 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+.timer-card.is-done .timer-card__readout {
+  color: var(--tone-alarm);
+}
+.timer-card.is-cancelled .timer-card__readout {
+  color: var(--color-muted);
+}
+.timer-card.is-cancelled .timer-card__left {
+  stroke: var(--color-rule-2);
+}
+.timer-card__text {
+  overflow-wrap: anywhere;
+}
+.timer-card.is-cancelled .timer-card__text {
+  color: var(--color-muted);
+}
+.timer-card__meta {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
 .alert-tries {
   display: flex;
   flex-wrap: wrap;
