@@ -226,6 +226,17 @@ does not record it: `model {id,name,provider,effort,detail}`, `context
 `limits [{name,scope,used_percent,window_minutes,resets_at_ms,as_of_ms}]`,
 `plan`, `credits`, `supported`, and `as_of_ms`, when its newest record was written.
 
+`commands {topic}` (`agent_commands` for the conversation behind the chat)
+replies `{live, commands:[{name, description, hint, source}]}`, sorted by name:
+the slash commands a message in that chat can run, for autocomplete. `name` is
+what follows the `/`, `hint` the argument hint or `null`. The agent's own come
+first-hand (`live: true`) or from its provider's vendored list, with `source`
+`builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or
+`prompt`; names this router handles itself are replaced by its own that work
+from the app, `source: "muxscope"`: `/help`, `/agents`, `/status`, `/todo`,
+`/read`, `/photo <path>`, `/transcribe`, `/stop`, `/delete`, and in an OMP chat
+`/queue <prompt>` and `/new`. Nothing is kept; fetch it again after reconnecting.
+
 `stop {topic}` ends the live agent behind a chat with the core's guarded
 shutdown (`close_agent`): one SIGTERM to its exact process, refused while a
 question or approval is open, then a confirmed exit. Nothing is typed into its

@@ -40,7 +40,7 @@ const NONBLOCK: i32 = libc::O_NONBLOCK;
 #[path = "album.rs"]
 mod album;
 #[path = "commands.rs"]
-mod commands;
+pub(crate) mod commands;
 #[path = "delivery_diagnostics.rs"]
 mod delivery_diagnostics;
 use delivery_diagnostics::{Event as DeliveryEvent, emit as delivery_event};
