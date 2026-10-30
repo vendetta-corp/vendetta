@@ -142,8 +142,9 @@ struct ChatView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
-            .chatAnchor(growing: growing)
+            .chatAnchor()
             .onAppear {
+                if growing { puller.growingAbove = true }
                 settle(proxy)
                 grow()
             }
@@ -400,6 +401,7 @@ extension ChatView {
             shown = max(shown, Self.page)
             try? await Task.sleep(nanoseconds: 300_000_000)
             growing = false
+            puller.growingAbove = false
         }
     }
 
@@ -653,6 +655,10 @@ final class PullTracker {
     private(set) var attached = false
     /// Within a short scroll of the newest message.
     private(set) var nearEnd = true
+    /// While a chat lays out earlier messages above what shows, what shows
+    /// stays put: the end, or wherever the reader scrolled to meanwhile.
+    /// SwiftUI's own anchor let the phone's view slide up to them instead.
+    @ObservationIgnored var growingAbove = false
     /// Called when a drag that began at the end holds a pull past `distance`.
     @ObservationIgnored var crossed: (() -> Void)?
     @ObservationIgnored var distance: CGFloat = 100
@@ -665,6 +671,7 @@ final class PullTracker {
     @ObservationIgnored private var fromEnd: Bool?
     @ObservationIgnored private weak var scrollView: UIScrollView?
     @ObservationIgnored private var observation: NSKeyValueObservation?
+    @ObservationIgnored private var sizeObservation: NSKeyValueObservation?
     /// How far the content's end sits above the bottom at rest, as in a chat
     /// too short to fill the screen; only a pull past it counts.
     @ObservationIgnored private var resting: CGFloat = 0
@@ -675,6 +682,24 @@ final class PullTracker {
         attached = true
         observation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
             MainActor.assumeIsolated { self?.update(scroll) }
+        }
+        sizeObservation = scroll.observe(\.contentSize, options: [.old, .new]) { [weak self] scroll, change in
+            guard let old = change.oldValue?.height else { return }
+            MainActor.assumeIsolated { self?.keepPlace(scroll, from: old) }
+        }
+    }
+
+    /// Content laid out above while `growingAbove` leaves what shows in place.
+    private func keepPlace(_ scroll: UIScrollView, from height: CGFloat) {
+        let added = scroll.contentSize.height - height
+        let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        // A chat shorter than the screen rests where it is.
+        guard growingAbove, added != 0, end > -scroll.adjustedContentInset.top else { return }
+        if !scroll.isDragging && !scroll.isDecelerating && scroll.contentOffset.y >= end - added - 2 {
+            // Exactly the end, however the content moved meanwhile.
+            scroll.contentOffset.y = end
+        } else {
+            scroll.contentOffset.y += added
         }
     }
 
@@ -710,11 +735,9 @@ final class PullTracker {
 extension View {
     /// Opens a chat at its newest message and keeps a short one at the bottom,
     /// but never moves someone reading earlier messages as new ones arrive.
-    /// While `growing`, earlier messages laid out above keep the end in place.
-    @ViewBuilder func chatAnchor(growing: Bool = false) -> some View {
+    @ViewBuilder func chatAnchor() -> some View {
         if #available(iOS 18, *) {
             defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment)
-                .defaultScrollAnchor(growing ? .bottom : nil, for: .sizeChanges)
         } else {
             defaultScrollAnchor(.bottom)
         }
