@@ -268,6 +268,21 @@ pub struct Topic {
     /// The picture the owner chose, shown in place of the chat's initials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<Avatar>,
+    /// The tool calls the running agent has started and not yet finished,
+    /// oldest first: live state, never history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolCall>,
+}
+
+/// One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolCall {
+    pub name: String,
+    /// Its most telling input, shortened to one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// A chat's picture: exactly one of an emoji or an image.
