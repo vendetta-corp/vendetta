@@ -34,7 +34,7 @@ actions! {
     Collapse: "Collapse / move to parent" => ["Left", "h"],
     Expand: "Expand / move to child" => ["Right", "l"],
     Confirm: "Open selection / restore exited session / confirm input" => ["Enter"],
-    Cancel: "Cancel / clear search and filters" => ["Esc"],
+    Cancel: "Cancel / clear search and filters; shows every project" => ["Esc"],
     Backspace: "Delete the previous input character" => ["Backspace"],
     ClearInput: "Clear the text being typed" => ["Ctrl+u"],
     NextProject: "Next project (session)" => ["Tab"],

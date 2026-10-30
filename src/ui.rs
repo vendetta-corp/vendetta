@@ -873,11 +873,11 @@ impl App {
         })
     }
 
-    /// Clear the search and the needs-you filter, and return to the
-    /// configured view.
+    /// Clear the search and the needs-you filter, and show every project:
+    /// the way to reach one with no agent, whatever the configured view.
     fn clear_filters(&mut self) {
         self.query.clear();
-        self.agent_filter = self.config.view;
+        self.agent_filter = View::All;
         self.attention_only = false;
         self.rebuild();
     }
@@ -3194,7 +3194,7 @@ impl App {
                 Paragraph::new(if compact {
                     "No matches".into()
                 } else if self.hidden_matches && self.attention_only {
-                    // Esc returns to the configured view, which may hide them too.
+                    // Esc would also clear the search that found them.
                     format!(
                         " Nothing waiting matches. {} shows every agent.",
                         self.config.keys.label(Action::Attention)
@@ -5239,7 +5239,7 @@ mod tests {
     }
 
     #[test]
-    fn escape_returns_to_the_configured_view() {
+    fn escape_shows_every_project_even_one_with_no_agent() {
         let mut app = App::new(Config::default());
         app.panes = panes();
         app.query = "x".into();
@@ -5247,7 +5247,14 @@ mod tests {
         app.agent_filter = View::Codex;
         app.clear_filters();
         assert!(app.query.is_empty() && !app.attention_only);
-        assert!(app.agent_filter == Config::default().view);
+        assert!(app.agent_filter == View::All);
+        // The fixture's project has no agent, so only All lists it.
+        assert!(app.rows.iter().any(|row| row.label == "project"));
+        app.agent_filter = Config::default().view;
+        app.rebuild();
+        assert!(!app.rows.iter().any(|row| row.label == "project"));
+        app.clear_filters();
+        assert!(app.rows.iter().any(|row| row.label == "project"));
     }
 
     #[test]
