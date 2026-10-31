@@ -210,10 +210,9 @@ struct BoardSurface: View {
     /// The board as drawn: windows being dragged where they are now.
     private var shown: Board {
         guard let drag, drag.delta != CanvasCell(x: 0, y: 0) else { return canvas }
-        let keys = Set(drag.keys)
         return canvas.moving(
             Dictionary(
-                uniqueKeysWithValues: canvas.windows.filter { keys.contains($0.key) }.map {
+                uniqueKeysWithValues: canvas.places(Set(drag.keys)).map {
                     ($0.key, CanvasCell(x: Int($0.x) + drag.delta.x, y: Int($0.y) + drag.delta.y))
                 }))
     }
@@ -579,7 +578,11 @@ struct BoardSurface: View {
                 case .bar(let key), .menu(let key):
                     start = .windows([key], select: key)
                 case .label(let project):
-                    start = .windows(board.windows.filter { $0.project == project }.map(\.key), select: nil)
+                    start = .windows(
+                        board.windows.filter { $0.project == project }.map(\.key) + board.notes.filter { $0.project == project }.map(\.key),
+                        select: nil)
+                case .note(let key):
+                    start = .windows([key], select: nil)
                 case .body, .board:
                     start = .pan(current)
                 }
@@ -607,7 +610,7 @@ struct BoardSurface: View {
                     if !cancelled, delta != CanvasCell(x: 0, y: 0) {
                         // The owner arranges the board now: it no longer jumps to fit.
                         fitting = false
-                        let change = CanvasChange.moving(canvas.windows(Set(keys)), by: delta)
+                        let change = CanvasChange.moving(canvas.places(Set(keys)), by: delta)
                         history.record(change)
                         Haptics.select()
                         model.moveWindows(change.after)
@@ -644,6 +647,8 @@ struct BoardSurface: View {
                     }
                 case .bar(let key), .menu(let key):
                     select(tapped: key)
+                case .note(let key):
+                    if let note = board.notes.first(where: { $0.key == key }) { openSchedule(note.id) }
                 case .board:
                     focusing = nil
                     selected = nil
@@ -666,6 +671,12 @@ struct BoardSurface: View {
         {
             return BoardTouches.Menu(
                 key: "label:" + project, rect: CGRect(rect), corner: rect.h / 2, menu: colorMenu(frame), closed: {})
+        }
+        if case .note(let key) = hit(point, board), let note = board.notes.first(where: { $0.key == key }) {
+            let open = UIAction(title: "Open Schedule", image: UIImage(systemName: "clock")) { _ in openSchedule(note.id) }
+            return BoardTouches.Menu(
+                key: key, rect: CGRect(current.toScreen(note.cells.points)), corner: NoteView.corner(zoom: current.zoom),
+                menu: UIMenu(title: note.title, children: [open]), closed: {})
         }
         guard
             let window = CanvasLayout.window(
@@ -709,6 +720,12 @@ struct BoardSurface: View {
         model.push(.topic(topic))
     }
 
+    /// Opens the schedule a note stands for over the board; Back returns to the board as it was.
+    private func openSchedule(_ id: String) {
+        Haptics.select()
+        model.push(.schedule(id))
+    }
+
     /// Records a voice note for a chat, as its menu's Send Voice Note does.
     private func voice(_ topic: String) {
         Haptics.select()
@@ -718,7 +735,7 @@ struct BoardSurface: View {
 
     // MARK: Changes
 
-    private var liveKeys: Set<String> { Set((model.shownCanvas ?? canvas).windows.map(\.key)) }
+    private var liveKeys: Set<String> { Set((model.shownCanvas ?? canvas).places.map(\.key)) }
 
     private func undo() {
         guard let moves = history.undo(live: liveKeys) else { return }
@@ -733,13 +750,13 @@ struct BoardSurface: View {
     }
 
     private func tidy() {
-        let before = canvas.windows.map(\.move)
+        let before = canvas.places
         tidying = true
         Task {
             let done = await model.tidyCanvas()
             tidying = false
             guard done else { return }
-            if let now = model.canvas, let change = CanvasChange.between(before, now.windows) { history.record(change) }
+            if let now = model.canvas, let change = CanvasChange.between(before, now.places) { history.record(change) }
             fitting = true
             fitAll()
         }
@@ -849,7 +866,8 @@ struct BoardContent: View, Equatable {
 
     /// A reread that changed nothing draws nothing again.
     static func == (a: Self, b: Self) -> Bool {
-        a.canvas.windows == b.canvas.windows && a.canvas.frames == b.canvas.frames && a.zoom == b.zoom
+        a.canvas.windows == b.canvas.windows && a.canvas.frames == b.canvas.frames && a.canvas.notes == b.canvas.notes
+            && a.zoom == b.zoom
             && a.selected == b.selected && a.dark == b.dark && a.detail == b.detail && a.mode == b.mode
     }
 
@@ -872,6 +890,12 @@ struct BoardContent: View, Equatable {
             }
             BoardTree(frames: canvas.frames, zoom: zoom, dark: dark)
             BoardEdges(canvas: canvas, zoom: zoom, selected: selected)
+            ForEach(canvas.notes, id: \.key) { note in
+                let rect = camera.toScreen(note.cells.points)
+                NoteView(note: note, zoom: zoom, tint: canvas.frames.first { $0.project == note.project }?.tint(dark: dark) ?? .secondary)
+                    .frame(width: rect.w, height: rect.h)
+                    .offset(x: rect.x, y: rect.y)
+            }
             ForEach(canvas.windows) { window in
                 let rect = camera.toScreen(window.cells.points)
                 CanvasWindowView(
@@ -926,7 +950,7 @@ struct BoardTree: View {
     }
 }
 
-/// A line from each agent to every agent it launched, lit for the selected window.
+/// A line from each agent, and each schedule's note, to every agent it started, lit for the selected window.
 struct BoardEdges: View {
     let canvas: Board
     let zoom: Double
@@ -934,11 +958,9 @@ struct BoardEdges: View {
 
     var body: some View {
         let camera = CanvasCamera(x: 0, y: 0, zoom: zoom)
-        let windows = Dictionary(canvas.windows.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        let routes = Board.edges(canvas.windows).compactMap { edge -> (lit: Bool, route: EdgeRoute)? in
-            guard let parent = windows[edge.parent], let child = windows[edge.child] else { return nil }
-            let route = EdgeRoute(
-                parent: camera.toScreen(parent.cells.points), child: camera.toScreen(child.cells.points), bend: 48 * zoom)
+        let routes = Board.edges(canvas.windows, notes: canvas.notes).compactMap { edge -> (lit: Bool, route: EdgeRoute)? in
+            guard let parent = canvas.cells(edge.parent), let child = canvas.cells(edge.child) else { return nil }
+            let route = EdgeRoute(parent: camera.toScreen(parent.points), child: camera.toScreen(child.points), bend: 48 * zoom)
             return (edge.parent == selected || edge.child == selected, route)
         }
         let dot = max(2, 4 * zoom)
@@ -1029,6 +1051,59 @@ struct FrameLabel: View {
             Task { await model.setProjectColor(frame.project, color: (frame.color + step) % 12) }
         }
         .accessibilityIdentifier("canvas-label-\(frame.project)")
+    }
+}
+
+// MARK: Notes
+
+/// A schedule that started agents, as a card in its frame's color above
+/// them: a clock, the schedule's id, and its prompt's first line. A tap
+/// opens the schedule; dragging it moves it.
+struct NoteView: View {
+    @Environment(AppModel.self) private var model
+    let note: WireCanvasNote
+    let zoom: Double
+    let tint: Color
+
+    static func corner(zoom: Double) -> Double { min(10, max(3, 10 * zoom)) }
+
+    /// Its content's scale: the zoom's, but readable from a little farther, as far as the card's height allows.
+    static func scale(zoom: Double) -> Double { max(zoom, min(0.4, 2 * zoom)) }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.corner(zoom: zoom), style: .continuous)
+        let k = Self.scale(zoom: zoom)
+        HStack(spacing: 14 * k) {
+            Image(systemName: "clock")
+                .font(.system(size: 22 * k, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 44 * k, height: 44 * k)
+                .background(Circle().fill(tint.opacity(0.16)))
+            VStack(alignment: .leading, spacing: 4 * k) {
+                Text(note.title)
+                    .font(.system(size: 20 * k, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(note.detail)
+                    .font(.system(size: 16 * k))
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16 * k)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(shape.fill(Color(uiColor: .secondarySystemGroupedBackground)).overlay(shape.fill(tint.opacity(0.1))))
+        .overlay(shape.strokeBorder(tint.opacity(0.85), lineWidth: 1.5))
+        .clipShape(shape)
+        .shadow(color: .black.opacity(0.12), radius: max(2, 6 * zoom), y: max(1, 2 * zoom))
+        // Touches reach the board beneath, which knows what they are on.
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Schedule \(note.title)")
+        .accessibilityValue(note.detail)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.push(.schedule(note.id)) }
+        .accessibilityIdentifier("canvas-note-\(note.key)")
     }
 }
 
@@ -1683,6 +1758,10 @@ struct BoardMinimap: View {
             }
             for window in canvas.windows {
                 context.fill(Path(CGRect(map.toMap(window.cells.points))), with: .color(.primary.opacity(0.3)))
+            }
+            for note in canvas.notes {
+                let tint = canvas.frames.first { $0.project == note.project }?.tint(dark: scheme == .dark) ?? .secondary
+                context.fill(Path(CGRect(map.toMap(note.cells.points))), with: .color(tint.opacity(0.7)))
             }
             let shown = Path(roundedRect: CGRect(map.toMap(view)), cornerRadius: 2)
             context.fill(shown, with: .color(Color.app.opacity(0.12)))
