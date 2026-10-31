@@ -4884,6 +4884,14 @@ a.overview__item:hover {
 .canvas__panel .overview__meta {
   display: none;
 }
+.canvas__panel .overview__said {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.canvas__panel .overview__peek {
+  padding-left: calc(32px + var(--space-sm));
+  font-size: var(--text-xs);
+}
 
 /* Tasks */
 .tasks {

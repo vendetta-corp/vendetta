@@ -18,13 +18,12 @@ import {
   type Size,
   type View,
   ZOOM_STEP,
-  bounds,
   cellDelta,
   centreOn,
   change,
   contentBounds,
   dotSpacing,
-  edgePath,
+  edgeRoute,
   edges,
   fit,
   fromMap,
@@ -491,14 +490,13 @@ const Edges = memo(function Edges({ windows, selected }: { windows: CanvasWindow
   return (
     <svg className="canvas__edges" aria-hidden>
       {lines.map((e) => {
-        const parent = pixels(byKey.get(e.parent)!);
-        const child = pixels(byKey.get(e.child)!);
+        const route = edgeRoute(pixels(byKey.get(e.parent)!), pixels(byKey.get(e.child)!));
         const lit = !!selected && (e.parent === selected || e.child === selected);
         return (
           <g key={`${e.parent}>${e.child}`} className={cx("canvas-edge", lit && "is-selected")} data-edge={`${e.parent}>${e.child}`}>
-            <path d={edgePath(parent, child)} />
-            <circle cx={parent.x + parent.w / 2} cy={parent.y + parent.h} r={4} />
-            <circle cx={child.x + child.w / 2} cy={child.y} r={4} />
+            <path d={route.d} />
+            <circle cx={route.from.x} cy={route.from.y} r={4} />
+            <circle cx={route.to.x} cy={route.to.y} r={4} />
           </g>
         );
       })}
@@ -711,7 +709,8 @@ function Minimap({ canvas, view, size, onCentre }: { canvas: Canvas; view: View;
   const content = contentBounds(canvas);
   const shown = visible(view, size);
   const [held, setHeld] = useState<MapScale>();
-  const map = held ?? mapScale(bounds(content ? [content, shown] : [shown])!, MAP, 10);
+  // The board's windows fill it; the part in view is drawn over them, cut off at its edges.
+  const map = held ?? mapScale(content ?? shown, MAP, 12);
   const centre = (event: { clientX: number; clientY: number }, element: Element, scale: MapScale) => {
     const rect = element.getBoundingClientRect();
     onCentre(fromMap(scale, { x: event.clientX - rect.left, y: event.clientY - rect.top }));
