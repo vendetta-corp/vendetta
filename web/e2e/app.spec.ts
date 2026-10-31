@@ -2075,9 +2075,11 @@ test("acts on an agent from the overview as from its chat row", async ({ page })
   await dialog.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("Voice note sent to Release notes")).toBeVisible();
   await expect(overview).toBeVisible();
-  // A window's actions menu has the chat row's actions, Interrupt first, and stops it after confirming.
+  // A window's actions menu has its chat and a voice note first, then the chat row's actions, Interrupt first, and stops it after confirming.
   await canvasWindow(page, "Web client parity").getByRole("button", { name: "Actions for Web client parity" }).click();
-  await expect(page.getByRole("menuitem").first()).toHaveText("Interrupt");
+  await expect(page.getByRole("menuitem").nth(0)).toHaveText("Open chat");
+  await expect(page.getByRole("menuitem").nth(1)).toHaveText("Voice note");
+  await expect(page.getByRole("menuitem").nth(2)).toHaveText("Interrupt");
   await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeEnabled();
   await expect(page.getByRole("menuitem", { name: "Delete agent and chat" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
@@ -2709,6 +2711,8 @@ const menuLayer = (page: Page) => page.locator(".menu-layer");
 /** Waits for Chat view windows to take their chats' heights, which the board reads back once and lays out again. */
 const sized = (page: Page) => expect.poll(() => page.locator('[data-window="k-t4"]').evaluate((el) => parseFloat((el as HTMLElement).style.height))).toBeGreaterThan(24 * 16);
 const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+/** Checkout copy's window menu: its chat and a voice note first, then its chat's actions in their order. */
+const WINDOW_MENU = ["Open chat", "Voice note", "Interrupt", "Pin", "Mark as read", "Check status", "Usage & Context", "View terminal", "Voice mode", "Rename", "Change picture…", "Stop agent", "Delete agent and chat"];
 /** A menu opened where the pointer was: pointer events come in whole pixels. */
 async function expectMenuAt(page: Page, at: { x: number; y: number }) {
   const layer = (await menuLayer(page).boundingBox())!;
@@ -2727,8 +2731,8 @@ test("right-clicking a window, its title bar or its screen, opens its actions me
   await expect(page.getByRole("menu")).toBeVisible();
   await expectMenuAt(page, at);
   await expect(window).toHaveClass(/is-selected/);
-  // The ⋯ button's own menu: Interrupt first, waiting for a turn, and the chat's actions with their confirmations.
-  await expect(page.getByRole("menuitem").first()).toHaveText("Interrupt");
+  // The ⋯ button's own menu: its chat and a voice note first, then Interrupt, waiting for a turn, and the chat's actions with their confirmations.
+  await expect(page.getByRole("menuitem")).toHaveText(WINDOW_MENU);
   await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: /Stop/ })).toBeVisible();
@@ -2840,12 +2844,12 @@ test("the menu key and Shift+F10 open the selected window's menu below its ⋯ b
   expect(layer.y).toBeCloseTo(more.y + more.height + 6, 0);
   expect(layer.x).toBeCloseTo(more.x + more.width - 220, 0);
   // It takes the keyboard, as the ⋯ button's does.
-  await expect(page.getByRole("menuitem", { name: "Send voice note" })).toBeFocused();
+  await expect(page.getByRole("menuitem", { name: "Open chat" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await page.keyboard.press("ContextMenu");
   await expect(page.getByRole("menu")).toBeVisible();
-  await expect(page.getByRole("menuitem").first()).toHaveText("Interrupt");
+  await expect(page.getByRole("menuitem")).toHaveText(WINDOW_MENU);
 });
 
 test("holding a press on a chat row or an overview agent opens its actions without opening the chat", async ({ page }) => {
@@ -2974,15 +2978,42 @@ test.describe("on a touch screen", () => {
       await movedBy(page, before, -150, 90);
       await expect(page.getByRole("menu")).toHaveCount(0);
       await expect(window).not.toHaveClass(/is-selected/);
-      // A tap there still selects it and shows its big buttons.
+      // A tap there still selects it, and shows nothing over it.
       await page.waitForTimeout(400);
       const at = middle((await inside.boundingBox())!);
       await page.touchscreen.tap(at.x, at.y);
       await expect(window).toHaveClass(/is-selected/);
-      await expect(window.getByRole("button", { name: "Open chat" })).toBeVisible();
-      await expect(window.getByRole("button", { name: "Voice note" })).toBeVisible();
+      await expect(window.getByRole("button", { name: "Open chat" })).toHaveCount(0);
+      await expect(page.getByRole("menu")).toHaveCount(0);
     }
     expect(moves).toHaveLength(0);
+  });
+
+  test("a finger held on a window's chat opens its menu there, its chat and a voice note first, and lifting it opens nothing", async ({ page }) => {
+    await open(page, "#/", nearTop);
+    await sized(page);
+    const window = canvasWindow(page, "Checkout copy");
+    const at = middle((await window.locator(".glance .message--agent p").first().boundingBox())!);
+    const finger = { x: Math.round(at.x), y: Math.round(at.y) };
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [finger] });
+    await expect(page.getByRole("menu")).toBeVisible();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+    await expectMenuAt(page, finger);
+    await expect(page.getByRole("menuitem")).toHaveText(WINDOW_MENU);
+    await expect(window).toHaveClass(/is-selected/);
+    await page.waitForTimeout(400);
+    await expect(page.getByRole("menu")).toBeVisible();
+    await expect(page).toHaveURL(/#\/$/);
+    // Its Voice note records one for it, there on the board.
+    await page.getByRole("menuitem", { name: "Voice note" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("status", { name: "Recording" })).toBeVisible();
+    await expect(dialog).toContainText("Checkout copy");
+    await dialog.getByRole("button", { name: "Delete" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/$/);
   });
 
   test("a flick glides on, slowing down, until a press or the wheel stops it; the press that stops it selects nothing", async ({ page }) => {
@@ -3022,11 +3053,9 @@ test.describe("on a touch screen", () => {
     expect(await camera(page)).toEqual(stopped);
     expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-window]")?.dataset.window, tap)).toBe("k-t4");
     await expect(window).not.toHaveClass(/is-selected/);
-    await expect(window.getByRole("button", { name: "Open chat" })).toHaveCount(0);
     // Once still, a tap selects as ever.
     await page.touchscreen.tap(tap.x, tap.y);
     await expect(window).toHaveClass(/is-selected/);
-    await expect(window.getByRole("button", { name: "Open chat" })).toBeVisible();
 
     // While it glides, the wheel takes over.
     await open(page, "#/", nearTop);
@@ -3180,29 +3209,22 @@ test("the toolbar switches every window between its chat and its terminal, and t
   expect(await page.evaluate(() => localStorage.getItem("muxscope.canvasMode"))).toBe(JSON.stringify("chat"));
 });
 
-test("a click on a window shows its two big buttons: its chat, back to the canvas as it was, and a voice note", async ({ page }) => {
+test("a press held on a window's chat opens its menu there: its chat, back to the board as it was, and a voice note", async ({ page }) => {
   await open(page, "#/", nearTop);
   await sized(page);
   const window = canvasWindow(page, "Checkout copy");
-  const openChat = window.getByRole("button", { name: "Open chat" });
-  const voice = window.getByRole("button", { name: "Voice note" });
-  await expect(openChat).toHaveCount(0);
-  await window.locator(".canvas-window__body").click();
+  // On the reply's text in its chat, not its title bar.
+  const at = middle((await window.locator(".glance .message--agent p").first().boundingBox())!);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expectMenuAt(page, at);
+  await page.mouse.up();
   await expect(window).toHaveClass(/is-selected/);
-  await expect(openChat).toBeVisible();
-  await expect(voice).toBeVisible();
-  // Over its left and right halves.
-  const body = (await window.locator(".canvas-window__body").boundingBox())!;
-  const left = (await openChat.boundingBox())!;
-  const right = (await voice.boundingBox())!;
-  expect(left.x + left.width).toBeLessThan(body.x + body.width / 2 + 2);
-  expect(right.x).toBeGreaterThan(body.x + body.width / 2 - 2);
-  // A band as tall as a usual window's body, or its whole body when shorter.
-  expect(left.height).toBeGreaterThan(Math.min(body.height, 170) * 0.9);
-  // The camera, the view, and the selection come back with the canvas.
+  await expect(page.getByRole("menuitem")).toHaveText(WINDOW_MENU);
+  // Open chat opens it; back, the camera, the view, and the selection are as they were.
   const camera = await page.locator(".canvas__board").getAttribute("style");
-  await page.waitForTimeout(600);
-  await openChat.click();
+  await page.getByRole("menuitem", { name: "Open chat" }).click();
   await expect(page).toHaveURL(/#\/topic\/t4$/);
   await expect(page.getByRole("main", { name: "Checkout copy" })).toBeVisible();
   await page.goBack();
@@ -3210,70 +3232,72 @@ test("a click on a window shows its two big buttons: its chat, back to the canva
   await expect(window).toHaveClass(/is-selected/);
   expect(await page.locator(".canvas__board").getAttribute("style")).toBe(camera);
   await expect(window.locator(".glance")).toBeVisible();
-  // The right one records a voice note for it, as its menu's Send voice note does.
-  await page.waitForTimeout(600);
-  await voice.click();
+  // Voice note records one for it without leaving the board.
+  const reply = middle((await window.locator(".glance .message--agent p").nth(2).boundingBox())!);
+  await page.mouse.click(reply.x, reply.y, { button: "right" });
+  await expectMenuAt(page, reply);
+  await page.getByRole("menuitem", { name: "Voice note" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("status", { name: "Recording" })).toBeVisible();
   await expect(dialog).toContainText("Checkout copy");
   await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
-  // Letting go of the window hides them; a window without a chat has none.
-  await page.keyboard.press("Escape");
-  await expect(window).not.toHaveClass(/is-selected/);
-  await expect(openChat).toHaveCount(0);
-  await page.getByRole("button", { name: "Fit all" }).click();
-  await canvasWindow(page, "aider").locator(".canvas-window__body").click();
-  await expect(canvasWindow(page, "aider")).toHaveClass(/is-selected/);
-  await expect(canvasWindow(page, "aider").getByRole("button", { name: "Open chat" })).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/$/);
 });
 
-test("a click in a window's chat shows its big buttons around the click, see-through so the chat still reads", async ({ page }) => {
+test("a click selects a window and shows nothing over it; the menu is a right-click or a held press away", async ({ page }) => {
   await open(page, "#/", nearTop);
   await sized(page);
   const window = canvasWindow(page, "Checkout copy");
   // On the reply's text, well down the tall window.
-  const paragraph = (await window.locator(".glance .message--agent p", { hasText: "Paragraph 6:" }).boundingBox())!;
-  const at = { x: paragraph.x + 30, y: paragraph.y + paragraph.height / 2 };
+  const at = middle((await window.locator(".glance .message--agent p", { hasText: "Paragraph 6:" }).boundingBox())!);
   await page.mouse.click(at.x, at.y);
   await expect(window).toHaveClass(/is-selected/);
-  const openChat = window.getByRole("button", { name: "Open chat" });
-  const voice = window.getByRole("button", { name: "Voice note" });
-  await expect(openChat).toBeVisible();
-  const left = (await openChat.boundingBox())!;
-  expect(left.y).toBeLessThan(at.y);
-  expect(left.y + left.height).toBeGreaterThan(at.y);
-  expect(left.height).toBeLessThan((await window.boundingBox())!.height / 2);
-  // Frosted at about half, so the reply under them still reads.
-  for (const button of [openChat, voice]) {
-    const alpha = await button.evaluate((el) => {
-      const color = getComputedStyle(el).backgroundColor;
-      const match = /\/\s*([\d.]+)\s*\)$/.exec(color) ?? /rgba\([^)]*,\s*([\d.]+)\)$/.exec(color);
-      return match ? Number(match[1]) : 1;
-    });
-    expect(alpha).toBeGreaterThanOrEqual(0.35);
-    expect(alpha).toBeLessThanOrEqual(0.55);
-  }
-  // A click on the title bar shows them at the top of the window instead.
+  await page.waitForTimeout(600);
+  await expect(window.getByRole("button", { name: /^(Open chat|Voice note|Resume)$/ })).toHaveCount(0);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/$/);
+  // Its title bar too.
   await page.keyboard.press("Escape");
-  await expect(openChat).toHaveCount(0);
+  await expect(window).not.toHaveClass(/is-selected/);
   await window.locator(".canvas-window__title").click();
-  await expect(openChat).toBeVisible();
-  const body = (await window.locator(".canvas-window__body").boundingBox())!;
-  expect((await openChat.boundingBox())!.y).toBeLessThan(body.y + 20);
+  await expect(window).toHaveClass(/is-selected/);
+  await expect(window.getByRole("button", { name: /^(Open chat|Voice note)$/ })).toHaveCount(0);
 });
 
-test("a double click opens the chat, and its second click never presses a big button", async ({ page }) => {
+test("right-clicking a window's terminal opens its menu at the pointer, its chat and a voice note first", async ({ page }) => {
+  await open(page, "#/", { ...nearTop, ...terminalView });
+  const window = canvasWindow(page, "Checkout copy");
+  const screen = window.getByLabel("Terminal screen");
+  await expect(screen).toBeVisible();
+  const box = (await screen.boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 60) };
+  await page.mouse.click(at.x, at.y, { button: "right" });
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expectMenuAt(page, at);
+  await expect(window).toHaveClass(/is-selected/);
+  await expect(page.getByRole("menuitem")).toHaveText(WINDOW_MENU);
+  await page.keyboard.press("Escape");
+  // Held there, the same menu.
+  await page.mouse.move(at.x + 20, at.y);
+  await page.mouse.down();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByRole("menuitem")).toHaveText(WINDOW_MENU);
+  await page.getByRole("menuitem", { name: "Open chat" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+});
+
+test("a double click opens the chat, and nothing else", async ({ page }) => {
   await open(page, "#/", nearTop);
   await sized(page);
   const window = canvasWindow(page, "Checkout copy");
   const body = (await window.locator(".canvas-window__body").boundingBox())!;
-  // On the right half, where the first click puts the Voice note button.
   await page.mouse.dblclick(body.x + body.width * 0.75, body.y + body.height / 2);
   await expect(page).toHaveURL(/#\/topic\/t4$/);
   await expect(page.locator("dialog[open]")).toHaveCount(0);
-  // A quick second click alone is ignored too.
+  // Two separate clicks only select it.
   await page.goBack();
   await page.keyboard.press("Escape");
   await expect(window).not.toHaveClass(/is-selected/);
@@ -3281,6 +3305,7 @@ test("a double click opens the chat, and its second click never presses a big bu
   await page.mouse.click(body.x + body.width * 0.25, body.y + body.height / 2, { delay: 0 });
   await page.waitForTimeout(300);
   await expect(page).toHaveURL(/#\/$/);
+  await expect(window).toHaveClass(/is-selected/);
 });
 
 test("a frame's header offers the 12 project colors, its own checked, and picking one recolors the project", async ({ page }) => {
@@ -3329,19 +3354,22 @@ test("an ended agent that started a live one shows dimmed with its last exchange
   await expect(ended.locator(".glance .message--owner")).toContainText("Check the cluster and report anything unusual.");
   await expect(ended.locator(".glance .message--agent")).toContainText("All nodes are healthy.");
   await expect(page.locator('[data-edge="k-t8>k-t3"]')).toHaveCount(1);
-  // Its menu and its big buttons: its chat, and Resume, which asks first.
+  // Its menu, from its title bar or held on its chat: its chat, and Resume, which asks first.
   await ended.locator(".canvas-window__title").click({ button: "right" });
   await expect(page.getByRole("menuitem")).toHaveText(["Open chat", "Resume"]);
-  await page.keyboard.press("Escape");
-  // The right-click selected it, which shows its big buttons.
   await expect(ended).toHaveClass(/is-selected/);
-  await expect(ended.locator(".canvas-big__button")).toHaveText(["Open chat", "Resume"]);
-  await page.waitForTimeout(600);
-  await ended.getByRole("button", { name: "Resume" }).click();
+  await expect(ended.getByRole("button", { name: /^(Open chat|Resume)$/ })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Resume" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Resume Health check?" })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await ended.getByRole("button", { name: "Open chat" }).click();
+  const at = middle((await ended.locator(".glance .message--agent").boundingBox())!);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByRole("menuitem")).toHaveText(["Open chat", "Resume"]);
+  await page.getByRole("menuitem", { name: "Open chat" }).click();
   await expect(page).toHaveURL(/#\/topic\/t8$/);
   await page.goBack();
   // In Terminal view it still has no screen.

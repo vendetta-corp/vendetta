@@ -4816,50 +4816,6 @@ html.on-canvas body,
   align-self: center;
   padding: 24px 12px;
 }
-/* The selected window's two big buttons, over its halves where it was clicked: its chat, and a voice note to it. Frosted, so the chat under them still reads. */
-.canvas-big {
-  position: absolute;
-  left: 0;
-  right: 0;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  padding: 14px;
-  pointer-events: none;
-  animation: rise var(--dur-short) var(--ease-out);
-}
-.canvas-big__button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5em;
-  min-width: 0;
-  border: 1px solid color-mix(in oklab, var(--color-accent) 45%, transparent);
-  border-radius: 16px;
-  background: color-mix(in oklab, var(--color-paper-2) 45%, transparent);
-  backdrop-filter: blur(1.5px);
-  box-shadow: 0 8px 28px -16px oklch(4% 0.02 290 / 0.5);
-  color: var(--color-ink);
-  text-shadow: 0 0 6px var(--color-paper), 0 0 2px var(--color-paper);
-  font: 600 clamp(20px, calc(13px * var(--px, 1)), 46px) / 1.1 var(--font-body);
-  cursor: pointer;
-  pointer-events: auto;
-  transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out);
-}
-.canvas-big__button svg {
-  width: 1.7em;
-  height: 1.7em;
-  color: var(--color-accent);
-}
-.canvas-big__button:hover {
-  border-color: var(--color-accent);
-  background: color-mix(in oklab, color-mix(in oklab, var(--color-accent) 14%, var(--color-paper-2)) 55%, transparent);
-}
-.canvas-big__button:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-}
 .canvas-window__peek {
   position: absolute;
   inset: 0;

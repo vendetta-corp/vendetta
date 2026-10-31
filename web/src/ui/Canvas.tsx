@@ -3,7 +3,7 @@
 // a tree under the Master's, lines from each agent to those it launched, and
 // the overview's lists beside it. The owner pans, zooms, drags windows and
 // frames (saved on the server), and prompts the selected window.
-import { CalendarClock, Check, Clock, History, Maximize, MessageSquareText, Mic, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
+import { CalendarClock, Check, Clock, History, Maximize, MessageSquareText, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CELL_H,
@@ -22,7 +22,6 @@ import {
   type Size,
   type View,
   ZOOM_STEP,
-  bigButtons,
   cellDelta,
   centreOn,
   change,
@@ -220,13 +219,6 @@ function Board({ canvas }: { canvas: Canvas }) {
   // Back from a chat, the board is as it was; otherwise a view the owner made is kept for this browser, or everything shows.
   const [view, setViewState] = useState<View | undefined>(() => store.canvasView ?? readLocal<View | undefined>("canvasView", undefined));
   const [selected, setSelected] = useState<string | undefined>(() => store.canvasSelected);
-  /** Where the selected window was clicked, in board pixels down the board. */
-  const [tap, setTap] = useState<{ key: string; y: number }>();
-  /** Selects a window, remembering where it was clicked, if it was. */
-  const select = useCallback((key?: string, y?: number) => {
-    setSelected(key);
-    setTap(key && y !== undefined ? { key, y } : undefined);
-  }, []);
   useEffect(() => {
     store.canvasView = view;
   }, [view]);
@@ -420,13 +412,10 @@ function Board({ canvas }: { canvas: Canvas }) {
   };
 
   /** Selects a window and opens its actions menu at a point on screen, as its ⋯ button would. */
-  const openMenu = useCallback(
-    (key: string, at: Point) => {
-      select(key);
-      setMenu({ key, at });
-    },
-    [select],
-  );
+  const openMenu = useCallback((key: string, at: Point) => {
+    setSelected(key);
+    setMenu({ key, at });
+  }, []);
   const menuOpened = useCallback(() => setMenu(undefined), []);
   /**
    * Drags windows by their title bar, a frame by its header, or a note:
@@ -451,7 +440,7 @@ function Board({ canvas }: { canvas: Canvas }) {
           setDrag(undefined);
           if (!moved && stopped) return;
           if (!moved) click?.();
-          if (selecting) select(selecting);
+          if (selecting) setSelected(selecting);
           const d = cellDelta(dx, dy, zoom);
           if (!moved || (!d.x && !d.y)) return;
           const set = new Set(keys);
@@ -460,7 +449,7 @@ function Board({ canvas }: { canvas: Canvas }) {
         hold: menuFor ? (at) => openMenu(menuFor, at) : held,
       });
     },
-    [commit, openMenu, select],
+    [commit, openMenu],
   );
   const grabWindow = useCallback((event: React.PointerEvent, key: string) => grab(event, [key], { selecting: key }), [grab]);
   /** A frame's colors, chosen from its header: a right-click or a held press opens them. */
@@ -493,17 +482,14 @@ function Board({ canvas }: { canvas: Canvas }) {
   /**
    * Pans by dragging the board, a frame, or a window's screen, its chat or its
    * terminal; a finger's or a pen's pan glides on once let go. A click there
-   * selects that window or none, and a press held on a window opens its menu.
+   * selects that window or none, and a press held anywhere on a window opens
+   * its menu.
    */
   const onPointerDown = (event: React.PointerEvent) => {
     if (event.button !== 0 || !view || !within(event)) return;
     const target = event.target as HTMLElement;
-    // A window's big buttons are its body to a press: it pans, or held opens the menu; their clicks still act.
-    if (target.closest(".canvas__overlay, [data-handle], button:not([data-quick]), a, textarea, input")) return;
+    if (target.closest(".canvas__overlay, [data-handle], button, a, textarea, input")) return;
     const key = target.closest<HTMLElement>("[data-window]")?.dataset.window;
-    // Where on the board it was pressed, so a tall window's big buttons show there.
-    const top = viewport.current?.getBoundingClientRect().top ?? 0;
-    const at = (event.clientY - top - view.y) / view.zoom;
     const stopped = caught.current;
     // A mouse's pan stops where it is let go; a trackpad's wheel brings its own glide.
     const glides = event.pointerType !== "mouse";
@@ -519,7 +505,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       end: (dx, dy, moved, e) => {
         if (moved) {
           if (glides && e.type === "pointerup") startGlide(velocity(keep(samples, { t: e.timeStamp, x: dx, y: dy })));
-        } else if (!stopped) select(key, at);
+        } else if (!stopped) setSelected(key);
       },
       hold: key && menuButton(target) ? (at) => openMenu(key, at) : undefined,
     });
@@ -620,7 +606,6 @@ function Board({ canvas }: { canvas: Canvas }) {
             palette={palette}
             advance={advance}
             mode={mode}
-            tapY={tap?.key === w.key ? tap.y : undefined}
             menu={menu?.key === w.key ? menu : undefined}
             onGrab={grabWindow}
             onOpen={open}
@@ -835,8 +820,6 @@ type WindowProps = {
   advance: number;
   /** Whether it shows its chat or its terminal. */
   mode: CanvasMode;
-  /** Where it was clicked, in board pixels down the board, if it was. */
-  tapY?: number;
   /** Its actions menu, asked to open. */
   menu?: MenuRequest;
   onGrab: (event: React.PointerEvent, key: string) => void;
@@ -863,15 +846,14 @@ function useMenuRequest(request: MenuRequest | undefined, openAt: (at: Point) =>
   }, [request, openAt, opened]);
 }
 
-/** A window whose agent has a chat: its actions, opened from its ⋯ button or where the board asks, and its big buttons. */
+/**
+ * A window whose agent has a chat: its menu, opened from its ⋯ button or
+ * where the board asks, has the chat and a voice note to it first.
+ */
 function ChatWindow(props: WindowProps & { topic: Topic }) {
   const { topic, window: w, menu, onMenuOpened, onConfirm, onOpen } = props;
-  const actions = useChatActions(topic, topic.master ? "Master" : w.title, onConfirm, { interrupt: true });
+  const actions = useChatActions(topic, topic.master ? "Master" : w.title, onConfirm, { interrupt: true, open: () => onOpen(w) });
   useMenuRequest(menu, actions.openAt, onMenuOpened);
-  const buttons: BigButton[] = [
-    { label: "Open chat", icon: <MessageSquareText aria-hidden />, onClick: () => onOpen(w) },
-    { label: "Voice note", icon: <Mic aria-hidden />, onClick: actions.record },
-  ];
   return (
     <WindowFrame
       {...props}
@@ -881,15 +863,13 @@ function ChatWindow(props: WindowProps & { topic: Topic }) {
           {actions.layers}
         </>
       }
-      buttons={buttons}
     />
   );
 }
 
 /**
- * An ended conversation's window, dimmed: its chat to open, when it has one,
- * and its conversation to resume, when history has it; the same from its
- * menu and its big buttons.
+ * An ended conversation's window, dimmed: its menu opens its chat, when it
+ * has one, and resumes its conversation, when history has it.
  */
 function EndedWindow(props: WindowProps & { topic?: Topic }) {
   const { topic, window: w, menu, onMenuOpened, onConfirm, onOpen } = props;
@@ -901,7 +881,6 @@ function EndedWindow(props: WindowProps & { topic?: Topic }) {
     ...(entry ? [{ label: "Resume", icon: RotateCcw, run: () => onConfirm(resumeConfirmation(entry)) }] : []),
   ];
   const items: MenuItem[] = choices.map(({ label, icon: Icon, run }) => ({ label, icon: <Icon size={15} />, onSelect: run }));
-  const buttons: BigButton[] = choices.map(({ label, icon: Icon, run }) => ({ label, icon: <Icon aria-hidden />, onClick: run }));
   return (
     <WindowFrame
       {...props}
@@ -915,13 +894,9 @@ function EndedWindow(props: WindowProps & { topic?: Topic }) {
           </>
         ) : undefined
       }
-      buttons={buttons.length ? buttons : undefined}
     />
   );
 }
-
-/** One of a selected window's big buttons. */
-type BigButton = { label: string; icon: React.ReactNode; onClick: () => void };
 
 function WindowFrame({
   window: w,
@@ -930,15 +905,13 @@ function WindowFrame({
   palette,
   advance,
   mode,
-  tapY,
   topic,
   more,
-  buttons,
   onGrab,
   onOpen,
   onMenu,
   onRows,
-}: WindowProps & { topic?: Topic; more?: React.ReactNode; buttons?: BigButton[] }) {
+}: WindowProps & { topic?: Topic; more?: React.ReactNode }) {
   const busy = useApp((s) => !!w.topic && (s.stopping.has(w.topic) || s.interrupting.has(w.topic)));
   const rows = useCallback((count: number) => onRows(w.key, count), [onRows, w.key]);
   const ended = !!w.exited;
@@ -956,11 +929,10 @@ function WindowFrame({
       aria-current={selected || undefined}
       style={{ left: r.x, top: r.y, width: r.w, height: r.h, ...(ring ? { "--ring": `${ring}px` } : {}) } as React.CSSProperties}
       onDoubleClick={(event) => {
-        // A double click's second click can land on a big button that its first one showed.
-        if (within(event) && !(event.target as HTMLElement).closest("button:not([data-quick])")) onOpen(w);
+        if (within(event) && !(event.target as HTMLElement).closest("button")) onOpen(w);
       }}
       onContextMenu={(event) => {
-        // Anywhere on the window, its actions menu at the pointer, as its ⋯ button has it.
+        // Anywhere on the window, its title bar, its chat, or its terminal: its menu at the pointer, as its ⋯ button has it.
         if (!more || !within(event)) return;
         event.preventDefault();
         onMenu(w.key, { x: event.clientX, y: event.clientY });
@@ -977,36 +949,6 @@ function WindowFrame({
       <div className={cx("canvas-window__body", chat && "is-chat")}>
         {chat ? <ChatGlance topic={topic!} onRows={rows} /> : !ended && w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}
       </div>
-      {selected && buttons && <BigButtons place={bigButtons(r, tapY)} buttons={buttons} />}
-    </div>
-  );
-}
-
-/** Within this long of the click that showed them, the big buttons take no click: it is a double click's second. */
-const DOUBLE_CLICK_MS = 500;
-
-/** The selected window's big buttons over its halves (its chat, and a voice note or a resume); see-through, so its chat still reads. */
-function BigButtons({ place, buttons }: { place: { top: number; height: number }; buttons: BigButton[] }) {
-  const shown = useRef(performance.now());
-  // A press on them pans the board; the click that ends a pan is not theirs.
-  const down = useRef<Point>(undefined);
-  const guarded = (action: () => void) => (event: React.MouseEvent) => {
-    if (event.detail > 1 || event.timeStamp - shown.current < DOUBLE_CLICK_MS) return;
-    const from = down.current;
-    if (event.detail > 0 && (!from || Math.hypot(event.clientX - from.x, event.clientY - from.y) >= 4)) return;
-    action();
-  };
-  const pressed = (event: React.PointerEvent) => {
-    down.current = { x: event.clientX, y: event.clientY };
-  };
-  return (
-    <div className="canvas-big" style={{ top: place.top, height: place.height, gridTemplateColumns: `repeat(${buttons.length}, 1fr)` }}>
-      {buttons.map((button) => (
-        <button key={button.label} type="button" className="canvas-big__button" data-quick onPointerDown={pressed} onClick={guarded(button.onClick)}>
-          {button.icon}
-          <span>{button.label}</span>
-        </button>
-      ))}
     </div>
   );
 }

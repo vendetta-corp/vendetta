@@ -13,7 +13,6 @@ import {
   PROJECT_COLOR_NAMES,
   PROJECT_CONTRAST,
   PROJECT_TONES,
-  bigButtons,
   boardArgs,
   bounds,
   canvasMode,
@@ -325,20 +324,6 @@ describe("the chat view", () => {
     expect(sameSizes(rows, new Map([["b", 41], ["c", 8]]))).toBe(false);
     expect(sameSizes(rows, new Map([["b", 40]]))).toBe(false);
     expect(sameSizes(new Map(), new Map([["a", 24]]))).toBe(true);
-  });
-
-  test("a selected window's big buttons cover its body, or where it was clicked on a tall one", () => {
-    const short = pixels({ x: 0, y: 10, w: 80, h: 24 });
-    expect(bigButtons(short)).toEqual({ top: 30, height: 24 * 16 - 32 });
-    expect(bigButtons(short, short.y + 300)).toEqual({ top: 30, height: 24 * 16 - 32 });
-    const tall = pixels({ x: 0, y: 10, w: 80, h: 100 });
-    expect(bigButtons(tall)).toEqual({ top: 30, height: 352 });
-    // Centred on the click, within the body.
-    expect(bigButtons(tall, tall.y + 30 + 800)).toEqual({ top: 30 + 800 - 176, height: 352 });
-    expect(bigButtons(tall, tall.y + 40)).toEqual({ top: 30, height: 352 });
-    expect(bigButtons(tall, tall.y + tall.h + 50)).toEqual({ top: 30 + (100 * 16 - 32) - 352, height: 352 });
-    // A window shorter than its buttons would be has them over its whole body.
-    expect(bigButtons(pixels({ x: 0, y: 0, w: 80, h: 8 }), 100)).toEqual({ top: 30, height: 8 * 16 - 32 });
   });
 
   test("every read, move, and tidy says the heights that are not 24 and whether ended ones show", () => {

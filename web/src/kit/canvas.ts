@@ -344,23 +344,6 @@ export function sameSizes(a: ReadonlyMap<string, number>, b: ReadonlyMap<string,
   return left.length === right.length && left.every((size) => b.get(size.key) === size.h);
 }
 
-/** A window's title bar, in board pixels; its border is 1 pixel. */
-export const TITLE_BAR = 30;
-/** The big buttons are at most as tall as a 24-row window's body, so a taller window shows them where it was clicked. */
-export const BIG_BUTTONS = DEFAULT_ROWS * CELL_H - TITLE_BAR - 2;
-
-/**
- * Where a selected window's big buttons go, in its own board pixels: across
- * its body, at most so tall, centred where it was clicked (`tapY`, down the
- * board) and kept within the body; at its top when it was not clicked.
- */
-export function bigButtons(window: Rect, tapY?: number): { top: number; height: number } {
-  const body = window.h - TITLE_BAR - 2;
-  const height = Math.max(0, Math.min(body, BIG_BUTTONS));
-  const middle = tapY === undefined ? height / 2 : tapY - window.y - TITLE_BAR;
-  return { top: TITLE_BAR + Math.min(body - height, Math.max(0, middle - height / 2)), height };
-}
-
 /** What a window shows of its chat. */
 export interface Glance {
   /** The owner's newest message. */

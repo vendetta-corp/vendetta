@@ -1,0 +1,42 @@
+// What a chat's actions menu lists, in order: on a chat row, in the overview,
+// and on the board, where its window's menu puts the chat and a voice note first.
+
+/** One of a chat's actions. */
+export type ChatAction = "open" | "voice" | "interrupt" | "pin" | "read" | "status" | "usage" | "terminal" | "voiceMode" | "rename" | "picture" | "stop" | "delete";
+
+/** A rule between groups of actions. */
+export const RULE = "-";
+
+export interface ChatMenuOptions {
+  /** On the board: Open chat and a voice note first. */
+  window?: boolean;
+  /** Interrupt, which ends the turn where the agent's terminal shows. */
+  interrupt?: boolean;
+  /** Whether the chat has unread messages to mark as read. */
+  unread?: boolean;
+  /** Master's chat, which is never renamed or deleted. */
+  master?: boolean;
+  /** Whether the agent is still there to stop. */
+  live?: boolean;
+}
+
+/** The chat's actions in its menu's order, with rules between their groups; each action once. */
+export function chatMenu({ window = false, interrupt = false, unread = false, master = false, live = true }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
+  return [
+    ...(window ? (["open", "voice", RULE] as const) : []),
+    ...(interrupt ? (["interrupt", RULE] as const) : []),
+    ...(window ? [] : (["voice"] as const)),
+    "pin",
+    ...(unread ? (["read"] as const) : []),
+    RULE,
+    "status",
+    "usage",
+    "terminal",
+    "voiceMode",
+    ...(master ? [] : (["rename"] as const)),
+    "picture",
+    RULE,
+    ...(live ? (["stop"] as const) : []),
+    ...(master ? [] : (["delete"] as const)),
+  ];
+}
