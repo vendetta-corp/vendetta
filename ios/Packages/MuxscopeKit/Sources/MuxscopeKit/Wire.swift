@@ -319,10 +319,13 @@ public struct WireToolCall: Codable, Equatable, Sendable {
 	public let name: String
 	/// Its most telling input, shortened to one line.
 	public let detail: String?
+	/// Its result arrived: no call is open, and this was the turn's newest.
+	public let done: Bool?
 
-	public init(name: String, detail: String?) {
+	public init(name: String, detail: String?, done: Bool?) {
 		self.name = name
 		self.detail = detail
+		self.done = done
 	}
 }
 
@@ -357,7 +360,8 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// The picture the owner chose, shown in place of the chat's initials.
 	public let avatar: WireAvatar?
 	/// The tool calls the running agent has started and not yet finished,
-	/// oldest first: live state, never history.
+	/// oldest first, or with none open the turn's newest, done: live state,
+	/// never history.
 	public let tools: [WireToolCall]?
 	/// The pages pinned to this chat, in the order they were pinned.
 	public let pins: [WirePin]?

@@ -983,8 +983,9 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   The app always receives readable reasoning, marked as thinking; each device's
   Show Thinking setting styles or hides it. While an agent runs, the app's
   working bar shows the tool call it is waiting on, such as `Bash cargo test`,
-  unless the device's Show Current Tools setting is off. Finished calls are not
-  kept.
+  unless the device's Show Current Tools setting is off. While it thinks
+  between calls, the bar keeps the last one, dimmed, as the terminal does.
+  Finished calls are not kept.
 
 - **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
   custom answers, and cancel. For a custom answer, use **Reply** on the bot's

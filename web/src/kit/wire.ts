@@ -168,6 +168,8 @@ export interface ToolCall {
 	name: string;
 	/** Its most telling input, shortened to one line. */
 	detail?: string;
+	/** Its result arrived: no call is open, and this was the turn's newest. */
+	done?: boolean;
 }
 
 /** A page pinned to a chat, as its file now is. */
@@ -198,7 +200,8 @@ export interface Topic {
 	avatar?: Avatar;
 	/**
 	 * The tool calls the running agent has started and not yet finished,
-	 * oldest first: live state, never history.
+	 * oldest first, or with none open the turn's newest, done: live state,
+	 * never history.
 	 */
 	tools?: ToolCall[];
 	/** The pages pinned to this chat, in the order they were pinned. */
