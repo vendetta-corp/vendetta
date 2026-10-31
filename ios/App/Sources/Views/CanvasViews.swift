@@ -261,8 +261,24 @@ struct BoardSurface: View {
     /// box or the keyboard only makes it shorter, which would move what the owner is using.
     private func resize(_ next: CGSize) {
         let wider = next.width != size.width
+        let shorter = next.height < size.height
         size = next
-        if camera == nil || (fitting && (wider || selected == nil)) { fitAll() }
+        if camera == nil || (fitting && (wider || selected == nil)) {
+            fitAll()
+        } else if shorter {
+            reveal()
+        }
+    }
+
+    /// Pans the selected window up into view when the prompt box or the
+    /// keyboard covers it, keeping its title bar on screen.
+    private func reveal() {
+        guard let camera, live == nil, let window = selectedWindow else { return }
+        let rect = camera.toScreen(window.cells.points)
+        let bottom = size.height - Self.toolbarRoom
+        guard rect.maxY > bottom else { return }
+        let lift = min(rect.maxY - bottom, max(0, rect.y - 8))
+        if lift > 0 { self.camera = camera.panned(dx: 0, dy: -lift) }
     }
 
     /// Shows every window, above the toolbar.
