@@ -412,6 +412,15 @@ extension Board {
 /// A project's own color: hue `45 + 30 × color` degrees, at a lightness that
 /// reads on each theme.
 public enum ProjectColor {
+    /// The 12 colors a project can have.
+    public static let all: [UInt32] = Array(0..<12)
+
+    /// Each color's name, by its hue: 45° amber round to 15° orange.
+    public static func name(_ color: UInt32) -> String {
+        ["Amber", "Lime", "Green", "Emerald", "Teal", "Sky", "Blue", "Indigo", "Violet", "Magenta", "Rose", "Orange"][
+            Int(color % 12)]
+    }
+
     public static func hue(_ color: UInt32) -> Double {
         Double((45 + 30 * Int(color % 12)) % 360)
     }

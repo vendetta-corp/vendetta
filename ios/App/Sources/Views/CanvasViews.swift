@@ -657,10 +657,18 @@ struct BoardSurface: View {
     }
 
     /// A window's actions where the owner presses and holds: those of its ⋯
-    /// menu, for a window with a chat; nothing on a header or the board.
-    /// Holding a window selects it once its menu closes.
+    /// menu, for a window with a chat; on a frame's header, its project's
+    /// colors; nothing on the board. Holding a window selects it once its
+    /// menu closes.
     private func menu(at point: CGPoint, _ board: Board) -> BoardTouches.Menu? {
-        guard let current,
+        guard let current else { return nil }
+        if case .label(let project) = hit(point, board), let frame = board.frames.first(where: { $0.project == project }),
+            let rect = labels(board, camera: current).first(where: { $0.project == project })?.rect
+        {
+            return BoardTouches.Menu(
+                key: "label:" + project, rect: CGRect(rect), corner: rect.h / 2, menu: colorMenu(frame), closed: {})
+        }
+        guard
             let window = CanvasLayout.window(
                 at: CanvasPoint(x: point.x, y: point.y), canvas: board, camera: current, labels: labels(board, camera: current)),
             let id = window.topic, let topic = model.state.topics[id]
@@ -675,6 +683,25 @@ struct BoardSurface: View {
         return BoardTouches.Menu(
             key: window.key, rect: CGRect(current.toScreen(window.cells.points)), corner: min(10, max(3, 10 * current.zoom)),
             menu: menu, closed: { selected = window.key })
+    }
+
+    /// A project's 12 colors as swatches, as its frame will look in each, the current one checked.
+    private func colorMenu(_ frame: WireCanvasFrame) -> UIMenu {
+        let dark = scheme == .dark
+        let project = frame.project
+        let swatches = ProjectColor.all.map { color in
+            let swatch = UIGraphicsImageRenderer(size: CGSize(width: 26, height: 26)).image { context in
+                let tint = ProjectColor.rgb(color, dark: dark)
+                UIColor(red: CGFloat(tint.r) / 255, green: CGFloat(tint.g) / 255, blue: CGFloat(tint.b) / 255, alpha: 1).setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 24, height: 24))
+            }.withRenderingMode(.alwaysOriginal)
+            return UIAction(title: ProjectColor.name(color), image: swatch, state: color == frame.color ? .on : .off) { _ in
+                Task { await model.setProjectColor(project, color: color) }
+            } as UIMenuElement
+        }
+        return UIMenu(
+            title: "\(project.isEmpty ? "No project" : project)'s Color",
+            children: [UIMenu(options: .displayInline, children: swatches)])
     }
 
     /// Opens a chat over the board; Back returns to the board as it was.
@@ -954,6 +981,7 @@ extension CGPoint {
 /// A frame's header: its state as a dot and its project in the project's
 /// color, readable at any zoom; dragging it moves the whole frame.
 struct FrameLabel: View {
+    @Environment(AppModel.self) private var model
     let frame: WireCanvasFrame
     let scale: Double
     let dark: Bool
@@ -995,6 +1023,13 @@ struct FrameLabel: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(frame.project.isEmpty ? "No project" : frame.project): \(frame.state.label)")
+        .accessibilityValue(ProjectColor.name(frame.color))
+        .accessibilityHint("Hold to change the project's color, or swipe up or down")
+        .accessibilityAdjustableAction { direction in
+            let step: UInt32 = direction == .increment ? 1 : 11
+            Task { await model.setProjectColor(frame.project, color: (frame.color + step) % 12) }
+        }
+        .accessibilityIdentifier("canvas-label-\(frame.project)")
     }
 }
 

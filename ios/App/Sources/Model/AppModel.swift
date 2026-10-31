@@ -979,6 +979,25 @@ final class AppModel {
         }
     }
 
+    /// Gives a project another of the 12 colors for every app, then rereads the board.
+    @discardableResult
+    func setProjectColor(_ project: String, color: UInt32) async -> Bool {
+        let outcome = await request(
+            "agents", "canvas_color", ["project": .string(project), "color": .number(Double(color))], timeout: 20)
+        switch outcome {
+        case .done: Haptics.select()
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) Its color may have changed.", isError: true)
+        }
+        await refreshCanvas()
+        if case .done = outcome { return true }
+        return false
+    }
+
     /// Lays every window out again, then rereads the board.
     @discardableResult
     func tidyCanvas() async -> Bool {

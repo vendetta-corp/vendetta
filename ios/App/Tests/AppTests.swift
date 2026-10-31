@@ -485,6 +485,25 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(MockSocket.sizesSent.isEmpty)
     }
 
+    func testAProjectTakesTheColorChosenForIt() async throws {
+        defer { MockSocket.projectColors = [:] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshCanvas()
+        let shop = try XCTUnwrap(model.canvas?.frames.first { $0.project == "shop" })
+        let other: UInt32 = shop.color == 7 ? 8 : 7
+        let changed = await model.setProjectColor("shop", color: other)
+        XCTAssertTrue(changed)
+        XCTAssertEqual(model.canvas?.frames.first { $0.project == "shop" }?.color, other)
+        // Only for a project on the board, and only one of the 12.
+        _ = await model.setProjectColor("gone", color: 3)
+        XCTAssertNil(MockSocket.projectColors["gone"])
+        let refused = await model.setProjectColor("shop", color: 12)
+        XCTAssertFalse(refused)
+        XCTAssertNotNil(model.toast)
+    }
+
     func testAChatWindowMeasuresItsWholeExchangeInRows() async throws {
         let model = model()
         model.start()

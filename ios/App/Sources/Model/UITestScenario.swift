@@ -403,6 +403,18 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 Self.canvasMoves += 1
                 value = [:]
+            case "canvas_color":
+                // As the worker: a live project takes another of the 12 colors.
+                let project = frame["args"]["project"].string ?? ""
+                guard let color = frame["args"]["color"].int, (0...11).contains(color) else {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "canvas_color needs a project and a color from 0 to 11"])
+                    return
+                }
+                if canvasWindows().contains(where: { $0["project"].string == project }) {
+                    Self.projectColors[project] = UInt32(color)
+                }
+                value = [:]
             case "canvas_tidy":
                 tidy(canvasWindows())
                 value = [:]
@@ -1030,6 +1042,8 @@ extension MockSocket {
 
     /// The colors projects get, first come first served, as the worker gives them.
     static let colorOrder: [UInt32] = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11]
+    /// Colors the owner chose, by project.
+    nonisolated(unsafe) static var projectColors: [String: UInt32] = [:]
 
     /// A frame around a project's windows, as the server draws it, in its color and under its parent.
     func frame(_ project: String, _ windows: [JSON], color: UInt32, parent: String?) -> JSON {
@@ -1139,7 +1153,8 @@ extension MockSocket {
             "frames": .array(projects.enumerated().map { index, project in
                 frame(
                     project, cleared.filter { $0["project"].string == project },
-                    color: Self.colorOrder[index % Self.colorOrder.count], parent: project == master ? nil : master)
+                    color: Self.projectColors[project] ?? Self.colorOrder[index % Self.colorOrder.count],
+                    parent: project == master ? nil : master)
             }),
         ]
     }
