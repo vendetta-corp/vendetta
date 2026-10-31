@@ -240,9 +240,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         open_history('[keys]\npreview_enter = ["F4"]\n')
         key("w")
-        wait_for(lambda: "Needs you" in screen() and "Coming up" in screen() and "History task" in screen(),
-                 "w did not open the overview with the live agents")
-        # The selected agent takes the tree's keys, confirmed over the overview.
+        wait_for(lambda: "Needs you" in screen() and "Coming up" in screen() and "History task" in screen()
+                 and "● alpha" in screen(), "w did not open the overview's board and panel with the live agents")
+        # The selected window's agent takes the tree's keys, confirmed over the overview.
         key("S")
         wait_for(lambda: "Stop this agent?" in screen(), "S did not confirm stopping the overview's agent")
         key("Escape")
@@ -253,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         key("Escape")
         wait_for(lambda: "Close 1 terminal" not in screen() and "Needs you" in screen(),
                  "Esc did not return from the close to the overview")
-        # Its terminal beside the list takes typing, pinned to its own pane.
+        # Its window's terminal takes typing, pinned to its own pane.
         key("F4")
         wait_for(lambda: "· typing" in screen(), "the preview key did not type into the overview's agent")
         text("echo overview-typed")
@@ -266,7 +266,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: "Activity history" in screen() and "Needs you" not in screen(),
                  "Esc did not return from the overview to the chooser")
         key("q")
-        print("PASS the overview lists live agents, stops, closes, and types into one, and returns with Esc")
+        print("PASS the overview shows live agents on its board, stops, closes, and types into one, and returns with Esc")
 
         open_history()
         key("g")
