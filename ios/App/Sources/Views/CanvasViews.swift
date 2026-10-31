@@ -544,8 +544,10 @@ struct BoardContent: View, Equatable {
     let dark: Bool
     var stop: (Topic) -> Void
 
+    /// A reread that changed nothing draws nothing again.
     static func == (a: Self, b: Self) -> Bool {
-        a.canvas == b.canvas && a.zoom == b.zoom && a.selected == b.selected && a.dark == b.dark
+        a.canvas.windows == b.canvas.windows && a.canvas.frames == b.canvas.frames && a.zoom == b.zoom
+            && a.selected == b.selected && a.dark == b.dark
     }
 
     var body: some View {
