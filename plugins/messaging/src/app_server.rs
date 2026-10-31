@@ -40,6 +40,8 @@ const REVALIDATE: Duration = Duration::from_millis(200);
 const MAX_CALLS: usize = 4;
 /// Bounds a single scheduler or hub call; the hub adapter itself stops at 15 seconds.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The most chats whose screens one `screens` asks for.
+const SCREENS: usize = 24;
 /// A manual run launches or resumes an agent and waits for its prompt.
 const RUN_TIMEOUT: Duration = Duration::from_secs(180);
 /// Failed authentications tolerated per window before all attempts wait.
@@ -826,6 +828,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     )?;
                     return Ok(None);
                 }
+                if kind == "agents" && action == "screens" {
+                    let wanted = screen_args(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| screens(worker, &wanted),
+                    )?;
+                    return Ok(None);
+                }
                 if kind == "agents" && action == "avatar" {
                     set_avatar(shared, &value["args"])?;
                     return Ok(Some(
@@ -946,8 +960,8 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
 
 /// The agent tool behind an app action: projects to start in, history of live
 /// and exited conversations, starting a new agent, resuming an exited one,
-/// deleting an exited one after its plan is confirmed, and the overview.
-/// History handles stay valid on this plugin's shared control connection.
+/// deleting an exited one after its plan is confirmed, the overview, and the
+/// canvas. History handles stay valid on this plugin's shared control connection.
 fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
         "projects" => "list_tmux_sessions",
@@ -957,6 +971,9 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "delete_plan" => "plan_history_deletion",
         "delete" => "delete_history",
         "overview" => "overview",
+        "canvas" => "canvas",
+        "canvas_move" => "canvas_move",
+        "canvas_tidy" => "canvas_tidy",
         _ => bail!("Unsupported agent action"),
     };
     let mut arguments = match args {
@@ -964,6 +981,11 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         Value::Object(_) => args.clone(),
         _ => bail!("Agent arguments must be an object"),
     };
+    if action == "canvas_move" {
+        let moves: Vec<wire::CanvasMove> =
+            serde_json::from_value(args["moves"].clone()).context("Invalid canvas moves")?;
+        arguments = json!({ "moves": moves });
+    }
     // The plan travels as the opaque text `delete_plan` gave, so clients
     // never reinterpret it.
     if action == "delete" {
@@ -1038,6 +1060,109 @@ fn stop_args(shared: &Shared, args: &Value, action: &str) -> Result<String> {
         .as_str()
         .unwrap_or_default()
         .to_owned())
+}
+
+/// A chat whose screen `screens` asks for: its conversation when it has
+/// one, and the screen's hash the client already has.
+struct Wanted {
+    topic: String,
+    conversation: Option<String>,
+    hash: Option<String>,
+}
+
+/// The chats whose screens `screens` asks for: each topic, its conversation
+/// when it has one, and the screen's hash the client already has.
+fn screen_args(shared: &Shared, args: &Value) -> Result<Vec<Wanted>> {
+    let topics = args["topics"].as_array().context("Missing chats")?;
+    ensure!(topics.len() <= SCREENS, "At most {SCREENS} screens at once");
+    let bindings = bindings(shared);
+    topics
+        .iter()
+        .map(|wanted| {
+            let topic = wanted["topic"].as_str().context("Missing chat")?.to_owned();
+            let conversation = bindings
+                .get(&topic)
+                .and_then(|binding| binding["conversation_key"].as_str())
+                .map(str::to_owned);
+            let hash = wanted["hash"].as_str().map(str::to_owned);
+            Ok(Wanted {
+                topic,
+                conversation,
+                hash,
+            })
+        })
+        .collect()
+}
+
+/// Each chat's terminal screen through the worker's `screen`, without its
+/// lines while the client's hash is current. Reads only, so nothing here is
+/// uncertain.
+fn screens(worker: &Shared, wanted: &[Wanted]) -> Result<Value> {
+    let client = client(worker)?;
+    let listed = client.call_timeout("list_agents", json!({}), CALL_TIMEOUT)?;
+    let agents = listed["agents"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut screens = Vec::new();
+    for Wanted {
+        topic,
+        conversation,
+        hash,
+    } in wanted
+    {
+        let mut screen = wire::Screen {
+            topic: topic.clone(),
+            hash: None,
+            cols: None,
+            rows: None,
+            lines: None,
+            unavailable: None,
+        };
+        let running: Vec<&Value> = agents
+            .iter()
+            .filter(|agent| {
+                conversation
+                    .as_deref()
+                    .is_some_and(|key| agent["conversation_key"] == key)
+            })
+            .collect();
+        let agent = match running.as_slice() {
+            [agent] => *agent,
+            _ => {
+                screen.unavailable = Some("not_live".into());
+                screens.push(screen);
+                continue;
+            }
+        };
+        if agent["pane"].as_str().unwrap_or_default().is_empty() {
+            screen.unavailable = Some("no_terminal".into());
+            screens.push(screen);
+            continue;
+        }
+        match client.call_timeout("screen", json!({"id": agent["id"]}), CALL_TIMEOUT) {
+            Ok(value) => {
+                let current = value["hash"].as_str().map(str::to_owned);
+                if current.is_some() && current != *hash {
+                    screen.cols = value["cols"].as_u64().and_then(|n| u32::try_from(n).ok());
+                    screen.rows = value["rows"].as_u64().and_then(|n| u32::try_from(n).ok());
+                    screen.lines = Some(serde_json::from_value(value["lines"].clone())?);
+                }
+                screen.hash = current;
+            }
+            Err(error) => {
+                if error
+                    .downcast_ref::<muxscope_protocol::Uncertain>()
+                    .is_some()
+                {
+                    forget_client(worker);
+                }
+                screen.unavailable = Some("error".into());
+            }
+        }
+        screens.push(screen);
+    }
+    Ok(json!({ "screens": screens }))
 }
 
 /// Sets a chat's picture: `{topic, emoji}`, `{topic, image, mime}` with the
@@ -1138,6 +1263,13 @@ fn spawn_call(
                 link_chats(worker, &mut value[key], |agent| &agent["conversation_key"]);
             }
             value = json!(overview(&value));
+        } else if method == "canvas" {
+            link_chats(
+                worker,
+                &mut value["windows"],
+                |window| &window["conversation_key"],
+            );
+            value = json!(canvas(&value));
         }
         Ok(value)
     })
@@ -1604,6 +1736,96 @@ fn display_title(title: &Value, provider: &str) -> String {
     )
 }
 
+/// An agent's state as the app names it.
+fn app_state(state: &Value) -> wire::TopicState {
+    match state.as_str().unwrap_or_default() {
+        "running" => wire::TopicState::Running,
+        "idle" => wire::TopicState::Idle,
+        "question" => wire::TopicState::Question,
+        "approval" => wire::TopicState::Approval,
+        "exited" => wire::TopicState::Exited,
+        "starting" => wire::TopicState::Starting,
+        _ => wire::TopicState::Unknown,
+    }
+}
+
+/// An agent's newest messages, as the overview and canvas send them.
+fn peek(value: &Value) -> Vec<wire::OverviewMessage> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|message| wire::OverviewMessage {
+            owner: message["owner"] == true,
+            response: message["response"] == true,
+            text: message["text"].as_str().unwrap_or_default().to_owned(),
+            ts_ms: message["ts_ms"].as_i64().unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// The worker's canvas as the app shows it: clean titles, app states, each
+/// window's chat that `link_chats` found, and no terminal handles.
+fn canvas(value: &Value) -> wire::Canvas {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let int = |value: &Value| {
+        value
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or_default()
+    };
+    let size = |value: &Value| {
+        value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or_default()
+    };
+    let items = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    wire::Canvas {
+        as_of_ms: value["as_of_ms"].as_i64().unwrap_or_default(),
+        windows: items(&value["windows"])
+            .iter()
+            .map(|window| {
+                let provider = text(&window["provider"]);
+                wire::CanvasWindow {
+                    key: text(&window["key"]),
+                    title: display_title(&window["title"], &provider),
+                    project: text(&window["project"]),
+                    provider,
+                    state: app_state(&window["state"]),
+                    detail: text(&window["detail"]),
+                    updated_ms: window["updated_ms"].as_i64().unwrap_or_default(),
+                    topic: window["topic"].as_str().map(str::to_owned),
+                    conversation_key: text(&window["conversation_key"]),
+                    parent: window["parent"].as_str().map(str::to_owned),
+                    x: int(&window["x"]),
+                    y: int(&window["y"]),
+                    w: size(&window["w"]),
+                    h: size(&window["h"]),
+                    terminal: !text(&window["pane"]).is_empty(),
+                    peek: peek(&window["peek"]),
+                }
+            })
+            .collect(),
+        frames: items(&value["frames"])
+            .iter()
+            .map(|frame| wire::CanvasFrame {
+                project: text(&frame["project"]),
+                state: match frame["state"].as_str().unwrap_or_default() {
+                    "attention" => wire::FrameState::Attention,
+                    "running" => wire::FrameState::Running,
+                    "ready" => wire::FrameState::Ready,
+                    _ => wire::FrameState::Unknown,
+                },
+                x: int(&frame["x"]),
+                y: int(&frame["y"]),
+                w: size(&frame["w"]),
+                h: size(&frame["h"]),
+            })
+            .collect(),
+    }
+}
+
 /// The worker's overview as the app shows it: clean titles, app states, and
 /// each agent's chat that `link_chats` found.
 fn overview(value: &Value) -> wire::Overview {
@@ -1622,28 +1844,12 @@ fn overview(value: &Value) -> wire::Overview {
                     title: display_title(&agent["title"], &provider),
                     project: text(&agent["project"]),
                     provider,
-                    state: match agent["state"].as_str().unwrap_or_default() {
-                        "running" => wire::TopicState::Running,
-                        "idle" => wire::TopicState::Idle,
-                        "question" => wire::TopicState::Question,
-                        "approval" => wire::TopicState::Approval,
-                        "exited" => wire::TopicState::Exited,
-                        "starting" => wire::TopicState::Starting,
-                        _ => wire::TopicState::Unknown,
-                    },
+                    state: app_state(&agent["state"]),
                     detail: text(&agent["detail"]),
                     updated_ms: agent["updated_ms"].as_i64().unwrap_or_default(),
                     topic: agent["topic"].as_str().map(str::to_owned),
                     conversation_key: text(&agent["conversation_key"]),
-                    peek: items(&agent["peek"])
-                        .iter()
-                        .map(|message| wire::OverviewMessage {
-                            owner: message["owner"] == true,
-                            response: message["response"] == true,
-                            text: text(&message["text"]),
-                            ts_ms: message["ts_ms"].as_i64().unwrap_or_default(),
-                        })
-                        .collect(),
+                    peek: peek(&agent["peek"]),
                 }
             })
             .collect()

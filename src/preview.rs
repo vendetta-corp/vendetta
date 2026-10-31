@@ -47,6 +47,10 @@ impl Preview {
         self.parser.screen().size()
     }
 
+    pub fn screen(&self) -> &vt100::Screen {
+        self.parser.screen()
+    }
+
     pub fn viewport(&self, scroll: &mut Scroll, area: Rect) -> Viewport<'_> {
         let (height, width) = self.size();
         if scroll.follow {

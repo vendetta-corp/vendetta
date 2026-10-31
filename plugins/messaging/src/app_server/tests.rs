@@ -1351,6 +1351,134 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
 }
 
 #[test]
+fn the_canvas_and_its_screens_reach_the_app_without_terminal_handles() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "canvas" => Some(Ok(json!({
+            "as_of_ms": 5,
+            "windows": [
+                {"key":"conv-lead","id":"agent-1","title":"✳ Lead","provider":"claude","project":"coach",
+                 "state":"running","detail":"","updated_ms":4,"conversation_key":"conv-lead",
+                 "pane":"%3","pid":7,"process_key":"p1","x":2,"y":3,"w":80,"h":24},
+                {"key":"conv-out","id":"agent-2","title":"","provider":"omp","project":"coach",
+                 "state":"idle","detail":"","updated_ms":3,"conversation_key":"conv-out","parent":"conv-lead",
+                 "pane":"","pid":8,"process_key":"p2","x":86,"y":3,"w":80,"h":24,
+                 "peek":[{"owner":true,"response":false,"text":"Go","ts_ms":1}]}
+            ],
+            "frames": [{"project":"coach","state":"running","x":0,"y":0,"w":168,"h":28}]
+        }))),
+        "canvas_move" | "canvas_tidy" => Some(Ok(json!({}))),
+        "list_agents" => Some(Ok(json!({"agents": [
+            {"id":"agent-1","conversation_key":"conv-lead","pane":"%3"},
+            {"id":"agent-2","conversation_key":"conv-out","pane":""}
+        ]}))),
+        "screen" => {
+            assert_eq!(params["id"], "agent-1");
+            Some(Ok(json!({"id":"agent-1","cols":100,"rows":30,"hash":"h2",
+                "lines":[[{"t":"$ ls","fg":"2","b":true}],[]]})))
+        }
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("coach").unwrap();
+    let mut chat = |name: &str| app.create(name, Some(&group)).unwrap().thread.unwrap();
+    let (lead, out, gone) = (
+        chat("▶ coach / Lead"),
+        chat("✓ coach / Out"),
+        chat("■ coach / Gone"),
+    );
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[
+            {"conversation_key":"conv-lead","destination":{"channel":"app","thread":lead}},
+            {"conversation_key":"conv-out","destination":{"channel":"app","thread":out}},
+            {"conversation_key":"conv-gone","destination":{"channel":"app","thread":gone}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"canvas"}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let canvas: wire::Canvas = serde_json::from_value(reply["value"].clone()).unwrap();
+    assert_eq!(canvas.windows[0].title, "Lead");
+    assert_eq!(canvas.windows[0].topic.as_deref(), Some(lead.as_str()));
+    assert!(canvas.windows[0].terminal);
+    assert_eq!(canvas.windows[1].title, "Omp");
+    assert_eq!(canvas.windows[1].parent.as_deref(), Some("conv-lead"));
+    assert!(!canvas.windows[1].terminal);
+    assert_eq!(canvas.windows[1].peek[0].text, "Go");
+    assert_eq!(canvas.frames[0].state, wire::FrameState::Running);
+    for field in ["pane", "pid", "process_key", "id"] {
+        assert!(
+            reply["value"]["windows"][0].get(field).is_none(),
+            "{field} leaked"
+        );
+    }
+
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"m","action":"canvas_move",
+               "args":{"moves":[{"key":"conv-lead","x":-40,"y":12,"extra":1}]}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"t","action":"canvas_tidy"}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"s1","action":"screens","args":{"topics":[
+            {"topic":lead},{"topic":out},{"topic":gone},{"topic":"unknown"}]}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(
+        reply["value"]["screens"],
+        json!([
+            {"topic":lead,"hash":"h2","cols":100,"rows":30,"lines":[[{"t":"$ ls","fg":"2","b":true}],[]]},
+            {"topic":out,"unavailable":"no_terminal"},
+            {"topic":gone,"unavailable":"not_live"},
+            {"topic":"unknown","unavailable":"not_live"}
+        ])
+    );
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"s2","action":"screens","args":{"topics":[{"topic":lead,"hash":"h2"}]}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(
+        reply["value"]["screens"],
+        json!([{"topic":lead,"hash":"h2"}])
+    );
+    let too_many: Vec<Value> = (0..25).map(|_| json!({"topic": lead})).collect();
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"s3","action":"screens","args":{"topics":too_many}}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["id"], "s3");
+
+    let calls = calls.lock().unwrap();
+    let moved = calls
+        .iter()
+        .find(|(method, _)| method == "canvas_move")
+        .unwrap();
+    assert_eq!(
+        moved.1,
+        json!({"moves":[{"key":"conv-lead","x":-40,"y":12}]})
+    );
+    assert!(calls.iter().any(|(method, _)| method == "canvas_tidy"));
+}
+
+#[test]
 fn mentions_add_a_references_block_for_names_still_in_the_text() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());

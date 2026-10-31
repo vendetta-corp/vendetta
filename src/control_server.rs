@@ -459,6 +459,13 @@ fn serve(
                 "alert" => alert(hub, &mut control, peer_pid, params),
                 "cancel_alert" => cancel_alert(hub, params),
                 "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.list()})),
+                "canvas_move" | "canvas_tidy" => {
+                    let result = control.call(&method, params);
+                    if result.is_ok() {
+                        hub.lock().unwrap().publish(&Event::Canvas);
+                    }
+                    result
+                }
                 _ => control.call(&method, params),
             };
             respond(&writer, id, result)?;
