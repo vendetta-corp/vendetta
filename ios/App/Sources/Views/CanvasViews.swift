@@ -34,6 +34,8 @@ struct CanvasScreen: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .navigationTitle("Overview")
         .navigationBarTitleDisplayMode(.inline)
+        // Swipes move around the board; only the Back button leaves it.
+        .background { NoBackSwipe().frame(width: 0, height: 0) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
