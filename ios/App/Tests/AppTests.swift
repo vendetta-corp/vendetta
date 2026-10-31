@@ -513,6 +513,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(titles(board).first, ["Open Chat", "Interrupt"])
     }
 
+    func testAPressAWindowsMenuWaitsOnNeverKeepsTheBoardFromPanningOrPinching() throws {
+        let handler = BoardTouches.Handler(
+            panBegan: { _ in }, panMoved: { _, _ in }, panEnded: { _, _, _ in }, pinchBegan: { _ in },
+            pinchMoved: { _, _ in }, pinchEnded: {}, tapped: { _ in }, doubleTapped: { _ in }, twoFingerTapped: { _ in },
+            menu: { _ in nil })
+        let view = BoardTouches.TouchView(handler: handler)
+        let own = (view.gestureRecognizers ?? []).filter { $0.delegate === view }
+        let pan = try XCTUnwrap(own.first { $0 is UIPanGestureRecognizer })
+        let pinch = try XCTUnwrap(own.first { $0 is UIPinchGestureRecognizer })
+        let tap = try XCTUnwrap(own.first { ($0 as? UITapGestureRecognizer)?.numberOfTouchesRequired == 1 })
+        XCTAssertTrue(view.interactions.contains { $0 is UIContextMenuInteraction })
+        // A stand-in for the press a window's menu waits on, on the same view, as UIKit puts it.
+        let press = UILongPressGestureRecognizer()
+        view.addGestureRecognizer(press)
+        XCTAssertTrue(view.gestureRecognizer(pan, shouldRecognizeSimultaneouslyWith: press))
+        XCTAssertTrue(view.gestureRecognizer(pinch, shouldRecognizeSimultaneouslyWith: press))
+        // A tap still gives way to the menu, and the board's own gestures still go together.
+        XCTAssertFalse(view.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: press))
+        XCTAssertTrue(view.gestureRecognizer(pan, shouldRecognizeSimultaneouslyWith: tap))
+        XCTAssertTrue(view.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: pinch))
+    }
+
     func testAWindowsChatShowsTheOwnersAndTheAgentsNewestAndScreensAreReadOnlyForTerminals() async throws {
         let model = model()
         model.start()

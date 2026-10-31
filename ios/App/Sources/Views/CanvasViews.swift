@@ -2017,9 +2017,10 @@ struct CanvasPrompt: View {
 // MARK: Touches
 
 /// The board's touches, read by UIKit recognizers beneath everything drawn
-/// on it: one finger pans the board, or drags a window by its title bar or a
-/// frame by its header; two pinch; a tap selects, a double tap zooms in, and
-/// a two-finger tap zooms out, as in Maps; holding a window opens its actions.
+/// on it: one finger pans the board, wherever it starts on a window's screen,
+/// or drags a window by its title bar or a frame by its header; two pinch; a
+/// tap selects, a double tap zooms in, and a two-finger tap zooms out, as in
+/// Maps; holding a window opens its actions.
 struct BoardTouches: UIViewRepresentable {
     struct Handler {
         var panBegan: (CGPoint) -> Void
@@ -2076,6 +2077,8 @@ struct BoardTouches: UIViewRepresentable {
         private var down: CGPoint?
         /// Two fingers pinched since they went down: lifting them is not a two-finger tap.
         private var pinchedThisTouch = false
+        /// The board's own recognizers; any other on this view is a window's menu's.
+        private var own: [UIGestureRecognizer] { [pan, pinch, tap, twoFingerTap] }
 
         init(handler: Handler) {
             self.handler = handler
@@ -2113,6 +2116,7 @@ struct BoardTouches: UIViewRepresentable {
             let travel = recognizer.translation(in: self)
             switch recognizer.state {
             case .began:
+                cancelPress()
                 let at = recognizer.location(in: self)
                 handler.panBegan(down ?? CGPoint(x: at.x - travel.x, y: at.y - travel.y))
                 handler.panMoved(travel.x, travel.y)
@@ -2129,6 +2133,7 @@ struct BoardTouches: UIViewRepresentable {
         @objc private func pinched(_ recognizer: UIPinchGestureRecognizer) {
             switch recognizer.state {
             case .began:
+                cancelPress()
                 pinchedThisTouch = true
                 // A pinch takes over from a one-finger pan or drag, which ends where it is.
                 if pan.state == .began || pan.state == .changed {
@@ -2165,7 +2170,7 @@ struct BoardTouches: UIViewRepresentable {
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             // Never a pan while two fingers pinch, and nothing moves the board while a window's menu shows.
             if recognizer === pan, pinch.state == .began || pinch.state == .changed { return false }
-            if showing, [pan, pinch, tap, twoFingerTap].contains(where: { $0 === recognizer }) { return false }
+            if showing, own.contains(where: { $0 === recognizer }) { return false }
             return super.gestureRecognizerShouldBegin(recognizer)
         }
 
@@ -2194,8 +2199,19 @@ struct BoardTouches: UIViewRepresentable {
             _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
             // Taps and the pinch never wait on one another; the pan gives way to the pinch above.
-            // A window's menu is never shown while a pan, drag, or tap goes on, nor they while it shows.
-            other.view !== self || [pan, pinch, tap, twoFingerTap].contains { $0 === other }
+            // A press a window's menu waits on never stops the pan or the pinch, which
+            // stop it as they begin (`cancelPress`); taps still give way to the menu,
+            // and nothing begins while it shows.
+            other.view !== self || recognizer === pan || recognizer === pinch || own.contains { $0 === other }
+        }
+
+        /// Stops the press a window's menu waits on, so the menu never opens over a board that moves.
+        private func cancelPress() {
+            guard !showing else { return }
+            for recognizer in gestureRecognizers ?? [] where !own.contains(where: { $0 === recognizer }) {
+                recognizer.isEnabled = false
+                recognizer.isEnabled = true
+            }
         }
 
         // MARK: A window's menu
