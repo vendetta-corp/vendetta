@@ -168,6 +168,10 @@ struct BoardSurface: View {
     @State private var focusing: String?
     /// Where windows' text is drawn to be read: around the view, moved only as the view nears its edge.
     @State private var detail: CanvasRect?
+    /// Every window's chat, or every window's terminal, as this device keeps it.
+    @AppStorage(CanvasMode.key) private var mode = CanvasMode.standard
+    /// The window a tap selected, showing its two big buttons, and when they appeared.
+    @State private var buttons: (key: String, since: TimeInterval)?
     /// A redraw at the zoom a gesture rests at.
     @State private var sharpen: Task<Void, Never>?
 
@@ -215,12 +219,18 @@ struct BoardSurface: View {
                     // The board at its own size, its origin at the viewport's, which it never resizes.
                     let extent = BoardContent.extent(shown, zoom: camera.zoom)
                     BoardContent(
-                        canvas: shown, zoom: camera.zoom, selected: selected, dark: dark, detail: detail, stop: { stopping = $0 })
+                        canvas: shown, zoom: camera.zoom, selected: selected, dark: dark, detail: detail, mode: mode,
+                        stop: { stopping = $0 })
                         .equatable()
                         .fixedSize()
                         .position(x: extent.width / 2, y: extent.height / 2)
                         .scaleEffect(current.zoom / camera.zoom, anchor: .topLeading)
                         .offset(x: current.x, y: current.y)
+                }
+                if let current, let key = buttons?.key, let window = shown.windows.first(where: { $0.key == key }),
+                    let topic = window.topic, model.state.topics[topic] != nil
+                {
+                    BigButtons(rect: current.toScreen(window.cells.points), zoom: current.zoom, open: { open(topic) }, voice: { voice(topic) })
                 }
                 if canvas.windows.isEmpty {
                     ContentUnavailableView(
@@ -257,6 +267,10 @@ struct BoardSurface: View {
         }
         .animation(.snappy(duration: 0.25), value: selected)
         .onChange(of: camera) { track() }
+        // The big buttons go with the selection that brought them.
+        .onChange(of: selected) { _, selected in
+            if buttons?.key != selected { buttons = nil }
+        }
         // While a gesture or a move goes on, the board is drawn sharp again as
         // its zoom strays from the one it was drawn at, or as it rests.
         .onChange(of: live) { _, live in
@@ -280,8 +294,9 @@ struct BoardSurface: View {
             if let selected, !keys.contains(selected) { self.selected = nil }
         }
         // The screens of the windows in view, about once a second.
-        .task(id: scenePhase == .active) {
-            guard scenePhase == .active else { return }
+        // Only while windows show their terminals.
+        .task(id: scenePhase == .active && mode.readsScreens) {
+            guard scenePhase == .active, mode.readsScreens else { return }
             try? await Task.sleep(nanoseconds: 100_000_000)
             while !Task.isCancelled {
                 if let camera = live ?? camera, let board = model.shownCanvas, size.width > 0 {
@@ -412,6 +427,9 @@ struct BoardSurface: View {
         if selected != key { Haptics.select() }
         selected = key
         fitting = false
+        if let topic = shown.windows.first(where: { $0.key == key })?.topic, model.state.topics[topic] != nil {
+            buttons = (key, ProcessInfo.processInfo.systemUptime)
+        }
         if promptShows {
             focus(on: key)
         } else {
@@ -583,7 +601,17 @@ struct BoardSurface: View {
             },
             tapped: { point in
                 switch hit(point, board) {
-                case .bar(let key), .body(let key), .menu(let key):
+                case .body(let key):
+                    // A tap on a big button, once a double tap can no longer be under way.
+                    if let shown = buttons, shown.key == key,
+                        ProcessInfo.processInfo.systemUptime - shown.since >= BoardTouches.TouchView.doubleTapTime,
+                        let current, let window = board.windows.first(where: { $0.key == key }), let topic = window.topic
+                    {
+                        if point.x < current.toScreen(window.cells.points).mid.x { open(topic) } else { voice(topic) }
+                    } else {
+                        select(tapped: key)
+                    }
+                case .bar(let key), .menu(let key):
                     select(tapped: key)
                 case .board:
                     focusing = nil
@@ -615,6 +643,19 @@ struct BoardSurface: View {
         return BoardTouches.Menu(
             key: window.key, rect: CGRect(current.toScreen(window.cells.points)), corner: min(10, max(3, 10 * current.zoom)),
             menu: menu, closed: { selected = window.key })
+    }
+
+    /// Opens a chat over the board; Back returns to the board as it was.
+    private func open(_ topic: String) {
+        Haptics.select()
+        model.push(.topic(topic))
+    }
+
+    /// Records a voice note for a chat, as its menu's Send Voice Note does.
+    private func voice(_ topic: String) {
+        Haptics.select()
+        acting = topic
+        request = ChatActionRequest(action: .voiceNote)
     }
 
     // MARK: Changes
@@ -650,6 +691,13 @@ struct BoardSurface: View {
 
     private func toolbar(_ camera: CanvasCamera) -> some View {
         HStack(spacing: 0) {
+            // Every window's chat, or every window's terminal.
+            tool(mode == .chat ? "apple.terminal" : "bubble.left.and.bubble.right",
+                 mode == .chat ? "Show Terminals" : "Show Chats", id: "canvas-mode") {
+                Haptics.select()
+                mode = mode == .chat ? .terminal : .chat
+            }
+            rule
             tool("arrow.uturn.backward", "Undo Move", id: "canvas-undo", action: undo).disabled(!history.canUndo)
             tool("arrow.uturn.forward", "Redo Move", id: "canvas-redo", action: redo).disabled(!history.canRedo)
             rule
@@ -693,7 +741,7 @@ struct BoardSurface: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .medium))
-                .frame(width: 40, height: 40)
+                .frame(width: 37, height: 40)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -738,12 +786,13 @@ struct BoardContent: View, Equatable {
     let dark: Bool
     /// Where windows' text is drawn to be read, in board points; elsewhere their rows are bars.
     let detail: CanvasRect?
+    let mode: CanvasMode
     var stop: (Topic) -> Void
 
     /// A reread that changed nothing draws nothing again.
     static func == (a: Self, b: Self) -> Bool {
         a.canvas.windows == b.canvas.windows && a.canvas.frames == b.canvas.frames && a.zoom == b.zoom
-            && a.selected == b.selected && a.dark == b.dark && a.detail == b.detail
+            && a.selected == b.selected && a.dark == b.dark && a.detail == b.detail && a.mode == b.mode
     }
 
     var body: some View {
@@ -769,7 +818,7 @@ struct BoardContent: View, Equatable {
                 let rect = camera.toScreen(window.cells.points)
                 CanvasWindowView(
                     window: window, rect: rect, zoom: zoom, selected: window.key == selected, dark: dark,
-                    detailed: CanvasLayout.detailed(window, zoom: zoom, region: detail), stop: stop)
+                    detailed: CanvasLayout.detailed(window, zoom: zoom, region: detail), mode: mode, stop: stop)
                     .equatable()
                     .frame(width: rect.w, height: rect.h)
                     .offset(x: rect.x, y: rect.y)
@@ -929,11 +978,12 @@ struct CanvasWindowView: View, Equatable {
     let selected: Bool
     let dark: Bool
     let detailed: Bool
+    let mode: CanvasMode
     var stop: (Topic) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
         a.window == b.window && a.rect == b.rect && a.zoom == b.zoom && a.selected == b.selected && a.dark == b.dark
-            && a.detailed == b.detailed
+            && a.detailed == b.detailed && a.mode == b.mode
     }
 
     /// The screen's inset in the window, at full size.
@@ -1025,7 +1075,9 @@ struct CanvasWindowView: View, Equatable {
 
     @ViewBuilder
     private func content(bar: Double) -> some View {
-        if window.terminal, let topic = window.topic {
+        if mode == .chat, let topic = window.topic {
+            ChatGlanceBody(topic: topic, width: rect.w, height: rect.h - bar - 0.5, detailed: detailed)
+        } else if window.terminal, let topic = window.topic {
             TerminalBody(
                 slot: model.screens.slot(topic), window: window, zoom: zoom, width: rect.w, height: rect.h - bar - 0.5,
                 dark: dark, detailed: detailed)
@@ -1035,6 +1087,157 @@ struct CanvasWindowView: View, Equatable {
                 note: window.terminal ? "No chat yet · latest messages" : "Outside tmux · latest messages",
                 empty: window.terminal
                     ? "This agent has no chat yet, so its screen can't be read." : "Outside tmux, with nothing said yet.")
+        }
+    }
+}
+
+/// Two big buttons over a tapped window's screen: its chat on the left, a
+/// voice note on the right. They take no touches themselves: the board's tap
+/// decides, so a double tap there still zooms.
+struct BigButtons: View {
+    let rect: CanvasRect
+    let zoom: Double
+    var open: () -> Void
+    var voice: () -> Void
+
+    var body: some View {
+        let bar = CanvasLayout.bar(windowHeight: rect.h, zoom: zoom)
+        let area = CGRect(x: rect.x, y: rect.y + bar, width: rect.w, height: rect.h - bar)
+        let gap = max(4, area.width * 0.03)
+        let half = (area.width - 3 * gap) / 2
+        let height = area.height - 2 * gap
+        let side = min(half, height)
+        HStack(spacing: gap) {
+            button("Open Chat", symbol: "bubble.left.and.bubble.right.fill", id: "canvas-big-open", side: side, action: open)
+                .frame(width: half, height: height)
+            button("Voice Note", symbol: "mic.fill", id: "canvas-big-voice", side: side, action: voice)
+                .frame(width: half, height: height)
+        }
+        .padding(gap)
+        .frame(width: area.width, height: area.height)
+        .offset(x: area.minX, y: area.minY)
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+
+    private func button(_ title: String, symbol: String, id: String, side: Double, action: @escaping () -> Void) -> some View {
+        VStack(spacing: side * 0.08) {
+            Image(systemName: symbol)
+                .font(.system(size: side * 0.28, weight: .semibold))
+            Text(title)
+                .font(.system(size: max(9, side * 0.11), weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .foregroundStyle(Color.app)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous).strokeBorder(Color.app.opacity(0.35), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { action() }
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// A window's chat at a glance, drawn with the chat's own views: the owner's
+/// newest message, the agent's newest after it, and what it is doing now.
+/// It never scrolls and takes no touches; a running agent's newest words
+/// show, a finished reply's start. Laid out at least a phone's reading width
+/// and scaled to the window, like its terminal's text.
+struct ChatGlanceBody: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolsKey) private var showTools = true
+    let topic: String
+    let width: Double
+    /// The room under the title bar.
+    let height: Double
+    /// Drawn to be read; otherwise as bubbles' shapes, as for a window too small or far to read.
+    let detailed: Bool
+    /// The messages' height as laid out, to show their end or their start.
+    @State private var tall: CGFloat = 0
+
+    static let readingWidth = 360.0
+    static let workingHeight = 46.0
+
+    var body: some View {
+        let info = model.state.topics[topic]
+        let running = info?.state == .running
+        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: running)
+        if detailed {
+            let room = max(Self.readingWidth, width)
+            let scale = width / room
+            let full = height / scale
+            let view = max(0, full - (running ? Self.workingHeight : 0))
+            // Placed by position, never by alignment, so it lands the same everywhere.
+            VStack(spacing: 0) {
+                VStack(spacing: 6) {
+                    if glance.owner == nil && glance.agent == nil {
+                        // Nothing said yet: what the chat shows then.
+                        Text(info.map { model.shownState($0) == .starting ? AgentState.starting.label : "No messages yet" } ?? "")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 24)
+                    }
+                    if let owner = glance.owner {
+                        MessageRow(message: owner, latest: false, running: false, reply: { _ in }, open: { _ in })
+                            .equatable()
+                    }
+                    if let agent = glance.agent {
+                        MessageRow(message: agent, latest: true, running: running, reply: { _ in }, open: { _ in })
+                            .equatable()
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(width: room)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
+                // A running agent's newest words, a finished reply's start, faded where cut.
+                .position(x: room / 2, y: running ? view - tall / 2 : tall / 2)
+                .frame(width: room, height: view)
+                .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: running
+                            ? [.init(color: .clear, location: 0), .init(color: .black, location: 0.1)]
+                            : [.init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                        startPoint: .top, endPoint: .bottom))
+                if running {
+                    WorkingBar(status: glance.status, tool: showTools ? info?.currentTool : nil) { EmptyView() }
+                        .frame(width: room, height: Self.workingHeight)
+                        .clipped()
+                }
+            }
+            .frame(width: room, height: full)
+            .position(x: room / 2, y: full / 2)
+            .frame(width: width, height: height)
+            .scaleEffect(scale, anchor: .topLeading)
+            .clipped()
+            .background(Color(uiColor: .systemBackground))
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+        } else {
+            // The bubbles' shapes, cheap to draw.
+            VStack(spacing: height * 0.06) {
+                if glance.owner != nil {
+                    RoundedRectangle(cornerRadius: height * 0.08).fill(Color.app.opacity(0.7))
+                        .frame(width: width * 0.55, height: height * 0.18).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                if glance.agent != nil {
+                    RoundedRectangle(cornerRadius: height * 0.08).fill(Color.secondary.opacity(0.25))
+                        .frame(width: width * 0.75, height: height * 0.4).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(width * 0.04)
+            .frame(width: width, height: height, alignment: .top)
+            .background(Color(uiColor: .systemBackground))
         }
     }
 }

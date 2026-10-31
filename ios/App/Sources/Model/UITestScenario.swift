@@ -718,12 +718,23 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ]
         messages.append(message(
             4, "t-running", "agent", 4, "", ["format": "progress", "responses": responses, "thinking": [1], "plan": plan]))
+        // A voice note from the owner, then the question it led to.
+        messages.append(message(
+            18, "t-question", "owner", 4.5, "",
+            ["kind": "voice", "transcript": "Wire the cache into the reads, whichever backend keeps it simple",
+             "blobs": [["id": "b-voice-refactor", "mime": "audio/mp4", "size": 24000, "duration": 6]], "outcome": "accepted"]))
         messages.append(message(5, "t-question", "agent", 5, question, ["format": "question", "buttons": .array(buttons), "question": card]))
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
-        messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blobs": [chart]]))
+        messages.append(message(7, "t-running", "agent", 3.5, "", ["kind": "image", "blobs": [chart]]))
         messages.append(message(16, "t-thinking", "owner", 6, "Some cart totals are a cent off. Find out why."))
         messages.append(message(
-            17, "t-thinking", "agent", 6.5, "", ["format": "progress", "responses": ["Checking how the totals are rounded."]]))
+            17, "t-thinking", "agent", 6.5, "",
+            ["format": "progress",
+             "responses": [
+                 "Checking how the totals are rounded.",
+                 "**Weighing the rounding**\n\nEach line price is rounded before the lines are summed, so three items at 3.335 come to 10.02 rather than 10.01. Rounding once, at the end, would match the receipts.",
+             ],
+             "thinking": [1]]))
         // The coach's page, a set sent from it, the reply, and the alert that ended the rest.
         let training: JSON = ["id": "page-training", "mime": "text/html", "size": 4000, "file_name": "2026-10-31-training-log.html"]
         messages.append(message(

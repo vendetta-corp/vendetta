@@ -184,6 +184,58 @@ final class CanvasTreeTests: XCTestCase {
     }
 }
 
+final class ChatGlanceTests: XCTestCase {
+    func message(_ id: String, _ from: Sender, _ text: String, kind: MessageKind = .text, format: MessageFormat = .plain) -> Message {
+        Message(id: id, topic: "t", from: from, ts: Int64(id) ?? 0, kind: kind, text: text, format: format)
+    }
+
+    func testShowsTheOwnersNewestMessageAndTheAgentsNewestAfterIt() {
+        let voice = message("3", .owner, "", kind: .voice)
+        let glance = ChatGlance(
+            messages: [message("1", .owner, "Fix it"), message("2", .agent, "Done", format: .markdown), voice,
+                       message("4", .agent, "On it", format: .markdown)],
+            showThinking: true, running: false)
+        XCTAssertEqual(glance.owner?.id, "3")
+        XCTAssertEqual(glance.owner?.kind, .voice)
+        XCTAssertEqual(glance.agent?.text, "On it")
+        XCTAssertNil(glance.status)
+        // Nothing yet since the owner's newest: no older reply shows below it.
+        let waiting = ChatGlance(messages: [message("1", .agent, "Hello"), message("2", .owner, "Go")], showThinking: true, running: true)
+        XCTAssertEqual(waiting.owner?.text, "Go")
+        XCTAssertNil(waiting.agent)
+        // Without anything from the owner, the agent's newest.
+        XCTAssertEqual(ChatGlance(messages: [message("1", .agent, "Hi")], showThinking: true, running: false).agent?.text, "Hi")
+    }
+
+    func testARunningTurnShowsItsNewestResponseAndItsStatusAndThinkingAsTheChatDoes() {
+        var progress = message("2", .agent, "", format: .progress)
+        progress.responses = ["Reading the tests.", "Weighing the race."]
+        progress.thinking = [1]
+        let messages = [message("1", .owner, "Run the suite"), progress]
+        let shown = ChatGlance(messages: messages, showThinking: true, running: true)
+        XCTAssertEqual(shown.agent?.text, "Weighing the race.")
+        XCTAssertEqual(shown.agent?.isThinking, true)
+        XCTAssertNotNil(shown.status)
+        XCTAssertTrue(shown.status?.isStatus ?? false)
+        // With thinking hidden on this device, the response before it.
+        let hidden = ChatGlance(messages: messages, showThinking: false, running: true)
+        XCTAssertEqual(hidden.agent?.text, "Reading the tests.")
+        // A finished turn has no working line.
+        XCTAssertNil(ChatGlance(messages: messages, showThinking: true, running: false).status)
+    }
+
+    func testTheModeIsChatUntilTheDeviceKeepsTerminalAndOnlyTerminalReadsScreens() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "canvas-mode-\(UUID())"))
+        XCTAssertEqual(CanvasMode.stored(in: defaults), .chat)
+        defaults.set("terminal", forKey: CanvasMode.key)
+        XCTAssertEqual(CanvasMode.stored(in: defaults), .terminal)
+        defaults.set("nonsense", forKey: CanvasMode.key)
+        XCTAssertEqual(CanvasMode.stored(in: defaults), .chat)
+        XCTAssertFalse(CanvasMode.chat.readsScreens)
+        XCTAssertTrue(CanvasMode.terminal.readsScreens)
+    }
+}
+
 final class ChatMenuTests: XCTestCase {
     func testAWindowsMenuPutsInterruptFirstThenTheChatListsActions() {
         let running = Topic(id: "t", title: "Fix", state: .running)
