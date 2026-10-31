@@ -583,9 +583,15 @@ while True:
                     assert call('send_message', {'id': handle, 'text': 'forbidden'}) == {
                         'id': handle, 'submitted': False, 'rejected': True, 'reason': reason,
                     }
-                    if state_name in ('approval', 'unknown'):
-                        call('interrupt_agent', {'id': handle}, error=True)
+                    assert call('interrupt_agent', {'id': handle}) == {
+                        'id': handle, 'interrupt_sent': False, 'rejected': True, 'reason': reason,
+                    }
                     assert logs['codex'].read_bytes() == expected, f'{state_name} guard sent input'
+                set_state('codex', 'idle')
+                assert call('interrupt_agent', {'id': handle}) == {
+                    'id': handle, 'interrupt_sent': False, 'rejected': True, 'reason': 'not_running',
+                }
+                assert logs['codex'].read_bytes() == expected, 'an idle agent was interrupted'
                 set_state('codex', 'running')
                 snapshot = call('read_agent', {'id': handle, 'check_input': True})
                 assert snapshot['input_ready'] is True and snapshot['input_blocked_reason'] is None, snapshot
@@ -665,9 +671,11 @@ while True:
                 replacement = temp / 'replacement-input'
                 tmux('respawn-pane', '-k', '-t', panes['codex'], sys.executable, str(fixture), 'codex', str(replacement))
                 wait_for(replacement.exists, 'replacement fixture did not start')
-                for tool, extra in (('read_agent', {}),
-                                    ('interrupt_agent', {}), ('wait_for_agent', {'timeout_seconds': 0})):
+                for tool, extra in (('read_agent', {}), ('wait_for_agent', {'timeout_seconds': 0})):
                     call(tool, {'id': handle, **extra}, error=True)
+                assert call('interrupt_agent', {'id': handle}) == {
+                    'id': handle, 'interrupt_sent': False, 'rejected': True, 'reason': 'unavailable',
+                }
                 assert call('send_message', {'id': handle, 'text': 'stale'}) == {
                     'id': handle, 'submitted': False, 'rejected': True, 'reason': 'unavailable',
                 }

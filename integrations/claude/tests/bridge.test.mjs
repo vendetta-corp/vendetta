@@ -1044,3 +1044,44 @@ test('sessions are pointed at the muxscope skill once, after the engine\'s secti
   for (const trait of ['bare', 'teammate'])
     assert.equal(await compose({}, { traits: [trait] }, async () => engine), engine);
 });
+
+test('an interrupt aborts only the running main turn, once, and settles by the abort', async () => {
+  const interrupt = { id: commandId, session_id: 'session', op: 'interrupt' };
+  const settled = calls => calls.filter(call => call.url.endsWith('/settle')).map(call => call.body.status);
+  const running = bridge => { bridge.currentTurn = 'root-turn'; bridge.state = 'running'; };
+  for (const setup of [
+    () => {},
+    bridge => { running(bridge); bridge.tools.set('tool-1', { tool: 'AskUserQuestion' }); },
+    bridge => { running(bridge); bridge.tools.set('tool-1', { tool: 'Bash', checking: true }); },
+  ]) {
+    const { bridge, $, calls } = fixture();
+    const aborts = [];
+    $.turn = { abort: async args => { aborts.push(args); } };
+    setup(bridge);
+    await bridge.dispatch($, interrupt, bridge.socket);
+    assert.deepEqual(aborts, [], 'idle, a question, or a permission check aborts nothing');
+    assert.deepEqual(settled(calls), ['rejected']);
+  }
+
+  const { bridge, $, calls } = fixture();
+  const aborted = deferred();
+  const aborts = [];
+  $.turn = { abort: args => { aborts.push(args); return aborted.promise; } };
+  running(bridge);
+  const dispatching = bridge.dispatch($, interrupt, bridge.socket);
+  assert.deepEqual(aborts, [{ turnId: 'root-turn' }]);
+  await bridge.dispatch($, { ...interrupt, id: 'c'.repeat(32) }, bridge.socket);
+  assert.deepEqual(settled(calls), ['rejected'], 'a second waits for nothing and aborts nothing');
+  aborted.resolve();
+  await dispatching;
+  assert.equal(aborts.length, 1);
+  assert.deepEqual(settled(calls), ['rejected', 'accepted']);
+
+  for (const [ended, status] of [[true, 'rejected'], [false, 'uncertain']]) {
+    const { bridge, $, calls } = fixture();
+    $.turn = { abort: async () => { if (ended) bridge.currentTurn = null; throw new Error('not the running turn'); } };
+    running(bridge);
+    await bridge.dispatch($, interrupt, bridge.socket);
+    assert.deepEqual(settled(calls), [status], 'a refused abort of an ended turn aborted nothing');
+  }
+});

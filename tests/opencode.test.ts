@@ -73,6 +73,8 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolea
         }
         if (request.method === "POST" && /^\/session\/[^/]+\/prompt_async$/.test(path))
           return native.mutation ? native.mutation() : new Response(null, { status: 204 });
+        if (request.method === "POST" && /^\/session\/[^/]+\/abort$/.test(path))
+          return native.mutation ? native.mutation() : Response.json(true);
         forbidden.push(`${request.method} ${path}`);
         throw new Error("Unexpected native API");
       },
@@ -822,5 +824,28 @@ test("opencode changes of owner after native dispatch produce unknown outcomes, 
     expect(await rpc({ op: "answer", question_id: question.id, cancel: true }))
       .toMatchObject({ ok: false, error: "internal", rejected: false });
     expect(native.calls.filter(call => call.method === "POST")).toHaveLength(1);
+  });
+});
+
+test("opencode interrupts only a busy root session with no question or permission, through the native abort", async () => {
+  await withPlugin(async ({ emit, rpc, native, pending }) => {
+    await emit("session.created", { info: { id: "root" } });
+    expect(await rpc({ op: "interrupt" })).toMatchObject({ ok: false, rejected: true, error: "idle" });
+    native.statuses.root = { type: "idle" };
+    expect(await rpc({ op: "interrupt" })).toMatchObject({ ok: false, rejected: true, error: "idle" });
+    native.statuses.root = { type: "busy" };
+    await emit("session.status", { sessionID: "root", status: { type: "busy" } });
+    await emit("permission.asked", { id: "permission", sessionID: "root" });
+    expect(await rpc({ op: "interrupt" })).toMatchObject({ ok: false, rejected: true, error: "busy" });
+    await emit("permission.replied", { requestID: "permission", sessionID: "root" });
+    pending.set("question", { id: "question", sessionID: "root", questions: [] } as unknown as QuestionRequest);
+    expect(await rpc({ op: "interrupt" })).toMatchObject({ ok: false, rejected: true, error: "busy" });
+    pending.delete("question");
+    expect(native.calls.filter(call => call.method === "POST")).toEqual([]);
+    expect(await rpc({ op: "interrupt" })).toMatchObject({ ok: true, submitted: true });
+    expect(native.calls.filter(call => call.method === "POST"))
+      .toEqual([{ method: "POST", path: "/session/root/abort", body: undefined }]);
+    native.mutation = async () => Response.json(false);
+    expect(await rpc({ op: "interrupt" })).toMatchObject({ ok: false, rejected: false, error: "internal" });
   });
 });

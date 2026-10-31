@@ -281,6 +281,41 @@ const muxscope: Plugin = async ({ client, directory }) => {
     } finally { mutating = false; }
   }
 
+  /** End the running turn natively, as Escape does. */
+  async function interrupt(request: Request) {
+    if (mutating) throw rejection("busy");
+    mutating = true;
+    let dispatched = false;
+    try {
+      await queue;
+      if (!matches(request.identity)) throw rejection("stale_identity");
+      const revision = generation;
+      const api = await sdk();
+      const status = await bounded(signal => api.session.status({ directory }, { signal, throwOnError: true }));
+      const requests = await listed(api);
+      await queue;
+      const current = sessions.get(session);
+      if (!matches(request.identity) || revision !== generation) throw rejection("stale_identity");
+      if (!current || current.approvals.size || current.questions.size
+        || requests.some(item => item.sessionID === session))
+        throw rejection("busy");
+      // Native status omits idle sessions.
+      const statuses: unknown = status.data;
+      if (!record(statuses) || Array.isArray(statuses)) throw rejection("unavailable");
+      const nativeStatus = statuses[session];
+      if (nativeStatus === undefined) throw rejection("idle");
+      if (!record(nativeStatus) || Array.isArray(nativeStatus)) throw rejection("unavailable");
+      if (nativeStatus.type !== "busy" && nativeStatus.type !== "retry")
+        throw rejection(nativeStatus.type === "idle" ? "idle" : "unavailable");
+      dispatched = true;
+      const receipt = await bounded(signal => api.session.abort({ sessionID: session, directory },
+        { signal, throwOnError: true }));
+      if (receipt.data !== true) throw new Error("internal");
+    } catch (error) {
+      throw dispatched ? new Error("internal") : preflightRejection(error);
+    } finally { mutating = false; }
+  }
+
   function startTime(pid: string | number): string {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
@@ -367,7 +402,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
     } catch { /* Observability must never interrupt the agent. */ }
     try { journal(signal); } catch { /* Journal failure is independent of state. */ }
     if (!bridge && identity()) {
-      try { bridge = createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit }); }
+      try { bridge = createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit, interrupt }); }
       catch { /* Remote interaction must never disable local operation. */ }
     }
   }

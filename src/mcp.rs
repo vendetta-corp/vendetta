@@ -638,7 +638,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "interrupt_agent",
-            "Interrupt an agent in running, input or idle state. Approval, unknown, own-ancestor and ambiguous panes are blocked. An interrupt can abandon in-progress work; inspect before retrying.",
+            "End an agent's running turn, as Escape does: Claude, omp, and OpenCode through their native bridges, also outside tmux; other agents with Ctrl+C in their pane. The agent keeps running. Returns interrupt_sent=true once sent; an agent that is not running, has a question or approval open, or is ambiguous, unknown, or an own ancestor returns interrupt_sent=false,rejected=true with a reason and nothing sent. Errors are uncertain. An interrupt can abandon in-progress work; inspect before retrying.",
             json!({"id": id}),
             &["id"],
             false,

@@ -807,15 +807,22 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .context("Missing request ID")?
                     .to_owned();
                 let action = value["action"].as_str().unwrap_or_default();
-                if kind == "agents" && action == "stop" {
-                    let conversation = stop_args(shared, &value["args"])?;
+                if kind == "agents" && matches!(action, "stop" | "interrupt") {
+                    let conversation = stop_args(shared, &value["args"], action)?;
+                    let stop = action == "stop";
                     spawn_request(
                         shared,
                         connection,
                         kind,
                         request,
                         action.to_owned(),
-                        move |worker| stop_agent(worker, &conversation),
+                        move |worker| {
+                            if stop {
+                                stop_agent(worker, &conversation)
+                            } else {
+                                interrupt_turn(worker, &conversation)
+                            }
+                        },
                     )?;
                     return Ok(None);
                 }
@@ -1013,12 +1020,19 @@ fn chat_binding(shared: &Shared, topic: &str) -> Option<Value> {
 
 /// A stop names the conversation behind an app chat. A chat whose router
 /// operation is still in progress or uncertain is left alone, as `/stop` does.
-fn stop_args(shared: &Shared, args: &Value) -> Result<String> {
+/// The conversation behind a chat to `stop` or `interrupt`.
+fn stop_args(shared: &Shared, args: &Value, action: &str) -> Result<String> {
     let topic = args["topic"].as_str().context("Missing chat")?;
-    let binding = chat_binding(shared, topic).context("That chat has no agent to stop")?;
+    let binding = chat_binding(shared, topic)
+        .with_context(|| format!("That chat has no agent to {action}"))?;
     ensure!(
         binding["pending"].is_null(),
-        "This chat has an operation in progress. Nothing was stopped; try again shortly."
+        "This chat has an operation in progress. Nothing was {}; try again shortly.",
+        if action == "stop" {
+            "stopped"
+        } else {
+            "interrupted"
+        }
     );
     Ok(binding["conversation_key"]
         .as_str()
@@ -1267,60 +1281,10 @@ fn forget_client(shared: &Shared) {
 /// sees the exit as any other and marks the chat exited.
 fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     let client = client(shared)?;
-    // Listing changes nothing, so a lost reply there is an ordinary failure.
-    let look = |method: &str| {
-        client
-            .call_timeout(method, json!({}), CALL_TIMEOUT)
-            .map_err(|error| {
-                if error
-                    .downcast_ref::<muxscope_protocol::Uncertain>()
-                    .is_some()
-                {
-                    forget_client(shared);
-                }
-                anyhow::anyhow!("{error}. Nothing was stopped.")
-            })
-    };
-    let listed = look("list_agents")?;
-    let agents = listed["agents"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let matching = |field: &str, value: &Value| {
-        agents
-            .iter()
-            .filter(|agent| !value.is_null() && agent[field] == *value)
-            .count()
-    };
-    let agent = match agents
-        .iter()
-        .filter(|agent| agent["conversation_key"] == conversation)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [] => bail!("This chat's agent is not running."),
-        [agent] => *agent,
-        _ => bail!("Several agents run this conversation. Nothing was stopped."),
-    };
-    let id = agent["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .context("The agent's identity is unavailable. Nothing was stopped.")?;
-    ensure!(
-        matching("id", &agent["id"]) == 1 && matching("process_key", &agent["process_key"]) == 1,
-        "The agent's identity is ambiguous. Nothing was stopped."
-    );
-    ensure!(
-        agent["state"] != "approval",
-        "An approval is waiting in the agent's terminal; resolve it there first. Nothing was stopped."
-    );
-    ensure!(
-        agent["question_pending"] != true,
-        "A question is waiting in the agent's terminal; answer it there first. Nothing was stopped."
-    );
+    let id = chat_agent(shared, &client, conversation, "Nothing was stopped.")?;
     // Record restorable metadata before the process exits, so a later prompt
     // in the chat resumes the conversation.
-    look("list_history")?;
+    look(shared, &client, "list_history", "Nothing was stopped.")?;
     let uncertain = || {
         anyhow::Error::new(muxscope_protocol::Uncertain(
             "The stop's outcome is unknown; check the agent before trying again.".into(),
@@ -1345,6 +1309,106 @@ fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     bail!(
         "Nothing was stopped: the agent has a question or approval open, or it changed. Resolve it in the agent's terminal first."
     )
+}
+
+/// One read-only worker call; a lost reply drops the shared connection, and
+/// the error ends with `undone`, such as "Nothing was stopped.".
+fn look(
+    shared: &Shared,
+    client: &muxscope_protocol::Client,
+    method: &str,
+    undone: &str,
+) -> Result<Value> {
+    client
+        .call_timeout(method, json!({}), CALL_TIMEOUT)
+        .map_err(|error| {
+            if error
+                .downcast_ref::<muxscope_protocol::Uncertain>()
+                .is_some()
+            {
+                forget_client(shared);
+            }
+            anyhow::anyhow!("{error}. {undone}")
+        })
+}
+
+/// The exact live agent behind a chat's conversation, with no question or
+/// approval open. Each refusal ends with `undone`.
+fn chat_agent(
+    shared: &Shared,
+    client: &muxscope_protocol::Client,
+    conversation: &str,
+    undone: &str,
+) -> Result<String> {
+    let listed = look(shared, client, "list_agents", undone)?;
+    let agents = listed["agents"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let matching = |field: &str, value: &Value| {
+        agents
+            .iter()
+            .filter(|agent| !value.is_null() && agent[field] == *value)
+            .count()
+    };
+    let agent = match agents
+        .iter()
+        .filter(|agent| agent["conversation_key"] == conversation)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => bail!("This chat's agent is not running. {undone}"),
+        [agent] => *agent,
+        _ => bail!("Several agents run this conversation. {undone}"),
+    };
+    let id = agent["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .with_context(|| format!("The agent's identity is unavailable. {undone}"))?;
+    ensure!(
+        matching("id", &agent["id"]) == 1 && matching("process_key", &agent["process_key"]) == 1,
+        "The agent's identity is ambiguous. {undone}"
+    );
+    ensure!(
+        agent["state"] != "approval",
+        "An approval is waiting in the agent's terminal; resolve it there first. {undone}"
+    );
+    ensure!(
+        agent["question_pending"] != true,
+        "A question is waiting; answer or cancel it first. {undone}"
+    );
+    Ok(id.to_owned())
+}
+
+/// Ends the running turn of the live agent behind a chat through the core's
+/// `interrupt_agent`, as Escape does: natively for Claude, omp, and OpenCode,
+/// Ctrl+C in the terminal for others. The agent keeps running; nothing is
+/// added to the chat, and nothing is retried.
+fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Value> {
+    const UNDONE: &str = "Nothing was interrupted.";
+    let client = client(shared)?;
+    let id = chat_agent(shared, &client, conversation, UNDONE)?;
+    let uncertain = || {
+        anyhow::Error::new(muxscope_protocol::Uncertain(
+            "The interrupt's outcome is unknown; check the agent before trying again.".into(),
+        ))
+    };
+    let receipt = client
+        .call_timeout("interrupt_agent", json!({"id": id}), CALL_TIMEOUT)
+        .map_err(|_| uncertain())?;
+    if receipt["id"] != id.as_str() {
+        return Err(uncertain());
+    }
+    if receipt["interrupt_sent"] == true {
+        return Ok(json!({}));
+    }
+    if receipt["rejected"] != true {
+        return Err(uncertain());
+    }
+    if receipt["reason"] == "not_running" {
+        bail!("The agent isn't working on a turn. {UNDONE}");
+    }
+    bail!("The agent didn't take the interrupt; its turn may have just ended. {UNDONE}")
 }
 
 /// The app router's bound topics: each conversation's provider and key by

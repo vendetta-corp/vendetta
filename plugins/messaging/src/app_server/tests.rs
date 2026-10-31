@@ -796,6 +796,160 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
 }
 
 #[test]
+fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = Arc::new(Mutex::new(Vec::<(u64, String, Value)>::new()));
+    let recorded = calls.clone();
+    serve_control(socket_path.clone(), move |connection, method, params| {
+        recorded
+            .lock()
+            .unwrap()
+            .push((connection, method.to_owned(), params.clone()));
+        let agent = |name: &str, state: &str| {
+            json!({"id": format!("agent-{connection}-{name}"), "conversation_key": format!("conv-{name}"),
+                   "process_key": format!("process-{name}"), "state": state,
+                   "question_pending": name == "asking"})
+        };
+        match method {
+            "list_agents" => Some(Ok(json!({"agents": [
+                agent("ok", "running"),
+                agent("idle", "idle"),
+                agent("refused", "running"),
+                agent("lost", "running"),
+                agent("approval", "approval"),
+                agent("asking", "input"),
+            ]}))),
+            "interrupt_agent" => {
+                let id = params["id"].as_str().unwrap();
+                let name = id.strip_prefix(&format!("agent-{connection}-")).unwrap();
+                let refusal = |reason: &str| {
+                    Some(Ok(
+                        json!({"id": id, "interrupt_sent": false, "rejected": true, "reason": reason}),
+                    ))
+                };
+                match name {
+                    "ok" => Some(Ok(json!({"id": id, "interrupt_sent": true}))),
+                    "idle" => refusal("not_running"),
+                    "refused" => refusal("unavailable"),
+                    _ => None,
+                }
+            }
+            _ => Some(Err("unexpected".into())),
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("muxscope").unwrap();
+    let mut chats = std::collections::HashMap::new();
+    let mut bound = Vec::new();
+    for name in [
+        "ok", "idle", "refused", "lost", "approval", "asking", "gone",
+    ] {
+        let thread = app
+            .create(&format!("▶ muxscope / {name}"), Some(&group))
+            .unwrap()
+            .thread
+            .unwrap();
+        bound.push(json!({"conversation_key": format!("conv-{name}"),
+                          "destination": {"channel":"app","thread":thread}}));
+        chats.insert(name, thread);
+    }
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({ "topics": bound }).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let mut interrupt = |request: &str, topic: &str| {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":request,"action":"interrupt","args":{"topic":topic}}),
+        );
+        loop {
+            let reply = next(&mut socket);
+            if reply["type"] == "agents_result" || reply["type"] == "error" {
+                return reply;
+            }
+        }
+    };
+    let sent = |calls: &[(u64, String, Value)]| {
+        calls
+            .iter()
+            .filter(|(_, method, _)| method == "interrupt_agent")
+            .count()
+    };
+
+    let done = interrupt("1", &chats["ok"]);
+    assert_eq!(
+        (done["ok"].clone(), done["value"].clone()),
+        (json!(true), json!({})),
+        "{done}"
+    );
+    {
+        let calls = calls.lock().unwrap();
+        let methods: Vec<&str> = calls.iter().map(|(_, method, _)| method.as_str()).collect();
+        assert_eq!(methods, ["list_agents", "interrupt_agent"]);
+        assert_eq!(
+            calls[1].2,
+            json!({"id": format!("agent-{}-ok", calls[0].0)})
+        );
+        let state = fixture.hub.lock();
+        assert!(state.incoming.is_empty(), "nothing is typed");
+        assert!(
+            state
+                .messages
+                .get(&Some(chats["ok"].clone()))
+                .is_none_or(VecDeque::is_empty),
+            "nothing is added to the chat"
+        );
+    }
+    for (request, chat, says) in [
+        ("2", "idle", "isn't working on a turn"),
+        ("3", "refused", "didn't take the interrupt"),
+    ] {
+        let reply = interrupt(request, &chats[chat]);
+        assert_eq!(
+            (reply["ok"].clone(), reply["uncertain"].clone()),
+            (json!(false), json!(false)),
+            "{reply}"
+        );
+        assert!(reply["message"].as_str().unwrap().contains(says), "{reply}");
+    }
+    let before = sent(&calls.lock().unwrap());
+    for (request, chat, says) in [
+        ("4", "approval", "approval is waiting"),
+        ("5", "asking", "question is waiting"),
+        ("6", "gone", "not running"),
+    ] {
+        let reply = interrupt(request, &chats[chat]);
+        assert_eq!(
+            (reply["ok"].clone(), reply["uncertain"].clone()),
+            (json!(false), json!(false)),
+            "{reply}"
+        );
+        let message = reply["message"].as_str().unwrap();
+        assert!(
+            message.contains(says) && message.ends_with("Nothing was interrupted."),
+            "{reply}"
+        );
+    }
+    assert_eq!(
+        sent(&calls.lock().unwrap()),
+        before,
+        "refused before sending"
+    );
+    assert_eq!(interrupt("7", "t-unknown")["type"], "error");
+    let lost = interrupt("8", &chats["lost"]);
+    assert_eq!(
+        (lost["ok"].clone(), lost["uncertain"].clone()),
+        (json!(false), json!(true)),
+        "{lost}"
+    );
+    assert_eq!(sent(&calls.lock().unwrap()), before + 1, "never resent");
+}
+
+#[test]
 fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");

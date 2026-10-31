@@ -177,7 +177,8 @@ def main():
             sent = rpc.call('send_message', {'id': agent['id'], 'text': 'must not be typed'})
             assert sent['submitted'] is False and sent['reason'] == 'no_terminal', sent
             rpc.call('read_agent', {'id': agent['id']}, error=True)
-            rpc.call('interrupt_agent', {'id': agent['id']}, error=True)
+            interrupted = rpc.call('interrupt_agent', {'id': agent['id']})
+            assert interrupted['interrupt_sent'] is False and interrupted['rejected'] is True, interrupted
             time.sleep(.2)
             assert not received.exists() or received.read_bytes() == b'', 'terminal input reached the agent'
             print('PASS terminal input, capture, and interrupt reject without a host')

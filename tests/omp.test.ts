@@ -796,3 +796,27 @@ test("omp points the root session's system prompt at the muxscope skill once, ne
     expect(await f.emit("before_agent_start", { prompt: "task", systemPrompt: base }, child)).toBeUndefined();
   } finally { await f.close(); }
 });
+
+test("omp interrupts only a running root turn with no question or approval, through the native abort", async () => {
+  const f = await interactiveFixture();
+  try {
+    expect(await f.request({ op: "interrupt" })).toMatchObject({ ok: false, rejected: true, error: "idle" });
+    f.setIdle(false);
+    await f.emit("agent_start");
+    await f.emit("tool_approval_requested", { toolCallId: "permission" });
+    expect(await f.request({ op: "interrupt" })).toMatchObject({ ok: false, rejected: true, error: "busy" });
+    await f.emit("tool_approval_resolved", { toolCallId: "permission" });
+    const result = f.ask(choice);
+    const inspected = await f.request({ op: "inspect" });
+    expect(await f.request({ op: "interrupt" })).toMatchObject({ ok: false, rejected: true, error: "busy" });
+    await f.request({ op: "answer", question_id: inspected.question!.id,
+      answers: [{ id: "choice", selected_options: ["First"] }] });
+    await result;
+    expect(await f.request({ op: "interrupt" }, { ...f.address, session_id: "other" }))
+      .toMatchObject({ ok: false, rejected: true, error: "stale_identity" });
+    expect(f.aborts()).toBe(0);
+    expect(await f.request({ op: "interrupt" })).toMatchObject({ ok: true, submitted: true });
+    expect(f.aborts()).toBe(1);
+    expect(f.messages).toEqual([]);
+  } finally { await f.close(); }
+});

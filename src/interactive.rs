@@ -156,6 +156,7 @@ enum Operation<'a> {
     Text {
         text: &'a str,
     },
+    Interrupt,
 }
 
 #[derive(Serialize)]
@@ -309,6 +310,14 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
         .send_image(images, text)
 }
 
+/// Ends the agent's running turn through its native bridge, as Escape does.
+pub(crate) fn interrupt(agent: &Agent, start: &str) -> Result<()> {
+    directory()
+        .and_then(|directory| Client::new(agent, start, directory))
+        .map_err(|_| rejection("Native interrupt target is unavailable"))?
+        .interrupt()
+}
+
 struct Client {
     identity: Identity,
     directory: PathBuf,
@@ -443,6 +452,23 @@ impl Client {
         Ok(())
     }
 
+    fn interrupt(&self) -> Result<()> {
+        // Nothing is sent while the bridge is unreachable or a question is open.
+        self.inspect()
+            .ok()
+            .flatten()
+            .filter(|inspection| inspection.question.is_none())
+            .ok_or_else(|| rejection("Native interrupt preflight was rejected"))?;
+        let response = self
+            .exchange(Operation::Interrupt)?
+            .context("Native interrupt outcome is unknown")?;
+        ensure!(
+            response.submitted == Some(true),
+            "Native interrupt was not acknowledged"
+        );
+        Ok(())
+    }
+
     fn send_image(&self, images: &[Image], text: &str) -> Result<()> {
         let preflight = || -> Result<()> {
             ensure!(
@@ -551,6 +577,7 @@ impl Client {
                             | "invalid_answer"
                             | "invalid_request"
                             | "busy"
+                            | "idle"
                             | "unsupported"
                             | "unavailable"
                     )
@@ -1349,6 +1376,51 @@ mod tests {
                 "Caption with \"quotes\"\nand Unicode é"
             );
         }
+    }
+
+    #[test]
+    fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
+        let fixture = Fixture::new();
+        let server = fixture.serve(vec![
+            fixture.response(None, None),
+            fixture.response(None, Some(true)),
+        ]);
+        fixture.client.interrupt().unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1]["op"], "interrupt");
+        assert_eq!(requests[1].as_object().unwrap().len(), 3);
+
+        let fixture = Fixture::new();
+        let server = fixture.serve(vec![fixture.response(Some(question()), None)]);
+        let error = fixture.client.interrupt().unwrap_err();
+        assert!(rejected(&error));
+        assert_eq!(
+            server.join().unwrap().len(),
+            1,
+            "nothing sent over a question"
+        );
+
+        let fixture = Fixture::new();
+        let mut idle = fixture.response(None, None);
+        idle["ok"] = json!(false);
+        idle["rejected"] = json!(true);
+        idle["error"] = json!("idle");
+        let server = fixture.serve(vec![fixture.response(None, None), idle]);
+        assert!(rejected(&fixture.client.interrupt().unwrap_err()));
+        server.join().unwrap();
+
+        let fixture = Fixture::new();
+        let server = fixture.serve(vec![
+            fixture.response(None, None),
+            fixture.response(None, None),
+        ]);
+        let error = fixture.client.interrupt().unwrap_err();
+        assert!(
+            !rejected(&error),
+            "an unacknowledged interrupt is uncertain"
+        );
+        server.join().unwrap();
     }
 
     #[test]

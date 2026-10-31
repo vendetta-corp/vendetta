@@ -280,7 +280,17 @@ export default function muxscope(pi: ExtensionAPI) {
         current.accept(request);
       },
       ...(typeof pi.sendUserMessage !== "function" ? {} : { image: submit, text: submit }),
+      interrupt,
     });
+  }
+
+  /** End the running turn natively, as Escape does. */
+  async function interrupt(request: Request) {
+    const current = identity();
+    if (!context || !current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
+    if (asks || pending || questions.size || approvals.size) throw rejection("busy");
+    if (!active || context.isIdle()) throw rejection("idle");
+    try { context.abort(); } catch { throw new Error("internal"); }
   }
 
   /** Queue a prompt natively: text alone, or text with its images. */
