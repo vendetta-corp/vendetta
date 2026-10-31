@@ -47,14 +47,23 @@ public struct Board: Equatable, Sendable {
         return urgency[best]
     }
 
-    /// A project's frame around its windows, as the server draws it: 2 columns each side, 3 rows above, 1 below.
-    public static func frame(around project: String, _ windows: [WireCanvasWindow]) -> WireCanvasFrame? {
+    /// A project's frame around its windows, as the server draws it: 2
+    /// columns each side, 3 rows above, 1 below, in the project's color and
+    /// under its parent in the board's tree.
+    public static func frame(
+        around project: String, _ windows: [WireCanvasWindow], color: UInt32 = 0, parent: String? = nil
+    ) -> WireCanvasFrame? {
         guard let box = CanvasRect.bounds(windows.map(\.cells)) else { return nil }
         let pad = framePad
         return WireCanvasFrame(
-            project: project, state: frameState(windows.map { AgentState($0.state) }),
+            project: project, state: frameState(windows.map { AgentState($0.state) }), color: color, parent: parent,
             x: Int32(box.x) - Int32(pad.left), y: Int32(box.y) - Int32(pad.top),
             w: UInt32(box.w) + UInt32(pad.left + pad.right), h: UInt32(box.h) + UInt32(pad.top + pad.bottom))
+    }
+
+    /// The same frame drawn again around these windows, keeping its color and place in the tree.
+    public static func frame(_ frame: WireCanvasFrame, around windows: [WireCanvasWindow]) -> WireCanvasFrame? {
+        Self.frame(around: frame.project, windows, color: frame.color, parent: frame.parent)
     }
 
     /// The canvas with these windows moved, in cells: their frames are drawn
@@ -70,7 +79,7 @@ public struct Board: Equatable, Sendable {
         guard !moved.isEmpty else { return self }
         var frames = self.frames.map { frame in
             moved.contains(frame.project)
-                ? Self.frame(around: frame.project, windows.filter { $0.project == frame.project }) ?? frame : frame
+                ? Self.frame(frame, around: windows.filter { $0.project == frame.project }) ?? frame : frame
         }
         for project in moved where !frames.contains(where: { $0.project == project }) {
             if let frame = Self.frame(around: project, windows.filter { $0.project == project }) { frames.append(frame) }
@@ -300,6 +309,95 @@ public struct CanvasCamera: Equatable, Sendable {
         var spacing = Board.cellWidth * 3 * zoom
         while spacing < 14 { spacing *= 2 }
         return spacing
+    }
+}
+
+// MARK: The tree of frames
+
+/// The line from a frame to one under it in the board's tree, in the
+/// parent's color: down from the middle of the parent's bottom edge halfway
+/// to the child's top, across, and down into the middle of the child's top
+/// edge (board points).
+public struct TreeLine: Equatable, Sendable, Identifiable {
+    public var parent: String
+    public var child: String
+    /// The parent's project color, 0 to 11.
+    public var color: UInt32
+    /// The elbow's four corners, from the parent to the child.
+    public var points: [CanvasPoint]
+    public var id: String { parent + ">" + child }
+
+    public init(parent: WireCanvasFrame, child: WireCanvasFrame) {
+        self.parent = parent.project
+        self.child = child.project
+        color = parent.color
+        let from = parent.cells.points
+        let to = child.cells.points
+        // Halfway from the parent's bottom to the child's top, wherever the child is.
+        let middle = from.maxY + (to.y - from.maxY) / 2
+        points = [
+            CanvasPoint(x: from.mid.x, y: from.maxY), CanvasPoint(x: from.mid.x, y: middle),
+            CanvasPoint(x: to.mid.x, y: middle), CanvasPoint(x: to.mid.x, y: to.y),
+        ]
+    }
+}
+
+extension Board {
+    /// A line from each frame to every frame under it that is on the board.
+    public static func treeLines(_ frames: [WireCanvasFrame]) -> [TreeLine] {
+        let byProject = Dictionary(frames.map { ($0.project, $0) }, uniquingKeysWith: { first, _ in first })
+        return frames.compactMap { frame in
+            guard let name = frame.parent, name != frame.project, let parent = byProject[name] else { return nil }
+            return TreeLine(parent: parent, child: frame)
+        }
+    }
+}
+
+/// A project's own color: hue `45 + 30 × color` degrees, at a lightness that
+/// reads on each theme.
+public enum ProjectColor {
+    public static func hue(_ color: UInt32) -> Double {
+        Double((45 + 30 * Int(color % 12)) % 360)
+    }
+
+    /// The grounds it is drawn on: the board by day, a header at night.
+    public static let lightGround = TermColor(r: 0xf2, g: 0xf2, b: 0xf7)
+    public static let darkGround = TermColor(r: 0x1c, g: 0x1c, b: 0x1e)
+    /// What a border needs to read on its ground.
+    public static let minContrast = 3.0
+
+    /// The color on the light or dark theme, for borders, headers, and lines:
+    /// HSL(h, 65%, 42%) by day and HSL(h, 70%, 62%) at night, darkened or
+    /// lightened where a hue would not read on its ground.
+    public static func rgb(_ color: UInt32, dark: Bool) -> TermColor {
+        let hue = hue(color)
+        var lightness = dark ? 0.62 : 0.42
+        var shown = hsl(hue, dark ? 0.70 : 0.65, lightness)
+        let ground = dark ? darkGround : lightGround
+        while shown.contrast(ground) < minContrast && lightness > 0.05 && lightness < 0.95 {
+            lightness += dark ? 0.02 : -0.02
+            shown = hsl(hue, dark ? 0.70 : 0.65, lightness)
+        }
+        return shown
+    }
+
+    /// HSL (hue in degrees, saturation and lightness 0 to 1) as RGB.
+    public static func hsl(_ hue: Double, _ saturation: Double, _ lightness: Double) -> TermColor {
+        let chroma = (1 - abs(2 * lightness - 1)) * saturation
+        let h = hue.truncatingRemainder(dividingBy: 360) / 60
+        let x = chroma * (1 - abs(h.truncatingRemainder(dividingBy: 2) - 1))
+        let (r, g, b): (Double, Double, Double) =
+            switch Int(h) {
+            case 0: (chroma, x, 0)
+            case 1: (x, chroma, 0)
+            case 2: (0, chroma, x)
+            case 3: (0, x, chroma)
+            case 4: (x, 0, chroma)
+            default: (chroma, 0, x)
+            }
+        let m = lightness - chroma / 2
+        func byte(_ v: Double) -> UInt8 { UInt8(max(0, min(255, ((v + m) * 255).rounded()))) }
+        return TermColor(r: byte(r), g: byte(g), b: byte(b))
     }
 }
 
