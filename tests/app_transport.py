@@ -233,6 +233,7 @@ def delete_history(client, env, root, binary):
         assert refused['message'] == "The agent isn't working on a turn. Nothing was interrupted.", refused
         assert Path(f'/proc/{pid}').exists(), 'the refused interrupt touched the agent'
         print('PASS interrupt refuses an agent that is not running, through the worker')
+        canvas(agents, chat)
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
         try:
@@ -487,6 +488,34 @@ def timers(client, seen, env, root, binary, chat):
     assert rung['alert'] == 'bell' and rung['topic'] == chat, rung
     assert time.monotonic() - started >= 10, 'the timer rang early'
     print('PASS a timer rings in place when it ends')
+
+
+def canvas(agents, chat):
+    """The canvas places the chat's agent in its project's frame, keeps where
+    it is moved, and lays it out again; outside tmux it has no screen."""
+    def window():
+        reply = agents('canvas')
+        assert reply['type'] == 'agents_result' and reply['ok'], reply
+        board = reply['value']
+        found = next(item for item in board['windows'] if item.get('topic') == chat)
+        return found, next(frame for frame in board['frames'] if frame['project'] == found['project'])
+    placed, frame = window()
+    assert (placed['w'], placed['h'], placed['terminal']) == (80, 24, False), placed
+    assert (frame['x'], frame['y'], frame['w'], frame['h']) == (
+        placed['x'] - 2, placed['y'] - 3, 84, 28), (frame, placed)
+    assert 'pane' not in placed and 'id' not in placed, placed
+    moved = agents('canvas_move', {'moves': [{'key': placed['key'], 'x': placed['x'] + 100,
+                                              'y': placed['y'] - 7}]})
+    assert moved['ok'], moved
+    again, _ = window()
+    assert (again['x'], again['y']) == (placed['x'] + 100, placed['y'] - 7), again
+    screens = agents('screens', {'topics': [{'topic': chat}]})
+    assert screens['ok'] and screens['value']['screens'] == [
+        {'topic': chat, 'unavailable': 'no_terminal'}], screens
+    assert agents('canvas_tidy')['ok']
+    tidied, _ = window()
+    assert (tidied['x'], tidied['y']) == (2, 3), tidied
+    print('PASS the canvas places, moves, and tidies the chat\'s window; outside tmux it has no screen')
 
 
 def stop_agent(agents, client, seen, chat, pid):
