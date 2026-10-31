@@ -4,6 +4,7 @@ import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 
 const MAX_HELD = 16;
+const INTERRUPTED = 'The owner interrupted this turn from Muxscope.';
 const steering = text => `The user sent a new message while you were working:\n${text}`;
 const MAX_COMMANDS = 512;
 const MAX_COMMAND_BYTES = 200000;
@@ -55,6 +56,7 @@ export class NativeBridge {
     this.pending = null;
     this.currentTurn = null;
     this.cancellation = null;
+    this.interruption = null;
     // The session Claude was started with a name for; it is never retitled.
     this.named = null;
     // A /clear goes on under a new id with the ended conversation's name: a
@@ -81,6 +83,8 @@ export class NativeBridge {
     this.currentTurn = null;
     this.cancellation?.timer?.cancel();
     this.cancellation = null;
+    this.interruption?.ended(false);
+    this.interruption = null;
     this.state = 'unknown';
     for (const entry of this.tools.values()) entry.race?.claim('stale');
     this.tools.clear();
@@ -277,25 +281,45 @@ export class NativeBridge {
     await this.settle(api, command, status, socket);
     void this.publish(api);
   }
-  // The owner's interrupt is the native whole-turn abort, as local Escape: only
-  // the main loop's running turn, never while a question or permission check
-  // is open. Acceptance is the abort's return.
+  // The owner's interrupt, as local Escape, of the main loop's running turn;
+  // never while a question or permission check is open. Aborting the turn
+  // would move a running shell command to the background, so running tools
+  // are refused instead, which stops them as Escape does, and the turn ends at
+  // its next step: acceptance is that turn's completion. Without a running
+  // tool, it is the turn abort's return.
   async interrupt(api, command, socket) {
     const turnId = this.currentTurn;
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
     if (turnId === null || this.state !== 'running' || blocking || this.cancellation) return this.settle(api, command, 'rejected', socket);
     this.pending = command;
+    const running = [...this.tools.values()].filter(entry => entry.interrupt);
     let status = 'uncertain';
     try {
-      await api.turn.abort({ turnId });
-      status = 'accepted';
+      if (running.length) {
+        let timer;
+        const ended = new Promise(resolve => {
+          this.interruption = { turnId, ended: resolve };
+          timer = api.clock.after(2000, () => resolve(false));
+        });
+        for (const entry of running) entry.interrupt({ deny: INTERRUPTED });
+        status = await ended ? 'accepted' : 'uncertain';
+        timer.cancel();
+      } else {
+        await api.turn.abort({ turnId });
+        status = 'accepted';
+      }
     } catch {
       // Claude refuses a turn that is no longer running, which aborts nothing.
       if (this.currentTurn !== turnId) status = 'rejected';
     }
+    if (this.interruption?.turnId === turnId) this.interruption = null;
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
     void this.publish(api);
+  }
+  // A step of the turn being interrupted ends it without a model request.
+  interruptsStep(e) {
+    return e.agentId === undefined && this.interruption?.turnId === e.turnId;
   }
   // A slash command runs as if typed: Claude queues it behind a running turn,
   // never folding it into the turn as text. Claude refuses mod prompts that
@@ -447,6 +471,7 @@ export class NativeBridge {
   completeTurn(api, e, epoch) {
     if (e.agentId !== undefined || epoch !== this.epoch) return Promise.resolve();
     if (this.currentTurn === e.turnId) this.currentTurn = null;
+    if (this.interruption?.turnId === e.turnId) this.interruption.ended(true);
     const cancellation = this.cancellation;
     if (!cancellation || cancellation.turnId !== e.turnId) return Promise.resolve();
     if (e.reason !== 'aborted' || e.isAborted !== true) return this.endCancellation(api, cancellation, 'uncertain');

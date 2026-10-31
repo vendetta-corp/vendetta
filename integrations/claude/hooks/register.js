@@ -165,6 +165,12 @@ export const register = on => {
 
   on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));
 
+  // An interrupted turn ends at its next step, with no request sent.
+  on('turn.step', async function* ($, e, next) {
+    if (bridge.interruptsStep(e)) return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null };
+    return yield* next(e);
+  });
+
   // Registration order is nesting order in 2.1.296: this generic observer is
   // outside the specialized answer below. A receipt is sent only after its
   // next has settled the native validated result, never from the inner race.
@@ -176,12 +182,16 @@ export const register = on => {
     bridge.state = 'unknown';
     await bind(api);
     const epoch = bridge.epoch;
-    bridge.tools.set(e.tool_use_id, { tool: e.tool });
+    const entry = { tool: e.tool };
+    // An interrupt returns while next is pending, which aborts the tool beneath
+    // as Escape does.
+    const interrupted = new Promise(resolve => { entry.interrupt = resolve; });
+    bridge.tools.set(e.tool_use_id, entry);
     bridge.state = 'running';
     void bridge.publish(api);
     let result;
     let failed = true;
-    try { result = await next(e); failed = false; return result; }
+    try { result = await Promise.race([next(e), interrupted]); failed = false; return result; }
     finally { await bridge.finishTool(api, e, result, failed, epoch); }
   });
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {

@@ -1085,3 +1085,29 @@ test('an interrupt aborts only the running main turn, once, and settles by the a
     assert.deepEqual(settled(calls), [status], 'a refused abort of an ended turn aborted nothing');
   }
 });
+
+test('an interrupt refuses running tools and ends the turn at its next step, never aborting it', async () => {
+  for (const ends of [true, false]) {
+    const { bridge, $, calls } = fixture();
+    const aborts = [];
+    let expire;
+    $.turn = { abort: async args => { aborts.push(args); } };
+    $.clock = { after: (ms, callback) => { assert.equal(ms, 2000); expire = callback; return { cancel: () => {} }; } };
+    bridge.currentTurn = 'root-turn';
+    bridge.state = 'running';
+    const refusals = [];
+    bridge.tools.set('tool-1', { tool: 'Bash', interrupt: result => refusals.push(result) });
+    const dispatching = bridge.dispatch($, { id: commandId, session_id: 'session', op: 'interrupt' }, bridge.socket);
+    assert.deepEqual(refusals, [{ deny: 'The owner interrupted this turn from Muxscope.' }]);
+    assert.equal(bridge.interruptsStep({ turnId: 'root-turn', index: 1 }), true);
+    assert.equal(bridge.interruptsStep({ turnId: 'root-turn', index: 1, agentId: 'sub' }), false, 'a subagent steps on');
+    assert.equal(bridge.interruptsStep({ turnId: 'other', index: 0 }), false);
+    if (ends) await bridge.completeTurn($, { turnId: 'root-turn', reason: 'completed' }, bridge.epoch);
+    else expire();
+    await dispatching;
+    assert.deepEqual(aborts, [], 'aborting the turn would background a running shell');
+    const statuses = calls.filter(call => call.url.endsWith('/settle')).map(call => call.body.status);
+    assert.deepEqual(statuses, [ends ? 'accepted' : 'uncertain']);
+    assert.equal(bridge.interruptsStep({ turnId: 'root-turn', index: 2 }), false, 'the next turn runs');
+  }
+});

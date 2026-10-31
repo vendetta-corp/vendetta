@@ -416,6 +416,9 @@ Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which ch
 session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
 which checks Claude lists the `muxscope` skill and its system prompt points at it once.
+Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
+turn is interrupted while its model answers and while its tool runs (the command
+stops, as with Escape), and the session takes its next prompt.
 Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the rendered
 status bar on isolated servers without requiring a desktop.
 Chooser tests run an owned worker (`tests/owned_worker.py`) on their isolated
