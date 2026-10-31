@@ -1,0 +1,358 @@
+// The canvas: every live agent as a window on a board, one frame per project.
+// The server lays it out in terminal cells; the client draws it, moves it
+// while the owner drags, and keeps the owner's moves to undo.
+import { arr, bool, num, obj, str } from "./models";
+import type * as Wire from "./wire";
+
+export type Canvas = Wire.Canvas;
+export type CanvasWindow = Wire.CanvasWindow;
+export type CanvasFrame = Wire.CanvasFrame;
+export type FrameState = Wire.FrameState;
+export type CanvasMove = Wire.CanvasMove;
+
+/** Board pixels per terminal cell: a cell is twice as tall as it is wide. */
+export const CELL_W = 8;
+export const CELL_H = 16;
+
+/** The room a frame keeps around its windows, in cells: its header above, a margin on the other sides. */
+export const FRAME_PAD = { left: 2, right: 2, top: 3, bottom: 1 };
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Size {
+  w: number;
+  h: number;
+}
+
+const STATES: Wire.TopicState[] = ["approval", "question", "running", "idle", "starting", "unknown", "exited"];
+const FRAME_STATES: FrameState[] = ["attention", "running", "ready", "unknown"];
+
+function parseWindow(value: unknown): CanvasWindow | undefined {
+  const v = obj(value);
+  const key = str(v.key);
+  const [x, y, w, h] = [num(v.x), num(v.y), num(v.w), num(v.h)];
+  if (!key || x === undefined || y === undefined || !w || !h || w < 0 || h < 0) return undefined;
+  const state = STATES.includes(v.state as Wire.TopicState) ? (v.state as Wire.TopicState) : "unknown";
+  const peek = arr(v.peek).flatMap((m) => {
+    const message = obj(m);
+    const text = str(message.text);
+    return text ? [{ owner: bool(message.owner) === true, response: bool(message.response) === true, text, ts_ms: num(message.ts_ms) ?? 0 }] : [];
+  });
+  return {
+    key,
+    title: str(v.title) ?? "",
+    provider: str(v.provider) ?? "",
+    project: str(v.project) ?? "",
+    state,
+    detail: str(v.detail) ?? "",
+    updated_ms: num(v.updated_ms) ?? 0,
+    topic: str(v.topic) || undefined,
+    conversation_key: str(v.conversation_key) ?? "",
+    parent: str(v.parent) || undefined,
+    x,
+    y,
+    w,
+    h,
+    terminal: bool(v.terminal) === true,
+    peek: peek.length ? peek : undefined,
+  };
+}
+
+function parseFrame(value: unknown): CanvasFrame | undefined {
+  const v = obj(value);
+  const project = str(v.project);
+  const [x, y, w, h] = [num(v.x), num(v.y), num(v.w), num(v.h)];
+  if (project === undefined || x === undefined || y === undefined || w === undefined || h === undefined) return undefined;
+  return { project, state: FRAME_STATES.includes(v.state as FrameState) ? (v.state as FrameState) : "unknown", x, y, w, h };
+}
+
+/** The `canvas` reply; windows and frames that cannot be placed are left out. */
+export function parseCanvas(value: unknown): Canvas | undefined {
+  const v = obj(value);
+  if (!Array.isArray(v.windows) || !Array.isArray(v.frames)) return undefined;
+  return {
+    as_of_ms: num(v.as_of_ms) ?? 0,
+    windows: v.windows.flatMap((w) => parseWindow(w) ?? []),
+    frames: v.frames.flatMap((f) => parseFrame(f) ?? []),
+  };
+}
+
+// MARK: Frames
+
+const URGENCY: FrameState[] = ["attention", "running", "ready", "unknown"];
+
+/** What a window adds to its frame's state. */
+export function windowFrameState(state: Wire.TopicState): FrameState {
+  switch (state) {
+    case "approval":
+    case "question":
+      return "attention";
+    case "running":
+    case "starting":
+      return "running";
+    case "idle":
+      return "ready";
+    default:
+      return "unknown";
+  }
+}
+
+/** The most urgent of its windows' states. */
+export function frameState(states: Wire.TopicState[]): FrameState {
+  let best = URGENCY.length - 1;
+  for (const state of states) best = Math.min(best, URGENCY.indexOf(windowFrameState(state)));
+  return URGENCY[best];
+}
+
+/** The smallest rectangle holding all of these; nothing for none. */
+export function bounds(rects: Rect[]): Rect | undefined {
+  if (!rects.length) return undefined;
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of rects) {
+    left = Math.min(left, r.x);
+    top = Math.min(top, r.y);
+    right = Math.max(right, r.x + r.w);
+    bottom = Math.max(bottom, r.y + r.h);
+  }
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/** A project's frame around its windows, as the server draws it: 2 columns each side, 3 rows above, 1 below. */
+export function frameAround(project: string, windows: CanvasWindow[]): CanvasFrame | undefined {
+  const box = bounds(windows);
+  if (!box) return undefined;
+  return {
+    project,
+    state: frameState(windows.map((w) => w.state)),
+    x: box.x - FRAME_PAD.left,
+    y: box.y - FRAME_PAD.top,
+    w: box.w + FRAME_PAD.left + FRAME_PAD.right,
+    h: box.h + FRAME_PAD.top + FRAME_PAD.bottom,
+  };
+}
+
+/**
+ * The canvas with these windows moved: their frames are drawn again around
+ * them, and every other frame stays as the server sent it.
+ */
+export function withMoves(canvas: Canvas, moves: ReadonlyMap<string, Point>): Canvas {
+  if (!moves.size) return canvas;
+  const moved = new Set<string>();
+  const windows = canvas.windows.map((w) => {
+    const to = moves.get(w.key);
+    if (!to || (to.x === w.x && to.y === w.y)) return w;
+    moved.add(w.project);
+    return { ...w, x: to.x, y: to.y };
+  });
+  if (!moved.size) return canvas;
+  const frames = canvas.frames.map((f) => (moved.has(f.project) ? (frameAround(f.project, windows.filter((w) => w.project === f.project)) ?? f) : f));
+  for (const project of moved) {
+    if (frames.some((f) => f.project === project)) continue;
+    const frame = frameAround(project, windows.filter((w) => w.project === project));
+    if (frame) frames.push(frame);
+  }
+  return { ...canvas, windows, frames };
+}
+
+/** Where these windows are, as `canvas_move` takes it. */
+export function positions(windows: CanvasWindow[]): CanvasMove[] {
+  return windows.map((w) => ({ key: w.key, x: w.x, y: w.y }));
+}
+
+/** Board pixels from cells. */
+export function pixels(rect: Rect): Rect {
+  return { x: rect.x * CELL_W, y: rect.y * CELL_H, w: rect.w * CELL_W, h: rect.h * CELL_H };
+}
+
+/** Everything on the board, in board pixels. */
+export function contentBounds(canvas: Canvas): Rect | undefined {
+  const box = bounds([...canvas.frames, ...canvas.windows]);
+  return box && pixels(box);
+}
+
+/** A drag of so many screen pixels, in whole cells at this zoom. */
+export function cellDelta(dx: number, dy: number, zoom: number): Point {
+  return { x: Math.round(dx / zoom / CELL_W), y: Math.round(dy / zoom / CELL_H) };
+}
+
+// MARK: The view
+
+/** Where the board is: a board point `p` shows at `p * zoom + (x, y)` on screen. */
+export interface View {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export const MIN_ZOOM = 0.08;
+export const MAX_ZOOM = 2;
+/** Each zoom button press. */
+export const ZOOM_STEP = 1.25;
+
+export function clampZoom(zoom: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+}
+
+/** The view that shows all of `content` centred in the viewport, never above `most`. */
+export function fit(content: Rect, viewport: Size, padding = 48, most = 1): View {
+  const room = { w: Math.max(1, viewport.w - 2 * padding), h: Math.max(1, viewport.h - 2 * padding) };
+  const zoom = clampZoom(Math.min(most, room.w / Math.max(1, content.w), room.h / Math.max(1, content.h)));
+  return centreOn({ x: content.x + content.w / 2, y: content.y + content.h / 2 }, viewport, zoom);
+}
+
+/** The view at this zoom with a board point in the middle of the viewport. */
+export function centreOn(point: Point, viewport: Size, zoom: number): View {
+  return { x: viewport.w / 2 - point.x * zoom, y: viewport.h / 2 - point.y * zoom, zoom };
+}
+
+/** Zooms keeping the board point under `at` (a viewport point) where it is. */
+export function zoomAt(view: View, at: Point, zoom: number): View {
+  const next = clampZoom(zoom);
+  const ratio = next / view.zoom;
+  return { x: at.x - (at.x - view.x) * ratio, y: at.y - (at.y - view.y) * ratio, zoom: next };
+}
+
+/** The board point under a viewport point. */
+export function toBoard(view: View, at: Point): Point {
+  return { x: (at.x - view.x) / view.zoom, y: (at.y - view.y) / view.zoom };
+}
+
+/** A board rectangle in viewport pixels. */
+export function toScreen(view: View, rect: Rect): Rect {
+  return { x: rect.x * view.zoom + view.x, y: rect.y * view.zoom + view.y, w: rect.w * view.zoom, h: rect.h * view.zoom };
+}
+
+/** The part of the board the viewport shows, in board pixels. */
+export function visible(view: View, viewport: Size): Rect {
+  const corner = toBoard(view, { x: 0, y: 0 });
+  return { x: corner.x, y: corner.y, w: viewport.w / view.zoom, h: viewport.h / view.zoom };
+}
+
+export function intersects(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/** How far apart the board's dots are on screen: a cell multiple that never gets too dense. */
+export function dotSpacing(zoom: number): number {
+  let spacing = CELL_W * 3 * zoom;
+  while (spacing < 14) spacing *= 2;
+  return spacing;
+}
+
+// MARK: Screens
+
+/** At most this many screens per `screens` request. */
+export const SCREENS_PER_POLL = 24;
+
+/**
+ * The chats whose screens to read: windows in view with a terminal, the
+ * selected one first and then the most central, at most `limit`.
+ */
+export function pollOrder(windows: CanvasWindow[], view: View, viewport: Size, selected?: string, limit = SCREENS_PER_POLL): string[] {
+  const shown = visible(view, viewport);
+  const middle = { x: shown.x + shown.w / 2, y: shown.y + shown.h / 2 };
+  const distance = (w: CanvasWindow) => {
+    const r = pixels(w);
+    return Math.hypot(r.x + r.w / 2 - middle.x, r.y + r.h / 2 - middle.y);
+  };
+  return windows
+    .filter((w) => w.topic && w.terminal && intersects(pixels(w), shown))
+    .map((w) => ({ topic: w.topic!, first: w.key === selected, far: distance(w) }))
+    .sort((a, b) => Number(b.first) - Number(a.first) || a.far - b.far)
+    .slice(0, limit)
+    .map((w) => w.topic);
+}
+
+// MARK: Edges
+
+export interface Edge {
+  parent: string;
+  child: string;
+}
+
+/** A line from each window to every window it launched that is on the board. */
+export function edges(windows: CanvasWindow[]): Edge[] {
+  const keys = new Set(windows.map((w) => w.key));
+  return windows.filter((w) => w.parent && w.parent !== w.key && keys.has(w.parent)).map((w) => ({ parent: w.parent!, child: w.key }));
+}
+
+/** A smooth curve from the middle of the parent's bottom edge to the middle of the child's top (board pixels). */
+export function edgePath(parent: Rect, child: Rect): string {
+  const from = { x: parent.x + parent.w / 2, y: parent.y + parent.h };
+  const to = { x: child.x + child.w / 2, y: child.y };
+  const bend = Math.max(48, Math.abs(to.y - from.y) / 2);
+  return `M ${from.x} ${from.y} C ${from.x} ${from.y + bend} ${to.x} ${to.y - bend} ${to.x} ${to.y}`;
+}
+
+// MARK: Undo
+
+/** One of the owner's changes: where its windows were, and where they went. */
+export interface Change {
+  before: CanvasMove[];
+  after: CanvasMove[];
+}
+
+export interface Moves {
+  done: Change[];
+  undone: Change[];
+}
+
+export const NO_MOVES: Moves = { done: [], undone: [] };
+const KEPT = 100;
+
+/** The change from where windows were to where these windows are now; nothing if none moved. */
+export function change(before: CanvasMove[], now: CanvasWindow[]): Change | undefined {
+  const was = new Map(before.map((m) => [m.key, m]));
+  const moved = now.filter((w) => {
+    const old = was.get(w.key);
+    return old && (old.x !== w.x || old.y !== w.y);
+  });
+  if (!moved.length) return undefined;
+  return { before: moved.map((w) => was.get(w.key)!), after: positions(moved) };
+}
+
+export function record(moves: Moves, change: Change): Moves {
+  return { done: [...moves.done, change].slice(-KEPT), undone: [] };
+}
+
+/** Undoing the latest change: the moves that put its windows back that are still on the board. */
+export function undo(moves: Moves, live: ReadonlySet<string>): { moves: Moves; send: CanvasMove[] } | undefined {
+  const last = moves.done.at(-1);
+  if (!last) return undefined;
+  return { moves: { done: moves.done.slice(0, -1), undone: [...moves.undone, last] }, send: last.before.filter((m) => live.has(m.key)) };
+}
+
+export function redo(moves: Moves, live: ReadonlySet<string>): { moves: Moves; send: CanvasMove[] } | undefined {
+  const next = moves.undone.at(-1);
+  if (!next) return undefined;
+  return { moves: { done: [...moves.done, next], undone: moves.undone.slice(0, -1) }, send: next.after.filter((m) => live.has(m.key)) };
+}
+
+// MARK: The minimap
+
+/** How the minimap draws the board: `board * scale + (x, y)`, fitting `area` with a margin. */
+export interface MapScale {
+  scale: number;
+  x: number;
+  y: number;
+}
+
+export function mapScale(area: Rect, size: Size, margin = 8): MapScale {
+  const scale = Math.min((size.w - 2 * margin) / Math.max(1, area.w), (size.h - 2 * margin) / Math.max(1, area.h));
+  return { scale, x: size.w / 2 - (area.x + area.w / 2) * scale, y: size.h / 2 - (area.y + area.h / 2) * scale };
+}
+
+/** The board point under a minimap point. */
+export function fromMap(map: MapScale, at: Point): Point {
+  return { x: (at.x - map.x) / map.scale, y: (at.y - map.y) / map.scale };
+}

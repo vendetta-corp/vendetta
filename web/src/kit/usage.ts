@@ -237,6 +237,17 @@ export function modelProvider(info: AgentInfo): string {
   return providerName(info.model?.provider ?? info.provider);
 }
 
+/** A limit in a few letters, by its window: "5h", "wk", "day". */
+export function shortLimit(limit: UsageLimit): string {
+  const minutes = limit.windowMinutes;
+  if (!minutes) return limit.name;
+  if (minutes === 10_080) return "wk";
+  if (minutes === 1440) return "day";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.round(minutes / 60)}h`;
+  return `${Math.round(minutes / 1440)}d`;
+}
+
 /** A limit's label: "Weekly · Opus". */
 export function limitLabel(limit: UsageLimit): string {
   return limit.scope ? `${limit.name} · ${limit.scope}` : limit.name;
