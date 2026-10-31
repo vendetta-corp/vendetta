@@ -507,6 +507,29 @@ final class AppModelTests: XCTestCase {
         XCTAssertGreaterThan(rows("t-master"), master)
     }
 
+    func testAWindowsExchangeHasNothingThatTakesATouchFromTheBoard() {
+        let model = model()
+        let message = Message(
+            id: "m", topic: "t-master", from: .agent, ts: 1,
+            text: "See [the docs](https://example.com) and https://example.org.\n\n```swift\nlet x = 1\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+            format: .markdown)
+        // UIKit views a touch would land on: link text and sideways scrolling.
+        func takers(shown: Bool) -> [UIView] {
+            let content = GlanceMessage(message: message, running: false)
+                .environment(\.staticMessages, shown).environment(model).environment(AudioPlayback())
+            let host = UIHostingController(rootView: content)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 800))
+            window.rootViewController = host
+            window.isHidden = false
+            host.view.layoutIfNeeded()
+            func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
+            defer { window.isHidden = true }
+            return all(host.view).filter { $0 is UITextView || $0 is UIScrollView }
+        }
+        XCTAssertFalse(takers(shown: false).isEmpty, "the chat's own text and blocks are UIKit views")
+        XCTAssertEqual(takers(shown: true).count, 0)
+    }
+
     func testHistoryPersistsAcrossLaunches() async {
         let first = model()
         first.start()

@@ -1162,12 +1162,21 @@ struct BigButtons: View {
                 .minimumScaleFactor(0.6)
         }
         .foregroundStyle(Color.app)
+        // Clear on any ground: a halo of the background around the icon and label.
+        .shadow(color: Color(uiColor: .systemBackground), radius: 1.5)
+        .shadow(color: Color(uiColor: .systemBackground).opacity(0.8), radius: 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous))
+        // See-through, so the exchange behind stays readable.
+        .background {
+            RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous)
+                .fill(.ultraThinMaterial)
+                .opacity(0.45)
+                .overlay(
+                    RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous).fill(Color.app.opacity(0.06)))
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous).strokeBorder(Color.app.opacity(0.35), lineWidth: 1)
+            RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous).strokeBorder(Color.app.opacity(0.45), lineWidth: 1.5)
         )
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isButton)
@@ -1271,6 +1280,8 @@ struct GlanceContent: View {
         .padding(10)
         .frame(width: width, alignment: .topLeading)
         .tint(.app)
+        // Only shown: nothing in it may take a touch from the board beneath.
+        .environment(\.staticMessages, true)
     }
 }
 
@@ -1304,7 +1315,20 @@ struct GlanceMessage: View {
             }
             .padding(.leading, 4)
         } else if message.format == .question, let card = QuestionCard(message: message) {
-            QuestionCardView(card: card, message: message)
+            // The question and its choices, answered in the chat.
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Question", systemImage: "questionmark.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text(card.prompt).font(.body.weight(.semibold))
+                ForEach(Array(card.options.enumerated()), id: \.offset) { _, option in
+                    Text("\(option.number). \(option.label)\(option.recommended ? "  (recommended)" : "")")
+                        .font(.subheadline)
+                    if let detail = option.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            .padding(12)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         } else {
             MessageContent(message: message, active: running, collapsed: false, toggle: nil)
                 .padding(.horizontal, 13)

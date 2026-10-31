@@ -63,6 +63,13 @@ extension EnvironmentValues {
         set { self[SelectableTextKey.self] = newValue }
     }
 
+    /// Messages only shown, as in a canvas window: their text and blocks are
+    /// drawn by SwiftUI alone, with no UIKit text or scroll view to take a touch.
+    var staticMessages: Bool {
+        get { self[StaticMessagesKey.self] }
+        set { self[StaticMessagesKey.self] = newValue }
+    }
+
     /// Opens a link to one of the message's pages in the app; false leaves it to the system.
     var openPageLink: (@MainActor (URL) -> Bool)? {
         get { self[PageLinkKey.self] }
@@ -124,6 +131,7 @@ struct RichText: View {
     var secondary = false
     @Environment(\.messageInk) private var ink
     @Environment(\.selectableText) private var selectable
+    @Environment(\.staticMessages) private var staticMessages
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.self) private var environment
 
@@ -140,7 +148,7 @@ struct RichText: View {
     }
 
     @ViewBuilder private var content: some View {
-        if value.runs.contains(where: { $0.link != nil }) {
+        if !staticMessages, value.runs.contains(where: { $0.link != nil }) {
             let resolved = Color.app.resolve(in: environment)
             let accent = UIColor(
                 red: CGFloat(resolved.red), green: CGFloat(resolved.green), blue: CGFloat(resolved.blue), alpha: 1)
@@ -354,4 +362,8 @@ struct LinkText: UIViewRepresentable {
             ]
         }
     }
+}
+
+private struct StaticMessagesKey: EnvironmentKey {
+    static let defaultValue = false
 }

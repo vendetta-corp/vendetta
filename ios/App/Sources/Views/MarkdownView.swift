@@ -261,6 +261,7 @@ struct CodeBlock: View {
     let code: String
     let highlighted: AttributedString
     @State private var copied = false
+    @Environment(\.staticMessages) private var staticMessages
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -281,7 +282,7 @@ struct CodeBlock: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Color(uiColor: .tertiarySystemFill))
-            ScrollView(.horizontal, showsIndicators: false) {
+            Scrolling(horizontal: !staticMessages) {
                 Text(highlighted)
                     .font(.system(.footnote, design: .monospaced))
                     .padding(10)
@@ -379,12 +380,27 @@ enum Highlighter {
     }
 }
 
+/// Content that scrolls sideways, or, for messages only shown, sits clipped where it is.
+struct Scrolling<Content: View>: View {
+    var horizontal: Bool
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if horizontal {
+            ScrollView(.horizontal, showsIndicators: false) { content }
+        } else {
+            content.frame(maxWidth: .infinity, alignment: .leading).clipped()
+        }
+    }
+}
+
 struct TableBlock: View {
     let header: [AttributedString]
     let rows: [[AttributedString]]
+    @Environment(\.staticMessages) private var staticMessages
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        Scrolling(horizontal: !staticMessages) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 GridRow {
                     ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
