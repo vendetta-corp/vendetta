@@ -4189,9 +4189,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 } else {
                     preview_interval.max(Duration::from_millis(250))
                 };
-                // Each capture is a tmux command: at most about a hundred a second.
+                // Each capture launches a tmux client: at most about forty a second.
                 let interval = interval.max(
-                    Duration::from_millis(10) * u32::try_from(wanted.len()).unwrap_or(u32::MAX),
+                    Duration::from_millis(25) * u32::try_from(wanted.len()).unwrap_or(u32::MAX),
                 );
                 screen.want(wanted, interval);
             }

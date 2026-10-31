@@ -455,9 +455,13 @@ a task, or an ended conversation in the history, where Enter restores it; **x**
 deletes an ended conversation. A compact terminal shows that list alone, with
 running and ready agents too.
 
-The apps show the same overview from a grid button: the web client also shows it
-with no chat open. There, each live agent shows its newest messages beneath it,
-a ready one only its last reply, and has its chat's own controls: a voice note
+The web client shows the same board with no chat open, sharing its layout:
+each window is the agent's live terminal, with its chat's actions menu; select
+one to send it a message, and double-click it to open its chat. Drag windows
+and frames, pan, zoom, fit, tidy, and undo there too. The side panel holds the
+same lists, and narrow screens show the lists alone. The iPhone app shows the
+overview from a grid button: each live agent with its newest messages beneath
+it, a ready one only its last reply, and its chat's own controls: a voice note
 and the actions menu, with stop and delete. An ended conversation resumes after
 a confirmation.
 
