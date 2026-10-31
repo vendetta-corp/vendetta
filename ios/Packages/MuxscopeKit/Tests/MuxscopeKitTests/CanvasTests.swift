@@ -412,23 +412,29 @@ final class CanvasCameraTests: XCTestCase {
         XCTAssertEqual(CanvasCamera(x: 0, y: 0, zoom: 0.1).zoomed(by: 0.5, keeping: under, at: at).zoom, CanvasCamera.minZoom)
     }
 
-    func testATappedWindowFillsSixtyPercentOfTheVisibleAreaCentred() {
-        // A window 640 × 384 board points, an area 400 wide and 600 tall below the bar.
-        let window = CanvasRect(x: 1000, y: 200, w: 640, h: 384)
-        let area = CanvasRect(x: 0, y: 0, w: 400, h: 600)
-        let camera = CanvasCamera.focus(on: window, in: area)
-        // Width binds: 0.6 × 400 / 640.
-        XCTAssertEqual(camera.zoom, 0.375, accuracy: 1e-9)
-        let shown = camera.toScreen(window)
-        XCTAssertEqual(shown.w, 240, accuracy: 1e-9)
-        XCTAssertEqual(shown.mid.x, 200, accuracy: 1e-9)
+    func testATappedWindowComesCloseEnoughToReadItsChat() {
+        // A window 640 board points wide, on a phone's board 393 wide and 600 tall.
+        let short = CanvasRect(x: 1000, y: 200, w: 640, h: 384)
+        let area = CanvasRect(x: 0, y: 0, w: 393, h: 600)
+        let camera = CanvasCamera.reading(short, in: area)
+        // As wide as the board less its margins: its chat, laid out 360 wide, at its own size.
+        let shown = camera.toScreen(short)
+        XCTAssertEqual(shown.w, 361, accuracy: 1e-9)
+        XCTAssertEqual(shown.w / CanvasLayout.readingWidth, 1, accuracy: 0.01)
+        XCTAssertEqual(shown.mid.x, 196.5, accuracy: 1e-9)
+        // It fits down, so it is centred.
         XCTAssertEqual(shown.mid.y, 300, accuracy: 1e-9)
-        // A wide, short area: height binds.
-        let short = CanvasCamera.focus(on: window, in: CanvasRect(x: 0, y: 0, w: 2000, h: 300))
-        XCTAssertEqual(short.toScreen(window).h, 180, accuracy: 1e-9)
+        // A tall window starts at the top, at the same zoom, to read on by panning.
+        let tall = CanvasRect(x: 1000, y: 200, w: 640, h: 3200)
+        let reading = CanvasCamera.reading(tall, in: area)
+        XCTAssertEqual(reading.zoom, camera.zoom, accuracy: 1e-9)
+        XCTAssertEqual(reading.toScreen(tall).y, CanvasCamera.readingMargin, accuracy: 1e-9)
+        XCTAssertEqual(reading.toScreen(tall).mid.x, 196.5, accuracy: 1e-9)
+        // On a wide screen its text is never much larger than a chat's.
+        let wide = CanvasCamera.reading(short, in: CanvasRect(x: 0, y: 0, w: 1200, h: 800))
+        XCTAssertEqual(wide.toScreen(short).w, CanvasLayout.readingWidth * CanvasCamera.readingMost, accuracy: 1e-9)
         // Never beyond the zoom limits.
-        XCTAssertEqual(CanvasCamera.focus(on: CanvasRect(x: 0, y: 0, w: 8, h: 16), in: area).zoom, CanvasCamera.maxZoom)
-        XCTAssertEqual(CanvasCamera.focusShare, 0.6)
+        XCTAssertEqual(CanvasCamera.reading(CanvasRect(x: 0, y: 0, w: 8, h: 16), in: area).zoom, CanvasCamera.maxZoom)
     }
 
     func testAnAnimatedZoomKeepsItsAnchorStillAndLandsExactly() {
