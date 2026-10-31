@@ -1839,6 +1839,21 @@ mod tests {
             assert_ne!(receipt["submitted"], true);
         }
     }
+    /// Waits until a closed socket refuses connections: a fork elsewhere in
+    /// the test binary can hold its listener until it execs.
+    fn closed(path: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !std::os::unix::net::UnixStream::connect(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "The closed socket kept accepting"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn companion_fixture(helper_matches: bool) -> (SocketFixture, PathBuf) {
         let mut fixture = SocketFixture::new();
         let external = fixture.directory.join("claude-42-77.sock");
@@ -1846,6 +1861,7 @@ mod tests {
         fixture.path = external;
         fixture.provenance();
         fixture.listener.take();
+        closed(&fixture.path);
         let control = fixture.directory.join(format!(
             "claude-control-{}-{}.sock",
             fixture.owner.helper, fixture.owner.helper_start
@@ -1874,6 +1890,7 @@ mod tests {
             .unwrap();
         serde_json::to_writer(&mut file, &owner).unwrap();
         drop(listener);
+        closed(&control);
         (fixture, control)
     }
     #[test]
