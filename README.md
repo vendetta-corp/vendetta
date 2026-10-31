@@ -477,10 +477,14 @@ each window is the agent's live terminal, with its chat's actions menu; select
 one to send it a message, and double-click it to open its chat. Drag windows
 and frames, pan, zoom, fit, tidy, and undo there too. The side panel holds the
 same lists, and narrow screens show the lists alone. The iPhone app shows the
-board from a grid button: one finger pans and two zoom, a window's title bar or
-a frame's header drags, a tap selects a window to message from the box below,
-and a double tap opens its chat. Its toolbar undoes, tidies, fits, and zooms,
-and the minimap moves the view. The lists open from their own button, beside
+board from a grid button. Each window shows your last message, the agent's
+latest reply, and what it is doing, or its terminal. One finger pans from
+anywhere, and a fling glides on; two fingers zoom, a double tap zooms in, and a
+two-finger tap zooms out. A window's title bar or a frame's header drags. A tap
+brings a window close with Open Chat and Voice Note buttons; holding it opens
+its actions, and holding a frame's label its project color. Its toolbar undoes,
+tidies, fits, zooms, and switches between chats and terminals, and the minimap
+moves the view. The lists open from their own button, beside
 the board where there is room; an ended conversation resumes there after a
 confirmation.
 
