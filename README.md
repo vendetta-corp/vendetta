@@ -419,12 +419,16 @@ directory to clear history.
 The overview shows every agent's terminal at once. Press **w** in the chooser,
 or **Alt+w** in tmux to open it in a popup.
 
-Each live agent is a window on a board, inside its project's frame. A frame's
-color says what its agents need most: red a question or approval, yellow
-running, green ready, gray unknown. A line runs from an agent to each agent it
-launched. A window shows its tmux pane's live terminal; an agent outside tmux
-shows its newest prompts and replies. The minimap in the corner outlines the
-part in view.
+Each live agent is a window on a board, inside its project's frame, and each
+project has a color of its own. The board is a tree: the Master's project on
+top, and each other project under it, or under the project whose agent
+launched it. In a frame, an agent sits above the agents it launched, and a line
+runs from each agent to each agent it launched. A dot in a frame's header says
+what its agents need most: red a question or approval, yellow running, green
+ready, gray unknown. A window shows its tmux pane's live terminal; an agent
+outside tmux shows its newest prompts and replies. The minimap in the corner
+outlines the part in view. Moved windows and frames keep their place relative
+to the tree as agents come and go.
 
 | Key | Action |
 |---|---|
@@ -438,7 +442,7 @@ part in view.
 | Shift+Enter | Type into its terminal, as in the preview, until pressed again |
 | S / x / s | Stop it / close its terminal / schedule it, confirmed as in the tree |
 | m / M | Move the window / its whole frame: arrows move it, Shift+arrows further, Enter drops it, Esc puts it back |
-| T | Lay every window out again, after a confirmation |
+| T | Put every window back in the tree, after a confirmation |
 | u / U | Undo / redo your moves and tidies |
 | o / g | Show or hide the side panel / move between it and the board |
 | ? | The overview's keys |
