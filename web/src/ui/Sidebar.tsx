@@ -505,7 +505,8 @@ export function NewAgentDialog({ project, onClose }: { project?: string; onClose
   }, []);
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const section of chat.tree(live).sections) map.set(section.title, section.topics.length);
+    // Live agents only: exited chats are not.
+    for (const section of chat.tree(live, "", false).sections) map.set(section.title, section.topics.length);
     return map;
   }, [live]);
   const shown = (projects ?? []).filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase()));

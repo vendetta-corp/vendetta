@@ -3,7 +3,7 @@
 // a tree under the Master's, lines from each agent to those it launched, and
 // the overview's lists beside it. The owner pans, zooms, drags windows and
 // frames (saved on the server), and prompts the selected window.
-import { Check, Maximize, MessageSquareText, Mic, Minus, PanelRightOpen, Plus, Redo2, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
+import { Check, History, Maximize, MessageSquareText, Mic, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CELL_H,
@@ -56,11 +56,11 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Menu, type MenuItem, Spinner, cx, mod } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Menu, type MenuItem, Spinner, cx, mod, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
-import { type ChatActions, useChatActions } from "./Sidebar";
+import { resumeConfirmation, useChatActions } from "./Sidebar";
 import { press } from "./press";
 import { Meter, UsageDialog } from "./Usage";
 
@@ -213,6 +213,7 @@ function Board({ canvas }: { canvas: Canvas }) {
   const palette = dark ? PALETTES.dark : PALETTES.light;
   const advance = useAdvance();
   const mode = useApp((s) => s.canvasMode);
+  const exited = useApp((s) => s.canvasExited);
   // Back from a chat, the board is as it was; otherwise a view the owner made is kept for this browser, or everything shows.
   const [view, setViewState] = useState<View | undefined>(() => store.canvasView ?? readLocal<View | undefined>("canvasView", undefined));
   const [selected, setSelected] = useState<string | undefined>(() => store.canvasSelected);
@@ -307,6 +308,12 @@ function Board({ canvas }: { canvas: Canvas }) {
     const keys = new Set(drag.keys);
     return withMoves(canvas, new Map(canvas.windows.filter((w) => keys.has(w.key)).map((w) => [w.key, { x: w.x + drag.dx, y: w.y + drag.dy }])));
   }, [canvas, drag]);
+
+  // An ended window offers Resume from history, so history is read once one shows.
+  const ended = canvas.windows.some((w) => w.exited);
+  useEffect(() => {
+    if (ended && !store.history && !store.historyLoading) void store.refreshHistory();
+  }, [ended]);
 
   // A selected window that left the board is no longer selected, nor is its menu still asked for.
   useEffect(() => {
@@ -533,7 +540,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       {selectedWindow && view && <Prompt key={selectedWindow.key} window={selectedWindow} rect={toScreen(view, pixels(selectedWindow))} size={size} />}
       {view && (
         <>
-          <Toolbar mode={mode} onMode={(next) => store.setCanvasMode(next)} zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={tidy} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
+          <Toolbar mode={mode} onMode={(next) => store.setCanvasMode(next)} exited={exited} onExited={(on) => store.setCanvasExited(on)} zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={tidy} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
           <Minimap canvas={shown} view={view} size={size} dark={dark} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
         </>
       )}
@@ -684,33 +691,106 @@ type WindowProps = {
 
 const WindowView = memo(function WindowView(props: WindowProps) {
   const topic = useApp((s) => (props.window.topic ? s.view.topics[props.window.topic] : undefined));
+  if (props.window.exited) return <EndedWindow {...props} topic={topic} />;
   return topic ? <ChatWindow {...props} topic={topic} /> : <WindowFrame {...props} />;
 });
 
-/** A window whose agent has a chat: its actions, opened from its ⋯ button or where the board asks, and its big buttons. */
-function ChatWindow(props: WindowProps & { topic: Topic }) {
-  const { topic, window: w, menu, onMenuOpened, onConfirm } = props;
-  const actions = useChatActions(topic, topic.master ? "Master" : w.title, onConfirm, { interrupt: true });
-  const { openAt } = actions;
+/** Opens a window's menu where the board asked, once. */
+function useMenuRequest(request: MenuRequest | undefined, openAt: (at: Point) => void, opened: () => void) {
   useEffect(() => {
-    if (!menu) return;
-    openAt(menu.at);
-    onMenuOpened();
-  }, [menu, openAt, onMenuOpened]);
-  return <WindowFrame {...props} actions={actions} />;
+    if (!request) return;
+    openAt(request.at);
+    opened();
+  }, [request, openAt, opened]);
 }
 
-function WindowFrame({ window: w, selected, ring, palette, advance, mode, tapY, topic, actions, onGrab, onOpen, onMenu, onRows }: WindowProps & { topic?: Topic; actions?: ChatActions }) {
+/** A window whose agent has a chat: its actions, opened from its ⋯ button or where the board asks, and its big buttons. */
+function ChatWindow(props: WindowProps & { topic: Topic }) {
+  const { topic, window: w, menu, onMenuOpened, onConfirm, onOpen } = props;
+  const actions = useChatActions(topic, topic.master ? "Master" : w.title, onConfirm, { interrupt: true });
+  useMenuRequest(menu, actions.openAt, onMenuOpened);
+  const buttons: BigButton[] = [
+    { label: "Open chat", icon: <MessageSquareText aria-hidden />, onClick: () => onOpen(w) },
+    { label: "Voice note", icon: <Mic aria-hidden />, onClick: actions.record },
+  ];
+  return (
+    <WindowFrame
+      {...props}
+      more={
+        <>
+          {actions.more("canvas-window__more")}
+          {actions.layers}
+        </>
+      }
+      buttons={buttons}
+    />
+  );
+}
+
+/**
+ * An ended conversation's window, dimmed: its chat to open, when it has one,
+ * and its conversation to resume, when history has it; the same from its
+ * menu and its big buttons.
+ */
+function EndedWindow(props: WindowProps & { topic?: Topic }) {
+  const { topic, window: w, menu, onMenuOpened, onConfirm, onOpen } = props;
+  const entry = useApp((s) => s.history?.find((e) => e.exited && e.conversationKey === w.conversation_key));
+  const actions = useMenu();
+  useMenuRequest(menu, actions.openAt, onMenuOpened);
+  const choices = [
+    ...(topic ? [{ label: "Open chat", icon: MessageSquareText, run: () => onOpen(w) }] : []),
+    ...(entry ? [{ label: "Resume", icon: RotateCcw, run: () => onConfirm(resumeConfirmation(entry)) }] : []),
+  ];
+  const items: MenuItem[] = choices.map(({ label, icon: Icon, run }) => ({ label, icon: <Icon size={15} />, onSelect: run }));
+  const buttons: BigButton[] = choices.map(({ label, icon: Icon, run }) => ({ label, icon: <Icon aria-hidden />, onClick: run }));
+  return (
+    <WindowFrame
+      {...props}
+      more={
+        choices.length ? (
+          <>
+            <button type="button" className="canvas-window__more icon-button" onClick={actions.fromButton} aria-label={`Actions for ${w.title}`} aria-haspopup="menu">
+              <MoreHorizontal size={16} />
+            </button>
+            {actions.at && <Menu items={items} at={actions.at} onClose={actions.close} />}
+          </>
+        ) : undefined
+      }
+      buttons={buttons.length ? buttons : undefined}
+    />
+  );
+}
+
+/** One of a selected window's big buttons. */
+type BigButton = { label: string; icon: React.ReactNode; onClick: () => void };
+
+function WindowFrame({
+  window: w,
+  selected,
+  ring,
+  palette,
+  advance,
+  mode,
+  tapY,
+  topic,
+  more,
+  buttons,
+  onGrab,
+  onOpen,
+  onMenu,
+  onRows,
+}: WindowProps & { topic?: Topic; more?: React.ReactNode; buttons?: BigButton[] }) {
   const busy = useApp((s) => !!w.topic && (s.stopping.has(w.topic) || s.interrupting.has(w.topic)));
   const rows = useCallback((count: number) => onRows(w.key, count), [onRows, w.key]);
-  const state = topic && topic.state !== "exited" ? topic.state : w.state;
+  const ended = !!w.exited;
+  const state = topic && topic.state !== "exited" && !ended ? topic.state : w.state;
   const r = pixels(w);
   const title = topic?.master ? "Master" : w.title;
-  // A window without a chat shows its terminal, or what it last said, either way.
+  // A window without a chat shows its terminal, or what it last said, either way; an ended one has no terminal.
   const chat = !!topic && mode === "chat";
   return (
     <div
-      className={cx("canvas-window", `is-${windowFrameState(state)}`, selected && "is-selected")}
+      className={cx("canvas-window", `is-${windowFrameState(state)}`, ended && "is-ended", selected && "is-selected")}
       data-window={w.key}
       role="group"
       aria-label={title}
@@ -722,27 +802,23 @@ function WindowFrame({ window: w, selected, ring, palette, advance, mode, tapY, 
       }}
       onContextMenu={(event) => {
         // Anywhere on the window, its actions menu at the pointer, as its ⋯ button has it.
-        if (!topic || !within(event)) return;
+        if (!more || !within(event)) return;
         event.preventDefault();
         onMenu(w.key, { x: event.clientX, y: event.clientY });
       }}
     >
-      <div className="canvas-window__bar" data-handle onPointerDown={(event) => onGrab(event, w.key)} title={`${title} · ${stateLabel[state]}. Drag to move; double-click to open the chat.`}>
+      <div className="canvas-window__bar" data-handle onPointerDown={(event) => onGrab(event, w.key)} title={`${title} · ${ended ? "Ended" : stateLabel[state]}. Drag to move; double-click to open the chat.`}>
         <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} />
         <span className="canvas-window__title">{title}</span>
+        {ended && <span className="canvas-window__ended">Ended</span>}
         {busy && <Spinner size={12} label={w.topic && store.stopping.has(w.topic) ? "Stopping" : "Interrupting"} />}
         <span className="canvas-window__provider">{PROVIDERS[w.provider] ?? w.provider}</span>
-        {actions && (
-          <span className="canvas-window__actions">
-            {actions.more("canvas-window__more")}
-            {actions.layers}
-          </span>
-        )}
+        {more && <span className="canvas-window__actions">{more}</span>}
       </div>
       <div className={cx("canvas-window__body", chat && "is-chat")}>
-        {chat ? <ChatGlance topic={topic!} onRows={rows} /> : w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}
+        {chat ? <ChatGlance topic={topic!} onRows={rows} /> : !ended && w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}
       </div>
-      {selected && actions && <BigButtons place={bigButtons(r, tapY)} onOpen={() => onOpen(w)} onVoice={actions.record} />}
+      {selected && buttons && <BigButtons place={bigButtons(r, tapY)} buttons={buttons} />}
     </div>
   );
 }
@@ -750,8 +826,8 @@ function WindowFrame({ window: w, selected, ring, palette, advance, mode, tapY, 
 /** Within this long of the click that showed them, the big buttons take no click: it is a double click's second. */
 const DOUBLE_CLICK_MS = 500;
 
-/** The selected window's two big buttons over its halves: its chat on the left, a voice note to it on the right; see-through, so its chat still reads. */
-function BigButtons({ place, onOpen, onVoice }: { place: { top: number; height: number }; onOpen: () => void; onVoice: () => void }) {
+/** The selected window's big buttons over its halves (its chat, and a voice note or a resume); see-through, so its chat still reads. */
+function BigButtons({ place, buttons }: { place: { top: number; height: number }; buttons: BigButton[] }) {
   const shown = useRef(performance.now());
   // A press on them pans the board; the click that ends a pan is not theirs.
   const down = useRef<Point>(undefined);
@@ -765,15 +841,13 @@ function BigButtons({ place, onOpen, onVoice }: { place: { top: number; height: 
     down.current = { x: event.clientX, y: event.clientY };
   };
   return (
-    <div className="canvas-big" style={{ top: place.top, height: place.height }}>
-      <button type="button" className="canvas-big__button" data-quick onPointerDown={pressed} onClick={guarded(onOpen)}>
-        <MessageSquareText aria-hidden />
-        <span>Open chat</span>
-      </button>
-      <button type="button" className="canvas-big__button" data-quick onPointerDown={pressed} onClick={guarded(onVoice)}>
-        <Mic aria-hidden />
-        <span>Voice note</span>
-      </button>
+    <div className="canvas-big" style={{ top: place.top, height: place.height, gridTemplateColumns: `repeat(${buttons.length}, 1fr)` }}>
+      {buttons.map((button) => (
+        <button key={button.label} type="button" className="canvas-big__button" data-quick onPointerDown={pressed} onClick={guarded(button.onClick)}>
+          {button.icon}
+          <span>{button.label}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -863,6 +937,7 @@ function PeekList({ peek, note }: { peek: NonNullable<CanvasWindow["peek"]>; not
 
 /** An agent without a terminal screen: what it last said, or why nothing shows. */
 function PeekBody({ window: w }: { window: CanvasWindow }) {
+  if (w.exited) return w.peek?.length ? <PeekList peek={w.peek} note="Ended · latest messages" /> : <p className="canvas-window__note">This conversation has ended.</p>;
   if (w.peek?.length) return <PeekList peek={w.peek} note={w.terminal ? "No chat yet · latest messages" : "Outside tmux · latest messages"} />;
   return <p className="canvas-window__note">{w.terminal ? "This agent has no chat yet, so its screen can’t be read." : "Outside tmux, with nothing said yet."}</p>;
 }
@@ -929,6 +1004,8 @@ function lastSent(messages: Message[] | undefined, since: number): Message | und
 function Toolbar(props: {
   mode: CanvasMode;
   onMode: (mode: CanvasMode) => void;
+  exited: boolean;
+  onExited: (on: boolean) => void;
   zoom: number;
   onZoom: (factor: number) => void;
   onReset: () => void;
@@ -956,6 +1033,7 @@ function Toolbar(props: {
           </button>
         ))}
       </div>
+      <Button variant="ghost" size="sm" icon={<History size={16} />} label="Show ended agents" title={props.exited ? "Showing every recent ended agent" : "Show every recent ended agent"} pressed={props.exited} onClick={() => props.onExited(!props.exited)} />
       <span className="canvas__toolbar-rule" />
       <Button variant="ghost" size="sm" icon={<Undo2 size={16} />} label="Undo move" title={`Undo move (${mod} Z)`} onClick={props.onUndo} disabled={!props.canUndo} />
       <Button variant="ghost" size="sm" icon={<Redo2 size={16} />} label="Redo move" title={`Redo move (${mod} Shift Z)`} onClick={props.onRedo} disabled={!props.canRedo} />

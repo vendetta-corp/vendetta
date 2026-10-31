@@ -26,7 +26,7 @@ import {
 import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
 import { type Overview, parseOverview } from "../kit/overview";
-import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, canvasMode, parseCanvas, sameSizes, sizesToSend } from "../kit/canvas";
+import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, boardArgs, canvasMode, parseCanvas, sameSizes } from "../kit/canvas";
 import { type Screen, parseScreens } from "../kit/screen";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import { type AgentInfo, parseAgentInfo } from "../kit/usage";
@@ -202,6 +202,8 @@ export class AppStore {
   canvasSelected?: string;
   /** The rows this client draws Chat view windows at, by key, sent with every read and move. */
   canvasSizes: ReadonlyMap<string, number> = new Map();
+  /** Whether the canvas shows every recent ended conversation too; this browser's choice. */
+  canvasExited: boolean = readLocal<unknown>("canvasExited", false) === true;
   private canvasRead?: Promise<void>;
   private canvasStale = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
@@ -1368,7 +1370,7 @@ export class AppStore {
     this.canvasRead = (async () => {
       do {
         this.canvasStale = false;
-        const outcome = await this.call("agents", "canvas", this.canvasSizesArgs(), 20);
+        const outcome = await this.call("agents", "canvas", this.canvasArgs(), 20);
         if (outcome.kind === "done") {
           const canvas = parseCanvas(outcome.value);
           this.canvas = canvas ?? this.canvas;
@@ -1392,7 +1394,7 @@ export class AppStore {
     for (const { key, point } of mine) held.set(key, point);
     this.canvasMoves = held;
     this.changed();
-    const outcome = await this.call("agents", "canvas_move", { moves, ...this.canvasSizesArgs() }, 20);
+    const outcome = await this.call("agents", "canvas_move", { moves, ...this.canvasArgs() }, 20);
     if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The windows may have moved.` : outcome.message, true);
     await this.refreshCanvas();
     // A later drop of the same window keeps its own place.
@@ -1403,10 +1405,17 @@ export class AppStore {
     return outcome.kind === "done";
   }
 
-  /** The `sizes` the board was drawn with, when any window is not 24 rows. */
-  private canvasSizesArgs(): { sizes?: Wire.CanvasSize[] } | undefined {
-    const sizes = sizesToSend(this.canvasSizes);
-    return sizes.length ? { sizes } : undefined;
+  /** How the board is drawn, as each read, move, and tidy says: its heights, and whether ended conversations show. */
+  private canvasArgs() {
+    return boardArgs(this.canvasSizes, this.canvasExited);
+  }
+
+  /** Shows every recent ended conversation on the canvas, or only those that started live ones. */
+  setCanvasExited(on: boolean) {
+    this.canvasExited = on;
+    writeLocal("canvasExited", on);
+    this.changed();
+    void this.refreshCanvas();
   }
 
   /** The rows Chat view windows need now; a change rereads the board, which makes room for them. */
@@ -1426,7 +1435,7 @@ export class AppStore {
 
   /** Lays every window out again, then rereads the board. */
   async tidyCanvas(): Promise<boolean> {
-    const outcome = await this.call("agents", "canvas_tidy", undefined, 20);
+    const outcome = await this.call("agents", "canvas_tidy", this.canvasExited ? { exited: true } : undefined, 20);
     if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The board may have been tidied.` : outcome.message, true);
     await this.refreshCanvas();
     return outcome.kind === "done";

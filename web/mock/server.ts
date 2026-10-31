@@ -43,6 +43,8 @@ const topics: Record<string, J> = {
   t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, read: "0", created_ms: now - 1 * minute },
   // Two pages pinned, the training log last; its fixtures follow the others'.
   t7: { id: "t7", title: "Training coach", state: "idle", group: "g-coach", master: false, read: "0", created_ms: now - 60 * minute },
+  // Ended, after starting Release notes: on the canvas so that chain is whole.
+  t8: { id: "t8", title: "Health check", state: "exited", group: "g-mux", master: false, read: "0", created_ms: now - 6 * 60 * minute },
 };
 
 const messages: J[] = [];
@@ -182,6 +184,8 @@ add({ topic: "t2", from: "agent", ts: now - 38 * minute, text: "Before and after
 add({ topic: "t3", from: "owner", ts: now - 27 * minute, kind: "image", text: "Use this screenshot", format: "plain", blob: blob("image/svg+xml", svg(200, "Notes", 600, 400), { width: 600, height: 400 }), outcome: "rejected" });
 add({ topic: "t3", from: "agent", ts: now - 26 * minute, text: "Nothing was submitted. It is waiting for an approval in its terminal.", format: "plain" });
 add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
+add({ topic: "t8", from: "owner", ts: now - 5 * 60 * minute, text: "Check the cluster and report anything unusual.", format: "plain", history: true });
+add({ topic: "t8", from: "agent", ts: now - 4.8 * 60 * minute, text: "All nodes are healthy. The release needs notes, so I started **Release notes** to draft them.", history: true });
 const voice = blob("audio/wav", tone(3.2), { duration: 3 });
 add({ topic: "t4", from: "owner", ts: now - 300 * minute, kind: "voice", text: "", format: "plain", blob: voice, transcript: "Make the checkout copy shorter and friendlier.", outcome: "accepted" });
 add({ topic: "t4", from: "agent", ts: now - 290 * minute, text: "Done. The checkout now says **\"Almost yours\"** above the summary, and the button reads *Pay securely*.", format: "markdown" });
@@ -635,7 +639,15 @@ const MASTER_PROJECT = "hub";
 /** A live agent without an app chat yet: a process before its provider names a conversation. */
 const chatless: J[] = [{ key: "proc-b1-48211-7731", title: "aider", provider: "aider", project: "dot", state: "running", detail: "", updated_ms: now - 4 * minute, conversation_key: "", terminal: true }];
 /** Which window launched which, by key. */
-const parents: Record<string, string> = { "k-t1": "k-master", "k-t4": "k-master", "k-t7": "k-master", "k-t6": "k-t1", "proc-b1-48211-7731": "k-t1" };
+const parents: Record<string, string> = { "k-t1": "k-master", "k-t4": "k-master", "k-t7": "k-master", "k-t6": "k-t1", "proc-b1-48211-7731": "k-t1", "k-t3": "k-t8" };
+/** What ended conversations without a chat last said, as their windows show it. */
+const endedPeeks: Record<string, J[]> = {
+  "k-coach": [
+    { owner: true, response: false, text: "Plan this week's sessions.", ts_ms: now - 27 * 3_600_000 },
+    { owner: false, response: false, text: "Three sessions: Monday, Wednesday, and Friday. The plan is pinned to the coach's chat.", ts_ms: now - 26 * 3_600_000 },
+  ],
+  "k-old": [{ owner: false, response: false, text: "The cheaper bundle sold 12% more; the experiment is over.", ts_ms: now - 5 * 86_400_000 }],
+};
 /** Agents running outside tmux: no screen, so their windows show what they last said. */
 const outsideTmux = new Set(["t5"]);
 /** Windows are 80 columns wide and 24 rows tall unless the reading client draws them otherwise; a frame keeps 2 columns each side of its windows, 3 rows above for its header, and 1 below. */
@@ -671,7 +683,46 @@ function heightsOf(sizes: unknown): Map<string, number> {
   return heights;
 }
 
-function canvasWindows(): J[] {
+/**
+ * Ended conversations on the board: every one that started a live window, and
+ * those that started them, so each chain is whole; with `all`, every one in
+ * history too.
+ */
+function endedWindows(live: J[], all: boolean): J[] {
+  const entries = historyEntries().filter((e) => e.state === "exited");
+  const shown = new Set(live.map((w) => w.key));
+  const wanted = new Set<string>();
+  let up = live.map((w) => w.parent).filter(Boolean);
+  while (up.length) {
+    const next: string[] = [];
+    for (const key of up) {
+      if (shown.has(key) || wanted.has(key) || !entries.some((e) => e.conversation_key === key)) continue;
+      wanted.add(key);
+      if (parents[key]) next.push(parents[key]);
+    }
+    up = next;
+  }
+  if (all) for (const e of entries) wanted.add(e.conversation_key);
+  return entries
+    .filter((e) => wanted.has(e.conversation_key))
+    .map((e) => ({
+      key: e.conversation_key,
+      title: e.title,
+      provider: e.provider,
+      project: e.project,
+      state: "exited",
+      detail: "",
+      updated_ms: e.updated_ms,
+      ...(e.topic && { topic: e.topic }),
+      conversation_key: e.conversation_key,
+      terminal: false,
+      exited: true,
+      ...(endedPeeks[e.conversation_key] && { peek: endedPeeks[e.conversation_key] }),
+      ...(parents[e.conversation_key] && { parent: parents[e.conversation_key] }),
+    }));
+}
+
+function canvasWindows(exited = false): J[] {
   const entries = historyEntries();
   const live = Object.values(topics).filter((t) => t.state !== "exited");
   const windows = live.map((t) => {
@@ -699,7 +750,8 @@ function canvasWindows(): J[] {
     if (parents[key]) window.parent = parents[key];
     return window;
   });
-  return [...windows, ...chatless.map((w) => ({ ...w, parent: parents[w.key] }))];
+  const shown = [...windows, ...chatless.map((w) => ({ ...w, parent: parents[w.key] }))];
+  return [...shown, ...endedWindows(shown, exited)];
 }
 
 function frameOf(project: string, windows: J[]): J {
@@ -868,9 +920,9 @@ function placedAt(w: J, base: Record<string, { x: number; y: number }>) {
  * window of a project by the same amount is the project's; others are each
  * window's own.
  */
-function move(moves: { key: string; x: number; y: number }[], sizes: unknown) {
-  const windows = canvasWindows();
-  const shown = new Map(board(windows, heightsOf(sizes)).map((w) => [w.key, w]));
+function move(moves: { key: string; x: number; y: number }[], args: J) {
+  const windows = canvasWindows(args?.exited === true);
+  const shown = new Map(board(windows, heightsOf(args?.sizes)).map((w) => [w.key, w]));
   const live = moves.filter((m) => shown.has(m.key));
   const projects = new Set(live.map((m) => shown.get(m.key)!.project));
   for (const project of projects) {
@@ -898,9 +950,9 @@ function tidy() {
   dragged = {};
 }
 
-function canvas(sizes?: unknown): J {
-  const windows = canvasWindows();
-  const shown = board(windows, heightsOf(sizes));
+function canvas(args?: J): J {
+  const windows = canvasWindows(args?.exited === true);
+  const shown = board(windows, heightsOf(args?.sizes));
   const projects = [...new Set(shown.map((w) => w.project))].sort((a, b) => Number(b === MASTER_PROJECT) - Number(a === MASTER_PROJECT) || byName(a, b));
   colorProjects(projects);
   return {
@@ -1556,13 +1608,13 @@ function handle(ws: any, frame: J) {
         case "overview":
           return ok(overview());
         case "canvas":
-          return ok(canvas(frame.args?.sizes));
+          return ok(canvas(frame.args));
         case "canvas_move": {
           // As the worker: saves where live windows were dropped, in whole cells, as offsets from the layout.
           const moves = frame.args?.moves;
           if (!Array.isArray(moves) || !moves.length) return fail("canvas_move needs moves");
           if (moves.some((m: J) => typeof m?.key !== "string" || !Number.isInteger(m.x) || !Number.isInteger(m.y))) return fail("Each move needs a key and whole-cell x and y");
-          move(moves, frame.args?.sizes);
+          move(moves, frame.args);
           return ok({});
         }
         case "canvas_color": {

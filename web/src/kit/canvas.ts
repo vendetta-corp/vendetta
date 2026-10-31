@@ -67,6 +67,7 @@ function parseWindow(value: unknown): CanvasWindow | undefined {
     w,
     h,
     terminal: bool(v.terminal) === true,
+    ...(bool(v.exited) === true && { exited: true }),
     peek: peek.length ? peek : undefined,
   };
 }
@@ -294,6 +295,13 @@ export const MAX_SIZES = 500;
  */
 export function chatRows(contentPx: number): number {
   return Math.min(MAX_ROWS, Math.max(MIN_ROWS, TITLE_ROWS + Math.ceil(Math.max(0, contentPx) / CELL_H)));
+}
+
+/** What every read, move, and tidy of the board says about how it is drawn: the heights that are not 24 rows, and whether ended conversations show. */
+export function boardArgs(rows: ReadonlyMap<string, number>, exited: boolean): { sizes?: CanvasSize[]; exited?: true } | undefined {
+  const sizes = sizesToSend(rows);
+  if (!sizes.length && !exited) return undefined;
+  return { ...(sizes.length && { sizes }), ...(exited && { exited: true as const }) };
 }
 
 /** The `sizes` a read sends: the windows drawn taller or shorter than 24 rows, at most 500. */
