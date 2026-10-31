@@ -475,7 +475,8 @@ running and ready agents too.
 The web client shows the same board with no chat open, sharing its layout:
 each window is the agent's live terminal, with its chat's actions menu; select
 one to send it a message, and double-click it to open its chat. Drag windows
-and frames, pan, zoom, fit, tidy, and undo there too. The side panel holds the
+and frames, pan by dragging the board or inside a window (a finger's flick
+glides on), zoom, fit, tidy, and undo there too. The side panel holds the
 same lists, and narrow screens show the lists alone. The iPhone app shows the
 board from a grid button. Each window shows your last message, the agent's
 latest reply, and what it is doing, or its terminal. One finger pans from
