@@ -1,4 +1,5 @@
 mod alerts;
+mod canvas;
 mod claude_bridge;
 mod claude_install;
 mod codex;
@@ -37,6 +38,7 @@ mod providers;
 mod schedule_dispatch;
 mod scheduling;
 mod scheduling_ui;
+mod screen;
 mod server;
 mod session_profiles;
 mod session_ui;

@@ -61,6 +61,9 @@ pub(crate) trait Host: Send + Sync {
     /// The last `lines` lines of a pane's screen and scrollback.
     fn capture(&self, pane: &Pane, lines: u32) -> Result<String>;
 
+    /// A pane's visible screen with its text attributes.
+    fn screen(&self, pane: &Pane) -> Result<muxscope_tmux::Screen>;
+
     /// An opaque record of the clients currently showing the pane and their
     /// last input; empty when none does.
     fn pane_viewers(&self, pane: &Pane) -> Result<String>;
@@ -183,6 +186,10 @@ impl Host for Tmux {
 
     fn capture(&self, pane: &Pane, lines: u32) -> Result<String> {
         Tmux::capture(self, pane, lines)
+    }
+
+    fn screen(&self, pane: &Pane) -> Result<muxscope_tmux::Screen> {
+        pane.tmux()?.screen(&pane.id)
     }
 
     fn pane_viewers(&self, pane: &Pane) -> Result<String> {

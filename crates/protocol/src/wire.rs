@@ -58,6 +58,8 @@ pub enum Event {
     Notifications,
     /// An agent's alert came due; read the fired alerts through `alerts`.
     Alerts,
+    /// A canvas window was moved or the canvas tidied.
+    Canvas,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -73,6 +75,7 @@ impl Event {
             Self::Dictation => Topic::Dictation,
             Self::Notifications => Topic::Notifications,
             Self::Alerts => Topic::Alerts,
+            Self::Canvas => Topic::Canvas,
             Self::Resync => Topic::Resync,
         }
     }
@@ -89,6 +92,7 @@ pub enum Topic {
     Dictation,
     Notifications,
     Alerts,
+    Canvas,
     Resync,
 }
 
