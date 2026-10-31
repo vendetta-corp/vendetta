@@ -2849,6 +2849,37 @@ test("holding a press on a chat row or an overview agent opens its actions witho
   await expect(page).not.toHaveURL(/#\/topic\//);
 });
 
+test("no swipe goes back or forward over the board, which pans instead, and other screens keep the browser's", async ({ page }) => {
+  await open(page);
+  const viewport = page.locator(".canvas__viewport");
+  await expect(viewport).toHaveCSS("touch-action", "none");
+  for (const target of [viewport, page.locator("html"), page.locator("body")]) {
+    await expect(target).toHaveCSS("overscroll-behavior-x", "none");
+    await expect(target).toHaveCSS("overscroll-behavior-y", "none");
+  }
+  // A sideways wheel or trackpad swipe is never the browser's, over the board or its toolbar; an upward one over the toolbar is.
+  const prevented = await page.evaluate(() =>
+    [
+      [".canvas__viewport", 80, 0],
+      [".canvas__toolbar", -80, 4],
+      [".canvas__toolbar", 0, 80],
+    ].map(([selector, deltaX, deltaY]) => !document.querySelector(selector as string)!.dispatchEvent(new WheelEvent("wheel", { deltaX: deltaX as number, deltaY: deltaY as number, bubbles: true, cancelable: true }))),
+  );
+  expect(prevented).toEqual([true, true, false]);
+  // Over the board it pans.
+  const master = canvasWindow(page, "Master");
+  const before = (await master.boundingBox())!;
+  const board = (await viewport.boundingBox())!;
+  await page.mouse.move(board.x + 40, board.y + board.height / 2);
+  await page.mouse.wheel(-240, 0);
+  await expect.poll(async () => (await master.boundingBox())!.x).toBeGreaterThan(before.x + 150);
+  // Another screen keeps the page's own overscroll.
+  await row(page, "Checkout copy").click();
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+  await expect(page.locator("html")).toHaveCSS("overscroll-behavior-x", "auto");
+  await expect(page.locator("body")).toHaveCSS("overscroll-behavior-x", "auto");
+});
+
 test("shows the plan's limits for Master, then for the selected agent, and opens its usage", async ({ page }) => {
   await open(page);
   const usage = page.getByRole("button", { name: /^Usage of / });

@@ -4489,6 +4489,13 @@ a.overview__item:hover {
   --canvas-chrome: color-mix(in oklab, var(--color-paper-2) 88%, transparent);
   --canvas-edge: color-mix(in oklab, var(--color-ink) 42%, transparent);
 }
+/* Only the back arrow goes back: no edge or trackpad swipe navigates while the board shows, and it pans instead. */
+html.on-canvas,
+html.on-canvas body,
+.canvas,
+.canvas__panel {
+  overscroll-behavior: none;
+}
 .canvas.has-panel {
   grid-template-columns: minmax(0, 1fr) var(--canvas-panel, clamp(320px, 21vw, 400px));
 }
@@ -4502,6 +4509,7 @@ a.overview__item:hover {
   position: absolute;
   inset: 0;
   overflow: clip;
+  overscroll-behavior: none;
   touch-action: none;
   user-select: none;
   background-color: var(--color-paper);

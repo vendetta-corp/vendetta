@@ -79,6 +79,15 @@ function useCanvasReads() {
   }, [linked]);
 }
 
+/** While the canvas shows, no swipe or overscroll leaves the page: sideways it would go back or forward. */
+function useNoSwipeNavigation() {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("on-canvas");
+    return () => root.classList.remove("on-canvas");
+  }, []);
+}
+
 function CanvasScreen() {
   const raw = useApp((s) => s.canvas);
   const held = useApp((s) => s.canvasMoves);
@@ -91,6 +100,7 @@ function CanvasScreen() {
     writeLocal("canvasPanel", open);
   };
   useCanvasReads();
+  useNoSwipeNavigation();
   return (
     <main className={cx("screen canvas", panel && "has-panel")} aria-label="Overview">
       <div className="canvas__stage">
@@ -343,11 +353,15 @@ function Board({ canvas }: { canvas: Canvas }) {
   };
 
   // The wheel or a trackpad pans; with Ctrl (or a pinch) it zooms around the pointer.
+  // A sideways swipe is never the browser's, which would take it as going back or forward.
   useEffect(() => {
     const el = viewport.current;
     if (!el) return;
     const wheel = (event: WheelEvent) => {
-      if ((event.target as HTMLElement).closest(".canvas__overlay")) return;
+      if ((event.target as HTMLElement).closest(".canvas__overlay")) {
+        if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
       if (event.ctrlKey || event.metaKey) {
