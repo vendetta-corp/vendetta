@@ -312,7 +312,8 @@ pub struct Topic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<Avatar>,
     /// The tool calls the running agent has started and not yet finished,
-    /// oldest first: live state, never history.
+    /// oldest first, or with none open the turn's newest, done: live state,
+    /// never history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
     /// The pages pinned to this chat, in the order they were pinned.
@@ -343,6 +344,9 @@ pub struct ToolCall {
     /// Its most telling input, shortened to one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Its result arrived: no call is open, and this was the turn's newest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 /// A chat's picture: exactly one of an emoji or an image.

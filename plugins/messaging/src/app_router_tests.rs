@@ -691,7 +691,7 @@ fn app_progress_continues_below_a_full_message_and_never_drops_a_response() {
 }
 
 #[test]
-fn app_chats_show_only_the_tool_calls_in_flight() {
+fn app_chats_show_the_tool_calls_in_flight_or_the_newest_done() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
     let progress = |tools: Value| {
         let mut harness = harness.lock();
@@ -725,6 +725,10 @@ fn app_chats_show_only_the_tool_calls_in_flight() {
     progress(json!([]));
     router.tick().unwrap();
     assert!(app_topic(&hub).get("tools").is_none(), "answered calls leave");
+    let finished = json!([{"name":"Read","done":true}]);
+    progress(finished.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["tools"], finished, "the newest, done, stays");
     progress(build.clone());
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["tools"], build);

@@ -802,7 +802,8 @@ pub(crate) fn read(
 pub(crate) struct ProgressResult {
     pub cursor: String,
     pub text: String,
-    /// The open turn's tool calls not yet answered, oldest first.
+    /// The open turn's tool calls not yet answered, oldest first, or with
+    /// none open its newest call, done.
     pub tools: Vec<ToolCall>,
     pub supported: bool,
     pub turn_id: Option<String>,
@@ -832,6 +833,10 @@ struct ProgressCursor {
     /// The open turn's tool calls not yet answered, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     calls: Vec<PendingCall>,
+    /// The open turn's newest tool call, shown once none is open, as a
+    /// terminal keeps showing it until the next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last: Option<ToolCall>,
 }
 
 /// A tool call of the open turn awaiting its result.
@@ -849,6 +854,9 @@ pub(crate) struct ToolCall {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Its result arrived.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 /// The most tool calls a turn has open at once that progress keeps, the
@@ -946,6 +954,7 @@ pub(crate) fn read_progress(
                 closed: true,
                 reminder_key: None,
                 calls: Vec::new(),
+                last: None,
             };
             let turn_start = baseline_progress(&mut file, len, provider, &mut cursor)?;
             if from_turn_start
@@ -984,7 +993,18 @@ pub(crate) fn read_progress(
         encoded.len() <= MAX_CURSOR_BYTES,
         "Progress cursor exceeds bounded size"
     );
-    let tools = cursor.calls.iter().map(|open| open.call.clone()).collect();
+    let tools = if cursor.calls.is_empty() {
+        cursor
+            .last
+            .iter()
+            .map(|last| ToolCall {
+                done: true,
+                ..last.clone()
+            })
+            .collect()
+    } else {
+        cursor.calls.iter().map(|open| open.call.clone()).collect()
+    };
     Ok(ProgressResult {
         cursor: encoded,
         text,
@@ -1098,14 +1118,16 @@ fn scan_progress(
                 if content.tool_calls {
                     append_tool_calls(provider, &value, text);
                 }
-                track_calls(provider, &value, &mut cursor.calls);
+                track_calls(provider, &value, &mut cursor.calls, &mut cursor.last);
             }
             if progress_turn(provider, &value, cursor.offset, cursor) {
                 text.clear();
                 cursor.calls.clear();
+                cursor.last = None;
             }
             if cursor.closed {
                 cursor.calls.clear();
+                cursor.last = None;
             }
         } else {
             // A malformed record might hide a boundary: never associate later
@@ -1114,6 +1136,7 @@ fn scan_progress(
             cursor.reminder_key = None;
             cursor.closed = true;
             cursor.calls.clear();
+            cursor.last = None;
             text.clear();
             *reset = true;
         }
@@ -1266,8 +1289,14 @@ fn agent_text(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Opens a record's tool calls and closes those it answers.
-fn track_calls(provider: Provider, value: &Value, open: &mut Vec<PendingCall>) {
+/// Opens a record's tool calls and closes those it answers; `last` is the
+/// newest opened.
+fn track_calls(
+    provider: Provider,
+    value: &Value,
+    open: &mut Vec<PendingCall>,
+    last: &mut Option<ToolCall>,
+) {
     let answered = providers::answered(provider, value);
     open.retain(|call| !answered.contains(&call.id.as_str()));
     for (id, name, input) in providers::calls(provider, value) {
@@ -1275,10 +1304,16 @@ fn track_calls(provider: Provider, value: &Value, open: &mut Vec<PendingCall>) {
             continue;
         };
         let (name, detail) = providers::tool_call(name, &tool_input(provider, input));
+        let call = ToolCall {
+            name,
+            detail,
+            done: false,
+        };
+        *last = Some(call.clone());
         open.retain(|call| call.id != id);
         open.push(PendingCall {
             id: id.into(),
-            call: ToolCall { name, detail },
+            call,
         });
     }
     if open.len() > MAX_OPEN_CALLS {
@@ -3852,10 +3887,15 @@ mod tests {
     }
 
     #[test]
-    fn progress_lists_the_turns_tool_calls_until_answered() {
+    fn progress_lists_the_turns_open_tool_calls_or_its_newest_done() {
         let call = |name: &str, detail: &str| ToolCall {
             name: name.into(),
             detail: Some(detail.into()),
+            done: false,
+        };
+        let done = |name: &str, detail: &str| ToolCall {
+            done: true,
+            ..call(name, detail)
         };
         let dir = crate::test_support::tempdir().unwrap();
         let read = |path: &Path, provider: &str, session: &str, cursor: Option<&str>| {
@@ -3903,6 +3943,16 @@ mod tests {
         assert_eq!(next.tools, [call("Read", "Reading the router")]);
         let still = read(file.path(), "omp", "open", Some(&next.cursor));
         assert_eq!(still.tools, next.tools, "an unchanged poll keeps them");
+        answer["message"]["toolCallId"] = json!("b");
+        writeln!(file, "{answer}").unwrap();
+        let thinking = read(file.path(), "omp", "open", Some(&still.cursor));
+        assert_eq!(
+            thinking.tools,
+            [done("Read", "Reading the router")],
+            "with none open, the newest stays until the next"
+        );
+        let still = read(file.path(), "omp", "open", Some(&thinking.cursor));
+        assert_eq!(still.tools, thinking.tools);
         write!(
             file,
             "{}",
@@ -3951,10 +4001,9 @@ mod tests {
             )
         )
         .unwrap();
-        assert!(
-            read(&path, "claude", CLAUDE_SESSION, Some(&running.cursor))
-                .tools
-                .is_empty()
+        assert_eq!(
+            read(&path, "claude", CLAUDE_SESSION, Some(&running.cursor)).tools,
+            [done("Bash", "cargo build")]
         );
     }
 
@@ -4519,11 +4568,13 @@ mod tests {
         )
         .unwrap();
         assert!(final_update.text.is_empty());
-        assert!(
-            !String::from_utf8(URL_SAFE_NO_PAD.decode(&tools.cursor).unwrap())
-                .unwrap()
-                .contains("PRIVATE")
-        );
+        let decoded =
+            |cursor: &str| String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap();
+        // Mid-turn the cursor holds only the newest call's summary, as `tools` shows it.
+        let mid = decoded(&tools.cursor);
+        assert!(!mid.contains("PRIVATE_REASONING") && !mid.contains("PRIVATE_OUTPUT"));
+        assert!(tools.tools.len() == 1 && tools.tools[0].done);
+        assert!(!decoded(&final_update.cursor).contains("PRIVATE"));
     }
 
     #[test]
