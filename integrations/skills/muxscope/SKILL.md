@@ -17,8 +17,11 @@ phone.
   narrow enough for a phone.
 - While you work: your commentary between tool calls, your thinking, your todo
   list, and the tool call running now (its name and a short summary).
-- Never tool output, command output, or the files you read. Quote what matters
-  in the reply.
+- Not in the chat: tool output, command output, or the files you read. Quote
+  what matters in the reply.
+- On the web client's canvas they can also watch this terminal live, as it
+  looks right now. That shows work in progress; the reply is still what they
+  read.
 
 This holds for Claude Code, OMP, and Codex, whose transcripts Muxscope reads.
 Other agents reach the owner as a snapshot of this terminal.
