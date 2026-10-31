@@ -68,7 +68,8 @@ export interface Topic {
   createdMs: number;
   /** The picture the owner chose, shown in place of the chat's initials. */
   avatar?: Avatar;
-  /** The tool calls the running agent has in flight, oldest first: live state, never history. */
+  /** The tool calls the running agent has in flight, oldest first, or with none open
+   *  the turn's newest, done: live state, never history. */
   tools?: ToolCall[];
   /** The pages pinned to this chat, in the order they were pinned. */
   pins?: Pin[];
@@ -98,6 +99,8 @@ export interface ToolCall {
   name: string;
   /** Its most telling input, on one line. */
   detail?: string;
+  /** Its result arrived: no call is open, and this was the turn's newest. */
+  done?: true;
 }
 
 function parseTools(value: unknown): ToolCall[] {
@@ -105,19 +108,24 @@ function parseTools(value: unknown): ToolCall[] {
     const fields = obj(entry);
     const name = str(fields.name)?.trim();
     const detail = str(fields.detail)?.trim();
-    return name ? [detail ? { name, detail } : { name }] : [];
+    if (!name) return [];
+    const call: ToolCall = detail ? { name, detail } : { name };
+    return [fields.done === true ? { ...call, done: true } : call];
   });
 }
 
-/** The tool calls a chat's agent has in flight, oldest first; none unless it is running. */
+/** The tool calls a chat's agent has in flight, oldest first, or with none open its
+ *  turn's newest, done; none unless it is running. */
 export function inFlight(topic?: Topic): ToolCall[] {
   return topic?.state === "running" ? (topic.tools ?? []) : [];
 }
 
-/** What the working line shows of the calls in flight: the newest, and how many more there are. */
+/** What the working line shows: the newest call in flight and how many more there are,
+ *  or with none open the turn's newest, done, alone. */
 export function currentTool(tools: ToolCall[]): { call: ToolCall; more: number } | undefined {
-  const call = tools.at(-1);
-  return call && { call, more: tools.length - 1 };
+  const open = tools.filter((t) => !t.done);
+  const call = open.at(-1) ?? tools.at(-1);
+  return call && { call, more: Math.max(0, open.length - 1) };
 }
 
 /** A tool call as Claude Code writes it: `Bash(cargo test)`. */

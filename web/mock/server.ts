@@ -655,7 +655,7 @@ function setState(topic: string, state: string) {
   emit({ type: "topic", topic: topics[topic] });
 }
 
-/** The running agent's tool calls in flight, oldest first; a topic event follows each change. */
+/** The running agent's tool calls in flight, oldest first, or with none open its newest, done; a topic event follows each change. */
 function setTools(topic: string, tools: J[]) {
   if (topics[topic]?.state !== "running") return;
   const { tools: _, ...rest } = topics[topic];
@@ -686,8 +686,8 @@ function turn(topic: string, prompt: string) {
       current(() => {
         last = derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() });
         emit({ type: "edit", message: last });
-        // The read starts with the first step and finishes with the second.
-        setTools(topic, i === 0 ? [{ name: "Read", detail: "src/ui.rs" }] : []);
+        // The read starts with the first step and finishes with the second, then stays, done, until the turn ends.
+        setTools(topic, [{ name: "Read", detail: "src/ui.rs", ...(i === 0 ? {} : { done: true }) }]);
       }),
       700 + i * 900,
     ),
@@ -1346,7 +1346,7 @@ Bun.serve({
 // Keep the list alive: the running agent's tool calls start and finish, one at a time or two at once.
 const toolCycle: J[][] = [
   [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }],
-  [],
+  [{ name: "Bash", detail: "bun run e2e --grep 'working line'", done: true }],
   [{ name: "Edit", detail: "web/src/ui/Bars.tsx" }],
   [{ name: "Edit", detail: "web/src/ui/Bars.tsx" }, { name: "Read", detail: "web/src/styles/app.css" }],
   [{ name: "Read", detail: "web/src/styles/app.css" }],

@@ -2216,6 +2216,13 @@ button.thinking__label {
   font-weight: 600;
   color: var(--color-muted);
 }
+/* The last call made, while the agent thinks before the next: "last did", not "doing now". */
+.tool-line.is-done :is(.tool-line__dot, .tool-line__name) {
+  color: var(--color-muted);
+}
+.tool-line.is-done .tool-line__name {
+  font-weight: 400;
+}
 
 /* Media */
 .images {

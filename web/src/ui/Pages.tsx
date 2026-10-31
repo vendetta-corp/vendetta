@@ -190,7 +190,7 @@ function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string;
         ) : running || working ? (
           <div className="sent-panel__working" role="status">
             <Dots />
-            {tool ? <ToolLine name={tool.name} detail={tool.detail} title={toolText(tool)} /> : <span>{working ?? "Working"}</span>}
+            {tool ? <ToolLine name={tool.name} detail={tool.detail} done={tool.done} title={toolText(tool)} /> : <span>{working ?? "Working"}</span>}
           </div>
         ) : sent.delivery === "failed" ? null : (
           <div className="sent-panel__waiting muted small" role="status">

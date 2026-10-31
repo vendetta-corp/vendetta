@@ -22,7 +22,7 @@ async function open(page: Page, route = "#/", prefs: Record<string, string> = {}
 const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });
 
 /** The running agent's tool calls in flight, as the server's next topic event lists them. */
-async function inFlight(topic: string, tools: { name: string; detail?: string }[]) {
+async function inFlight(topic: string, tools: { name: string; detail?: string; done?: boolean }[]) {
   const response = await fetch(`${MOCK}/tools?topic=${topic}&tools=${encodeURIComponent(JSON.stringify(tools))}`);
   expect(response.ok).toBe(true);
 }
@@ -214,6 +214,35 @@ test("shows the running agent's current tool call in its working line as calls s
   for (const part of [".working__label", ".working__count", ".working__step"]) await expect(working.locator(part)).toBeVisible();
   expect((await working.boundingBox())!.height).toBe(narrow);
   expect(await atEnd()).toBeLessThan(2);
+});
+
+test("dims the turn's last tool call while none is open, without a count", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const working = page.getByRole("main", { name: "Web client parity" }).locator(".working");
+  const tool = working.locator(".working__tool");
+  const name = tool.locator(".tool-line__name");
+  const detail = tool.locator(".tool-line__detail");
+  // In flight, it reads as doing now.
+  await expect(name).toHaveText("Bash");
+  await expect(tool).not.toHaveClass(/is-done/);
+  await expect(name).toHaveCSS("font-weight", "600");
+  const muted = await detail.evaluate((el) => getComputedStyle(el).color);
+  expect(await name.evaluate((el) => getComputedStyle(el).color)).not.toBe(muted);
+  // Finished with none open, it stays, dimmed, as the last thing the agent did.
+  await inFlight("t1", [{ name: "Read", detail: "src/app.ts", done: true }]);
+  await expect(name).toHaveText("Read");
+  await expect(detail).toHaveText("(src/app.ts)");
+  await expect(tool).toHaveClass(/is-done/);
+  await expect(name).toHaveCSS("color", muted);
+  await expect(name).toHaveCSS("font-weight", "400");
+  await expect(tool.locator(".tool-line__dot")).toHaveCSS("color", muted);
+  await expect(tool.locator(".tool-line__more")).toHaveCount(0);
+  await expect(working.locator(".working__label")).toHaveText("Working");
+  // The next call starts, in flight again.
+  await inFlight("t1", [{ name: "Edit", detail: "src/app.ts" }]);
+  await expect(name).toHaveText("Edit");
+  await expect(tool).not.toHaveClass(/is-done/);
+  await expect(name).toHaveCSS("font-weight", "600");
 });
 
 test("hides the current tool call from Settings for this browser", async ({ page }) => {
