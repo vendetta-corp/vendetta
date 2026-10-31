@@ -401,6 +401,12 @@ pub(crate) fn dispatch(host: &Arc<dyn Host>, schedule: &Schedule) -> Result<Valu
         )
     }
     .map_err(|error| uncertain(error, startup_receipt.clone()))?;
+    // The canvas's note for this schedule is not worth failing the run.
+    let origin = crate::launch::Origin {
+        agent: None,
+        schedule: Some(schedule.id.clone()),
+    };
+    let _ = crate::launch::record_origin(&**host, &launch, &origin);
     startup_receipt["target"] = json!(launch.target);
     startup_receipt["server_key"] = json!(launch.server_key);
     startup_receipt["launch_token"] = json!(launch.launch_token);

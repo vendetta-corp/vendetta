@@ -88,6 +88,19 @@ const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The Master's name wherever Muxscope shows it, whatever its conversation's.
 const MASTER: &str = "Master";
+/// How much history the canvas looks through for ended agents, how many
+/// ended ones it adds when asked, and the most windows it shows.
+const CANVAS_HISTORY: usize = 500;
+const CANVAS_ENDED: usize = 100;
+const CANVAS_WINDOWS: usize = 500;
+
+/// What the canvas is built from.
+struct CanvasParts {
+    windows: Value,
+    notes: Vec<Value>,
+    members: Vec<crate::canvas::Member>,
+    master: String,
+}
 
 pub struct Control {
     host: Arc<dyn Host>,
@@ -116,13 +129,24 @@ struct CanvasMoves {
     moves: Vec<crate::canvas::Move>,
     #[serde(default)]
     sizes: Vec<crate::canvas::Size>,
+    #[serde(default)]
+    exited: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CanvasSizes {
+struct CanvasArgs {
     #[serde(default)]
     sizes: Vec<crate::canvas::Size>,
+    #[serde(default)]
+    exited: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CanvasTidy {
+    #[serde(default)]
+    exited: bool,
 }
 
 #[derive(Deserialize)]
@@ -1340,9 +1364,11 @@ impl Control {
     }
 
     /// The canvas's windows: every live agent as `overview` describes it,
-    /// with its `key` and the `parent` that launched it, and the layout's
+    /// with its `key` and the `parent` that launched it; the ended agents
+    /// that started them, all the way up, and the newest ended ones when
+    /// `ended`; the notes for the schedules that started any; the layout's
     /// view of each; and the Master's project.
-    fn canvas_windows(&mut self) -> Result<(Value, Vec<crate::canvas::Member>, String)> {
+    fn canvas_windows(&mut self, ended: bool) -> Result<CanvasParts> {
         let listing = self.call("list_agents", json!({}))?;
         let master = crate::personal_hub::load_config()
             .map(|config| config.master.project)
@@ -1352,58 +1378,159 @@ impl Control {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-        // A conversation names its window once its provider reports it.
-        let key = |entry: &Value| {
-            if text(&entry["session_id"]).is_empty() {
-                text(&entry["process_key"])
-            } else {
-                text(&entry["conversation_key"])
-            }
-        };
-        let windows_by_conversation: HashMap<String, String> = entries
-            .iter()
-            .map(|entry| (text(&entry["conversation_key"]), key(entry)))
-            .collect();
         let processes = codex::processes();
-        let mut windows = Vec::new();
-        let mut members = Vec::new();
+        // A conversation names its window once its provider reports it.
+        let mut keys: HashMap<String, String> = HashMap::new();
+        let mut windows: Vec<(Value, crate::launch::Origin)> = Vec::new();
         for entry in entries {
             let mut window = crate::overview::agent(entry);
-            if !master.is_empty() && window["project"] == master.as_str() {
-                window["title"] = json!("Master");
-            }
-            let key = key(entry);
             let process_key = text(&entry["process_key"]);
-            let parent = muxscope_protocol::process_identity(&process_key)
-                .and_then(|(_, _, pid, start)| {
-                    crate::launch::launched_by(&text(&entry["server_key"]), pid, start)
-                        // Or else the agent its process runs under.
-                        .or_else(|| {
-                            let (parent, _) = processes.get(&pid)?;
-                            crate::alerts::caller(
-                                *parent,
-                                &processes,
-                                entries,
-                                codex::process_start,
-                            )
-                        })
+            let key = if text(&entry["session_id"]).is_empty() {
+                process_key.clone()
+            } else {
+                text(&entry["conversation_key"])
+            };
+            let origin = muxscope_protocol::process_identity(&process_key)
+                .map(|(_, _, pid, start)| {
+                    let origin = crate::launch::origin(&text(&entry["server_key"]), pid, start);
+                    if origin.is_known() {
+                        return origin;
+                    }
+                    // Or else the agent its process runs under.
+                    let agent = processes.get(&pid).and_then(|(parent, _)| {
+                        crate::alerts::caller(*parent, &processes, entries, codex::process_start)
+                    });
+                    crate::launch::Origin {
+                        agent,
+                        schedule: None,
+                    }
                 })
-                .and_then(|launcher| windows_by_conversation.get(&launcher).cloned())
-                .filter(|parent| *parent != key);
+                .unwrap_or_default();
+            keys.insert(text(&entry["conversation_key"]), key.clone());
             window["key"] = json!(key);
+            windows.push((window, origin));
+        }
+        // The ended agents that started those on the board, then the newest
+        // ended ones when asked for.
+        let (_, panes) = self.snapshot()?;
+        let mut history: Vec<history::Entry> =
+            history::refresh(&panes, &self.unplaced, CANVAS_HISTORY)
+                .into_iter()
+                .filter(|entry| entry.exited)
+                .collect();
+        history.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
+        let conversation = |entry: &history::Entry| {
+            conversation_key(
+                &entry.boot,
+                &entry.provider,
+                entry.pid,
+                &entry.process_start,
+                &entry.session_id,
+            )
+        };
+        let ended_by: HashMap<String, &history::Entry> = history
+            .iter()
+            .map(|entry| (conversation(entry), entry))
+            .collect();
+        let mut wanted: Vec<String> = Vec::new();
+        if ended {
+            wanted.extend(history.iter().take(CANVAS_ENDED).map(conversation).rev());
+        }
+        wanted.extend(
+            windows
+                .iter()
+                .filter_map(|(_, origin)| origin.agent.clone()),
+        );
+        while let Some(wanted_key) = wanted.pop() {
+            if keys.contains_key(&wanted_key) || windows.len() >= CANVAS_WINDOWS {
+                continue;
+            }
+            let Some(entry) = ended_by.get(&wanted_key) else {
+                continue;
+            };
+            let key = if entry.session_id.is_empty() {
+                process_key(
+                    &entry.boot,
+                    &entry.provider,
+                    entry.pid,
+                    &entry.process_start,
+                )
+            } else {
+                wanted_key.clone()
+            };
+            let origin = crate::launch::origin(&entry.server, entry.pid, &entry.process_start);
+            wanted.extend(origin.agent.clone());
+            keys.insert(wanted_key.clone(), key.clone());
+            let window = json!({"key": key, "title": entry.shown_title(),
+                "provider": entry.provider, "project": entry.project, "state": "exited",
+                "detail": "", "updated_ms": entry.updated_ms, "pane": "",
+                "conversation_key": wanted_key, "exited": true});
+            windows.push((window, origin));
+        }
+        // A note for each schedule that started windows, in each of their projects.
+        let schedules: HashMap<String, String> = crate::scheduling::snapshot()
+            .map(|snapshot| {
+                snapshot
+                    .records
+                    .into_iter()
+                    .map(|record| (record.schedule.id, record.schedule.prompt))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut notes: Vec<Value> = Vec::new();
+        let mut members = Vec::new();
+        for (window, origin) in &mut windows {
+            if !master.is_empty() && window["project"] == master.as_str() {
+                window["title"] = json!(MASTER);
+            }
+            let key = text(&window["key"]);
+            let project = text(&window["project"]);
+            let parent = if let Some(schedule) = &origin.schedule {
+                let note = format!("schedule:{schedule}:{project}");
+                if !notes.iter().any(|known| known["key"] == note.as_str()) {
+                    let detail = schedules.get(schedule).map_or_else(
+                        || "Removed schedule".to_owned(),
+                        |prompt| {
+                            crate::notifications::excerpt(prompt.lines().next().unwrap_or_default())
+                        },
+                    );
+                    notes.push(json!({"key": note, "kind": "schedule", "id": schedule,
+                        "title": schedule, "detail": detail, "project": project}));
+                    members.push(crate::canvas::Member {
+                        key: note.clone(),
+                        process_key: note.clone(),
+                        project: project.clone(),
+                        title: schedule.clone(),
+                        parent: None,
+                        note: true,
+                    });
+                }
+                Some(note)
+            } else {
+                origin
+                    .agent
+                    .as_ref()
+                    .and_then(|launcher| keys.get(launcher).cloned())
+                    .filter(|parent| *parent != key)
+            };
             if let Some(parent) = &parent {
                 window["parent"] = json!(parent);
             }
             members.push(crate::canvas::Member {
                 key,
-                process_key,
-                project: text(&window["project"]),
+                process_key: text(&window["process_key"]),
+                project,
                 title: text(&window["title"]),
                 parent,
+                note: false,
             });
-            windows.push(window);
         }
-        Ok((Value::Array(windows), members, master))
+        Ok(CanvasParts {
+            windows: Value::Array(windows.into_iter().map(|(window, _)| window).collect()),
+            notes,
+            members,
+            master,
+        })
     }
 
     /// Use the real project session name, never cwd or title inference.
@@ -1814,17 +1941,18 @@ impl Control {
             // window in its project's frame, where the owner left it.
             "canvas" => {
                 self.require_owner(name)?;
-                let args: CanvasSizes = serde_json::from_value(arguments)?;
+                let args: CanvasArgs = serde_json::from_value(arguments)?;
                 let heights = crate::canvas::heights(&args.sizes)?;
-                let (mut windows, members, master) = self.canvas_windows()?;
-                self.peek([&mut windows]);
-                let Value::Array(windows) = windows else {
+                let mut parts = self.canvas_windows(args.exited)?;
+                self.peek([&mut parts.windows]);
+                let Value::Array(windows) = parts.windows else {
                     unreachable!("canvas windows are a list");
                 };
                 crate::canvas::build(
                     windows,
-                    &members,
-                    &master,
+                    parts.notes,
+                    &parts.members,
+                    &parts.master,
                     &heights,
                     chrono::Utc::now().timestamp_millis(),
                 )
@@ -1833,11 +1961,11 @@ impl Control {
                 self.require_owner(name)?;
                 let args: CanvasMoves = serde_json::from_value(arguments)?;
                 let heights = crate::canvas::heights(&args.sizes)?;
-                let (_, members, master) = self.canvas_windows()?;
+                let parts = self.canvas_windows(args.exited)?;
                 crate::canvas::r#move(
                     &args.moves,
-                    &members,
-                    &master,
+                    &parts.members,
+                    &parts.master,
                     &heights,
                     chrono::Utc::now().timestamp_millis(),
                 )?;
@@ -1845,19 +1973,19 @@ impl Control {
             }
             "canvas_tidy" => {
                 self.require_owner(name)?;
-                empty(&arguments)?;
-                let (_, members, _) = self.canvas_windows()?;
-                crate::canvas::tidy(&members, chrono::Utc::now().timestamp_millis())?;
+                let args: CanvasTidy = serde_json::from_value(arguments)?;
+                let parts = self.canvas_windows(args.exited)?;
+                crate::canvas::tidy(&parts.members, chrono::Utc::now().timestamp_millis())?;
                 Ok(json!({}))
             }
             "canvas_color" => {
                 self.require_owner(name)?;
                 let args: CanvasColor = serde_json::from_value(arguments)?;
-                let (_, members, _) = self.canvas_windows()?;
+                let parts = self.canvas_windows(false)?;
                 crate::canvas::recolor(
                     &args.project,
                     args.color,
-                    &members,
+                    &parts.members,
                     chrono::Utc::now().timestamp_millis(),
                 )?;
                 Ok(json!({}))
@@ -2467,7 +2595,11 @@ impl Control {
                 };
                 // The canvas's line to its launcher is not worth failing a launch.
                 if let Some(launcher) = launcher {
-                    let _ = crate::launch::record_launcher(&*self.host, &receipt, &launcher);
+                    let origin = crate::launch::Origin {
+                        agent: Some(launcher),
+                        schedule: None,
+                    };
+                    let _ = crate::launch::record_origin(&*self.host, &receipt, &origin);
                 }
                 let target = receipt.target;
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;

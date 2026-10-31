@@ -27,6 +27,9 @@ struct SavedLaunch {
     /// The conversation of the agent that launched it, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     launched_by: Option<String>,
+    /// The schedule that started it, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scheduled_by: Option<String>,
 }
 
 impl SavedLaunch {
@@ -200,10 +203,24 @@ fn resumed_session_in(
         .filter(|id| safe_session_id(id))
 }
 
-/// The conversation of the agent that launched this exact pane root
-/// process through Muxscope, as its launch recorded it.
-pub(crate) fn launched_by(server: &str, pid: u32, start: &str) -> Option<String> {
-    launched_by_in(
+/// What launched a process through Muxscope: another agent's conversation,
+/// or a schedule.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub agent: Option<String>,
+    pub schedule: Option<String>,
+}
+
+impl Origin {
+    pub(crate) fn is_known(&self) -> bool {
+        self.agent.is_some() || self.schedule.is_some()
+    }
+}
+
+/// What launched this exact pane root process through Muxscope, as its
+/// launch recorded it; also once it has ended.
+pub(crate) fn origin(server: &str, pid: u32, start: &str) -> Origin {
+    origin_in(
         &crate::hooks::directory().join("conversation-launches"),
         server,
         pid,
@@ -211,24 +228,29 @@ pub(crate) fn launched_by(server: &str, pid: u32, start: &str) -> Option<String>
     )
 }
 
-fn launched_by_in(dir: &Path, server: &str, pid: u32, start: &str) -> Option<String> {
+fn origin_in(dir: &Path, server: &str, pid: u32, start: &str) -> Origin {
     read_private_json::<SavedLaunch>(&dir.join(process_launch_name(server, pid, start)))
         .ok()
-        .flatten()?
-        .launched_by
+        .flatten()
+        .map(|saved| Origin {
+            agent: saved.launched_by,
+            schedule: saved.scheduled_by,
+        })
+        .unwrap_or_default()
 }
 
-/// Records which agent's conversation launched what `receipt` started.
-pub(crate) fn record_launcher<H: Host + ?Sized>(
+/// Records what launched what `receipt` started.
+pub(crate) fn record_origin<H: Host + ?Sized>(
     host: &H,
     receipt: &LaunchReceipt,
-    launcher: &str,
+    origin: &Origin,
 ) -> Result<()> {
     let root = host.master_receipt(&receipt.location())?;
     let path = process_launch_path(&root.server, root.pane_pid, &root.pane_start)?;
     let mut saved =
         read_private_json::<SavedLaunch>(&path)?.context("missing durable launch arguments")?;
-    saved.launched_by = Some(launcher.to_owned());
+    saved.launched_by.clone_from(&origin.agent);
+    saved.scheduled_by.clone_from(&origin.schedule);
     save_launch_value(&path, &saved)
 }
 
@@ -341,6 +363,7 @@ fn remember_launch<H: Host + ?Sized>(
         session: None,
         resumed: resume.map(|guard| guard.session.clone()),
         launched_by: None,
+        scheduled_by: None,
     };
     save_launch_value(
         &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
@@ -430,9 +453,13 @@ pub(crate) fn restore<H: Host + ?Sized>(
             Some(&guard),
         )?;
         guard.record(host, &receipt)?;
-        // The canvas's line to its launcher is not worth failing a restore.
-        if let Some(launcher) = &saved.launched_by {
-            let _ = record_launcher(host, &receipt, launcher);
+        // The canvas's line to what launched it is not worth failing a restore.
+        let origin = Origin {
+            agent: saved.launched_by.clone(),
+            schedule: saved.scheduled_by.clone(),
+        };
+        if origin.is_known() {
+            let _ = record_origin(host, &receipt, &origin);
         }
         return Ok(receipt);
     }
@@ -863,6 +890,7 @@ mod tests {
             session: Some(entry.session_id.clone()),
             resumed: None,
             launched_by: None,
+            scheduled_by: None,
             command: vec![
                 "env".into(),
                 "--".into(),
@@ -1000,6 +1028,7 @@ mod tests {
             session: Some("thread".into()),
             resumed: None,
             launched_by: None,
+            scheduled_by: None,
             command: vec![
                 "env".into(),
                 "--".into(),
@@ -1037,6 +1066,7 @@ mod tests {
             session: None,
             resumed: resumed.map(String::from),
             launched_by: None,
+            scheduled_by: None,
             command: vec!["/bin/claude".into()],
         };
         let path = dir.path().join(process_launch_name("server", 7, "70"));
@@ -1054,7 +1084,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_remembers_the_conversation_that_launched_it() {
+    fn a_launch_remembers_the_conversation_or_schedule_that_launched_it() {
         let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join(process_launch_name("server", 7, "70"));
         let mut saved = SavedLaunch {
@@ -1063,16 +1093,27 @@ mod tests {
             session: None,
             resumed: None,
             launched_by: None,
+            scheduled_by: None,
             command: vec!["/bin/claude".into()],
         };
         save_launch_value(&path, &saved).unwrap();
-        assert_eq!(launched_by_in(dir.path(), "server", 7, "70"), None);
+        assert!(!origin_in(dir.path(), "server", 7, "70").is_known());
         saved.launched_by = Some("conv-master".into());
         save_launch_value(&path, &saved).unwrap();
-        let found = |pid, start| launched_by_in(dir.path(), "server", pid, start);
-        assert_eq!(found(7, "70").as_deref(), Some("conv-master"));
-        assert_eq!(found(7, "71"), None);
-        assert_eq!(launched_by_in(dir.path(), "other", 7, "70"), None);
+        let found = |pid, start| origin_in(dir.path(), "server", pid, start);
+        assert_eq!(found(7, "70").agent.as_deref(), Some("conv-master"));
+        assert_eq!(found(7, "71"), Origin::default());
+        assert_eq!(origin_in(dir.path(), "other", 7, "70"), Origin::default());
+        saved.launched_by = None;
+        saved.scheduled_by = Some("daily-seo".into());
+        save_launch_value(&path, &saved).unwrap();
+        assert_eq!(
+            found(7, "70"),
+            Origin {
+                agent: None,
+                schedule: Some("daily-seo".into())
+            }
+        );
     }
 
     #[test]
@@ -1086,6 +1127,7 @@ mod tests {
             session: Some(entry.session_id.clone()),
             resumed: None,
             launched_by: None,
+            scheduled_by: None,
             command: vec![std::env::current_exe().unwrap().to_str().unwrap().into()],
         };
         save_launch_value(&path, &saved).unwrap();
