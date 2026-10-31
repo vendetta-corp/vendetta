@@ -4474,7 +4474,7 @@ a.overview__item:hover {
   grid-template-columns: minmax(0, 1fr);
   position: relative;
   overflow: clip;
-  /* Frames by what their agents need: red asks, amber works, green is ready, grey is unknown. */
+  /* A frame's header dot by what its agents need: red asks, amber works, green is ready, grey is unknown. */
   --frame-attention: var(--tone-alarm);
   --frame-running: var(--fill-mid);
   --frame-ready: var(--color-live);
@@ -4523,10 +4523,7 @@ a.overview__item:hover {
   padding: var(--space-xl);
   pointer-events: none;
 }
-.canvas-frame,
-.canvas-label__pill,
-.canvas-label__dot,
-.canvas-map__frame {
+.canvas-label__dot {
   --frame: var(--frame-unknown);
 }
 .canvas .is-attention {
@@ -4538,11 +4535,12 @@ a.overview__item:hover {
 .canvas .is-ready {
   --frame: var(--frame-ready);
 }
+/* Each project in its own color (`--project`, set per frame for the theme); the border stays visible zoomed out. */
 .canvas-frame {
   position: absolute;
   border-radius: 16px;
-  border: 1.5px solid color-mix(in oklab, var(--frame) 50%, transparent);
-  background: linear-gradient(color-mix(in oklab, var(--frame) 9%, transparent), color-mix(in oklab, var(--frame) 4%, transparent));
+  border: max(1.5px, calc(1.25px * var(--px, 1))) solid color-mix(in oklab, var(--project) 80%, transparent);
+  background: color-mix(in oklab, var(--project) 7%, transparent);
 }
 .canvas__labels {
   position: absolute;
@@ -4563,10 +4561,10 @@ a.overview__item:hover {
   gap: 9px;
   padding: 6px 16px 6px 12px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklab, var(--frame) 45%, var(--color-rule));
-  background: color-mix(in oklab, var(--frame) 14%, var(--color-paper-2));
+  border: 1px solid color-mix(in oklab, var(--project) 55%, var(--color-rule));
+  background: color-mix(in oklab, var(--project) 9%, var(--color-paper-2));
   box-shadow: 0 6px 18px -10px oklch(4% 0.02 290 / 0.6);
-  color: var(--color-ink);
+  color: var(--project);
   font: 600 17px / 1.2 var(--font-body);
   letter-spacing: -0.005em;
   white-space: nowrap;
@@ -4585,7 +4583,7 @@ a.overview__item:hover {
 .canvas-label__dot.is-running {
   animation: pulse 1.8s var(--ease-in-out) infinite;
 }
-.canvas__edges {
+.canvas__lines {
   position: absolute;
   left: 0;
   top: 0;
@@ -4593,6 +4591,17 @@ a.overview__item:hover {
   height: 1px;
   overflow: visible;
   pointer-events: none;
+}
+/* Dimmed as one layer, so a trunk that several lines share is no darker than their branches. */
+.canvas__tree {
+  opacity: 0.5;
+}
+/* 2 pixels on screen at any zoom: Chrome scales a non-scaling stroke with the board's CSS transform anyway. */
+.canvas-tree {
+  fill: none;
+  stroke: var(--project);
+  stroke-width: calc(2px * var(--px, 1));
+  stroke-linejoin: round;
 }
 .canvas-edge path {
   fill: none;
@@ -4770,8 +4779,8 @@ a.overview__item:hover {
   display: block;
 }
 .canvas-map__frame {
-  fill: color-mix(in oklab, var(--frame) 30%, transparent);
-  stroke: color-mix(in oklab, var(--frame) 80%, transparent);
+  fill: color-mix(in oklab, var(--project) 28%, transparent);
+  stroke: var(--project);
   stroke-width: 1;
 }
 .canvas-map__window {

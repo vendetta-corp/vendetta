@@ -3,10 +3,14 @@ import {
   CELL_H,
   CELL_W,
   type Canvas,
+  type CanvasFrame,
   type CanvasWindow,
   MAX_ZOOM,
   MIN_ZOOM,
   NO_MOVES,
+  PROJECT_COLORS,
+  PROJECT_CONTRAST,
+  PROJECT_TONES,
   bounds,
   cellDelta,
   change,
@@ -17,14 +21,19 @@ import {
   frameAround,
   frameState,
   fromMap,
+  hslHex,
   mapScale,
   parseCanvas,
   pixels,
   pollOrder,
+  projectColor,
+  projectHue,
   record,
   redo,
   toBoard,
   toScreen,
+  treeLines,
+  treeRoute,
   undo,
   visible,
   withMoves,
@@ -50,15 +59,16 @@ const win = (key: string, project: string, x: number, y: number, extra: Partial<
   ...extra,
 });
 
-function board(windows: CanvasWindow[]): Canvas {
+function board(windows: CanvasWindow[], tree: Record<string, { color: number; parent?: string }> = {}): Canvas {
   const projects = [...new Set(windows.map((w) => w.project))];
-  return { as_of_ms: 1, windows, frames: projects.map((p) => frameAround(p, windows.filter((w) => w.project === p))!) };
+  return { as_of_ms: 1, windows, frames: projects.map((p) => frameAround(p, windows.filter((w) => w.project === p), tree[p])!) };
 }
 
 describe("frames", () => {
   test("a frame is its windows' bounds with 2 columns each side, 3 rows above, and 1 below", () => {
     const frame = frameAround("muxscope", [win("a", "muxscope", 10, 20), win("b", "muxscope", 94, 20)]);
-    expect(frame).toEqual({ project: "muxscope", state: "ready", x: 8, y: 17, w: 168, h: 28 });
+    expect(frame).toEqual({ project: "muxscope", state: "ready", color: 0, x: 8, y: 17, w: 168, h: 28 });
+    expect(frameAround("muxscope", [win("a", "muxscope", 10, 20)], { color: 7, parent: "hub" })).toMatchObject({ color: 7, parent: "hub" });
   });
 
   test("takes its most urgent window's state", () => {
@@ -82,10 +92,10 @@ describe("frames", () => {
     expect(withMoves(canvas, new Map([["b", { x: 86, y: 3 }]]))).toBe(canvas);
   });
 
-  test("moving a whole frame moves it by the same amount", () => {
-    const canvas = board([win("a", "muxscope", 2, 3), win("b", "muxscope", 86, 3)]);
+  test("moving a whole frame moves it by the same amount, in its color and under its parent", () => {
+    const canvas = board([win("a", "muxscope", 2, 3), win("b", "muxscope", 86, 3)], { muxscope: { color: 9, parent: "hub" } });
     const moved = withMoves(canvas, new Map(canvas.windows.map((w) => [w.key, { x: w.x + 10, y: w.y + 5 }])));
-    expect(moved.frames[0]).toMatchObject({ x: 10, y: 5, w: canvas.frames[0].w, h: canvas.frames[0].h });
+    expect(moved.frames[0]).toEqual({ project: "muxscope", state: "ready", color: 9, parent: "hub", x: 10, y: 5, w: canvas.frames[0].w, h: canvas.frames[0].h });
   });
 
   test("reads a canvas, leaving out windows it cannot place", () => {
@@ -96,11 +106,19 @@ describe("frames", () => {
         { key: "k2", x: "no", y: 0, w: 80, h: 24 },
         { title: "no key", x: 0, y: 0, w: 80, h: 24 },
       ],
-      frames: [{ project: "p", state: "attention", x: -2, y: 0, w: 84, h: 28 }],
+      frames: [
+        { project: "p", state: "attention", color: 4, parent: "hub", x: -2, y: 0, w: 84, h: 28 },
+        { project: "hub", state: "ready", color: 0, x: 0, y: -40, w: 84, h: 28 },
+        { project: "odd", state: "ready", color: 13, x: 0, y: 40, w: 84, h: 28 },
+        { project: "none", state: "ready", color: "red", x: 0, y: 80, w: 84, h: 28 },
+      ],
     });
     expect(canvas?.windows.map((w) => w.key)).toEqual(["k1"]);
     expect(canvas?.windows[0]).toMatchObject({ terminal: false, topic: undefined, parent: undefined, peek: [{ owner: true, text: "hi" }] });
-    expect(canvas?.frames[0].state).toBe("attention");
+    expect(canvas?.frames[0]).toEqual({ project: "p", state: "attention", color: 4, parent: "hub", x: -2, y: 0, w: 84, h: 28 });
+    // The Master's frame has no parent; a color outside 0 to 11 wraps, and one that is not a whole number is the first.
+    expect(canvas?.frames[1]).not.toHaveProperty("parent");
+    expect(canvas?.frames.slice(2).map((f) => f.color)).toEqual([1, 0]);
     expect(parseCanvas({ windows: [] })).toBeUndefined();
   });
 });
@@ -171,6 +189,95 @@ describe("screens to read", () => {
   test("at most the limit", () => {
     const many = Array.from({ length: 40 }, (_, i) => win(`w${i}`, "p", (i % 8) * 20, Math.floor(i / 8) * 10));
     expect(pollOrder(many, { x: 0, y: 0, zoom: 0.5 }, viewport)).toHaveLength(24);
+  });
+});
+
+describe("project colors", () => {
+  test("hue is 45 + 30 × color degrees, around the wheel", () => {
+    expect(Array.from({ length: PROJECT_COLORS }, (_, color) => projectHue(color))).toEqual([45, 75, 105, 135, 165, 195, 225, 255, 285, 315, 345, 15]);
+    expect(projectHue(12)).toBe(45);
+    expect(projectHue(-1)).toBe(15);
+  });
+
+  test("HSL to hex", () => {
+    expect(hslHex(0, 1, 0.5)).toBe("#ff0000");
+    expect(hslHex(120, 1, 0.5)).toBe("#00ff00");
+    expect(hslHex(240, 1, 0.25)).toBe("#000080");
+    expect(hslHex(360 + 45, 0.7, 0.62)).toBe(hslHex(45, 0.7, 0.62));
+    expect(hslHex(0, 0, 0.5)).toBe("#808080");
+  });
+
+  test("each theme starts from its own saturation and lightness", () => {
+    // Blue reads in both themes as it is.
+    expect(projectColor(6, true)).toBe(hslHex(225, 0.7, 0.62));
+    expect(projectColor(6, false)).toBe(hslHex(225, 0.65, 0.42));
+    expect(projectColor(6, true)).toBe("#5a7ce2");
+    expect(projectColor(6, false)).toBe("#2548b1");
+  });
+
+  test("hues that would not read are darkened on a light board and lightened on a dark one", () => {
+    // Amber at 42% is too light for a light board, so it goes darker with its hue and saturation kept.
+    const amber = projectColor(0, false);
+    expect(amber).not.toBe(hslHex(45, 0.65, 0.42));
+    expect(contrast(amber, PROJECT_TONES.light.ground)).toBeGreaterThanOrEqual(PROJECT_CONTRAST);
+    expect([0.29, 0.3, 0.31].map((l) => hslHex(45, 0.65, l))).toContain(amber);
+    // Violet at 62% is too dark for a dark board.
+    const violet = projectColor(7, true);
+    expect(contrast(hslHex(255, 0.7, 0.62), PROJECT_TONES.dark.ground)).toBeLessThan(PROJECT_CONTRAST);
+    expect(contrast(violet, PROJECT_TONES.dark.ground)).toBeGreaterThanOrEqual(PROJECT_CONTRAST);
+  });
+
+  test("every color reads on its theme's board, and each is its own", () => {
+    for (const dark of [true, false]) {
+      const shown = Array.from({ length: PROJECT_COLORS }, (_, color) => projectColor(color, dark));
+      for (const color of shown) expect(contrast(color, (dark ? PROJECT_TONES.dark : PROJECT_TONES.light).ground)).toBeGreaterThanOrEqual(PROJECT_CONTRAST);
+      expect(new Set(shown).size).toBe(PROJECT_COLORS);
+    }
+    expect(projectColor(12, true)).toBe(projectColor(0, true));
+  });
+});
+
+describe("the tree", () => {
+  const frame = (project: string, x: number, y: number, extra: Partial<CanvasFrame> = {}): CanvasFrame => ({ project, state: "ready", color: 0, x, y, w: 84, h: 28, ...extra });
+
+  test("an elbow down from the parent's bottom middle, halfway, across, and down into the child's top middle", () => {
+    const route = treeRoute(pixels({ x: 0, y: 0, w: 84, h: 28 }), pixels({ x: -50, y: 38, w: 84, h: 28 }));
+    expect(route).toEqual({ d: "M 336 448 V 528 H -64 V 608", from: { x: 336, y: 448 }, to: { x: -64, y: 608 } });
+    // Straight down when the child is right under it.
+    expect(treeRoute(pixels({ x: 0, y: 0, w: 84, h: 28 }), pixels({ x: 0, y: 38, w: 84, h: 28 })).d).toBe("M 336 448 V 528 H 336 V 608");
+  });
+
+  test("a child dragged above its parent is still joined halfway between them", () => {
+    const route = treeRoute(pixels({ x: 0, y: 100, w: 84, h: 28 }), pixels({ x: 200, y: 0, w: 84, h: 28 }));
+    expect(route).toEqual({ d: "M 336 2048 V 1024 H 1936 V 0", from: { x: 336, y: 2048 }, to: { x: 1936, y: 0 } });
+  });
+
+  test("a line from each frame to its parent on the board, in the parent's color", () => {
+    const frames = [
+      frame("hub", 100, 0, { color: 3 }),
+      frame("shop", 0, 38, { color: 6, parent: "hub" }),
+      frame("dot", 200, 38, { color: 9, parent: "hub" }),
+      frame("gone", 300, 38, { parent: "elsewhere" }),
+      frame("self", 400, 38, { parent: "self" }),
+      frame("", 500, 38, { parent: "hub" }),
+      frame("under", 0, 76, { color: 1, parent: "" }),
+    ];
+    const lines = treeLines(frames);
+    expect(lines.map((l) => [l.parent, l.child, l.color])).toEqual([
+      ["hub", "shop", 3],
+      ["hub", "dot", 3],
+      ["hub", "", 3],
+      ["", "under", 0],
+    ]);
+    expect(lines[0]).toMatchObject(treeRoute(pixels(frames[0]), pixels(frames[1])));
+  });
+
+  test("follows a frame while it is dragged", () => {
+    const canvas = board([win("m", "hub", 102, 3), win("a", "shop", 2, 41), win("b", "shop", 86, 41)], { hub: { color: 0 }, shop: { color: 6, parent: "hub" } });
+    const [before] = treeLines(canvas.frames);
+    const moved = withMoves(canvas, new Map([["a", { x: 2, y: 61 }], ["b", { x: 86, y: 61 }]]));
+    const [after] = treeLines(moved.frames);
+    expect(after).toMatchObject({ parent: "hub", child: "shop", color: 0, from: before.from, to: { x: before.to.x, y: before.to.y + 20 * CELL_H } });
   });
 });
 

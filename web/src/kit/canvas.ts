@@ -1,7 +1,9 @@
-// The canvas: every live agent as a window on a board, one frame per project.
-// The server lays it out in terminal cells; the client draws it, moves it
-// while the owner drags, and keeps the owner's moves to undo.
+// The canvas: every live agent as a window on a board, one frame per project,
+// the frames a tree under the Master's. The server lays it out in terminal
+// cells; the client draws it, moves it while the owner drags, and keeps the
+// owner's moves to undo.
 import { arr, bool, num, obj, str } from "./models";
+import { contrast } from "./screen";
 import type * as Wire from "./wire";
 
 export type Canvas = Wire.Canvas;
@@ -73,7 +75,18 @@ function parseFrame(value: unknown): CanvasFrame | undefined {
   const project = str(v.project);
   const [x, y, w, h] = [num(v.x), num(v.y), num(v.w), num(v.h)];
   if (project === undefined || x === undefined || y === undefined || w === undefined || h === undefined) return undefined;
-  return { project, state: FRAME_STATES.includes(v.state as FrameState) ? (v.state as FrameState) : "unknown", x, y, w, h };
+  const color = num(v.color);
+  const parent = str(v.parent);
+  return {
+    project,
+    state: FRAME_STATES.includes(v.state as FrameState) ? (v.state as FrameState) : "unknown",
+    color: color !== undefined && Number.isInteger(color) ? ((color % PROJECT_COLORS) + PROJECT_COLORS) % PROJECT_COLORS : 0,
+    ...(parent !== undefined && { parent }),
+    x,
+    y,
+    w,
+    h,
+  };
 }
 
 /** The `canvas` reply; windows and frames that cannot be placed are left out. */
@@ -127,13 +140,18 @@ export function bounds(rects: Rect[]): Rect | undefined {
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
-/** A project's frame around its windows, as the server draws it: 2 columns each side, 3 rows above, 1 below. */
-export function frameAround(project: string, windows: CanvasWindow[]): CanvasFrame | undefined {
+/**
+ * A project's frame around its windows, as the server draws it: 2 columns
+ * each side, 3 rows above, 1 below; its color and place in the tree as `like`'s.
+ */
+export function frameAround(project: string, windows: CanvasWindow[], like?: Pick<CanvasFrame, "color" | "parent">): CanvasFrame | undefined {
   const box = bounds(windows);
   if (!box) return undefined;
   return {
     project,
     state: frameState(windows.map((w) => w.state)),
+    color: like?.color ?? 0,
+    ...(like?.parent !== undefined && { parent: like.parent }),
     x: box.x - FRAME_PAD.left,
     y: box.y - FRAME_PAD.top,
     w: box.w + FRAME_PAD.left + FRAME_PAD.right,
@@ -143,7 +161,8 @@ export function frameAround(project: string, windows: CanvasWindow[]): CanvasFra
 
 /**
  * The canvas with these windows moved: their frames are drawn again around
- * them, and every other frame stays as the server sent it.
+ * them, keeping their colors and parents, and every other frame stays as the
+ * server sent it.
  */
 export function withMoves(canvas: Canvas, moves: ReadonlyMap<string, Point>): Canvas {
   if (!moves.size) return canvas;
@@ -155,7 +174,7 @@ export function withMoves(canvas: Canvas, moves: ReadonlyMap<string, Point>): Ca
     return { ...w, x: to.x, y: to.y };
   });
   if (!moved.size) return canvas;
-  const frames = canvas.frames.map((f) => (moved.has(f.project) ? (frameAround(f.project, windows.filter((w) => w.project === f.project)) ?? f) : f));
+  const frames = canvas.frames.map((f) => (moved.has(f.project) ? (frameAround(f.project, windows.filter((w) => w.project === f.project), f) ?? f) : f));
   for (const project of moved) {
     if (frames.some((f) => f.project === project)) continue;
     const frame = frameAround(project, windows.filter((w) => w.project === project));
@@ -271,6 +290,107 @@ export function pollOrder(windows: CanvasWindow[], view: View, viewport: Size, s
     .sort((a, b) => Number(b.first) - Number(a.first) || a.far - b.far)
     .slice(0, limit)
     .map((w) => w.topic);
+}
+
+// MARK: Project colors
+
+/** Projects' colors run 0 to 11. */
+export const PROJECT_COLORS = 12;
+
+/** A project's hue in degrees: 45 + 30 × its color. */
+export function projectHue(color: number): number {
+  return (((45 + 30 * color) % 360) + 360) % 360;
+}
+
+/** `#rrggbb` for a hue in degrees, saturation and lightness 0 to 1. */
+export function hslHex(h: number, s: number, l: number): string {
+  const hue = ((h % 360) + 360) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = l - c / 2;
+  const sector = Math.floor(hue / 60);
+  const [r, g, b] = [
+    [c, x, 0],
+    [x, c, 0],
+    [0, c, x],
+    [0, x, c],
+    [x, 0, c],
+    [c, 0, x],
+  ][sector];
+  return "#" + [r, g, b].map((v) => Math.round((v + m) * 255).toString(16).padStart(2, "0")).join("");
+}
+
+/** Borders and labels in a project's color read at least this well on the board. */
+export const PROJECT_CONTRAST = 4.5;
+
+/**
+ * Each theme's project colors: the saturation and lightness they start from,
+ * the ground they must read on (the theme's raised paper), and which way the
+ * lightness moves until they do.
+ */
+export const PROJECT_TONES = {
+  light: { s: 0.65, l: 0.42, ground: "#ececf3", step: -0.01 },
+  dark: { s: 0.7, l: 0.62, ground: "#0d0b19", step: 0.01 },
+} as const;
+
+const projectColors = new Map<string, string>();
+
+/**
+ * A project's color in this theme, `#rrggbb`: its hue at the theme's
+ * saturation and lightness, darker on a light board (or lighter on a dark one)
+ * where that hue would not read there, as yellows and greens on a light one.
+ */
+export function projectColor(color: number, dark: boolean): string {
+  const hue = projectHue(color);
+  const id = `${hue}:${dark}`;
+  let shown = projectColors.get(id);
+  if (!shown) {
+    const tone = dark ? PROJECT_TONES.dark : PROJECT_TONES.light;
+    let l = tone.l;
+    shown = hslHex(hue, tone.s, l);
+    while (contrast(shown, tone.ground) < PROJECT_CONTRAST && l > 0.05 && l < 0.95) {
+      l += tone.step;
+      shown = hslHex(hue, tone.s, l);
+    }
+    projectColors.set(id, shown);
+  }
+  return shown;
+}
+
+// MARK: The tree
+
+export interface TreeLine {
+  /** The parent frame's project. */
+  parent: string;
+  child: string;
+  /** The parent's color, which the line is drawn in. */
+  color: number;
+  /** An SVG path, in board pixels. */
+  d: string;
+  from: Point;
+  to: Point;
+}
+
+/**
+ * An elbow from the middle of the parent's bottom edge down halfway to the
+ * child's top, across, and down into the middle of the child's top edge
+ * (board pixels). A child above its parent is joined the same way, so the
+ * line runs up instead.
+ */
+export function treeRoute(parent: Rect, child: Rect): Pick<TreeLine, "d" | "from" | "to"> {
+  const from = { x: parent.x + parent.w / 2, y: parent.y + parent.h };
+  const to = { x: child.x + child.w / 2, y: child.y };
+  const middle = (from.y + to.y) / 2;
+  return { d: `M ${from.x} ${from.y} V ${middle} H ${to.x} V ${to.y}`, from, to };
+}
+
+/** A line from each frame to its parent frame, where that is on the board. */
+export function treeLines(frames: CanvasFrame[]): TreeLine[] {
+  const byProject = new Map(frames.map((f) => [f.project, f]));
+  return frames.flatMap((f) => {
+    const parent = f.parent !== undefined && f.parent !== f.project ? byProject.get(f.parent) : undefined;
+    return parent ? [{ parent: parent.project, child: f.project, color: parent.color, ...treeRoute(pixels(parent), pixels(f)) }] : [];
+  });
 }
 
 // MARK: Edges
