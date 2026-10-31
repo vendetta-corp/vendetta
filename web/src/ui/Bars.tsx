@@ -102,7 +102,7 @@ export function Dots() {
   );
 }
 
-/** The agent's working state: one line with the plan's progress and the tool call in flight, expanding to the whole plan. */
+/** The agent's working state: one line with the plan's progress and the tool call in flight, or the last one made, expanding to the whole plan. */
 export function WorkingBar({ status, tools = [], accessory }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode }) {
   const [expanded, setExpanded] = useState<boolean>(() => readLocal("workingBarExpanded", false));
   const summary = status?.plan;
@@ -134,7 +134,7 @@ export function WorkingBar({ status, tools = [], accessory }: { status?: Message
               {current && <span className="working__step">{current.text}</span>}
             </>
           )}
-          {tool && <ToolLine className="working__tool" name={tool.call.name} detail={tool.call.detail} more={tool.more} title={tools.map(toolText).join("\n")} />}
+          {tool && <ToolLine className="working__tool" name={tool.call.name} detail={tool.call.detail} more={tool.more} done={tool.call.done} title={tools.map(toolText).join("\n")} />}
           {plan && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
         </button>
         {accessory}

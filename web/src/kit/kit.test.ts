@@ -647,6 +647,13 @@ describe("tools in flight", () => {
     expect("tools" in fromWireTopic({ ...base, tools: [] })).toBe(false);
   });
 
+  it("keeps a finished call's done only when the server says true", () => {
+    const base = topic("t1", "tests", "running", "g1");
+    expect(fromWireTopic({ ...base, tools: [{ ...read, done: true }] }).tools).toEqual([{ ...read, done: true }]);
+    expect(fromWireTopic({ ...base, tools: [{ ...read, done: false }] }).tools).toEqual([read]);
+    expect(fromWireTopic({ ...base, tools: [{ ...read, done: "yes" }] as unknown as Wire.ToolCall[] }).tools).toEqual([read]);
+  });
+
   it("follows a running chat's calls through snapshots and topic events", () => {
     let state = step(chat.emptyState(), { ...snapshot, topics: [{ ...topic("t1", "tests", "running", "g1"), tools: [bash] }, topic("t3", "cart", "idle", "g2")] });
     const messages = state.messages.t1;
@@ -675,6 +682,14 @@ describe("tools in flight", () => {
     expect(currentTool([bash, read])).toEqual({ call: read, more: 1 });
     expect(toolText(bash)).toBe("Bash(cargo test)");
     expect(toolText({ name: "Glob" })).toBe("Glob");
+  });
+
+  it("shows the turn's last call, done, alone, and counts only calls in flight", () => {
+    const done = { ...read, done: true as const };
+    expect(currentTool([done])).toEqual({ call: done, more: 0 });
+    // A call in flight always comes first, and a done one is never counted.
+    expect(currentTool([bash, done])).toEqual({ call: bash, more: 0 });
+    expect(currentTool([done, bash, read])).toEqual({ call: read, more: 1 });
   });
 });
 
