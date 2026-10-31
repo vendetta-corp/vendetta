@@ -202,6 +202,8 @@ export class AppStore {
   canvasSelected?: string;
   /** The rows this client draws Chat view windows at, by key, sent with every read and move. */
   canvasSizes: ReadonlyMap<string, number> = new Map();
+  /** The rows the board in hand was read with, so a board just opened can tell it is laid out with its chats' heights. */
+  canvasReadWith?: ReadonlyMap<string, number>;
   /** Whether the canvas shows every recent ended conversation too; this browser's choice. */
   canvasExited: boolean = readLocal<unknown>("canvasExited", false) === true;
   private canvasRead?: Promise<void>;
@@ -472,6 +474,7 @@ export class AppStore {
     this.history = undefined;
     this.overview = undefined;
     this.canvas = undefined;
+    this.canvasReadWith = undefined;
     this.canvasMoves = new Map();
     this.projects = undefined;
     this.dropCommands();
@@ -1370,10 +1373,14 @@ export class AppStore {
     this.canvasRead = (async () => {
       do {
         this.canvasStale = false;
+        const sizes = this.canvasSizes;
         const outcome = await this.call("agents", "canvas", this.canvasArgs(), 20);
         if (outcome.kind === "done") {
           const canvas = parseCanvas(outcome.value);
-          this.canvas = canvas ?? this.canvas;
+          if (canvas) {
+            this.canvas = canvas;
+            this.canvasReadWith = sizes;
+          }
           this.canvasError = canvas ? undefined : "The server sent a canvas this client cannot read";
         } else this.canvasError = outcome.message;
         this.changed();

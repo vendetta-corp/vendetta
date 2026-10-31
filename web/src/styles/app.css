@@ -4530,6 +4530,10 @@ html.on-canvas body,
 .canvas__board[data-moving] {
   will-change: transform;
 }
+/* Laid out but not drawn until its chats' heights are in, so it never resizes as it appears. */
+.canvas__viewport[data-loading] .canvas__board {
+  visibility: hidden;
+}
 .canvas__state {
   position: absolute;
   inset: 0;

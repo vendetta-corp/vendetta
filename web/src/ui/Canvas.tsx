@@ -21,6 +21,7 @@ import {
   type Rect,
   type Size,
   type View,
+  LAYOUT_WAIT_MS,
   ZOOM_STEP,
   cellDelta,
   centreOn,
@@ -30,9 +31,11 @@ import {
   edgeRoute,
   edges,
   chatRows,
+  chatWindows,
   fit,
   fromMap,
   glance,
+  laidOut,
   mapScale,
   movable,
   pixels,
@@ -119,9 +122,7 @@ function CanvasScreen() {
             <Empty title="The canvas is unavailable">{error}</Empty>
           </div>
         ) : (
-          <div className="canvas__state" role="status" aria-label="Reading the canvas">
-            <Spinner size={20} label="Reading the canvas" />
-          </div>
+          <CanvasLoading />
         )}
         {!panel && (
           <div className="canvas__overlay canvas__corner">
@@ -135,6 +136,15 @@ function CanvasScreen() {
         </aside>
       )}
     </main>
+  );
+}
+
+/** The board's quiet loader, while it is read and laid out. */
+function CanvasLoading() {
+  return (
+    <div className="canvas__state" role="status" aria-label="Reading the canvas">
+      <Spinner size={20} label="Reading the canvas" />
+    </div>
   );
 }
 
@@ -225,17 +235,40 @@ function Board({ canvas }: { canvas: Canvas }) {
   useEffect(() => {
     store.canvasSelected = selected;
   }, [selected]);
+  const [drag, setDrag] = useState<Drag>();
+  const [moves, setMoves] = useState<Moves>(NO_MOVES);
+  const [confirm, setConfirm] = useState<Confirmation>();
+  const [menu, setMenu] = useState<MenuRequest>();
+  const [tidying, setTidying] = useState(false);
+  /** Whether the board shows: not until it is laid out with its chats' heights, and from then on. */
+  const [shows, setShows] = useState(false);
+  const latest = useRef({ canvas, view, size, selected, moves, mode, shows });
+  latest.current = { canvas, view, size, selected, moves, mode, shows };
 
   // The rows each Chat view window needs, sent with every read once they settle; Terminal view windows are 24.
   const rows = useRef(new Map(store.canvasSizes));
   const rowsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /**
+   * Opening, the board stays hidden until it is laid out once with every
+   * chat's height and the fonts they are measured in, so it never resizes as
+   * it appears; a slow or failed read shows it anyway, `LAYOUT_WAIT_MS` after
+   * the first. Nothing hides it again.
+   */
+  const showWhenLaidOut = useCallback(() => {
+    const { canvas, mode, shows } = latest.current;
+    if (shows || document.fonts.status !== "loaded") return;
+    const chats = chatWindows(canvas.windows, mode, (topic) => !!store.view.topics[topic]);
+    if (laidOut(chats, rows.current, store.canvasSizes, store.canvasReadWith)) setShows(true);
+  }, []);
   const settleRows = useCallback(() => {
     clearTimeout(rowsTimer.current);
     rowsTimer.current = setTimeout(() => {
       rowsTimer.current = undefined;
       store.setCanvasSizes(new Map(rows.current));
+      // Rows that came back to those sent start no read, and may leave it laid out already.
+      showWhenLaidOut();
     }, 300);
-  }, []);
+  }, [showWhenLaidOut]);
   const reportRows = useCallback(
     (key: string, count: number) => {
       if (rows.current.get(key) === count) return;
@@ -244,12 +277,27 @@ function Board({ canvas }: { canvas: Canvas }) {
     },
     [settleRows],
   );
-  useEffect(() => {
-    const keep = new Set(mode === "chat" ? canvas.windows.filter((w) => w.topic && store.view.topics[w.topic]).map((w) => w.key) : []);
+  // Before the board can show: rows of windows no longer showing a chat go.
+  useLayoutEffect(() => {
+    const keep = new Set(chatWindows(canvas.windows, mode, (topic) => !!store.view.topics[topic]));
     let changed = false;
     for (const key of rows.current.keys()) if (!keep.has(key)) changed = rows.current.delete(key) || changed;
     if (changed) settleRows();
   }, [canvas, mode, settleRows]);
+  // Its chats have measured themselves by now; after every read, it may be laid out.
+  useLayoutEffect(() => {
+    if (!shows) showWhenLaidOut();
+  });
+  useEffect(() => {
+    if (shows) return;
+    // Fonts that load change the chats' heights, which then settle again before it can show.
+    document.fonts.addEventListener("loadingdone", settleRows);
+    const timer = setTimeout(() => setShows(true), LAYOUT_WAIT_MS);
+    return () => {
+      document.fonts.removeEventListener("loadingdone", settleRows);
+      clearTimeout(timer);
+    };
+  }, [shows, settleRows]);
   // Leaving the board sends what was still settling.
   useEffect(
     () => () => {
@@ -260,13 +308,6 @@ function Board({ canvas }: { canvas: Canvas }) {
     },
     [],
   );
-  const [drag, setDrag] = useState<Drag>();
-  const [moves, setMoves] = useState<Moves>(NO_MOVES);
-  const [confirm, setConfirm] = useState<Confirmation>();
-  const [menu, setMenu] = useState<MenuRequest>();
-  const [tidying, setTidying] = useState(false);
-  const latest = useRef({ canvas, view, size, selected, moves, mode });
-  latest.current = { canvas, view, size, selected, moves, mode };
 
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** Moves the view; while it keeps moving the board is one layer, and drawn sharp again once it stops. */
@@ -358,9 +399,10 @@ function Board({ canvas }: { canvas: Canvas }) {
     },
     [setView],
   );
-  useEffect(() => {
-    if (!view && size.w && size.h) fitAll(false);
-  }, [view, size, fitAll]);
+  // Fitted to the board as it shows, laid out, before it is drawn.
+  useLayoutEffect(() => {
+    if (!view && shows && size.w && size.h) fitAll(false);
+  }, [view, shows, size, fitAll]);
 
   const shown = useMemo(() => {
     if (!drag || (!drag.dx && !drag.dy)) return canvas;
@@ -486,7 +528,7 @@ function Board({ canvas }: { canvas: Canvas }) {
    * its menu.
    */
   const onPointerDown = (event: React.PointerEvent) => {
-    if (event.button !== 0 || !view || !within(event)) return;
+    if (event.button !== 0 || !view || !shows || !within(event)) return;
     const target = event.target as HTMLElement;
     if (target.closest(".canvas__overlay, [data-handle], button, a, textarea, input")) return;
     const key = target.closest<HTMLElement>("[data-window]")?.dataset.window;
@@ -523,6 +565,7 @@ function Board({ canvas }: { canvas: Canvas }) {
         return;
       }
       event.preventDefault();
+      if (!latest.current.shows) return;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
       if (event.ctrlKey || event.metaKey) {
         const rect = el.getBoundingClientRect();
@@ -539,7 +582,7 @@ function Board({ canvas }: { canvas: Canvas }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (event.defaultPrevented || target.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], .menu-layer")) return;
+      if (event.defaultPrevented || !latest.current.shows || target.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], .menu-layer")) return;
       const command = event.ctrlKey || event.metaKey;
       if (command && event.key.toLowerCase() === "z" && !event.altKey) {
         event.preventDefault();
@@ -591,7 +634,7 @@ function Board({ canvas }: { canvas: Canvas }) {
   } as React.CSSProperties;
 
   return (
-    <div className="canvas__viewport" ref={viewport} style={style} onPointerDown={onPointerDown}>
+    <div className="canvas__viewport" ref={viewport} style={style} data-loading={shows ? undefined : ""} onPointerDown={onPointerDown}>
       <div className="canvas__board" ref={board} style={view ? ({ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`, "--px": 1 / view.zoom } as React.CSSProperties) : { visibility: "hidden" }}>
         <Frames frames={shown.frames} dark={dark} />
         <Tree frames={shown.frames} dark={dark} />
@@ -617,19 +660,23 @@ function Board({ canvas }: { canvas: Canvas }) {
         ))}
         <Labels frames={shown.frames} zoom={view?.zoom ?? 1} dark={dark} onGrab={grabFrame} onColors={openColors} />
       </div>
-      {!canvas.windows.length && (
-        <div className="canvas__state">
-          <Empty title="No agents are running">Start one with New agent; each shows here in its project’s frame.</Empty>
-        </div>
+      {!shows ? (
+        <CanvasLoading />
+      ) : (
+        !canvas.windows.length && (
+          <div className="canvas__state">
+            <Empty title="No agents are running">Start one with New agent; each shows here in its project’s frame.</Empty>
+          </div>
+        )
       )}
-      {selectedWindow && view && <Prompt key={selectedWindow.key} window={selectedWindow} rect={toScreen(view, pixels(selectedWindow))} size={size} />}
-      {view && (
+      {selectedWindow && view && shows && <Prompt key={selectedWindow.key} window={selectedWindow} rect={toScreen(view, pixels(selectedWindow))} size={size} />}
+      {view && shows && (
         <>
           <Toolbar mode={mode} onMode={(next) => store.setCanvasMode(next)} exited={exited} onExited={(on) => store.setCanvasExited(on)} zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={tidy} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
           <Minimap canvas={shown} view={view} size={size} dark={dark} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
         </>
       )}
-      <UsageMeter topic={selectedWindow?.topic ?? masterTopic} />
+      {shows && <UsageMeter topic={selectedWindow?.topic ?? masterTopic} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
       {noteMenu && <Menu items={[{ label: "Open schedule", icon: <CalendarClock size={15} />, onSelect: () => openSchedule(noteMenu.id) }]} at={noteMenu.at} onClose={closeNoteMenu} />}
       {colors && <ColorMenu project={colors.project} color={canvas.frames.find((f) => f.project === colors.project)?.color} at={colors.at} dark={dark} onClose={closeColors} />}
