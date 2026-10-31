@@ -550,6 +550,41 @@ final class CanvasGlideTests: XCTestCase {
     }
 }
 
+final class BoardLoadTests: XCTestCase {
+    let tall = [WireCanvasSize(key: "a", h: 40)]
+
+    func testABoardShowsOnceItsCanvasIsLaidOutWithTheHeightsItsChatsMake() {
+        // Nothing read since it opened: a canvas kept from before may be out of date.
+        XCTAssertFalse(BoardLoad(read: false, failed: false, measuring: false, sizes: [], laidOut: []).ready)
+        // Read, but a chat is still being measured.
+        XCTAssertFalse(BoardLoad(read: true, failed: false, measuring: true, sizes: [], laidOut: []).ready)
+        // Measured taller than the canvas was laid out: the read with these heights is still to come.
+        XCTAssertFalse(BoardLoad(read: true, failed: false, measuring: false, sizes: tall, laidOut: []).ready)
+        XCTAssertFalse(BoardLoad(read: true, failed: false, measuring: false, sizes: tall, laidOut: nil).ready)
+        XCTAssertFalse(
+            BoardLoad(read: true, failed: false, measuring: false, sizes: tall, laidOut: [WireCanvasSize(key: "a", h: 30)]).ready)
+        // Laid out with them.
+        XCTAssertTrue(BoardLoad(read: true, failed: false, measuring: false, sizes: tall, laidOut: tall).ready)
+        // Every window a terminal: no heights, and a canvas laid out with none.
+        XCTAssertTrue(BoardLoad(read: true, failed: false, measuring: false, sizes: [], laidOut: []).ready)
+    }
+
+    func testAFailedReadShowsWhatThereIsAtOnce() {
+        XCTAssertTrue(BoardLoad(read: true, failed: true, measuring: true, sizes: tall, laidOut: nil).ready)
+        // Only once a read since opening failed: an old failure says nothing of this one.
+        XCTAssertFalse(BoardLoad(read: false, failed: true, measuring: false, sizes: [], laidOut: []).ready)
+        XCTAssertEqual(BoardLoad.mostWait, 3)
+    }
+
+    func testTheHeightsCompareAsTheyAreSent() {
+        // Terminal heights are never sent, and heights are kept within the board's bounds.
+        let rows = ["a": 40, "b": CanvasLayout.terminalRows, "c": 9_999]
+        let sizes = WireCanvasSize.list(rows)
+        XCTAssertEqual(sizes, [WireCanvasSize(key: "a", h: 40), WireCanvasSize(key: "c", h: UInt32(CanvasLayout.mostRows))])
+        XCTAssertTrue(BoardLoad(read: true, failed: false, measuring: false, sizes: sizes, laidOut: WireCanvasSize.list(rows)).ready)
+    }
+}
+
 final class CanvasScreenOrderTests: XCTestCase {
     let camera = CanvasCamera(x: 0, y: 0, zoom: 1)
     let viewport = CanvasSize(w: 1600, h: 900)
