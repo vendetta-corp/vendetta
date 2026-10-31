@@ -94,6 +94,8 @@ actions! {
     Redo: "Redo what was undone" => ["U", "Ctrl+r"],
     Panel: "Show or hide the side panel: needs you, coming up, today, ended" => ["o"],
     Prompt: "Send the selected agent a message" => ["i"],
+    Actions: "The selected window's actions menu; right-click opens it too" => ["a", "Menu", "Shift+F10"],
+    Interrupt: "Interrupt the selected agent's running turn" => [],
 }
 
 use Action::*;
@@ -103,7 +105,7 @@ use Action::*;
 /// takes, and never reserve hint letters.
 const BOARD: &[Action] = &[
     PanLeft, PanDown, PanUp, PanRight, ZoomIn, ZoomOut, ZoomFit, MoveWindow, MoveFrame, Tidy, Undo,
-    Redo, Panel, Prompt,
+    Redo, Panel, Prompt, Actions, Interrupt,
 ];
 
 /// The tree's actions the overview takes too.
@@ -130,6 +132,7 @@ const SHARED: &[Action] = &[
     PreviewExit,
     Stop,
     Close,
+    Rename,
     Schedule,
     Quit,
     Abort,
@@ -203,6 +206,7 @@ fn parse(value: &str) -> Result<Binding> {
         "end" => KeyCode::End,
         "pageup" => KeyCode::PageUp,
         "pagedown" => KeyCode::PageDown,
+        "menu" => KeyCode::Menu,
         _ if rest.chars().count() == 1 => KeyCode::Char(rest.chars().next().unwrap()),
         _ => {
             let n = rest
@@ -450,6 +454,14 @@ impl Keys {
             .map(|(label, _)| label.as_str())
             .collect::<Vec<_>>()
             .join("/")
+    }
+
+    /// The first of `action`'s keys, for a hint with little room.
+    pub fn first_label(&self, action: Action) -> String {
+        self.bindings[&action]
+            .first()
+            .map(|(label, _)| label.clone())
+            .unwrap_or_default()
     }
 
     /// The keys for `action` that still act while text is typed: every one
@@ -742,7 +754,7 @@ mod tests {
         // Tree-only keys mean nothing on the board.
         assert_eq!(keys.board_action(char('/')), None);
         // Board letters stay hint prefixes in the tree.
-        for letter in ['m', 'u', 'z', 'o', 'i'] {
+        for letter in ['m', 'u', 'z', 'o', 'i', 'a'] {
             assert!(keys.prefixes.contains(letter), "{letter}");
         }
         // A board key may reuse a tree-only key, never one the board shares.
@@ -759,6 +771,47 @@ mod tests {
             "{error}"
         );
         assert!(toml::from_str::<Keys>("undo = ['z']").is_err());
+    }
+
+    #[test]
+    fn the_actions_menu_key_opens_on_the_board_only_and_is_configurable() {
+        let keys = Keys::default();
+        let plain = |code| KeyEvent::new(code, KeyModifiers::empty());
+        for event in [
+            plain(KeyCode::Char('a')),
+            plain(KeyCode::Menu),
+            KeyEvent::new(KeyCode::F(10), KeyModifiers::SHIFT),
+        ] {
+            assert_eq!(keys.board_action(event), Some(Action::Actions), "{event:?}");
+            assert_eq!(keys.action(event), None, "{event:?}");
+        }
+        assert_eq!(keys.label(Action::Actions), "a/Menu/Shift+F10");
+        assert_eq!(keys.board_action(plain(KeyCode::F(10))), None);
+        // `a` still starts tree hints; the board takes the tree's rename.
+        assert!(keys.prefixes.contains('a'));
+        assert_eq!(
+            keys.board_action(plain(KeyCode::Char('R'))),
+            Some(Action::Rename)
+        );
+        // Interrupt has no key until one is configured.
+        assert_eq!(keys.label(Action::Interrupt), "");
+        let keys: Keys = toml::from_str("actions = ['F2']\ninterrupt = ['I']").unwrap();
+        assert_eq!(
+            keys.board_action(plain(KeyCode::F(2))),
+            Some(Action::Actions)
+        );
+        assert_eq!(keys.board_action(plain(KeyCode::Char('a'))), None);
+        assert_eq!(
+            keys.board_action(plain(KeyCode::Char('I'))),
+            Some(Action::Interrupt)
+        );
+        // It never takes a key the overview already acts on.
+        for taken in ["x", "R", "i"] {
+            assert!(
+                toml::from_str::<Keys>(&format!("actions = ['{taken}']")).is_err(),
+                "{taken}"
+            );
+        }
     }
 
     #[test]

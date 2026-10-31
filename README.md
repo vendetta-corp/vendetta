@@ -441,6 +441,8 @@ to the tree as agents come and go.
 | i | Message the agent, with the same guards as the apps |
 | Shift+Enter | Type into its terminal, as in the preview, until pressed again |
 | S / x / s | Stop it / close its terminal / schedule it, confirmed as in the tree |
+| R | Rename the agent; every app shows the name |
+| a, Menu, Shift+F10 | The window's actions menu, each item with its key: Interrupt (only while it runs), Open, Message, Type, Rename, Schedule, Stop, Close |
 | m / M | Move the window / its whole frame: arrows move it, Shift+arrows further, Enter drops it, Esc puts it back |
 | T | Put every window back in the tree, after a confirmation |
 | u / U | Undo / redo your moves and tidies |
@@ -448,8 +450,9 @@ to the tree as agents come and go.
 | ? | The overview's keys |
 | Esc | Back, or close the popup |
 
-With the mouse, click to select, drag a window's title or a frame's header to
-move it, drag the board to pan, and use the wheel to pan (with Ctrl, to zoom).
+With the mouse, click to select, right-click a window for its actions menu,
+drag a window's title or a frame's header to move it, drag the board to pan,
+and use the wheel to pan (with Ctrl, to zoom).
 Clicking the minimap looks there. The worker keeps the layout for every client.
 
 From 160 columns a side panel lists what needs you, the next scheduled runs and

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The overview's canvas on an owned tmux server: fixture agents' frames in a
 tree under the Master, windows with their live terminals, a keyboard move the
-owned worker saves, undo, and the compact list."""
+owned worker saves, undo, the compact list, and a window's actions menu from
+its key and a right-click."""
 import contextlib
 import fcntl
 import json
@@ -293,6 +294,82 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         key('Escape')
         key('q')
         print('PASS a compact overview lists every agent instead of the board')
+
+        def right_click(title):
+            """An SGR right-click on the board's line that shows `title`, sent
+            into the owned chooser pane."""
+            lines = screen().split('\n')
+            row, column = next(((row, line.find(title)) for row, line in enumerate(lines)
+                                if title in line), (None, None))
+            assert row is not None, f'{title} is not on the board\n' + '\n'.join(lines)
+            sequence = f'\x1b[<2;{column + 1};{row + 1}'
+            tmux('send-keys', '-t', chooser, '-l', sequence + 'M')
+            tmux('send-keys', '-t', chooser, '-l', sequence + 'm')
+            time.sleep(0.16)
+
+        def menu_open():
+            return 'Open its pane' in screen()
+
+        # a opens the selected window's actions menu, with each item's key,
+        # and Esc closes it, staying on the overview.
+        open_chooser()
+        key('w')
+        wait_for(lambda: all(word in screen() for word in ('Canvas second', 'Canvas beta', 'Needs you')),
+                 'the overview did not reopen')
+        key('a')
+        menu = wait_for(lambda: s if menu_open() and 'Close its terminal' in (s := screen()) else None,
+                        'a did not open the actions menu')
+        for item in ('Interrupt', 'Message', 'Type into its terminal', 'Rename', 'Schedule', 'Stop'):
+            assert item in menu, (item, menu)
+        # Each item shows its configured key, as this config's F4 to type.
+        assert 'Type into its terminal      F4' in menu and 'Enter choose' in menu, menu
+        key('Escape')
+        wait_for(lambda: not menu_open(), 'Esc did not close the actions menu')
+        assert 'Needs you' in screen(), 'Esc in the menu left the overview'
+        # Shift+F10 opens it too; Down and Enter run Message, as i does.
+        key('S-F10')
+        wait_for(menu_open, 'Shift+F10 did not open the actions menu')
+        key('Down')
+        key('Enter')
+        wait_for(lambda: 'Message Canvas first' in screen() and not menu_open(),
+                 "the menu's Message did not open the message box")
+        key('Escape')
+        wait_for(lambda: 'Message Canvas first' not in screen(), 'Esc did not close the message box')
+        print('PASS a and Shift+F10 open the actions menu, Esc closes it, and Message runs from it')
+
+        # A right-click on a window selects it and opens its menu, whose
+        # item keys act on that window.
+        right_click('Canvas beta')
+        wait_for(menu_open, 'a right-click did not open the actions menu')
+        key('i')
+        wait_for(lambda: 'Message Canvas beta' in screen(), "the right-clicked window's menu did not message it")
+        key('Escape')
+        wait_for(lambda: 'Message Canvas beta' not in screen(), 'Esc did not close the message box')
+        # Rename asks for the agent's name over the overview; Esc keeps it.
+        right_click('Canvas beta')
+        wait_for(menu_open, 'a right-click did not reopen the actions menu')
+        key('R')
+        wait_for(lambda: 'Rename agent' in screen() and 'Canvas beta█' in screen(),
+                 "the menu's Rename did not ask for the agent's name")
+        key('Escape')
+        wait_for(lambda: 'Rename agent' not in screen() and 'Needs you' in screen(),
+                 'Esc did not return from the rename to the overview')
+        # Interrupt goes through the worker: the running fixture takes Ctrl+C
+        # in its own pane, ending it.
+        right_click('Canvas second')
+        wait_for(menu_open, 'a right-click did not open the running agent\'s menu')
+        key('Up')
+        key('Enter')
+        wait_for(lambda: 'Interrupted Canvas second.' in screen(), 'Interrupt did not reach the running agent')
+        wait_for(lambda: second not in tmux('list-panes', '-a', '-F', '#{pane_id}').split(),
+                 "the interrupted fixture's pane is still running")
+        # Open, picked when the menu opens, opens the window's own pane.
+        right_click('Canvas beta')
+        wait_for(menu_open, 'a right-click did not open the actions menu again')
+        key('Enter')
+        wait_for(lambda: tmux('display-message', '-p', '-c', client_name, '#{pane_id}') == beta,
+                 "the menu's Open did not open the window's pane")
+        print('PASS a right-click opens a window\'s menu; Interrupt and Open reach its exact agent')
     finally:
         stack.close()
         # Detach the owned client before terminating only this unique test server.

@@ -1105,6 +1105,52 @@ impl Canvas {
         }
     }
 
+    /// A right-click selects the window under it, whose actions menu opens
+    /// there; the minimap, a frame, the empty board, and a move or drag in
+    /// progress take none.
+    pub(crate) fn context(&mut self, column: u16, row: u16) -> bool {
+        let position = Position::new(column, row);
+        let on_map = self.map.get().is_some_and(|map| {
+            let inner = map.inner;
+            Rect::new(
+                inner.x.saturating_sub(1),
+                inner.y.saturating_sub(1),
+                inner.width + 2,
+                inner.height + 2,
+            )
+            .contains(position)
+        });
+        if on_map
+            || self.moving.is_some()
+            || self.drag.is_some()
+            || !self.area.get().contains(position)
+        {
+            return false;
+        }
+        let Some(key) = self
+            .window_at(column, row)
+            .map(|(window, _)| window.key.clone())
+        else {
+            return false;
+        };
+        self.select(&key);
+        true
+    }
+
+    /// Where the selected window shows on screen, within the board.
+    pub(crate) fn selected_area(&self) -> Option<Rect> {
+        let window = self.selected()?;
+        let (area, view) = (self.area.get(), self.view.get());
+        let span = view.screen(area, window.cells());
+        let size = Rect::new(
+            0,
+            0,
+            span.width().clamp(1, 2000) as u16,
+            span.height().clamp(1, 1000) as u16,
+        );
+        Some(clip(size, span, area)).filter(|shown| !shown.is_empty())
+    }
+
     fn center_on_map(&self, column: u16, row: u16) {
         let Some(map) = self.map.get() else {
             return;
@@ -2618,5 +2664,46 @@ mod tests {
         );
         let after = canvas.view.get();
         assert_eq!((after.x, after.y), (before.x - 10.0, before.y - 2.0));
+    }
+
+    #[test]
+    fn a_right_click_selects_the_window_under_it_and_nothing_else() {
+        let mut canvas = canvas();
+        let shots = HashMap::new();
+        render(&canvas, 260, 60, &shots);
+        let (area, view) = (canvas.area.get(), canvas.view.get());
+        let span = |canvas: &Canvas, key: &str| {
+            let window = canvas.windows.iter().find(|w| w.key == key).unwrap();
+            view.screen(area, window.cells())
+        };
+        let (api, master, shop) = (span(&canvas, "b"), span(&canvas, "m"), span(&canvas, "a"));
+        assert_eq!(canvas.selected().unwrap().key, "a");
+        // Inside the API window's body, well below its title.
+        let (column, row) = (api.x0 as u16 + 10, api.y0 as u16 + 6);
+        assert!(canvas.context(column, row));
+        assert_eq!(canvas.selected().unwrap().key, "b");
+        assert_eq!(
+            canvas.selected_area(),
+            Some(Rect::new(
+                api.x0 as u16,
+                api.y0 as u16,
+                api.width() as u16,
+                api.height() as u16
+            ))
+        );
+        // The Master's title row counts too.
+        assert!(canvas.context(master.x0 as u16 + 3, master.y0 as u16));
+        assert_eq!(canvas.selected().unwrap().key, "m");
+        // The empty board below every frame, a frame's header, and the
+        // minimap take no menu and keep the selection.
+        assert!(!canvas.context(10, 50));
+        assert!(!canvas.context(shop.x0 as u16 + 2, shop.y0 as u16 - 2));
+        let map = canvas.map.get().unwrap().inner;
+        assert!(!canvas.context(map.x + 1, map.y + 1));
+        assert_eq!(canvas.selected().unwrap().key, "m");
+        // Nor does a window while a move is under way.
+        assert!(canvas.start_move(false));
+        assert!(!canvas.context(column, row));
+        assert_eq!(canvas.selected().unwrap().key, "m");
     }
 }
