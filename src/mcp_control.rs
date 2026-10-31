@@ -2126,11 +2126,43 @@ impl Control {
             }
             "interrupt_agent" => {
                 let args: Id = serde_json::from_value(arguments)?;
-                let (pane, _) = self.writable(&args.id, true)?;
-                let pane = pane.context(InputBlockReason::NoTerminal)?;
-                self.host
-                    .pin(&pane)?
-                    .key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))?;
+                let reject = |reason: InputBlockReason| {
+                    Ok(json!({"id":args.id,"interrupt_sent":false,"rejected":true,"reason":reason}))
+                };
+                // Checks before sending are read-only; their rejection sends nothing.
+                let (pane, agent) = match self.writable(&args.id, true) {
+                    Ok(target) => target,
+                    Err(error) => return reject(InputBlockReason::from_error(error)),
+                };
+                if agent.state != State::Running {
+                    return reject(InputBlockReason::NotRunning);
+                }
+                if agent.question_pending {
+                    return reject(InputBlockReason::QuestionPending);
+                }
+                // A native bridge ends the turn as Escape does, with or without
+                // a terminal; others take Ctrl+C in their pinned pane.
+                if crate::providers::supports_native_interaction(agent.provider) {
+                    let start = &self
+                        .agents
+                        .get(&args.id)
+                        .context("Agent identity unavailable")?
+                        .start;
+                    match crate::interactive::interrupt(&agent, start) {
+                        Ok(()) => {}
+                        Err(error) if crate::interactive::rejected(&error) => {
+                            return reject(InputBlockReason::Unavailable);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    let Some(pane) = pane else {
+                        return reject(InputBlockReason::NoTerminal);
+                    };
+                    self.host
+                        .pin(&pane)?
+                        .key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))?;
+                }
                 Ok(json!({"id":args.id,"interrupt_sent":true}))
             }
             "rename_agent" => {

@@ -99,9 +99,9 @@ Agents running in a terminal outside every tmux server are listed too, unless
 their environment names another Muxscope state directory (`XDG_STATE_HOME`), whose
 worker they report to. Their tmux fields are empty, `sessions` is `[]`, and `project` is the name of their
 git root, or of their working directory. Native questions, images, Claude, omp,
-and OpenCode text, and `close_agent` work for them; terminal input, `read_agent`, and
-`interrupt_agent` reject, with `input_blocked_reason` `no_terminal` where the
-result carries one.
+and OpenCode text and `interrupt_agent`, and `close_agent` work for them; terminal
+input, `read_agent`, and other agents' `interrupt_agent` reject, with
+`input_blocked_reason` `no_terminal` where the result carries one.
 
 Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 `enable_schedule`, `disable_schedule`, `run_schedule`) take an optional

@@ -22,7 +22,7 @@ export type Question = {
 };
 export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
 export type Request = {
-  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "answer" | "image" | "text";
+  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "answer" | "image" | "text" | "interrupt";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
   images?: Array<{ mime_type: string; data: string }>; text?: string;
 };
@@ -43,10 +43,12 @@ type Options = {
   image?: (request: Request) => Promise<void>;
   /** Submit a text-only prompt through the provider's own input queue. */
   text?: (request: Request) => Promise<void>;
+  /** End the running turn, as Escape does; never with a question or approval open. */
+  interrupt?: (request: Request) => Promise<void>;
 };
 
 const MAX_BODY = 24 * 1024 * 1024;
-type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "unsupported" | "unavailable";
+type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "idle" | "unsupported" | "unavailable";
 const rejectionKey = Symbol.for("muxscope.interactive.rejection");
 const rejectionHost = globalThis as typeof globalThis & {
   [rejectionKey]?: new (code: RejectionCode) => Error & { readonly code: RejectionCode };
@@ -81,7 +83,7 @@ function sameIdentity(a: Identity | null, b: Identity): boolean {
 
 function validRequest(value: unknown): value is Request {
   if (!record(value) || value.v !== 1 || !validIdentity(value.identity)) return false;
-  if (value.op === "inspect" || value.op === "todos" || value.op === "commands") return keys(value, ["v", "identity", "op"]);
+  if (value.op === "inspect" || value.op === "todos" || value.op === "commands" || value.op === "interrupt") return keys(value, ["v", "identity", "op"]);
   if (value.op === "answer") {
     if (!keys(value, ["v", "identity", "op", "question_id", "answers", "cancel"])
       || typeof value.question_id !== "string" || !/^[a-f0-9]{32}$/.test(value.question_id)
@@ -271,7 +273,8 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true,
           images_supported: !!adapter.image, supported: result.supported, todos: result.todos }) + "\n");
       } else if (value.op !== "inspect") {
-        const handler = value.op === "answer" ? adapter.answer : value.op === "text" ? adapter.text : adapter.image;
+        const handler = value.op === "answer" ? adapter.answer : value.op === "text" ? adapter.text
+          : value.op === "interrupt" ? adapter.interrupt : adapter.image;
         if (!handler) throw rejection("unsupported");
         // No await between this check and adapter entry. Async adapters must repeat
         // their own identity/pending checks after their final provider read.

@@ -162,6 +162,9 @@ messaging is explicitly configured.
   same guarded bridge; other providers get explicit private-file/caption/path delivery.
   OMP/OpenCode text prompts also use the bridge when it advertises text, so long
   pastes never meet provider paste dialogs; slash commands stay terminal input.
+  Interrupts end only a running turn: Claude/OMP/OpenCode through their native
+  abort (also outside tmux), others with one Ctrl+C in the pinned pane. Refuse
+  them, sending nothing, while idle or with a question or approval open.
   Track question-menu receipts and remove their buttons after accepted answers,
   cancellation, or local resolution. Preserve failed/uncertain answer controls;
   keyboard cleanup must never replay an answer or an uncertain edit.

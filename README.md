@@ -285,9 +285,10 @@ the history, next to that project's tmux session if it has one.
 
 - **Enter** raises the agent's terminal window on Hyprland.
 - The preview shows its details instead of the screen.
-- Messaging, MCP, questions, images, prompts to Claude Code, omp, and OpenCode, and
-  stopping work as in tmux. Codex prompts, slash commands, `read_agent`, and
-  interrupting type into the terminal, so they need tmux.
+- Messaging, MCP, questions, images, prompts to and interrupting Claude Code, omp,
+  and OpenCode, and stopping work as in tmux. Codex prompts, slash commands,
+  `read_agent`, and interrupting other agents type into the terminal, so they need
+  tmux.
 - An agent inside a tmux server other than Muxscope's stays unlisted.
 
 To start new agents in a terminal window, set the terminal command. The agent's
@@ -772,7 +773,7 @@ automatically, and the Claude Master Mod reconnects it while idle.
 | `read_agent` | Up to 2,000 terminal lines. `check_input` reports whether a prompt would be accepted. |
 | `read_agent_messages` | New completed replies (and tool images) from omp, Codex, and Claude transcripts, by cursor. |
 | `send_message` | Submit a prompt to an idle, waiting, or running agent (`require_idle` to refuse running). |
-| `interrupt_agent` | Send Ctrl+C. |
+| `interrupt_agent` | End a running turn, as Escape does: natively for Claude Code, omp, and OpenCode, Ctrl+C for others. Refused while a question or approval is open. |
 | `close_agent` | SIGTERM the exact agent once, with owner authorization. |
 | `create_agent`, `resume_agent`, `bind_session_profile` | Launch or restore managed agents, optionally with an omp/Claude profile; `name` titles a new Claude session from the start. |
 | `rename_agent` | Name a live or exited conversation; every client shows the name instead of its title. Empty removes it. The Master is always "Master". |
@@ -1078,6 +1079,9 @@ live state, replies as they stream, questions as native cards, voice notes and
 read-aloud replies, photos and pages, a message queue for after the agent's
 turn, tasks, schedules, and search. Both talk to the messaging plugin over one
 private WebSocket, the same one for every client.
+
+**Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
+does in its terminal; the agent keeps running, and your queued messages go on.
 
 Final replies are outlined. Settings can collapse what agents write between your
 prompt and their final reply into one row, which still shows the newest line

@@ -226,6 +226,7 @@ export class NativeBridge {
   async dispatch(api, command, socket) {
     if (!/^[a-f0-9]{32}$/.test(command.id ?? '')) return;
     if (this.pending || command.session_id !== this.session || this.suspended || socket !== this.socket) return this.settle(api, command, 'rejected', socket);
+    if (command.op === 'interrupt') return this.interrupt(api, command, socket);
     if (command.op === 'answer') {
       const wire = this.question();
       const entry = [...this.tools.values()].find(t => t.wire === wire && wire !== null);
@@ -272,6 +273,26 @@ export class NativeBridge {
       if (status === 'rejected' && before.epoch === this.epoch && before.activity === this.activity &&
           this.activePrompts === 0 && this.tools.size === 0 && !this.suspended) this.state = before.state;
     } catch { this.state = 'unknown'; }
+    if (this.pending === command) this.pending = null;
+    await this.settle(api, command, status, socket);
+    void this.publish(api);
+  }
+  // The owner's interrupt is the native whole-turn abort, as local Escape: only
+  // the main loop's running turn, never while a question or permission check
+  // is open. Acceptance is the abort's return.
+  async interrupt(api, command, socket) {
+    const turnId = this.currentTurn;
+    const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
+    if (turnId === null || this.state !== 'running' || blocking || this.cancellation) return this.settle(api, command, 'rejected', socket);
+    this.pending = command;
+    let status = 'uncertain';
+    try {
+      await api.turn.abort({ turnId });
+      status = 'accepted';
+    } catch {
+      // Claude refuses a turn that is no longer running, which aborts nothing.
+      if (this.currentTurn !== turnId) status = 'rejected';
+    }
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
     void this.publish(api);

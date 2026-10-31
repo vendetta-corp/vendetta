@@ -3115,11 +3115,18 @@ impl Router {
         self.save()?;
         let receipt = self.call("interrupt_agent", json!({"id": agent.id}))?;
         ensure!(
-            receipt["id"] == agent.id && receipt["interrupt_sent"] == true,
+            receipt["id"] == agent.id
+                && (receipt["interrupt_sent"] == true || receipt["rejected"] == true),
             "Invalid agent interrupt receipt; outcome is uncertain"
         );
+        // A refused interrupt sent nothing, so it settles too.
         self.state.topics[index].pending = None;
-        self.save()
+        self.save()?;
+        ensure!(
+            receipt["interrupt_sent"] == true,
+            "The agent refused the interrupt; nothing was sent"
+        );
+        Ok(())
     }
 
     fn status_due(&self, key: &str, checksum: &str) -> bool {
@@ -7868,6 +7875,7 @@ mod tests {
         missing_status: bool,
         status_state_path: Option<PathBuf>,
         fail_interrupt: bool,
+        refuse_interrupt: bool,
         agents: Vec<Value>,
         history: Vec<Value>,
         transcript_history: Vec<Value>,
@@ -10543,6 +10551,11 @@ mod tests {
                         ));
                     }
                     ensure!(!harness.fail_interrupt, "Lost interrupt receipt");
+                    if harness.refuse_interrupt {
+                        return Ok(
+                            json!({"id":args["id"],"interrupt_sent":false,"rejected":true,"reason":"not_running"}),
+                        );
+                    }
                     Ok(json!({"id":args["id"],"interrupt_sent":true}))
                 }
                 "close_agent" | "close_idle_agent" => {
@@ -12235,6 +12248,27 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn a_refused_interrupt_settles_and_claims_nothing_was_sent() {
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().status_enabled = true;
+        router.tick().unwrap();
+        let update = status_click(&router, "stop");
+        harness.lock().refuse_interrupt = true;
+        let error = router.status_callback(&update).unwrap_err();
+        assert!(error.to_string().contains("refused"), "{error}");
+        assert!(router.state.topics[0].pending.is_none());
+        harness.lock().refuse_interrupt = false;
+        router.status_callback(&update).unwrap();
+        let interrupts = harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "interrupt_agent")
+            .count();
+        assert_eq!(interrupts, 2, "a refusal leaves no fence");
     }
 
     #[test]

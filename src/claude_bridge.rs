@@ -108,6 +108,7 @@ enum Operation {
         answers: Vec<Answer>,
         cancel: bool,
     },
+    Interrupt,
 }
 struct Pending {
     id: String,
@@ -1043,6 +1044,19 @@ impl Host {
                     json!({"op":"answer","question_id":question_id,"answers":answers,"cancel":cancel}),
                 ))
             }
+            Operation::Interrupt => {
+                // The Mod repeats these guards and aborts only the main loop's turn.
+                ensure!(
+                    self.fresh()
+                        && self.pending.is_none()
+                        && self
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.state == State::Running && s.question.is_none()),
+                    "Interrupt unavailable"
+                );
+                Ok(Some(json!({"op":"interrupt"})))
+            }
         }
     }
 }
@@ -1393,6 +1407,26 @@ mod tests {
         };
         assert!(host.operation(request, &mut host.response()).is_err());
         assert!(host.pending.is_none());
+    }
+    #[test]
+    fn interrupt_needs_a_running_turn_without_a_question() {
+        let mut host = host();
+        let interrupt = |host: &Host| {
+            let request = External {
+                v: 1,
+                identity: host.identity.clone(),
+                op: Operation::Interrupt,
+            };
+            host.operation(request, &mut host.response())
+        };
+        assert!(interrupt(&host).is_err(), "idle");
+        host.snapshot.as_mut().unwrap().state = State::Running;
+        assert_eq!(interrupt(&host).unwrap(), Some(json!({"op":"interrupt"})));
+        host.snapshot.as_mut().unwrap().state = State::Input;
+        assert!(interrupt(&host).is_err(), "a question is open");
+        host.snapshot.as_mut().unwrap().state = State::Running;
+        host.healthy = None;
+        assert!(interrupt(&host).is_err(), "stale");
     }
     #[test]
     fn malformed_state_is_atomic() {
