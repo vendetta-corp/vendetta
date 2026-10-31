@@ -420,6 +420,8 @@ function reset() {
   for (const k of Object.keys(failures)) delete failures[k];
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
+  placed = {};
+  for (const k of Object.keys(screenExtra)) delete screenExtra[k];
   generation += 1;
   epoch = "mock-" + Date.now().toString(36);
   log.length = 0;
@@ -568,23 +570,27 @@ function agentCommands(topic: string): J {
   return { live: list.live, commands: [...list.commands, ...muxscopeCommands].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
 }
 
+/** What the server says an agent is doing, by state. */
+const details: Record<string, string> = { question: "Which breakpoint should the HUD use?", approval: "Run git push origin main", running: "Editing src/ui/Overview.tsx" };
+
+/** A live agent's newest prompts and replies, as one plain paragraph each. */
+function peekOf(e: J): J[] {
+  const said = messages
+    .filter((m) => m.topic === e.topic && m.kind === "text" && (m.from === "owner" || m.from === "agent"))
+    .slice(-3)
+    // Never the agent's thinking.
+    .map((m) => ({ ...m, text: m.responses ? (m.responses.filter((_: string, i: number) => !m.thinking?.includes(i)).at(-1) ?? "") : m.text }))
+    .filter((m) => m.text)
+    .map((m) => ({ owner: m.from === "owner", response: false, text: String(m.text).replace(/[*`#]/g, "").replace(/\s+/g, " ").trim().slice(0, 400), ts_ms: m.ts }));
+  if (e.state === "running") said.push({ owner: false, response: true, text: "Wiring the ranking into the overview next.", ts_ms: Date.now() });
+  return said.slice(-3);
+}
+
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 function overview(): J {
   const entries = historyEntries();
-  const details: Record<string, string> = { question: "Which breakpoint should the HUD use?", approval: "Run git push origin main", running: "Editing src/ui/Overview.tsx" };
   const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key });
-  // A live agent's newest prompts and replies, as one plain paragraph each.
-  const peek = (e: J) => {
-    const said = messages
-      .filter((m) => m.topic === e.topic && m.kind === "text" && (m.from === "owner" || m.from === "agent"))
-      .slice(-3)
-      // Never the agent's thinking.
-      .map((m) => ({ ...m, text: m.responses ? (m.responses.filter((_: string, i: number) => !m.thinking?.includes(i)).at(-1) ?? "") : m.text }))
-      .filter((m) => m.text)
-      .map((m) => ({ owner: m.from === "owner", response: false, text: String(m.text).replace(/[*`#]/g, "").replace(/\s+/g, " ").trim().slice(0, 400), ts_ms: m.ts }));
-    if (e.state === "running") said.push({ owner: false, response: true, text: "Wiring the ranking into the overview next.", ts_ms: Date.now() });
-    return said.slice(-3);
-  };
+  const peek = peekOf;
   const live = entries.filter((e) => e.state !== "exited");
   const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map((e) => ({ ...agent(e), peek: peek(e) }));
   const count = (name: string, states: string[]) => live.filter((e) => e.project === name && states.includes(e.state)).length;
@@ -617,6 +623,283 @@ function overview(): J {
         .map((r) => ({ ...schedule(r), problem: r.recovery_needed ? "recovery" : r.last_outcome.status, at_ms: r.last_outcome?.at_ms })),
     },
     tasks: { available: true, timezone: tasksZone, pending: 0, items },
+  };
+}
+
+// MARK: The canvas
+
+/** The Master's project: its frame comes first. */
+const MASTER_PROJECT = "hub";
+/** A live agent without an app chat yet: a process before its provider names a conversation. */
+const chatless: J[] = [{ key: "proc-b1-48211-7731", title: "aider", provider: "aider", project: "dot", state: "running", detail: "", updated_ms: now - 4 * minute, conversation_key: "", terminal: true }];
+/** Which window launched which, by key. */
+const parents: Record<string, string> = { "k-t1": "k-master", "k-t4": "k-master", "k-t7": "k-master", "k-t6": "k-t1", "proc-b1-48211-7731": "k-t1" };
+/** Agents running outside tmux: no screen, so their windows show what they last said. */
+const outsideTmux = new Set(["t5"]);
+/** Where windows are, by key, as the worker keeps them. */
+let placed: Record<string, { x: number; y: number }> = {};
+const WIN_W = 80;
+const WIN_H = 24;
+const GAP_X = 4;
+const GAP_Y = 2;
+const FRAME_GAP_X = 6;
+const FRAME_GAP_Y = 3;
+const ROW_WIDTH = 360;
+
+function canvasWindows(): J[] {
+  const entries = historyEntries();
+  const live = Object.values(topics).filter((t) => t.state !== "exited");
+  const windows = live.map((t) => {
+    const entry = entries.find((e) => e.topic === t.id);
+    const key = t.master ? "k-master" : (entry?.conversation_key ?? `k-${t.id}`);
+    const peek = peekOf({ topic: t.id, state: t.state });
+    const window: J = {
+      key,
+      title: t.master ? "Master" : t.title,
+      provider: providers[t.id] ?? entry?.provider ?? "claude",
+      project: t.master ? MASTER_PROJECT : (groups.find((g) => g.id === t.group)?.name ?? ""),
+      state: t.state,
+      detail: details[t.state] ?? "",
+      updated_ms: entry?.updated_ms ?? now,
+      topic: t.id,
+      conversation_key: key,
+      terminal: !outsideTmux.has(t.id),
+      peek: peek.length
+        ? peek
+        : [
+            { owner: true, response: false, text: "Export the product photos at 2x for the shop.", ts_ms: now - 490 * minute },
+            { owner: false, response: false, text: "Exported five photos at 1800 px and a products.csv with their SKUs.", ts_ms: now - 470 * minute },
+          ],
+    };
+    if (parents[key]) window.parent = parents[key];
+    return window;
+  });
+  return [...windows, ...chatless.map((w) => ({ ...w, parent: parents[w.key] }))];
+}
+
+function frameOf(project: string, windows: J[]): J {
+  const urgency = (s: string) => (s === "question" || s === "approval" ? 0 : s === "running" || s === "starting" ? 1 : s === "idle" ? 2 : 3);
+  const best = Math.min(...windows.map((w) => urgency(w.state)));
+  const left = Math.min(...windows.map((w) => w.x));
+  const top = Math.min(...windows.map((w) => w.y));
+  const right = Math.max(...windows.map((w) => w.x + w.w));
+  const bottom = Math.max(...windows.map((w) => w.y + w.h));
+  return { project, state: ["attention", "running", "ready", "unknown"][best], x: left - 2, y: top - 3, w: right - left + 4, h: bottom - top + 4 };
+}
+
+/** Projects in the tidy order: the Master's first, then by name. */
+const projectOrder = (a: string, b: string) => Number(b === MASTER_PROJECT) - Number(a === MASTER_PROJECT) || (a < b ? -1 : a > b ? 1 : 0);
+
+/** Lays every window out again: three to a row in each frame, frames packed in rows up to 360 columns wide. */
+function tidy(windows: J[]) {
+  placed = {};
+  const projects = [...new Set(windows.map((w) => w.project))].sort(projectOrder);
+  let x = 0;
+  let y = 0;
+  let rowHeight = 0;
+  for (const project of projects) {
+    const members = windows.filter((w) => w.project === project);
+    const cols = Math.min(3, members.length);
+    const rows = Math.ceil(members.length / 3);
+    const width = cols * WIN_W + (cols - 1) * GAP_X + 4;
+    const height = rows * WIN_H + (rows - 1) * GAP_Y + 4;
+    if (x > 0 && x + width > ROW_WIDTH) {
+      x = 0;
+      y += rowHeight + FRAME_GAP_Y;
+      rowHeight = 0;
+    }
+    members.forEach((w, i) => (placed[w.key] = { x: x + 2 + (i % 3) * (WIN_W + GAP_X), y: y + 3 + Math.floor(i / 3) * (WIN_H + GAP_Y) }));
+    x += width + FRAME_GAP_X;
+    rowHeight = Math.max(rowHeight, height);
+  }
+}
+
+/** A new window takes the first free place in its project's frame, or starts a frame beside or below the others. */
+function placeNew(windows: J[]) {
+  const at = (w: J) => ({ ...w, ...placed[w.key], w: WIN_W, h: WIN_H });
+  for (const w of windows) {
+    if (placed[w.key]) continue;
+    const shown = windows.filter((o) => placed[o.key]).map(at);
+    const own = shown.filter((o) => o.project === w.project);
+    const overlaps = (x: number, y: number) => shown.some((o) => x < o.x + o.w + GAP_X && o.x < x + WIN_W + GAP_X && y < o.y + o.h + GAP_Y && o.y < y + WIN_H + GAP_Y);
+    if (own.length) {
+      const left = Math.min(...own.map((o) => o.x));
+      const top = Math.min(...own.map((o) => o.y));
+      for (let i = 0; ; i++) {
+        const x = left + (i % 3) * (WIN_W + GAP_X);
+        const y = top + Math.floor(i / 3) * (WIN_H + GAP_Y);
+        if (!overlaps(x, y)) {
+          placed[w.key] = { x, y };
+          break;
+        }
+      }
+      continue;
+    }
+    const projects = [...new Set(shown.map((o) => o.project))];
+    const frames = projects.map((p) => frameOf(p, shown.filter((o) => o.project === p)));
+    if (!frames.length) {
+      placed[w.key] = { x: 2, y: 3 };
+      continue;
+    }
+    const top = Math.min(...frames.map((f) => f.y));
+    const left = Math.min(...frames.map((f) => f.x));
+    const row = frames.filter((f) => f.y === top);
+    const right = Math.max(...row.map((f) => f.x + f.w));
+    if (right + FRAME_GAP_X + WIN_W + 4 - left <= ROW_WIDTH) placed[w.key] = { x: right + FRAME_GAP_X + 2, y: top + 3 };
+    else placed[w.key] = { x: left + 2, y: Math.max(...frames.map((f) => f.y + f.h)) + FRAME_GAP_Y + 3 };
+  }
+}
+
+function canvas(): J {
+  const windows = canvasWindows();
+  if (!Object.keys(placed).length) tidy(windows);
+  else placeNew(windows);
+  const shown = windows.map((w) => ({ ...w, ...placed[w.key], w: WIN_W, h: WIN_H }));
+  const projects = [...new Set(shown.map((w) => w.project))].sort(projectOrder);
+  return { as_of_ms: Date.now(), windows: shown, frames: projects.map((p) => frameOf(p, shown.filter((w) => w.project === p))) };
+}
+
+// MARK: Terminal screens
+
+/** A run: text with its style. */
+type Run = { t: string; fg?: string; bg?: string; b?: boolean; d?: boolean; i?: boolean; u?: boolean; v?: boolean };
+const run = (t: string, style: Omit<Run, "t"> = {}): Run => ({ t, ...style });
+/** Lines a test added to a chat's screen, newest last. */
+const screenExtra: Record<string, string[]> = {};
+const screenSince = Date.now();
+const CLAUDE = "#d77757";
+const SPINNER = ["·", "✢", "✳", "✶", "✻", "✽"];
+const STEPS = [
+  ["Read", "web/src/kit/canvas.ts"],
+  ["Edit", "web/src/ui/Canvas.tsx"],
+  ["Bash", "bun run test"],
+  ["Grep", "useChatActions in web/src"],
+  ["Read", "docs/app-protocol.md"],
+  ["Edit", "web/src/styles/app.css"],
+];
+
+function wrap(text: string, width: number): string[] {
+  const out: string[] = [];
+  for (const paragraph of text.split("\n")) {
+    let line = "";
+    for (const word of paragraph.split(/\s+/)) {
+      if (line && line.length + 1 + word.length > width) {
+        out.push(line);
+        line = word;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** The chat's last prompt and reply as plain lines. */
+function lastExchange(topic: string): { prompt: string; reply: string } {
+  const said = messages.filter((m) => m.topic === topic && m.kind !== "status");
+  const prompt = [...said].reverse().find((m) => m.from === "owner");
+  const reply = [...said].reverse().find((m) => m.from === "agent" && (m.text || m.responses));
+  const plain = (m?: J) => (m ? String(m.responses?.at(-1) ?? m.transcript ?? m.text ?? "").replace(/[*`#>|]/g, "").replace(/\n+/g, " ").trim() : "");
+  return { prompt: plain(prompt).slice(0, 140) || "Have a look at the open issues.", reply: plain(reply).slice(0, 220) || "Ready when you are." };
+}
+
+function claudeScreen(t: J, cols: number, rows: number, tick: number): Run[][] {
+  const { prompt, reply } = lastExchange(t.id);
+  const lines: Run[][] = [];
+  lines.push([run("> ", { fg: "8", b: true }), run(prompt.slice(0, cols - 4), { fg: "8" })], []);
+  wrap(reply, cols - 4).slice(0, 4).forEach((text, i) => lines.push([run(i ? "  " : "⏺ "), run(text)]));
+  lines.push([]);
+  lines.push([run("⏺ ", { fg: "2" }), run("Bash", { b: true }), run("(bun run test)")], [run("  ⎿  ", { d: true }), run("170 passed", { fg: "2" }), run(", 0 failed", { d: true })], []);
+  lines.push([run("⏺ ", { fg: "2" }), run("Update", { b: true }), run("(web/src/ui/Canvas.tsx)")]);
+  lines.push([run("  ⎿  Updated web/src/ui/Canvas.tsx with 2 additions and 1 removal", { d: true })]);
+  lines.push([run("      41 ", { d: true }), run("-  const zoom = 1;".padEnd(cols - 12), { bg: "#5a1f27" })]);
+  lines.push([run("      41 ", { d: true }), run("+  const zoom = fit(bounds, viewport).zoom;".padEnd(cols - 12), { bg: "#1d4a2c" })]);
+  lines.push([run("      42 ", { d: true }), run("+  const view = useView(zoom);".padEnd(cols - 12), { bg: "#1d4a2c" })]);
+  if (t.state === "running") {
+    const steps = Math.floor(tick / 4);
+    for (let i = Math.max(0, steps - 3); i < steps; i++) {
+      const [name, arg] = STEPS[i % STEPS.length];
+      lines.push([], [run("⏺ ", { fg: "2" }), run(name, { b: true }), run(`(${arg})`)]);
+    }
+  }
+  for (const extra of screenExtra[t.id] ?? []) lines.push([], [run("⏺ "), run(extra)]);
+  lines.push([]);
+  if (t.state === "running" || t.state === "starting") {
+    lines.push([run(`${SPINNER[tick % SPINNER.length]} `, { fg: CLAUDE }), run(t.state === "starting" ? "Starting… " : "Pondering… ", { fg: CLAUDE, b: true }), run(`(${tick}s · ↑ ${(1.2 + tick / 10).toFixed(1)}k tokens · esc to interrupt)`, { d: true })], []);
+  }
+  const inner = cols - 2;
+  lines.push([run(`╭${"─".repeat(inner)}╮`, { fg: "8" })]);
+  lines.push([run("│ ", { fg: "8" }), run(">", { b: true }), run(" ".repeat(inner - 2)), run("│", { fg: "8" })]);
+  lines.push([run(`╰${"─".repeat(inner)}╯`, { fg: "8" })]);
+  lines.push([run("  ⏵⏵ accept edits on", { fg: "13" }), run(" (shift+tab to cycle)", { d: true })]);
+  return lines;
+}
+
+function codexScreen(t: J, cols: number, _rows: number, tick: number): Run[][] {
+  const { prompt, reply } = lastExchange(t.id);
+  const lines: Run[][] = [];
+  lines.push([run("› ", { fg: "6", b: true }), run(prompt.slice(0, cols - 4), { b: true })], []);
+  wrap(reply, cols - 4).slice(0, 3).forEach((text, i) => lines.push([run(i ? "  " : "• ", { d: true }), run(text)]));
+  lines.push([], [run("• ", { fg: "2" }), run("Ran", { b: true }), run(" git diff --stat")]);
+  lines.push([run("  └ ", { d: true }), run("3 files changed, "), run("41 insertions(+)", { fg: "2" }), run(", "), run("12 deletions(-)", { fg: "1" })]);
+  for (const extra of screenExtra[t.id] ?? []) lines.push([], [run("• "), run(extra)]);
+  lines.push([]);
+  if (t.state === "question") {
+    lines.push([run("  Question 1 of 1", { fg: "6", b: true })]);
+    lines.push([run("  Where should the HUD anchor?", { b: true })]);
+    lines.push([run("  › 1. Top right ", { fg: "6", b: true }), run("(recommended)", { fg: "6", i: true })]);
+    lines.push([run("    2. Bottom right")], [run("    3. Follow the focused pane")]);
+    lines.push([run("  Press enter to confirm or esc to cancel", { d: true })], []);
+  } else if (t.state === "running") {
+    lines.push([run(`${["◦", "•"][tick % 2]} `), run("Working", { b: true }), run(` (${tick}s • esc to interrupt)`, { d: true })], []);
+  }
+  lines.push([run("› ", { b: true }), run("Ask Codex to do anything", { d: true })], []);
+  lines.push([run("  gpt-5.5-codex high · 68% context left · ~/projects/muxscope", { d: true })]);
+  return lines;
+}
+
+function ompScreen(t: J, cols: number, _rows: number, tick: number): Run[][] {
+  const { prompt, reply } = lastExchange(t.id);
+  const lines: Run[][] = [];
+  lines.push([run(" omp ", { fg: "5", v: true, b: true }), run(` ${t.title} · Sonnet 5`, { fg: "5" })], []);
+  lines.push([run("you ", { fg: "4", b: true }), run(prompt.slice(0, cols - 6))], []);
+  wrap(reply, cols - 2).slice(0, 4).forEach((text) => lines.push([run(text)]));
+  for (const extra of screenExtra[t.id] ?? []) lines.push([], [run(extra)]);
+  lines.push([]);
+  if (t.state === "approval") {
+    lines.push([run(" ⚠ Approval required ", { fg: "3", b: true })]);
+    lines.push([run("   bash: ", { d: true }), run("git push origin main", { fg: "#e8a87c" })], []);
+    lines.push([run("   "), run(" Allow once ", { v: true }), run("  Always  ", { d: true }), run("  Deny  ", { fg: "1" })]);
+  } else if (t.state === "starting") {
+    lines.push([run(`${SPINNER[tick % SPINNER.length]} Restoring the conversation…`, { fg: "5", i: true })]);
+  }
+  lines.push([], [run("─".repeat(cols), { d: true })], [run("❯ ", { fg: "5", b: true })]);
+  lines.push([run(` ${t.state} `, { v: true, fg: t.state === "approval" ? "3" : "8" }), run(" ctx 18% · $1.23 ".padStart(cols - t.state.length - 2), { d: true })]);
+  return lines;
+}
+
+/** The screen a fixture agent's terminal shows now: running agents tick each second and add a step every few. */
+function screenOf(t: J): { cols: number; rows: number; lines: Run[][] } {
+  const provider = providers[t.id] ?? "claude";
+  const cols = t.master ? 100 : t.id === "t1" ? 132 : 80;
+  const rows = t.id === "t1" ? 40 : t.master ? 30 : 24;
+  const tick = Math.floor((Date.now() - screenSince) / 1000);
+  const draw = provider === "codex" ? codexScreen : provider === "omp" ? ompScreen : claudeScreen;
+  const lines = draw(t, cols, rows, tick).slice(-rows);
+  while (lines.length < rows) lines.unshift([]);
+  return { cols, rows, lines };
+}
+
+/** `screens`: each chat's screen, without lines while its hash is unchanged. */
+function screens(list: J[]): J {
+  return {
+    screens: list.slice(0, 24).map(({ topic, hash }) => {
+      const t = topics[topic];
+      if (!t || t.state === "exited") return { topic, unavailable: "not_live" };
+      if (outsideTmux.has(topic)) return { topic, unavailable: "no_terminal" };
+      const screen = screenOf(t);
+      const now = createHash("sha256").update(JSON.stringify(screen)).digest("hex").slice(0, 16);
+      return now === hash ? { topic, hash: now } : { topic, hash: now, ...screen };
+    }),
   };
 }
 
@@ -1121,6 +1404,25 @@ function handle(ws: any, frame: J) {
         }
         case "overview":
           return ok(overview());
+        case "canvas":
+          return ok(canvas());
+        case "canvas_move": {
+          // As the worker: saves where live windows were dropped, in whole cells.
+          const moves = frame.args?.moves;
+          if (!Array.isArray(moves) || !moves.length) return fail("canvas_move needs moves");
+          if (moves.some((m: J) => typeof m?.key !== "string" || !Number.isInteger(m.x) || !Number.isInteger(m.y))) return fail("Each move needs a key and whole-cell x and y");
+          const live = new Set(canvasWindows().map((w) => w.key));
+          for (const m of moves) if (live.has(m.key)) placed[m.key] = { x: m.x, y: m.y };
+          return ok({});
+        }
+        case "canvas_tidy":
+          tidy(canvasWindows());
+          return ok({});
+        case "screens": {
+          const list = frame.args?.topics;
+          if (!Array.isArray(list) || list.length > 24) return fail("screens takes at most 24 topics");
+          return ok(screens(list));
+        }
         case "create": {
           const project = frame.args?.project ?? "project";
           const g = groups.find((x) => x.name === project) ?? { id: "g-" + newId(), name: project };
@@ -1254,6 +1556,13 @@ Bun.serve({
       if (topics[topic]?.state !== "running") return new Response("not running", { status: 409 });
       setTools(topic, JSON.parse(url.searchParams.get("tools") ?? "[]"));
       return new Response("set");
+    }
+    if (url.pathname === "/screen") {
+      // A line shows on a chat's terminal screen, as if the agent printed it.
+      const topic = url.searchParams.get("topic") ?? "";
+      if (!topics[topic]) return new Response("no such topic", { status: 404 });
+      (screenExtra[topic] ??= []).push(url.searchParams.get("line") ?? "");
+      return new Response("printed");
     }
     if (url.pathname === "/exit") {
       // An agent exits on its own.
