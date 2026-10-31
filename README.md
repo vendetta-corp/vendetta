@@ -430,6 +430,12 @@ outside tmux shows its newest prompts and replies. The minimap in the corner
 outlines the part in view. Moved windows and frames keep their place relative
 to the tree as agents come and go.
 
+A note with a clock above agents names the schedule that started them, with a
+line to each; Enter or a click on it opens that schedule. An ended agent that
+started a live one stays on the board, dimmed and marked ended, so every chain
+is whole; **e** shows every recently ended agent too, and is remembered. Enter
+on an ended agent selects it in the history, where Enter restores it.
+
 | Key | Action |
 |---|---|
 | ↑/↓/←/→, hjkl | Select the nearest window that way |
@@ -437,7 +443,7 @@ to the tree as agents come and go.
 | Shift+arrows, HJKL | Pan |
 | + / - | Zoom in / out: below 100%, terminals shrink to colored blocks, then title tiles |
 | z | Fit every window; again, the selected one at 100% |
-| Enter | Open the agent's pane |
+| Enter | Open the agent's pane; an ended agent's history entry, to restore it; a note's schedule |
 | i | Message the agent, with the same guards as the apps |
 | Shift+Enter | Type into its terminal, as in the preview, until pressed again |
 | S / x / s | Stop it / close its terminal / schedule it, confirmed as in the tree |
@@ -448,13 +454,14 @@ to the tree as agents come and go.
 | T | Put every window back in the tree, after a confirmation |
 | u / U | Undo / redo your moves and tidies |
 | o / g | Show or hide the side panel / move between it and the board |
+| e | Show every recently ended agent, or only those that started live ones |
 | ? | The overview's keys |
 | Esc | Back, or close the popup |
 
-With the mouse, click to select, right-click a window for its actions menu or a
-frame's header for its color, click a color to apply it, drag a window's title
-or a frame's header to move it, drag the board to pan, and use the wheel to pan
-(with Ctrl, to zoom).
+With the mouse, click to select or to open a note's schedule, right-click a
+window for its actions menu or a frame's header for its color, click a color to
+apply it, drag a window's or note's title or a frame's header to move it, drag
+the board to pan, and use the wheel to pan (with Ctrl, to zoom).
 Clicking the minimap looks there. The worker keeps the layout for every client.
 
 From 160 columns a side panel lists what needs you, the next scheduled runs and

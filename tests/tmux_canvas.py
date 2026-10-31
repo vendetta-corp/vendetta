@@ -61,6 +61,30 @@ while True:
             lines.flush()
 '''
 
+# The `omp` a schedule launches: it records itself as an idle OMP agent in its
+# own pane, then becomes a fixture process, as the other fixture agents are.
+FIXTURE_OMP = r'''#!{python}
+import json, os, subprocess, time
+pid = os.getpid()
+def start(pid):
+    return open(f'/proc/{{pid}}/stat').read().rsplit(')', 1)[1].split()[19]
+def tmux(*args):
+    return subprocess.check_output(['tmux', *args], text=True).strip()
+boot = open('/proc/sys/kernel/random/boot_id').read().strip()
+pane = os.environ['TMUX_PANE']
+server = tmux('display-message', '-p', '#{{socket_path}},#{{pid}}')
+server += ',' + start(server.rsplit(',', 1)[1]) + ',' + boot
+record = dict(boot=boot, server=server, pane=pane,
+              tmux_session=tmux('display-message', '-p', '-t', pane, '#{{session_id}}'),
+              provider='omp', pid=pid, process_start=start(pid), session_id='canvas-scheduled',
+              state='idle', detail='', updated_ms=int(time.time() * 1000), title='Canvas scheduled',
+              project=tmux('display-message', '-p', '-t', pane, '#{{session_name}}'), tab='Agents',
+              cwd=os.getcwd(), session_file='')
+with open({records!r} + f'/{{pid}}.json', 'w') as file:
+    file.write(json.dumps(record))
+os.execvp('sleep', ['sleep', '300'])
+'''
+
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -122,6 +146,14 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
     state = Path(temp) / 'state'
     ENV['XDG_STATE_HOME'] = str(state)
     config = Path(temp) / 'config.toml'
+    # The owned tmux server, the worker, and schedule runs find the fixture omp first.
+    fixture_bin = Path(temp) / 'bin'
+    fixture_bin.mkdir()
+    (fixture_bin / 'omp').write_text(FIXTURE_OMP.format(python=sys.executable,
+                                                        records=str(state / 'muxscope')))
+    (fixture_bin / 'omp').chmod(0o755)
+    ENV['PATH'] = f'{fixture_bin}{os.pathsep}{ENV["PATH"]}'
+    scheduled = None
     try:
         # Each fixture pane prints a line, then becomes the agent's process.
         def live(word):
@@ -429,7 +461,79 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         wait_for(lambda: colors().get('beta') == target, 'a click on a swatch did not apply its color')
         wait_for(lambda: not picker_open('beta'), 'a click on a swatch did not close the color picker')
         print("PASS a right-click on a frame's header opens its color picker, and a click applies a color")
+
+        # A schedule that launches an agent is a note above it, with a line
+        # to it, and the note opens the schedule.
+        schedule_cli = [str(BINARY), '--socket', socket, 'schedule']
+
+        def schedule(*arguments):
+            return json.loads(subprocess.check_output(schedule_cli + list(arguments), env=ENV,
+                                                      text=True, timeout=60))
+
+        (Path(temp) / 'gamma').mkdir()
+        schedule('add', '--id', 'canvas-daily', '--provider', 'omp', '--cwd', str(Path(temp) / 'gamma'),
+                 '--tmux-session', 'gamma', '--prompt', 'Write the canvas report',
+                 '--cron', '0 0 1 1 *', '--new')
+        # The run waits for its agent to take the prompt, which the fixture never does.
+        scheduled = subprocess.Popen(schedule_cli + ['run-now', '--id', 'canvas-daily'], env=ENV,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def schedule_note():
+            board = worker_call('canvas')
+            note = next((note for note in board.get('notes', []) if note['id'] == 'canvas-daily'), None)
+            started = [window for window in board['windows']
+                       if note and window.get('parent') == note['key']]
+            return (note, started) if started else None
+        note, started = wait_for(schedule_note, 'the schedule run put no note above its agent', timeout=40)
+        assert note['key'] == 'schedule:canvas-daily:gamma', note
+        assert note['detail'] == 'Write the canvas report' and note['project'] == 'gamma', note
+        assert [(window['provider'], window['project']) for window in started] == [('omp', 'gamma')], started
+        # Fitted again (z alternates fit and 100%), the board shows the new frame.
+        for _ in range(3):
+            key('z')
+            time.sleep(0.3)
+            if '◷ canvas-daily' in screen() and '%' in screen() and '100%' not in screen():
+                break
+        wait_for(lambda: '◷ canvas-daily' in screen(), 'the board did not draw the schedule note')
+        # Tab reaches each frame's first window, the note in its frame; a
+        # message key on a note says what it is and opens nothing.
+        for _ in range(8):
+            key('Tab')
+            key('i')
+            if wait_for(lambda: ('A schedule started' in (s := screen()) and 'note')
+                        or ('Message ' in s and 'agent'), 'i neither messaged nor named a note') == 'note':
+                break
+            key('Escape')
+            wait_for(lambda: 'Message ' not in screen(), 'Esc did not close the message box')
+        else:
+            raise AssertionError('Tab never reached the note\n' + screen())
+        key('Enter')
+        wait_for(lambda: 'Schedules ·' in screen() and 'canvas-daily' in screen(),
+                 "Enter on the note did not open its schedule")
+        key('Escape')
+        wait_for(lambda: 'Schedules ·' not in screen() and '◷ canvas-daily' in screen(),
+                 'Esc did not return from the schedule to the board')
+        print('PASS a schedule run is a note above its agent, and the note opens the schedule')
+
+        # e shows every recently ended agent too, dimmed and marked, as the
+        # worker's canvas {exited} does, and the choice is remembered.
+        choices = state / 'muxscope' / 'chooser.json'
+        ended = [window for window in worker_call('canvas', {'exited': True})['windows']
+                 if window.get('exited')]
+        assert ended, 'no ended fixture agent to show'
+        assert not any(window.get('exited') for window in worker_call('canvas')['windows'])
+        assert '· ended' not in screen()
+        key('e')
+        wait_for(lambda: '· ended' in screen(), 'e did not show the ended agents')
+        assert json.loads(choices.read_text())['canvas_exited'] is True
+        key('e')
+        wait_for(lambda: '· ended' not in screen(), 'e again did not hide the ended agents')
+        assert json.loads(choices.read_text())['canvas_exited'] is False
+        print('PASS e shows every recently ended agent on the board and remembers it')
     finally:
+        if scheduled and scheduled.poll() is None:
+            scheduled.terminate()
+            scheduled.wait(timeout=10)
         stack.close()
         # Detach the owned client before terminating only this unique test server.
         if client and client.poll() is None and client_name:

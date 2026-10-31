@@ -110,31 +110,45 @@ fn chooser_state() -> std::path::PathBuf {
     muxscope_protocol::state_directory().join("chooser.json")
 }
 
-/// Whether exited conversations were hidden when the chooser last changed it.
-fn load_hide_exited() -> bool {
+/// The chooser's remembered choices.
+fn chooser_choices() -> serde_json::Value {
     std::fs::read(chooser_state())
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|state| state["hide_exited"].as_bool())
-        .unwrap_or(false)
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}))
 }
 
-/// Best effort: an unsaved choice still applies while the chooser is open.
-fn save_hide_exited(hide: bool) {
+/// A choice as the chooser last remembered it.
+pub(crate) fn remembered(name: &str) -> Option<bool> {
+    chooser_choices()[name].as_bool()
+}
+
+/// Remembers a choice beside the others. Best effort: an unsaved choice
+/// still applies while the chooser is open.
+pub(crate) fn remember(name: &str, value: bool) {
     let path = chooser_state();
     let temporary = path.with_extension(format!("json.{}", std::process::id()));
+    let mut choices = chooser_choices();
+    choices[name] = serde_json::json!(value);
     let saved = muxscope_protocol::private_state_directory(&muxscope_protocol::state_directory())
         .and_then(|()| {
-            std::fs::write(
-                &temporary,
-                serde_json::json!({ "hide_exited": hide }).to_string(),
-            )?;
+            std::fs::write(&temporary, choices.to_string())?;
             std::fs::rename(&temporary, &path)?;
             Ok(())
         });
     if saved.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
+}
+
+/// Whether exited conversations were hidden when the chooser last changed it.
+fn load_hide_exited() -> bool {
+    remembered("hide_exited").unwrap_or(false)
+}
+
+fn save_hide_exited(hide: bool) {
+    remember("hide_exited", hide);
 }
 
 fn archive_location(
@@ -1116,6 +1130,46 @@ impl App {
         }
     }
 
+    /// The ended conversation in the history whose conversation key the
+    /// board names.
+    fn ended_history(&self, key: &str) -> Option<usize> {
+        self.history.iter().position(|entry| {
+            entry.exited
+                && !key.is_empty()
+                && muxscope_protocol::conversation_key(
+                    &entry.boot,
+                    &entry.provider,
+                    entry.pid,
+                    &entry.process_start,
+                    &entry.session_id,
+                ) == key
+        })
+    }
+
+    /// The tree's close for an ended conversation the overview names: its
+    /// deletion from the history, confirmed as there. Nothing else acts on
+    /// an ended conversation.
+    fn overview_ended(&mut self, action: Action, found: Option<crate::history::Entry>) {
+        if action != Action::Close {
+            self.error = format!(
+                "That conversation has ended; {} restores it.",
+                self.config.keys.label(Action::Confirm)
+            );
+            return;
+        }
+        let Some(found) = found else {
+            self.error = "That conversation is no longer in the history.".into();
+            return;
+        };
+        match Deletion::new(&self.server, Vec::new(), &self.panes, vec![found]) {
+            Ok(deletion) => {
+                self.help_scroll = 0;
+                self.mode = Mode::Kill { deletion };
+            }
+            Err(error) => self.error = error.to_string(),
+        }
+    }
+
     /// The tree's stop, close, rename, or schedule for the overview's
     /// selected agent, selected in the tree and confirmed over the overview;
     /// an ended conversation's close deletes it from the history, as there.
@@ -1125,6 +1179,12 @@ impl App {
         entry: crate::overview_ui::Entry,
         socket: &std::path::Path,
     ) {
+        if let crate::overview_ui::Entry::Ended(key) = &entry {
+            let found = self
+                .ended_history(key)
+                .map(|index| self.history[index].clone());
+            return self.overview_ended(action, found);
+        }
         let crate::overview_ui::Entry::Agent {
             pid,
             provider,
@@ -1135,30 +1195,12 @@ impl App {
             return;
         };
         if exited {
-            if action != Action::Close {
-                self.error = format!(
-                    "That conversation has ended; {} restores it.",
-                    self.config.keys.label(Action::Confirm)
-                );
-                return;
-            }
-            let Some(found) = self
+            let found = self
                 .history
                 .iter()
                 .find(|entry| entry.pid == pid && entry.provider == provider && entry.exited)
-                .cloned()
-            else {
-                self.error = "That conversation is no longer in the history.".into();
-                return;
-            };
-            match Deletion::new(&self.server, Vec::new(), &self.panes, vec![found]) {
-                Ok(deletion) => {
-                    self.help_scroll = 0;
-                    self.mode = Mode::Kill { deletion };
-                }
-                Err(error) => self.error = error.to_string(),
-            }
-            return;
+                .cloned();
+            return self.overview_ended(action, found);
         }
         let placed = self.panes.iter().position(|candidate| {
             candidate.id == pane && candidate.agents.iter().any(|agent| agent.pid == pid)
@@ -1211,6 +1253,32 @@ impl App {
         }
     }
 
+    /// Selects an ended conversation's history row, where the confirm key
+    /// restores it, as the tree restores any.
+    fn offer_restore(&mut self, row: Option<usize>) {
+        match row {
+            Some(row) => {
+                self.focus = Focus::History;
+                self.history_selected = row;
+                self.keep_visible();
+                // Named, since the history panel may be hidden.
+                let label = self
+                    .selected_history()
+                    .map(|entry| self.history_label(entry, true))
+                    .unwrap_or_default();
+                self.notice = format!(
+                    "{} restores {label}.",
+                    self.config.keys.label(Action::Confirm)
+                );
+            }
+            None => {
+                self.error =
+                    "That conversation is not visible in the activity history; clear the filters."
+                        .into()
+            }
+        }
+    }
+
     /// Opens what an overview entry names: an agent's pane, an ended
     /// conversation in the history, a schedule, or a task.
     fn open_overview(
@@ -1247,28 +1315,28 @@ impl App {
                     let entry = &self.history[*index];
                     entry.pid == pid && entry.provider == provider && entry.exited == exited
                 });
-                match row {
-                    Some(row) => {
-                        self.focus = Focus::History;
-                        self.history_selected = row;
-                        self.keep_visible();
-                        if !exited {
-                            return self.open_selected(tmux);
-                        }
-                        // Named, since the history panel may be hidden.
-                        let label = self
-                            .selected_history()
-                            .map(|entry| self.history_label(entry, true))
-                            .unwrap_or_default();
-                        self.notice = format!(
-                            "{} restores {label}.",
-                            self.config.keys.label(Action::Confirm)
-                        );
-                    }
-                    None => {
-                        self.error = "That conversation is not visible in the activity history; clear the filters.".into()
-                    }
+                if !exited && let Some(row) = row {
+                    self.focus = Focus::History;
+                    self.history_selected = row;
+                    self.keep_visible();
+                    return self.open_selected(tmux);
                 }
+                self.offer_restore(row);
+                None
+            }
+            // An ended agent on the board, by its conversation.
+            Entry::Ended(key) => {
+                self.overview = None;
+                if self.hide_exited {
+                    self.hide_exited = false;
+                    self.rebuild();
+                }
+                let found = self.ended_history(&key);
+                let row = self
+                    .history_rows
+                    .iter()
+                    .position(|index| Some(*index) == found);
+                self.offer_restore(row);
                 None
             }
             Entry::Schedule(id) => {
@@ -6076,6 +6144,66 @@ mod tests {
         assert!(opened.is_none() && !app.hide_exited);
         assert_eq!(app.history_rows[app.history_selected], 0);
         assert!(app.notice.ends_with("(exited)."), "{}", app.notice);
+    }
+
+    #[test]
+    fn an_ended_agent_on_the_board_is_restored_or_deleted_by_its_conversation() {
+        let mut app = App::new(Config {
+            icons: crate::config::Icons::Text,
+            ..Config::default()
+        });
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        let mut other = archived(&panes()[0]);
+        other.pid += 10;
+        other.session_id = "other-session".into();
+        let entry = archived(&panes()[0]);
+        app.update_history(vec![other, entry.clone()]);
+        app.hide_exited = true;
+        app.rebuild();
+        let key = muxscope_protocol::conversation_key(
+            &entry.boot,
+            &entry.provider,
+            entry.pid,
+            &entry.process_start,
+            &entry.session_id,
+        );
+        let tmux = Tmux {
+            socket: "/unused".into(),
+        };
+        // Enter selects its history row, where Enter restores it.
+        let opened = app.open_overview(crate::overview_ui::Entry::Ended(key.clone()), &tmux);
+        assert!(opened.is_none() && !app.hide_exited && app.focus == Focus::History);
+        let selected = app.history_rows[app.history_selected];
+        assert_eq!(app.history[selected].pid, entry.pid);
+        assert!(app.notice.starts_with("Enter restores"), "{}", app.notice);
+        // Its close asks to delete it from the history; nothing else acts.
+        let socket = std::path::Path::new("/unused");
+        app.overview_action(
+            Action::Stop,
+            crate::overview_ui::Entry::Ended(key.clone()),
+            socket,
+        );
+        assert!(app.error.contains("has ended"), "{}", app.error);
+        app.error.clear();
+        app.overview_action(Action::Close, crate::overview_ui::Entry::Ended(key), socket);
+        assert!(matches!(app.mode, Mode::Kill { .. }), "{}", app.error);
+        // A conversation the history no longer has is said to be gone.
+        app.mode = Mode::Normal;
+        app.overview_action(
+            Action::Close,
+            crate::overview_ui::Entry::Ended("conversation:gone".into()),
+            socket,
+        );
+        assert_eq!(app.error, "That conversation is no longer in the history.");
+        app.error.clear();
+        assert!(
+            app.open_overview(
+                crate::overview_ui::Entry::Ended("conversation:gone".into()),
+                &tmux
+            )
+            .is_none()
+        );
+        assert!(app.error.contains("not visible"), "{}", app.error);
     }
 
     #[test]
