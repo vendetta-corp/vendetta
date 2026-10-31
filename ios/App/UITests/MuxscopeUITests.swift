@@ -116,6 +116,27 @@ final class MuxscopeUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Terminal snapshot'")).firstMatch.exists)
     }
 
+    func testInterruptLeadsTheChatMenuAndEndsARunningTurn() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-running"].tap()
+        app.buttons["chat-actions"].tap()
+        let interrupt = app.buttons["Interrupt"]
+        XCTAssertTrue(interrupt.waitForExistence(timeout: 5))
+        XCTAssertLessThan(interrupt.frame.minY, app.buttons["Voice Mode"].frame.minY)
+        XCTAssertTrue(interrupt.isEnabled)
+        screenshot(app, "interrupt-running")
+        interrupt.tap()
+        let ready = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'chat-title' AND label CONTAINS 'Ready'")).firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 5))
+        // A ready agent has no turn to end.
+        app.buttons["chat-actions"].tap()
+        XCTAssertTrue(app.buttons["Interrupt"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Interrupt"].isEnabled)
+        screenshot(app, "interrupt-ready")
+    }
+
     func testSearchFindsMessages() {
         let app = launch()
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))

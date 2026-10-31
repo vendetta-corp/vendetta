@@ -321,6 +321,13 @@ struct ChatView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    // Always first in an agent's chat, so it never moves; only a running turn can end.
+                    if let topic {
+                        Button { Task { await model.interrupt(topic: topic) } } label: {
+                            Label("Interrupt", systemImage: "hand.raised")
+                        }
+                        .disabled(!running || model.interrupting.contains(topic))
+                    }
                     Button { model.startVoiceMode(topic: topic) } label: {
                         Label("Voice Mode", systemImage: "waveform")
                     }
