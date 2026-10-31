@@ -191,6 +191,8 @@ struct BoardSurface: View {
     @State private var measured: [String: CGFloat] = [:]
     /// A redraw at the zoom a gesture rests at.
     @State private var sharpen: Task<Void, Never>?
+    /// Each frame of a glide after a pan lets go moving.
+    @State private var clock = FrameClock()
 
     /// Room the toolbar keeps at the bottom when the board fits.
     static let toolbarRoom = 64.0
@@ -278,6 +280,13 @@ struct BoardSurface: View {
             .accessibilityIdentifier("canvas-board")
             .onAppear { resize(geo.size) }
             .onChange(of: geo.size) { _, size in resize(size) }
+            // A board left while it glides stays where it got to.
+            .onDisappear {
+                if gliding {
+                    halt()
+                    settle()
+                }
+            }
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .overlay(alignment: .bottom) {
@@ -449,6 +458,7 @@ struct BoardSurface: View {
     private func fly(to target: CanvasCamera, anchor: CGPoint, duration: Double = 0.3) {
         guard let from = current else { return }
         flight?.cancel()
+        clock.stop()
         landing = target
         let anchor = CanvasPoint(x: anchor.x, y: anchor.y)
         flight = Task { @MainActor in
@@ -468,10 +478,34 @@ struct BoardSurface: View {
         }
     }
 
+    /// Keeps a board let go moving on at the finger's `velocity` (points per
+    /// second), slowing as a scroll view does and stopping before its content
+    /// leaves the view. Each frame moves it whole, as a pan does; it is drawn
+    /// sharp where it stops. A touch, a gesture, or a button stops it where it is.
+    private func glide(_ velocity: CGPoint) {
+        guard let from = current, size.width > 0,
+            let glide = CanvasGlide(
+                velocity: CanvasPoint(x: velocity.x, y: velocity.y), camera: from, content: shown.contentBounds,
+                viewport: CanvasSize(w: size.width, h: size.height))
+        else { return settle() }
+        halt()
+        live = from
+        clock.run { elapsed in
+            let travel = glide.travel(at: elapsed)
+            live = from.panned(dx: travel.x, dy: travel.y)
+            guard elapsed >= glide.duration else { return }
+            clock.stop()
+            settle()
+        }
+    }
+
+    private var gliding: Bool { clock.running }
+
     /// Stops a move where it is, as a gesture takes over.
     private func halt() {
         flight?.cancel()
         flight = nil
+        clock.stop()
         landing = nil
         focusing = nil
     }
@@ -599,6 +633,12 @@ struct BoardSurface: View {
 
     private func handler(_ board: Board) -> BoardTouches.Handler {
         BoardTouches.Handler(
+            touched: {
+                guard gliding else { return false }
+                halt()
+                settle()
+                return true
+            },
             panBegan: { point in
                 guard let current else { return }
                 if case .pinch = start { return }
@@ -627,16 +667,22 @@ struct BoardSurface: View {
                 default: break
                 }
             },
-            panEnded: { dx, dy, cancelled in
+            panEnded: { dx, dy, velocity in
                 if case .pinch = start { return }
                 switch start {
-                case .pan:
-                    settle()
+                case .pan(let from):
+                    // Let go moving, it glides on and slows to a stop.
+                    if let velocity {
+                        live = from.panned(dx: dx, dy: dy)
+                        glide(velocity)
+                    } else {
+                        settle()
+                    }
                 case .windows(let keys, let select):
                     let delta = Board.cellDelta(dx: dx, dy: dy, zoom: current?.zoom ?? 1)
                     drag = nil
                     if let select { selected = select }
-                    if !cancelled, delta != CanvasCell(x: 0, y: 0) {
+                    if velocity != nil, delta != CanvasCell(x: 0, y: 0) {
                         // The owner arranges the board now: it no longer jumps to fit.
                         fitting = false
                         let change = CanvasChange.moving(canvas.places(Set(keys)), by: delta)
@@ -2016,6 +2062,37 @@ struct CanvasPrompt: View {
 
 // MARK: Touches
 
+/// Calls back once a frame, as the screen draws, with the seconds since it started, until stopped.
+@MainActor
+final class FrameClock: NSObject {
+    private var link: CADisplayLink?
+    private var start: CFTimeInterval = 0
+    private var tick: ((Double) -> Void)?
+
+    var running: Bool { link != nil }
+
+    func run(_ tick: @escaping (Double) -> Void) {
+        stop()
+        self.tick = tick
+        let link = CADisplayLink(target: self, selector: #selector(step))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        start = CACurrentMediaTime()
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        tick = nil
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        // Where the board is when this frame shows.
+        tick?(link.targetTimestamp - start)
+    }
+}
+
 /// The board's touches, read by UIKit recognizers beneath everything drawn
 /// on it: one finger pans the board, wherever it starts on a window's screen,
 /// or drags a window by its title bar or a frame by its header; two pinch; a
@@ -2023,11 +2100,14 @@ struct CanvasPrompt: View {
 /// Maps; holding a window opens its actions.
 struct BoardTouches: UIViewRepresentable {
     struct Handler {
+        /// A finger touched down with none already down; true if that stopped the board gliding.
+        var touched: () -> Bool
         var panBegan: (CGPoint) -> Void
         /// The finger's travel since it began.
         var panMoved: (Double, Double) -> Void
-        /// The travel, and whether the pan was cancelled (as by a pinch).
-        var panEnded: (Double, Double, Bool) -> Void
+        /// The travel, and the finger's velocity as it lifted, in points per
+        /// second; none when the pan was cancelled (as by a pinch).
+        var panEnded: (Double, Double, CGPoint?) -> Void
         var pinchBegan: (CGPoint) -> Void
         var pinchMoved: (Double, CGPoint) -> Void
         var pinchEnded: () -> Void
@@ -2077,6 +2157,8 @@ struct BoardTouches: UIViewRepresentable {
         private var down: CGPoint?
         /// Two fingers pinched since they went down: lifting them is not a two-finger tap.
         private var pinchedThisTouch = false
+        /// The touch down now stopped the board gliding: lifting it is not a tap.
+        private var stoppedGlide = false
         /// The board's own recognizers; any other on this view is a window's menu's.
         private var own: [UIGestureRecognizer] { [pan, pinch, tap, twoFingerTap] }
 
@@ -2106,8 +2188,11 @@ struct BoardTouches: UIViewRepresentable {
         required init?(coder: NSCoder) { fatalError("not used") }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            // A new touch, with no finger already down, starts afresh.
-            if event?.allTouches?.allSatisfy({ $0.phase == .began }) ?? true { pinchedThisTouch = false }
+            // A new touch, with no finger already down, starts afresh, and stops the board where it glides.
+            if event?.allTouches?.allSatisfy({ $0.phase == .began }) ?? true {
+                pinchedThisTouch = false
+                stoppedGlide = handler.touched()
+            }
             if let touch = touches.first, event?.allTouches?.count ?? 1 == 1 { down = touch.location(in: self) }
             super.touchesBegan(touches, with: event)
         }
@@ -2123,9 +2208,9 @@ struct BoardTouches: UIViewRepresentable {
             case .changed:
                 handler.panMoved(travel.x, travel.y)
             case .ended:
-                handler.panEnded(travel.x, travel.y, false)
+                handler.panEnded(travel.x, travel.y, recognizer.velocity(in: self))
             case .cancelled, .failed:
-                handler.panEnded(travel.x, travel.y, true)
+                handler.panEnded(travel.x, travel.y, nil)
             default: break
             }
         }
@@ -2151,6 +2236,11 @@ struct BoardTouches: UIViewRepresentable {
 
         @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
             guard recognizer.state == .ended else { return }
+            // A touch that stopped the board gliding only stops it, as in a scroll view.
+            guard !stoppedGlide else {
+                lastTap = nil
+                return
+            }
             let at = recognizer.location(in: self)
             let now = ProcessInfo.processInfo.systemUptime
             if let last = lastTap, now - last.time < Self.doubleTapTime, hypot(at.x - last.at.x, at.y - last.at.y) < 30 {

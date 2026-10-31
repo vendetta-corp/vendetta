@@ -451,6 +451,98 @@ final class CanvasCameraTests: XCTestCase {
     }
 }
 
+final class CanvasGlideTests: XCTestCase {
+    let phone = CanvasSize(w: 402, h: 700)
+    let camera = CanvasCamera(x: 0, y: 0, zoom: 1)
+
+    /// The speed `t` seconds in, from the distance either side of it.
+    func speed(_ glide: CanvasGlide, at t: Double) -> CanvasPoint {
+        let (a, b) = (glide.travel(at: t - 0.0005), glide.travel(at: t + 0.0005))
+        return CanvasPoint(x: (b.x - a.x) / 0.001, y: (b.y - a.y) / 0.001)
+    }
+
+    func testALetGoPanKeepsTheFingersSpeedAndSlowsToAStopAsAScrollViewDoes() throws {
+        let glide = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: 1000, y: 0), camera: camera, content: nil, viewport: phone))
+        // A scroll view's normal deceleration carries 1000 points a second about 499 points.
+        XCTAssertEqual(glide.distance.x, 499, accuracy: 499 * 0.03)
+        XCTAssertEqual(glide.distance.y, 0)
+        XCTAssertEqual(glide.duration, log(1000 / CanvasGlide.leastSpeed) / (-log(CanvasGlide.rate) * 1000), accuracy: 1e-9)
+        XCTAssertLessThan(glide.duration, 3)
+        XCTAssertEqual(glide.travel(at: 0), CanvasPoint(x: 0, y: 0))
+        XCTAssertEqual(glide.travel(at: glide.duration).x, glide.distance.x, accuracy: 1e-9)
+        XCTAssertEqual(glide.travel(at: glide.duration + 10), glide.distance)
+        // It starts at the finger's speed and slows, never turning back, to the least speed.
+        XCTAssertEqual(glide.travel(at: 0.0001).x / 0.0001, 1000, accuracy: 1)
+        XCTAssertEqual(speed(glide, at: glide.duration - 0.001).x, CanvasGlide.leastSpeed, accuracy: 0.5)
+        var last = 0.0
+        var step = Double.infinity
+        for frame in 1...Int(glide.duration * 120) {
+            let x = glide.travel(at: Double(frame) / 120).x
+            XCTAssertGreaterThan(x, last)
+            XCTAssertLessThan(x - last, step)
+            step = x - last
+            last = x
+        }
+    }
+
+    func testEachDirectionSlowsOnItsOwnAndOnlyAFlingGlides() throws {
+        let glide = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: -1000, y: 300), camera: camera, content: nil, viewport: phone))
+        XCTAssertLessThan(glide.distance.x, 0)
+        XCTAssertGreaterThan(glide.distance.y, 0)
+        XCTAssertEqual(glide.distance.x / glide.distance.y, -(1000 - 20) / (300 - 20.0), accuracy: 1e-9)
+        // The slower direction stops first and stays put.
+        let early = glide.travel(at: glide.duration * 0.9)
+        XCTAssertEqual(early.y, glide.distance.y, accuracy: 1e-9)
+        XCTAssertNotEqual(early.x, glide.distance.x)
+        // A finger that stopped before it lifted, or barely moved, lets the board rest.
+        XCTAssertNil(CanvasGlide(velocity: CanvasPoint(x: 0, y: 0), camera: camera, content: nil, viewport: phone))
+        XCTAssertNil(CanvasGlide(velocity: CanvasPoint(x: 15, y: -19), camera: camera, content: nil, viewport: phone))
+    }
+
+    func testAGlideGoesAsFarOnScreenAtAnyZoom() throws {
+        let content = CanvasRect(x: -100_000, y: -100_000, w: 200_000, h: 200_000)
+        let near = try XCTUnwrap(
+            CanvasGlide(velocity: CanvasPoint(x: 800, y: -600), camera: CanvasCamera(x: 0, y: 0, zoom: 1.5), content: content, viewport: phone))
+        let far = try XCTUnwrap(
+            CanvasGlide(velocity: CanvasPoint(x: 800, y: -600), camera: CanvasCamera(x: 0, y: 0, zoom: 0.1), content: content, viewport: phone))
+        XCTAssertEqual(near, far)
+    }
+
+    func testAGlideStopsSmoothlyBeforeTheBoardsContentLeavesTheView() throws {
+        // Everything in view, 200 × 100 at (100, 300): a fling keeps all of it in view.
+        let small = CanvasRect(x: 0, y: 0, w: 200, h: 100)
+        let shown = CanvasCamera(x: 100, y: 300, zoom: 1)
+        let right = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: 5000, y: 3000), camera: shown, content: small, viewport: phone))
+        XCTAssertEqual(right.distance.x, 402 - 300, accuracy: 1e-6)
+        XCTAssertEqual(right.distance.y, 700 - 400, accuracy: 1e-6)
+        // It starts slower than the fling, so it slows all the way to the edge rather than hitting it.
+        XCTAssertLessThan(right.velocity.x, 5000)
+        let across = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: 5000, y: 0), camera: shown, content: small, viewport: phone))
+        XCTAssertEqual(across.distance.x, right.distance.x, accuracy: 1e-9)
+        XCTAssertEqual(speed(across, at: across.duration - 0.001).x, CanvasGlide.leastSpeed, accuracy: 0.5)
+        let left = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: -5000, y: -3000), camera: shown, content: small, viewport: phone))
+        XCTAssertEqual(left.distance.x, -100, accuracy: 1e-6)
+        XCTAssertEqual(left.distance.y, -300, accuracy: 1e-6)
+        // A gentle fling stops well before the edge, as far as it would anyway.
+        let gentle = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: 100, y: 0), camera: shown, content: small, viewport: phone))
+        XCTAssertEqual(gentle, CanvasGlide(velocity: CanvasPoint(x: 100, y: 0), camera: shown, content: nil, viewport: phone))
+
+        // Zoomed in on a large board, it glides until the board's end reaches the middle of the view.
+        let large = CanvasRect(x: 0, y: 0, w: 4000, h: 4000)
+        let inside = CanvasCamera(x: -1000, y: -1000, zoom: 1)
+        let toEnd = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: 9000, y: 0), camera: inside, content: large, viewport: phone))
+        XCTAssertEqual(inside.panned(dx: toEnd.distance.x, dy: 0).toScreen(large).x, 201, accuracy: 1e-6)
+        let short = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: 2000, y: 0), camera: inside, content: large, viewport: phone))
+        XCTAssertEqual(short, CanvasGlide(velocity: CanvasPoint(x: 2000, y: 0), camera: inside, content: nil, viewport: phone))
+
+        // Content the finger already dragged out of view glides no farther out, but back in.
+        let away = CanvasCamera(x: 1000, y: 300, zoom: 1)
+        XCTAssertNil(CanvasGlide(velocity: CanvasPoint(x: 3000, y: 0), camera: away, content: small, viewport: phone))
+        let back = try XCTUnwrap(CanvasGlide(velocity: CanvasPoint(x: -3000, y: 0), camera: away, content: small, viewport: phone))
+        XCTAssertLessThan(back.distance.x, 0)
+    }
+}
+
 final class CanvasScreenOrderTests: XCTestCase {
     let camera = CanvasCamera(x: 0, y: 0, zoom: 1)
     let viewport = CanvasSize(w: 1600, h: 900)
