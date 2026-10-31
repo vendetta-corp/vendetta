@@ -1,7 +1,8 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
 import { type DeletionPlan, type HistoryEntry, type Launch, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
@@ -107,7 +108,11 @@ export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionP
  * menu (also on a right-click or a held press), and the note being recorded,
  * all as its row in the chat list offers them.
  */
-export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void, { interrupt = false }: { interrupt?: boolean } = {}) {
+/**
+ * A chat's actions menu and what it opens. With `open`, it is its window's on
+ * the board: Open chat and a voice note first, then Interrupt and the rest.
+ */
+export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void, { interrupt = false, open }: { interrupt?: boolean; open?: () => void } = {}) {
   const pinned = useApp((s) => s.pins.chats.includes(topic.id));
   const count = useApp((s) => chat.unread(s.state, topic.id));
   const stopping = useApp((s) => s.stopping.has(topic.id));
@@ -116,38 +121,50 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
   const closeRecording = useCallback(() => setRecording(false), []);
-  const openRecording = useCallback(() => setRecording(true), []);
   /** Choosing the chat's picture. */
   const [picture, setPicture] = useState(false);
   const closePicture = useCallback(() => setPicture(false), []);
   /** Reading the agent's usage and context. */
   const [usage, setUsage] = useState(false);
   const closeUsage = useCallback(() => setUsage(false), []);
-  const items: MenuItem[] = [
-    // Where the agent's terminal shows, as first in its chat's menu; it works only mid-turn.
-    ...(interrupt ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: topic.state !== "running" || interrupting, onSelect: () => void store.interruptAgent(topic.id) }, separator] : []),
-    { label: "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) },
-    { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) },
-    ...(count ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) }] : []),
-    separator,
-    { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) },
-    { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) },
-    { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) },
-    { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) },
-    ...(topic.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) }]),
-    { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) },
-    separator,
-    ...(topic.state !== "exited" ? [{ label: "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) }] : []),
-    ...(topic.master ? [] : [{ label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) }]),
-  ];
+  const item = (action: ChatAction): MenuItem => {
+    switch (action) {
+      case "open":
+        return { label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: open };
+      case "voice":
+        return { label: open ? "Voice note" : "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) };
+      // Where the agent's terminal shows; it works only mid-turn.
+      case "interrupt":
+        return { label: "Interrupt", icon: <Hand size={15} />, disabled: topic.state !== "running" || interrupting, onSelect: () => void store.interruptAgent(topic.id) };
+      case "pin":
+        return { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) };
+      case "read":
+        return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) };
+      case "status":
+        return { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) };
+      case "usage":
+        return { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) };
+      case "terminal":
+        return { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) };
+      case "voiceMode":
+        return { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) };
+      case "rename":
+        return { label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) };
+      case "picture":
+        return { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) };
+      case "stop":
+        return { label: "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
+      case "delete":
+        return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) };
+    }
+  };
+  const items = chatMenu({ window: !!open, interrupt, unread: count > 0, master: topic.master, live: topic.state !== "exited" }).map((action) => (action === RULE ? separator : item(action)));
   return {
     onContextMenu: menu.fromContext,
     /** Opens the menu on a press held on the row. */
     onPointerDown: menu.fromHold,
     /** Opens the menu at a point on screen. */
     openAt: menu.openAt,
-    /** Records a voice note for the chat, as the menu's Send voice note does. */
-    record: openRecording,
     voice: (className: string) => (
       <button type="button" className={cx(className, "icon-button")} onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
         <Mic size={16} />
