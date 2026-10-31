@@ -753,7 +753,9 @@ mod tests {
             panic!("a board key took the board's close");
         };
         assert!(
-            error.to_string().contains("keys.close and keys.move_window"),
+            error
+                .to_string()
+                .contains("keys.close and keys.move_window"),
             "{error}"
         );
         assert!(toml::from_str::<Keys>("undo = ['z']").is_err());
