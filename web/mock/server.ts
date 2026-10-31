@@ -420,7 +420,8 @@ function reset() {
   for (const k of Object.keys(failures)) delete failures[k];
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
-  placed = {};
+  tidy();
+  colors = {};
   for (const k of Object.keys(screenExtra)) delete screenExtra[k];
   generation += 1;
   epoch = "mock-" + Date.now().toString(36);
@@ -628,7 +629,7 @@ function overview(): J {
 
 // MARK: The canvas
 
-/** The Master's project: its frame comes first. */
+/** The Master's project: its frame is the top of the board's tree. */
 const MASTER_PROJECT = "hub";
 /** A live agent without an app chat yet: a process before its provider names a conversation. */
 const chatless: J[] = [{ key: "proc-b1-48211-7731", title: "aider", provider: "aider", project: "dot", state: "running", detail: "", updated_ms: now - 4 * minute, conversation_key: "", terminal: true }];
@@ -636,15 +637,24 @@ const chatless: J[] = [{ key: "proc-b1-48211-7731", title: "aider", provider: "a
 const parents: Record<string, string> = { "k-t1": "k-master", "k-t4": "k-master", "k-t7": "k-master", "k-t6": "k-t1", "proc-b1-48211-7731": "k-t1" };
 /** Agents running outside tmux: no screen, so their windows show what they last said. */
 const outsideTmux = new Set(["t5"]);
-/** Where windows are, by key, as the worker keeps them. */
-let placed: Record<string, { x: number; y: number }> = {};
+/** Windows are 80×24; a frame keeps 2 columns each side of its windows, 3 rows above for its header, and 1 below. */
 const WIN_W = 80;
 const WIN_H = 24;
+const PAD = { left: 2, right: 2, top: 3, bottom: 1 };
+/** Windows in a frame are 4 columns and 3 rows apart, up to three windows wide to a row. */
 const GAP_X = 4;
-const GAP_Y = 2;
-const FRAME_GAP_X = 6;
-const FRAME_GAP_Y = 3;
-const ROW_WIDTH = 360;
+const GAP_Y = 3;
+const ROW_WINDOWS = 3;
+/** A frame's children are 16 columns apart, 10 rows below it. */
+const FRAME_GAP_X = 16;
+const FRAME_GAP_Y = 10;
+/** The order projects take colors in: the first that no other live project has, or else the least used. */
+const COLOR_ORDER = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11];
+/** Each project's color, kept once given, as the worker keeps them. */
+let colors: Record<string, number> = {};
+/** The owner's drags, as offsets from the layout: a project's, which all its windows share, and each window's own. */
+let projectOffsets: Record<string, { x: number; y: number }> = {};
+let windowOffsets: Record<string, { x: number; y: number }> = {};
 
 function canvasWindows(): J[] {
   const entries = historyEntries();
@@ -684,83 +694,141 @@ function frameOf(project: string, windows: J[]): J {
   const top = Math.min(...windows.map((w) => w.y));
   const right = Math.max(...windows.map((w) => w.x + w.w));
   const bottom = Math.max(...windows.map((w) => w.y + w.h));
-  return { project, state: ["attention", "running", "ready", "unknown"][best], x: left - 2, y: top - 3, w: right - left + 4, h: bottom - top + 4 };
+  return { project, state: ["attention", "running", "ready", "unknown"][best], x: left - PAD.left, y: top - PAD.top, w: right - left + PAD.left + PAD.right, h: bottom - top + PAD.top + PAD.bottom };
 }
 
-/** Projects in the tidy order: the Master's first, then by name. */
-const projectOrder = (a: string, b: string) => Number(b === MASTER_PROJECT) - Number(a === MASTER_PROJECT) || (a < b ? -1 : a > b ? 1 : 0);
+const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/** Windows by title, the Master first. */
+const windowOrder = (a: J, b: J) => Number(b.key === "k-master") - Number(a.key === "k-master") || byName(a.title, b.title);
 
-/** Lays every window out again: three to a row in each frame, frames packed in rows up to 360 columns wide. */
-function tidy(windows: J[]) {
-  placed = {};
-  const projects = [...new Set(windows.map((w) => w.project))].sort(projectOrder);
+/** Where windows sit, relative to the top left of what holds them, and how much room they take, in cells. */
+type Block = { w: number; h: number; at: Record<string, { x: number; y: number }> };
+
+/** A window over the windows its agent launched in its project, centered over them, and theirs under them in turn. */
+function branch(window: J, children: Map<string, J[]>): Block {
+  const kids = (children.get(window.key) ?? []).map((child) => branch(child, children));
+  if (!kids.length) return { w: WIN_W, h: WIN_H, at: { [window.key]: { x: 0, y: 0 } } };
+  const width = kids.reduce((n, k) => n + k.w, 0) + GAP_X * (kids.length - 1);
+  const at: Block["at"] = { [window.key]: { x: (width - WIN_W) / 2, y: 0 } };
   let x = 0;
-  let y = 0;
-  let rowHeight = 0;
+  for (const kid of kids) {
+    for (const [key, p] of Object.entries(kid.at)) at[key] = { x: x + p.x, y: WIN_H + GAP_Y + p.y };
+    x += kid.w + GAP_X;
+  }
+  return { w: width, h: WIN_H + GAP_Y + Math.max(...kids.map((k) => k.h)), at };
+}
+
+/** A project's windows: its agents' branches side by side, by title with the Master first, up to three windows wide to a row. */
+function frameBlock(members: J[]): Block {
+  const keys = new Set(members.map((w) => w.key));
+  const children = new Map<string, J[]>();
+  const roots: J[] = [];
+  for (const w of [...members].sort(windowOrder)) {
+    if (w.parent && w.parent !== w.key && keys.has(w.parent)) children.set(w.parent, [...(children.get(w.parent) ?? []), w]);
+    else roots.push(w);
+  }
+  const at: Block["at"] = {};
+  let [x, y, row, used, width] = [0, 0, 0, 0, 0];
+  for (const root of roots) {
+    const b = branch(root, children);
+    const wide = (b.w + GAP_X) / (WIN_W + GAP_X);
+    if (used && used + wide > ROW_WINDOWS) {
+      [x, y, row, used] = [0, y + row + GAP_Y, 0, 0];
+    }
+    for (const [key, p] of Object.entries(b.at)) at[key] = { x: x + p.x, y: y + p.y };
+    x += b.w + GAP_X;
+    used += wide;
+    row = Math.max(row, b.h);
+    width = Math.max(width, x - GAP_X);
+  }
+  return { w: width, h: y + row, at };
+}
+
+/**
+ * The board as a tree: the Master's project on top, every other project in
+ * one row under it by name, 16 columns apart and 10 rows down, the row
+ * centered under it. Where windows are before the owner's drags.
+ */
+function layout(windows: J[]): Record<string, { x: number; y: number }> {
+  const projects = [...new Set(windows.map((w) => w.project))];
+  const blocks = new Map(projects.map((p) => [p, frameBlock(windows.filter((w) => w.project === p))]));
+  const size = (p: string) => ({ w: blocks.get(p)!.w + PAD.left + PAD.right, h: blocks.get(p)!.h + PAD.top + PAD.bottom });
+  const top = blocks.has(MASTER_PROJECT) ? size(MASTER_PROJECT) : { w: 0, h: -FRAME_GAP_Y };
+  const row = projects.filter((p) => p !== MASTER_PROJECT).sort(byName);
+  const rowWidth = row.reduce((n, p) => n + size(p).w, 0) + FRAME_GAP_X * Math.max(0, row.length - 1);
+  const middle = Math.max(top.w, rowWidth) / 2;
+  const frames: Record<string, { x: number; y: number }> = {};
+  if (blocks.has(MASTER_PROJECT)) frames[MASTER_PROJECT] = { x: middle - top.w / 2, y: 0 };
+  let x = middle - rowWidth / 2;
+  for (const p of row) {
+    frames[p] = { x, y: top.h + FRAME_GAP_Y };
+    x += size(p).w + FRAME_GAP_X;
+  }
+  const placed: Record<string, { x: number; y: number }> = {};
+  for (const [p, block] of blocks) for (const [key, at] of Object.entries(block.at)) placed[key] = { x: frames[p].x + PAD.left + at.x, y: frames[p].y + PAD.top + at.y };
+  return placed;
+}
+
+/** Gives each new project the first color in the order that no other live project has, or else the least used. */
+function colorProjects(projects: string[]) {
+  for (const p of projects) {
+    if (colors[p] !== undefined) continue;
+    const used = projects.filter((o) => o !== p && colors[o] !== undefined).map((o) => colors[o]);
+    const count = (c: number) => used.filter((u) => u === c).length;
+    colors[p] = COLOR_ORDER.find((c) => !count(c)) ?? COLOR_ORDER.reduce((a, b) => (count(b) < count(a) ? b : a));
+  }
+}
+
+/** Where a window is: its place in the layout, moved by its project's and its own drags. */
+function placedAt(w: J, base: Record<string, { x: number; y: number }>) {
+  const project = projectOffsets[w.project] ?? { x: 0, y: 0 };
+  const own = windowOffsets[w.key] ?? { x: 0, y: 0 };
+  return { x: base[w.key].x + project.x + own.x, y: base[w.key].y + project.y + own.y, w: WIN_W, h: WIN_H };
+}
+
+/** As the worker: a move of every window of a project by the same amount is the project's; others are each window's own. */
+function move(moves: { key: string; x: number; y: number }[]) {
+  const windows = canvasWindows();
+  const base = layout(windows);
+  const byKey = new Map(windows.map((w) => [w.key, w]));
+  const live = moves.filter((m) => byKey.has(m.key));
+  const projects = new Set(live.map((m) => byKey.get(m.key)!.project));
   for (const project of projects) {
     const members = windows.filter((w) => w.project === project);
-    const cols = Math.min(3, members.length);
-    const rows = Math.ceil(members.length / 3);
-    const width = cols * WIN_W + (cols - 1) * GAP_X + 4;
-    const height = rows * WIN_H + (rows - 1) * GAP_Y + 4;
-    if (x > 0 && x + width > ROW_WIDTH) {
-      x = 0;
-      y += rowHeight + FRAME_GAP_Y;
-      rowHeight = 0;
+    const mine = live.filter((m) => byKey.get(m.key)!.project === project);
+    const deltas = mine.map((m) => {
+      const at = placedAt(byKey.get(m.key)!, base);
+      return { x: m.x - at.x, y: m.y - at.y };
+    });
+    if (mine.length === members.length && new Set(mine.map((m) => m.key)).size === members.length && deltas.every((d) => d.x === deltas[0].x && d.y === deltas[0].y)) {
+      const was = projectOffsets[project] ?? { x: 0, y: 0 };
+      projectOffsets[project] = { x: was.x + deltas[0].x, y: was.y + deltas[0].y };
+      continue;
     }
-    members.forEach((w, i) => (placed[w.key] = { x: x + 2 + (i % 3) * (WIN_W + GAP_X), y: y + 3 + Math.floor(i / 3) * (WIN_H + GAP_Y) }));
-    x += width + FRAME_GAP_X;
-    rowHeight = Math.max(rowHeight, height);
+    mine.forEach((m, i) => {
+      const own = windowOffsets[m.key] ?? { x: 0, y: 0 };
+      windowOffsets[m.key] = { x: own.x + deltas[i].x, y: own.y + deltas[i].y };
+    });
   }
 }
 
-/** A new window takes the first free place in its project's frame, or starts a frame beside or below the others. */
-function placeNew(windows: J[]) {
-  const at = (w: J) => ({ ...w, ...placed[w.key], w: WIN_W, h: WIN_H });
-  for (const w of windows) {
-    if (placed[w.key]) continue;
-    const shown = windows.filter((o) => placed[o.key]).map(at);
-    const own = shown.filter((o) => o.project === w.project);
-    const overlaps = (x: number, y: number) => shown.some((o) => x < o.x + o.w + GAP_X && o.x < x + WIN_W + GAP_X && y < o.y + o.h + GAP_Y && o.y < y + WIN_H + GAP_Y);
-    if (own.length) {
-      const left = Math.min(...own.map((o) => o.x));
-      const top = Math.min(...own.map((o) => o.y));
-      // Other frames, widened by the gap frames keep.
-      const others = [...new Set(shown.map((o) => o.project))].filter((p) => p !== w.project).map((p) => frameOf(p, shown.filter((o) => o.project === p)));
-      const clear = (x: number, y: number) => {
-        const f = frameOf(w.project, [...own, { x, y, w: WIN_W, h: WIN_H, state: w.state }]);
-        return others.every((o) => f.x >= o.x + o.w + FRAME_GAP_X || o.x >= f.x + f.w + FRAME_GAP_X || f.y >= o.y + o.h + FRAME_GAP_Y || o.y >= f.y + f.h + FRAME_GAP_Y);
-      };
-      const slot = (i: number) => ({ x: left + (i % 3) * (WIN_W + GAP_X), y: top + Math.floor(i / 3) * (WIN_H + GAP_Y) });
-      // The first free place that keeps frames apart; with none near, the first free one.
-      let found: { x: number; y: number } | undefined;
-      for (let i = 0; i < 30 && !found; i++) if (!overlaps(slot(i).x, slot(i).y) && clear(slot(i).x, slot(i).y)) found = slot(i);
-      for (let i = 0; !found; i++) if (!overlaps(slot(i).x, slot(i).y)) found = slot(i);
-      placed[w.key] = found;
-      continue;
-    }
-    const projects = [...new Set(shown.map((o) => o.project))];
-    const frames = projects.map((p) => frameOf(p, shown.filter((o) => o.project === p)));
-    if (!frames.length) {
-      placed[w.key] = { x: 2, y: 3 };
-      continue;
-    }
-    const top = Math.min(...frames.map((f) => f.y));
-    const left = Math.min(...frames.map((f) => f.x));
-    const row = frames.filter((f) => f.y === top);
-    const right = Math.max(...row.map((f) => f.x + f.w));
-    if (right + FRAME_GAP_X + WIN_W + 4 - left <= ROW_WIDTH) placed[w.key] = { x: right + FRAME_GAP_X + 2, y: top + 3 };
-    else placed[w.key] = { x: left + 2, y: Math.max(...frames.map((f) => f.y + f.h)) + FRAME_GAP_Y + 3 };
-  }
+/** As the worker's tidy: the board is its tree again. */
+function tidy() {
+  projectOffsets = {};
+  windowOffsets = {};
 }
 
 function canvas(): J {
   const windows = canvasWindows();
-  if (!Object.keys(placed).length) tidy(windows);
-  else placeNew(windows);
-  const shown = windows.map((w) => ({ ...w, ...placed[w.key], w: WIN_W, h: WIN_H }));
-  const projects = [...new Set(shown.map((w) => w.project))].sort(projectOrder);
-  return { as_of_ms: Date.now(), windows: shown, frames: projects.map((p) => frameOf(p, shown.filter((w) => w.project === p))) };
+  const base = layout(windows);
+  const shown = windows.map((w) => ({ ...w, ...placedAt(w, base) }));
+  const projects = [...new Set(shown.map((w) => w.project))].sort((a, b) => Number(b === MASTER_PROJECT) - Number(a === MASTER_PROJECT) || byName(a, b));
+  colorProjects(projects);
+  return {
+    as_of_ms: Date.now(),
+    windows: shown,
+    frames: projects.map((p) => ({ ...frameOf(p, shown.filter((w) => w.project === p)), color: colors[p], ...(p !== MASTER_PROJECT && { parent: MASTER_PROJECT }) })),
+  };
 }
 
 // MARK: Terminal screens
@@ -1411,16 +1479,15 @@ function handle(ws: any, frame: J) {
         case "canvas":
           return ok(canvas());
         case "canvas_move": {
-          // As the worker: saves where live windows were dropped, in whole cells.
+          // As the worker: saves where live windows were dropped, in whole cells, as offsets from the layout.
           const moves = frame.args?.moves;
           if (!Array.isArray(moves) || !moves.length) return fail("canvas_move needs moves");
           if (moves.some((m: J) => typeof m?.key !== "string" || !Number.isInteger(m.x) || !Number.isInteger(m.y))) return fail("Each move needs a key and whole-cell x and y");
-          const live = new Set(canvasWindows().map((w) => w.key));
-          for (const m of moves) if (live.has(m.key)) placed[m.key] = { x: m.x, y: m.y };
+          move(moves);
           return ok({});
         }
         case "canvas_tidy":
-          tidy(canvasWindows());
+          tidy();
           return ok({});
         case "screens": {
           const list = frame.args?.topics;
