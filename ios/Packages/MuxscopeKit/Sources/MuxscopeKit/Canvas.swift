@@ -659,6 +659,19 @@ extension CanvasLayout {
     /// How far around the view windows are drawn in detail, as a share of the view on each side.
     public static let detailMargin = 0.5
 
+    /// Chat windows drawn closer than this are drawn live rather than kept as pictures.
+    public static let mostPictureZoom = 1.1
+    /// Chat windows drawn at up to this zoom share one picture; closer, another.
+    public static let farPictureZoom = 0.4
+
+    /// The zoom a chat window's picture is drawn at for this zoom: the far one
+    /// for the board seen whole, else the close one, so a picture is only ever
+    /// drawn smaller, never enlarged; none above the most, where windows are drawn live.
+    public static func pictureZoom(_ zoom: Double) -> Double? {
+        guard zoom > 0, zoom <= mostPictureZoom else { return nil }
+        return zoom <= farPictureZoom ? farPictureZoom : mostPictureZoom
+    }
+
     /// Whether a window's text is drawn to be read: wide enough on screen at
     /// this zoom, and within the region around the view.
     public static func detailed(_ window: WireCanvasWindow, zoom: Double, region: CanvasRect?) -> Bool {

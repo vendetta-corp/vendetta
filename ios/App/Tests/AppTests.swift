@@ -509,11 +509,8 @@ final class AppModelTests: XCTestCase {
         model.start()
         _ = await wait { model.isOnline }
         func rows(_ topic: String) -> Int {
-            let content = GlanceContent(topic: topic, width: CanvasLayout.readingWidth)
-                .environment(model).environment(AudioPlayback())
-            let host = UIHostingController(rootView: content)
-            let size = host.sizeThatFits(in: CGSize(width: CanvasLayout.readingWidth, height: .greatestFiniteMagnitude))
-            return CanvasLayout.rows(content: size.height)
+            let content = GlanceContent.offscreen(topic: topic, model: model, playback: AudioPlayback(), typeSize: .large)
+            return CanvasLayout.rows(content: RasterCache.height(of: content, width: CanvasLayout.readingWidth))
         }
         let master = rows("t-master")
         let refactor = rows("t-question")
@@ -547,6 +544,47 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertFalse(takers(shown: false).isEmpty, "the chat's own text and blocks are UIKit views")
         XCTAssertEqual(takers(shown: true).count, 0)
+    }
+
+    func testWindowPicturesAndHeightsWaitWhileTheBoardMovesAndFollowWhenItRests() async {
+        let cache = RasterCache()
+        let square = { (side: CGFloat) in AnyView(Color.red.frame(width: side, height: side)) }
+        cache.holding = true
+        cache.request("a", version: "1", scale: 2, view: square(10))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(cache.slot("a").image, "drawn while the board moved")
+        cache.holding = false
+        let drawn = await wait { cache.slot("a").image != nil }
+        XCTAssertTrue(drawn)
+        XCTAssertEqual(cache.slot("a").image?.width, 20)
+        XCTAssertEqual(cache.slot("a").size, CGSize(width: 10, height: 10))
+        // The same picture is never drawn twice; a new version replaces it.
+        let first = cache.slot("a").generation
+        cache.request("a", version: "1", scale: 2, view: square(10))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(cache.slot("a").generation, first)
+        cache.request("a", version: "2", scale: 2, view: square(12))
+        let redrawn = await wait { cache.slot("a").generation == first + 1 }
+        XCTAssertTrue(redrawn)
+        XCTAssertEqual(cache.slot("a").size, CGSize(width: 12, height: 12))
+        // Windows no longer drawn in detail let theirs go.
+        cache.keep(["b"])
+        XCTAssertNil(cache.slot("a").image)
+        // Heights wait for the board too, are laid out once per version, and
+        // are told again at once to whoever asks after.
+        var heights: [CGFloat] = []
+        cache.holding = true
+        cache.measure("a", version: "1", view: AnyView(Color.red.frame(height: 30))) { heights.append($0) }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(heights, [])
+        cache.holding = false
+        let measured = await wait { heights == [30] }
+        XCTAssertTrue(measured, "\(heights)")
+        cache.measure("a", version: "1", view: AnyView(Color.red.frame(height: 99))) { heights.append($0) }
+        XCTAssertEqual(heights, [30, 30])
+        cache.measure("a", version: "2", view: AnyView(Color.red.frame(height: 40))) { heights.append($0) }
+        let remeasured = await wait { heights == [30, 30, 40] }
+        XCTAssertTrue(remeasured, "\(heights)")
     }
 
     func testHistoryPersistsAcrossLaunches() async {

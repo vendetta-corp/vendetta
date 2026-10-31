@@ -179,9 +179,6 @@ struct BoardSurface: View {
 
     /// Room the toolbar keeps at the bottom when the board fits.
     static let toolbarRoom = 64.0
-    /// How far a gesture's zoom strays from the drawn one before the board is drawn again.
-    static let sharpenRatio = 1.4
-
     /// The heights the board draws its windows at: in Chat view as tall as
     /// their whole exchange, else a terminal's.
     private func proposeRows() {
@@ -191,8 +188,17 @@ struct BoardSurface: View {
             measured.filter { live.contains($0.key) }.mapValues { CanvasLayout.rows(content: Double($0)) })
     }
 
+    /// Keeps the pictures of windows drawn in detail, and lets go of the rest.
+    private func keepPictures() {
+        guard let camera else { return }
+        model.rasters.keep(
+            Set(shown.windows.filter { CanvasLayout.detailed($0, zoom: camera.zoom, region: detail) }.map(\.key)))
+    }
+
     /// Keeps the region drawn in detail around the view.
     private func track() {
+        // Not while the board moves: a gesture never waits for a redraw.
+        guard !model.rasters.holding else { return }
         guard let current, size.width > 0 else { return }
         if let next = CanvasLayout.detailRegion(
             current: detail, visible: current.visible(CanvasSize(w: size.width, h: size.height)))
@@ -280,26 +286,24 @@ struct BoardSurface: View {
         }
         .animation(.snappy(duration: 0.25), value: selected)
         .onChange(of: camera) { track() }
+        .onChange(of: detail) { keepPictures() }
         // The big buttons go with the selection that brought them.
         .onChange(of: selected) { _, selected in
             if buttons?.key != selected { buttons = nil }
         }
-        // While a gesture or a move goes on, the board is drawn sharp again as
-        // its zoom strays from the one it was drawn at, or as it rests.
+        // While a gesture or a move goes on, nothing is laid out: the board, its
+        // windows' pictures among it, moves and scales whole. As soon as it rests,
+        // or ends, it is drawn again at its zoom and the pictures it needs follow.
         .onChange(of: live) { _, live in
-            track()
             sharpen?.cancel()
-            guard let live, let camera else { return }
-            let ratio = live.zoom / camera.zoom
-            if ratio > Self.sharpenRatio || ratio < 1 / Self.sharpenRatio {
-                self.camera = live
-                return
-            }
-            guard ratio != 1 else { return }
+            model.rasters.holding = live != nil
+            guard let live else { return track() }
             sharpen = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled, let rest = self.live, rest == live else { return }
+                model.rasters.holding = false
                 self.camera = rest
+                track()
             }
         }
         .onChange(of: canvas.contentBounds) { if fitting { fitAll() } }
@@ -312,7 +316,8 @@ struct BoardSurface: View {
             guard scenePhase == .active, mode.readsScreens else { return }
             try? await Task.sleep(nanoseconds: 100_000_000)
             while !Task.isCancelled {
-                if let camera = live ?? camera, let board = model.shownCanvas, size.width > 0 {
+                // Not while the board moves: screens wait for it to rest.
+                if live == nil, let camera, let board = model.shownCanvas, size.width > 0 {
                     let topics = Board.pollOrder(
                         board.windows, camera: camera, viewport: CanvasSize(w: size.width, h: size.height), selected: selected)
                     await model.readScreens(topics)
@@ -320,21 +325,15 @@ struct BoardSurface: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
-        // Each chat window's whole exchange, laid out unseen at the reading
-        // width, so the worker makes the room it needs on the board.
         .background {
             if mode == .chat {
-                ZStack(alignment: .topLeading) {
-                    ForEach(shown.windows.filter { $0.topic.map { model.state.topics[$0] != nil } ?? false }) { window in
-                        GlanceContent(topic: window.topic ?? "", width: CanvasLayout.readingWidth)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured[window.key] = $0 }
-                    }
-                }
-                .frame(width: CanvasLayout.readingWidth, height: 1, alignment: .topLeading)
-                .hidden()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+                ExchangeMeasurer(
+                    chats: canvas.windows.compactMap { window in
+                        window.topic.flatMap { model.state.topics[$0] != nil ? ExchangeMeasurer.Chat(key: window.key, topic: $0) : nil }
+                    },
+                    report: { measured[$0] = $1 }
+                )
+                .equatable()
             }
         }
         .onChange(of: measured) { proposeRows() }
@@ -1039,6 +1038,11 @@ struct FrameLabel: View {
 /// actions, over its live terminal screen or, without one, what it last said.
 struct CanvasWindowView: View, Equatable {
     @Environment(AppModel.self) private var model
+    @Environment(AudioPlayback.self) private var playback
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolsKey) private var showTools = true
     let window: WireCanvasWindow
     let rect: CanvasRect
     let zoom: Double
@@ -1142,7 +1146,9 @@ struct CanvasWindowView: View, Equatable {
 
     @ViewBuilder
     private func content(bar: Double) -> some View {
-        if mode == .chat, let topic = window.topic {
+        if detailed, mode == .chat, let drawn = CanvasLayout.pictureZoom(zoom), let topic = window.topic {
+            pictured(topic: topic, drawn: drawn, height: rect.h - bar - 0.5)
+        } else if mode == .chat, let topic = window.topic {
             ChatGlanceBody(topic: topic, width: rect.w, height: rect.h - bar - 0.5, detailed: detailed)
         } else if window.terminal, let topic = window.topic {
             TerminalBody(
@@ -1155,6 +1161,44 @@ struct CanvasWindowView: View, Equatable {
                 empty: window.terminal
                     ? "This agent has no chat yet, so its screen can't be read." : "Outside tmux, with nothing said yet.")
         }
+    }
+}
+
+/// Each chat window's whole exchange, laid out off the board at the reading
+/// width, so the worker makes the room it needs on the board: again only as
+/// an exchange changes, never as the board moves.
+struct ExchangeMeasurer: View, Equatable {
+    @Environment(AppModel.self) private var model
+    @Environment(AudioPlayback.self) private var playback
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolsKey) private var showTools = true
+
+    struct Chat: Equatable {
+        let key: String
+        let topic: String
+    }
+
+    let chats: [Chat]
+    let report: (String, CGFloat) -> Void
+
+    static func == (a: Self, b: Self) -> Bool { a.chats == b.chats }
+
+    var body: some View {
+        let versions = chats.map {
+            GlanceContent.version(model, topic: $0.topic, showThinking: showThinking, showTools: showTools) + "|\(typeSize)"
+        }
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .task(id: versions) {
+                for (chat, version) in zip(chats, versions) {
+                    model.rasters.measure(
+                        chat.key, version: version,
+                        view: GlanceContent.offscreen(topic: chat.topic, model: model, playback: playback, typeSize: typeSize)
+                    ) { report(chat.key, $0) }
+                }
+            }
     }
 }
 
@@ -1240,7 +1284,7 @@ struct ChatGlanceBody: View {
             let room = max(CanvasLayout.readingWidth, width)
             // Never larger than the window draws it, and never cut off: a little smaller where the title bar takes more.
             let scale = min(width / room, tall > 0 ? height / tall : 1)
-            GlanceContent(topic: topic, width: room)
+            GlanceContent(topic: topic, width: room, animated: true)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
                 // Placed by position, never by alignment, so it lands the same everywhere.
@@ -1284,6 +1328,8 @@ struct GlanceContent: View {
     @AppStorage(ChatView.toolsKey) private var showTools = true
     let topic: String
     let width: Double
+    /// Its working dots move; measured or kept as a picture, they hold still.
+    var animated = false
 
     var body: some View {
         let info = model.state.topics[topic]
@@ -1301,7 +1347,13 @@ struct GlanceContent: View {
             if let agent = glance.agent { GlanceMessage(message: agent, running: running) }
             if running {
                 HStack(spacing: 8) {
-                    WorkingDots()
+                    if animated {
+                        WorkingDots()
+                    } else {
+                        HStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().frame(width: 5, height: 5) } }
+                            .frame(height: 10)
+                            .foregroundStyle(.tint)
+                    }
                     if showTools, let tool = info?.currentTool {
                         CurrentToolLine(call: tool.call, others: tool.others)
                     } else {
@@ -1381,6 +1433,98 @@ struct GlanceMessage: View {
                 .tint(owner ? .white : .app)
                 .environment(\.messageInk, owner ? MessageInk(text: .white, link: .white) : MessageInk())
         }
+    }
+}
+
+extension CanvasWindowView {
+    /// The most pixels a window's picture takes.
+    static let mostPixels = 4_000_000.0
+
+    /// A chat window's exchange as a picture drawn for the zoom `drawn`, laid
+    /// out at its reading width whatever the zoom, and drawn again only as the
+    /// exchange changes. Until the first is ready, the exchange itself.
+    @ViewBuilder
+    func pictured(topic: String, drawn: Double, height: Double) -> some View {
+        let slot = model.rasters.slot(window.key)
+        let room = CanvasLayout.readingWidth
+        // The window's width at the step, and the exchange's height at the reading width.
+        let wide = Double(window.w) * Board.cellWidth * drawn
+        let content = max(1, (Double(window.h) * Board.cellHeight - CanvasLayout.barHeight) * room / (Double(window.w) * Board.cellWidth))
+        let version = GlanceContent.version(model, topic: topic, showThinking: showThinking, showTools: showTools)
+            + "|\(typeSize)|\(drawn)|\(dark)|\(Int(content))"
+        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: false)
+        RasterBody(slot: slot, width: rect.w, height: height, label: [glance.owner, glance.agent].compactMap { $0?.text }.joined(separator: "\n")) {
+            ChatGlanceBody(topic: topic, width: rect.w, height: height, detailed: false)
+        }
+        .task(id: version) {
+            let scale = min(displayScale * max(wide / room, 0.2), (Self.mostPixels / (room * content)).squareRoot())
+            model.rasters.request(
+                window.key, version: version, scale: scale,
+                view: GlanceContent.offscreen(topic: topic, model: model, playback: playback, typeSize: typeSize, dark: dark))
+        }
+    }
+}
+
+extension GlanceContent {
+    /// The exchange as laid out off the board: at the reading width, as tall
+    /// as it is, on the chat's background in `dark` or, for its height alone, as is.
+    static func offscreen(
+        topic: String, model: AppModel, playback: AudioPlayback, typeSize: DynamicTypeSize, dark: Bool? = nil
+    ) -> AnyView {
+        AnyView(
+            GlanceContent(topic: topic, width: CanvasLayout.readingWidth)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(Color(uiColor: .systemBackground))
+                .environment(model).environment(playback)
+                .environment(\.colorScheme, dark == true ? .dark : .light)
+                .environment(\.dynamicTypeSize, typeSize)
+                .tint(.app))
+    }
+
+    /// What a chat's exchange shows, changing whenever it does.
+    static func version(_ model: AppModel, topic: String, showThinking: Bool, showTools: Bool) -> String {
+        let info = model.state.topics[topic]
+        let running = info?.state == .running
+        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: running)
+        let said = [glance.owner, glance.agent].map { m in
+            m.map { "\($0.id)/\($0.edited ?? 0)/\($0.text.count)/\($0.transcript?.count ?? 0)/\($0.delivery?.rawValue ?? "")" } ?? "-"
+        }
+        let tool = running && showTools ? info?.currentTool.map { "\($0.call.name)/\($0.call.detail ?? "")/\($0.call.done)/\($0.others)" } ?? "" : ""
+        return said.joined(separator: "|") + "|\(running)|\(tool)|\(info.map { model.shownState($0).rawValue } ?? "")"
+    }
+}
+
+/// A chat window's exchange as its picture, fitted whole; until the first
+/// picture, `fallback`. Each new picture fades in over the one before.
+struct RasterBody<Fallback: View>: View {
+    let slot: WindowRaster
+    let width: Double
+    let height: Double
+    /// What the picture says, for VoiceOver.
+    let label: String
+    @ViewBuilder var fallback: Fallback
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let image = slot.image {
+                let size = slot.size
+                let fit = min(width / max(1, size.width), height / max(1, size.height))
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: size.width * fit, height: size.height * fit)
+                    .id(slot.generation)
+                    .transition(.opacity)
+            } else {
+                fallback.transition(.opacity)
+            }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .background(Color(uiColor: .systemBackground))
+        .clipped()
+        .animation(.easeOut(duration: 0.2), value: slot.generation)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }
 

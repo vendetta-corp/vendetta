@@ -125,6 +125,8 @@ final class AppModel {
     @ObservationIgnored private var canvasStale = false
     /// The terminal screens the canvas shows, each window watching its own.
     @ObservationIgnored let screens = ScreenFeed()
+    /// Canvas windows' bodies kept as pictures while the board zooms.
+    @ObservationIgnored let rasters = RasterCache()
     /// The heights, in rows, this device draws canvas windows at, by key; sent
     /// with every canvas read and move.
     @ObservationIgnored private(set) var canvasRows: [String: Int] = [:]
@@ -297,6 +299,7 @@ final class AppModel {
         canvasRows = [:]
         heldMoves = [:]
         screens.clear()
+        rasters.clear()
         endVoiceMode()
         speaker.stop()
         drafts = [:]
