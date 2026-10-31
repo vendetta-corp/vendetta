@@ -1,0 +1,795 @@
+// The canvas, the overview on a desktop: every live agent's terminal as a
+// window on a board, one frame per project, lines from each agent to those it
+// launched, and the overview's lists beside it. The owner pans, zooms, drags
+// windows and frames (saved on the server), and prompts the selected window.
+import { Maximize, Minus, PanelRightOpen, Plus, Redo2, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  CELL_H,
+  CELL_W,
+  type Canvas,
+  type CanvasFrame,
+  type CanvasWindow,
+  type MapScale,
+  type Moves,
+  NO_MOVES,
+  type Point,
+  type Rect,
+  type Size,
+  type View,
+  ZOOM_STEP,
+  bounds,
+  cellDelta,
+  centreOn,
+  change,
+  contentBounds,
+  dotSpacing,
+  edgePath,
+  edges,
+  fit,
+  fromMap,
+  mapScale,
+  pixels,
+  pollOrder,
+  positions,
+  record,
+  redo,
+  toScreen,
+  undo,
+  visible,
+  windowFrameState,
+  withMoves,
+  zoomAt,
+} from "../kit/canvas";
+import { type Message, type Topic, stateLabel } from "../kit/models";
+import { PALETTES, type Screen, type TermPalette, fontFor, runStyle } from "../kit/screen";
+import { type AgentInfo, shortLimit } from "../kit/usage";
+import { useScreen, screens } from "../model/screens";
+import { readLocal, writeLocal } from "../model/storage";
+import { store, useApp } from "../model/store";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Spinner, cx, mod } from "./common";
+import { Composer } from "./Composer";
+import { DeliveryMark } from "./MessageRow";
+import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
+import { useChatActions } from "./Sidebar";
+import { Meter, UsageDialog } from "./Usage";
+
+/** The overview: the canvas on a desktop, its lists alone on a phone. */
+export function Home({ narrow }: { narrow: boolean }) {
+  return narrow ? <OverviewList /> : <CanvasScreen />;
+}
+
+/** Rereads the board when any agent changes, and every 10 seconds while it shows. */
+function useCanvasReads() {
+  const linked = useApp((s) => s.link.kind === "online");
+  const topics = useApp((s) => s.state.topics);
+  useEffect(() => {
+    if (!linked) return;
+    const timer = setTimeout(() => void store.refreshCanvas(), 300);
+    return () => clearTimeout(timer);
+  }, [linked, topics]);
+  useEffect(() => {
+    if (!linked) return;
+    const timer = setInterval(() => document.visibilityState === "visible" && void store.refreshCanvas(), 10_000);
+    return () => clearInterval(timer);
+  }, [linked]);
+}
+
+function CanvasScreen() {
+  const raw = useApp((s) => s.canvas);
+  const held = useApp((s) => s.canvasMoves);
+  const error = useApp((s) => s.canvasError);
+  const canvas = useMemo(() => raw && withMoves(raw, held), [raw, held]);
+  // Open by default where there is room beside the board; each browser remembers its choice.
+  const [panel, setPanel] = useState(() => readLocal("canvasPanel", window.innerWidth >= 1500));
+  const showPanel = (open: boolean) => {
+    setPanel(open);
+    writeLocal("canvasPanel", open);
+  };
+  useCanvasReads();
+  return (
+    <main className={cx("screen canvas", panel && "has-panel")} aria-label="Overview">
+      <div className="canvas__stage">
+        {canvas ? (
+          <Board canvas={canvas} />
+        ) : error ? (
+          <div className="canvas__state">
+            <Empty title="The canvas is unavailable">{error}</Empty>
+          </div>
+        ) : (
+          <div className="canvas__state" role="status" aria-label="Reading the canvas">
+            <Spinner size={20} label="Reading the canvas" />
+          </div>
+        )}
+        {!panel && (
+          <div className="canvas__overlay canvas__corner">
+            <Button variant="secondary" size="sm" icon={<PanelRightOpen size={16} />} label="Show the side panel" onClick={() => showPanel(true)} />
+          </div>
+        )}
+      </div>
+      {panel && (
+        <aside className="canvas__panel" aria-label="Overview panel">
+          <OverviewPanel onClose={() => showPanel(false)} />
+        </aside>
+      )}
+    </main>
+  );
+}
+
+// MARK: Pointer and view helpers
+
+/**
+ * Whether an event happened inside the element handling it. React passes
+ * events up from portals, so a menu or dialog a window opened would otherwise
+ * drag or open that window.
+ */
+const within = (event: React.SyntheticEvent) => event.currentTarget.contains(event.target as Node);
+
+/** Follows a pointer from a press until it is let go; a press that moves less than 4 pixels is a click. */
+function follow(event: React.PointerEvent, move: (dx: number, dy: number) => void, end: (dx: number, dy: number, moved: boolean) => void) {
+  const start = { x: event.clientX, y: event.clientY };
+  const id = event.pointerId;
+  let moved = false;
+  const onMove = (e: PointerEvent) => {
+    if (e.pointerId !== id) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    moved = true;
+    move(dx, dy);
+  };
+  const onUp = (e: PointerEvent) => {
+    if (e.pointerId !== id) return;
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+    end(e.clientX - start.x, e.clientY - start.y, moved);
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+}
+
+function useSize(ref: React.RefObject<HTMLElement | null>): Size {
+  const [size, setSize] = useState<Size>({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setSize((s) => (s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return size;
+}
+
+/** Whether the theme shows dark, following the system unless Settings pick one. */
+function useDark(): boolean {
+  const appearance = useApp((s) => s.appearance);
+  const [system, setSystem] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const query = matchMedia("(prefers-color-scheme: dark)");
+    const change = () => setSystem(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  return appearance === "system" ? system : appearance === "dark";
+}
+
+/** A monospace character's width per pixel of font size, measured once the font has loaded. */
+function useAdvance(): number {
+  const [advance, setAdvance] = useState(0.6);
+  useEffect(() => {
+    let alive = true;
+    void document.fonts.load('100px "Geist Mono"').then(() => {
+      const context = document.createElement("canvas").getContext("2d");
+      if (!context || !alive) return;
+      context.font = '100px "Geist Mono", ui-monospace, monospace';
+      const width = context.measureText("0".repeat(10)).width / 1000;
+      if (width > 0.3 && width < 1) setAdvance(width);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return advance;
+}
+
+/** The screen's inset in its window's body, in board pixels (as `.term` in app.css). */
+const INSET = 8;
+/** A screen row is this many times its font size. */
+const LINE = 1.22;
+
+// MARK: The board
+
+type Drag = { keys: string[]; dx: number; dy: number };
+
+function Board({ canvas }: { canvas: Canvas }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const board = useRef<HTMLDivElement>(null);
+  const size = useSize(viewport);
+  const dark = useDark();
+  const palette = dark ? PALETTES.dark : PALETTES.light;
+  const advance = useAdvance();
+  // A view the owner made is kept for this browser; otherwise everything shows.
+  const [view, setViewState] = useState<View | undefined>(() => readLocal<View | undefined>("canvasView", undefined));
+  const [selected, setSelected] = useState<string>();
+  const [drag, setDrag] = useState<Drag>();
+  const [moves, setMoves] = useState<Moves>(NO_MOVES);
+  const [confirm, setConfirm] = useState<Confirmation>();
+  const [tidying, setTidying] = useState(false);
+  const latest = useRef({ canvas, view, size, selected, moves });
+  latest.current = { canvas, view, size, selected, moves };
+
+  const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Moves the view; while it keeps moving the board is one layer, and drawn sharp again once it stops. */
+  const setView = useCallback((next: View | ((view: View) => View), keep = true) => {
+    setViewState((current) => {
+      const value = typeof next === "function" ? (current ? next(current) : current) : next;
+      if (keep && value) {
+        clearTimeout(settle.current);
+        board.current?.setAttribute("data-moving", "");
+        settle.current = setTimeout(() => {
+          board.current?.removeAttribute("data-moving");
+          writeLocal("canvasView", latest.current.view);
+        }, 250);
+      }
+      return value;
+    });
+  }, []);
+
+  const fitAll = useCallback(
+    (keep = true) => {
+      const { canvas, size } = latest.current;
+      const content = contentBounds(canvas);
+      if (!size.w || !size.h) return;
+      setView(content ? fit(content, size) : centreOn({ x: 0, y: 0 }, size, 1), keep);
+    },
+    [setView],
+  );
+  useEffect(() => {
+    if (!view && size.w && size.h) fitAll(false);
+  }, [view, size, fitAll]);
+
+  const shown = useMemo(() => {
+    if (!drag || (!drag.dx && !drag.dy)) return canvas;
+    const keys = new Set(drag.keys);
+    return withMoves(canvas, new Map(canvas.windows.filter((w) => keys.has(w.key)).map((w) => [w.key, { x: w.x + drag.dx, y: w.y + drag.dy }])));
+  }, [canvas, drag]);
+
+  // A selected window that left the board is no longer selected.
+  useEffect(() => {
+    if (selected && !canvas.windows.some((w) => w.key === selected)) setSelected(undefined);
+  }, [canvas, selected]);
+
+  const live = useMemo(() => new Set(canvas.windows.map((w) => w.key)), [canvas]);
+  const commit = useCallback((before: { key: string; x: number; y: number }[], dx: number, dy: number) => {
+    const after = before.map((m) => ({ key: m.key, x: m.x + dx, y: m.y + dy }));
+    setMoves((m) => record(m, { before, after }));
+    void store.moveWindows(after);
+  }, []);
+  const undoMove = useCallback(() => {
+    const { moves, canvas } = latest.current;
+    const step = undo(moves, new Set(canvas.windows.map((w) => w.key)));
+    if (!step) return;
+    setMoves(step.moves);
+    void store.moveWindows(step.send);
+  }, []);
+  const redoMove = useCallback(() => {
+    const { moves, canvas } = latest.current;
+    const step = redo(moves, new Set(canvas.windows.map((w) => w.key)));
+    if (!step) return;
+    setMoves(step.moves);
+    void store.moveWindows(step.send);
+  }, []);
+  const tidy = async () => {
+    const before = positions(latest.current.canvas.windows);
+    setTidying(true);
+    const done = await store.tidyCanvas();
+    setTidying(false);
+    const now = store.canvas;
+    const moved = done && now && change(before, now.windows);
+    if (moved) setMoves((m) => record(m, moved));
+    if (done) fitAll();
+  };
+
+  /** Drags windows by their title bar, or a frame by its header: whole cells, saved on the drop. */
+  const grab = useCallback(
+    (event: React.PointerEvent, keys: string[], select?: string) => {
+      if (event.button !== 0 || !within(event) || (event.target as HTMLElement).closest("button")) return;
+      event.stopPropagation();
+      const zoom = latest.current.view?.zoom ?? 1;
+      follow(
+        event,
+        (dx, dy) => {
+          const d = cellDelta(dx, dy, zoom);
+          setDrag((current) => (current && current.dx === d.x && current.dy === d.y ? current : { keys, dx: d.x, dy: d.y }));
+        },
+        (dx, dy, moved) => {
+          setDrag(undefined);
+          if (select) setSelected(select);
+          const d = cellDelta(dx, dy, zoom);
+          if (!moved || (!d.x && !d.y)) return;
+          const set = new Set(keys);
+          commit(positions(latest.current.canvas.windows.filter((w) => set.has(w.key))), d.x, d.y);
+        },
+      );
+    },
+    [commit],
+  );
+  const grabWindow = useCallback((event: React.PointerEvent, key: string) => grab(event, [key], key), [grab]);
+  const grabFrame = useCallback(
+    (event: React.PointerEvent, project: string) =>
+      grab(
+        event,
+        latest.current.canvas.windows.filter((w) => w.project === project).map((w) => w.key),
+      ),
+    [grab],
+  );
+  const open = useCallback((w: CanvasWindow) => {
+    if (w.topic) store.show({ kind: "topic", topic: w.topic });
+  }, []);
+
+  /** Pans by dragging the board, a frame, or a window's screen; a click there selects that window or none. */
+  const onPointerDown = (event: React.PointerEvent) => {
+    if (event.button !== 0 || !view || !within(event)) return;
+    const target = event.target as HTMLElement;
+    if (target.closest(".canvas__overlay, [data-handle], button, a, textarea, input")) return;
+    const key = target.closest<HTMLElement>("[data-window]")?.dataset.window;
+    const from = view;
+    follow(
+      event,
+      (dx, dy) => setView({ ...from, x: from.x + dx, y: from.y + dy }),
+      (_dx, _dy, moved) => !moved && setSelected(key),
+    );
+  };
+
+  // The wheel or a trackpad pans; with Ctrl (or a pinch) it zooms around the pointer.
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const wheel = (event: WheelEvent) => {
+      if ((event.target as HTMLElement).closest(".canvas__overlay")) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+      if (event.ctrlKey || event.metaKey) {
+        const rect = el.getBoundingClientRect();
+        const at = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+        const delta = Math.max(-60, Math.min(60, event.deltaY * unit));
+        setView((v) => zoomAt(v, at, v.zoom * Math.exp(-delta * 0.01)));
+      } else setView((v) => ({ ...v, x: v.x - event.deltaX * unit, y: v.y - event.deltaY * unit }));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [setView]);
+
+  // Undo and redo the owner's moves; Escape lets go of the selection.
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (event.defaultPrevented || target.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], .menu-layer")) return;
+      const command = event.ctrlKey || event.metaKey;
+      if (command && event.key.toLowerCase() === "z" && !event.altKey) {
+        event.preventDefault();
+        if (event.shiftKey) redoMove();
+        else undoMove();
+      } else if (command && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        redoMove();
+      } else if (event.key === "Escape" && latest.current.selected) setSelected(undefined);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [undoMove, redoMove]);
+
+  // The screens of the windows in view, about once a second.
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      const { canvas, view, size, selected } = latest.current;
+      if (view && size.w && document.visibilityState === "visible" && store.isOnline) {
+        const topics = pollOrder(canvas.windows, view, size, selected);
+        if (topics.length) await screens.read(topics);
+      }
+      if (alive) timer = setTimeout(tick, 1000);
+    };
+    timer = setTimeout(tick, 100);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  const zoomBy = (factor: number) => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, v.zoom * factor));
+  const selectedWindow = shown.windows.find((w) => w.key === selected);
+  const masterTopic = useApp((s) => s.masterTopic);
+  const dots = view ? dotSpacing(view.zoom) : 24;
+  const style = {
+    "--term-bg": palette.bg,
+    "--term-fg": palette.fg,
+    backgroundSize: `${dots}px ${dots}px`,
+    backgroundPosition: view ? `${view.x}px ${view.y}px` : undefined,
+  } as React.CSSProperties;
+
+  return (
+    <div className="canvas__viewport" ref={viewport} style={style} onPointerDown={onPointerDown}>
+      <div className="canvas__board" ref={board} style={view ? { transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` } : { visibility: "hidden" }}>
+        <Frames frames={shown.frames} />
+        <Edges windows={shown.windows} selected={selected} />
+        {shown.windows.map((w) => (
+          <WindowView key={w.key} window={w} selected={w.key === selected} ring={w.key === selected && view ? 2 / view.zoom : undefined} palette={palette} advance={advance} onGrab={grabWindow} onOpen={open} onConfirm={setConfirm} />
+        ))}
+        <Labels frames={shown.frames} zoom={view?.zoom ?? 1} onGrab={grabFrame} />
+      </div>
+      {!canvas.windows.length && (
+        <div className="canvas__state">
+          <Empty title="No agents are running">Start one with New agent; each shows here in its project’s frame.</Empty>
+        </div>
+      )}
+      {selectedWindow && view && <Prompt key={selectedWindow.key} window={selectedWindow} rect={toScreen(view, pixels(selectedWindow))} size={size} />}
+      {view && (
+        <>
+          <Toolbar zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={tidy} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
+          <Minimap canvas={shown} view={view} size={size} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
+        </>
+      )}
+      <UsageMeter topic={selectedWindow?.topic ?? masterTopic} />
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </div>
+  );
+}
+
+// MARK: Frames and edges
+
+const frameLabel: Record<CanvasFrame["state"], string> = { attention: "Needs you", running: "Working", ready: "Ready", unknown: "Unknown" };
+
+const Frames = memo(function Frames({ frames }: { frames: CanvasFrame[] }) {
+  return (
+    <div className="canvas__frames" aria-hidden>
+      {frames.map((f) => {
+        const r = pixels(f);
+        return <div key={f.project} className={cx("canvas-frame", `is-${f.state}`)} data-project={f.project} style={{ left: r.x, top: r.y, width: r.w, height: r.h }} />;
+      })}
+    </div>
+  );
+});
+
+/** Each frame's header: its state and project, readable at any zoom; dragging it moves the whole frame. */
+const Labels = memo(function Labels({ frames, zoom, onGrab }: { frames: CanvasFrame[]; zoom: number; onGrab: (event: React.PointerEvent, project: string) => void }) {
+  return (
+    <div className="canvas__labels" style={{ "--label-scale": Math.max(1, 0.8 / zoom) } as React.CSSProperties}>
+      {frames.map((f) => {
+        const r = pixels(f);
+        return (
+          <div key={f.project} className="canvas-label" style={{ left: r.x + 2 * CELL_W, top: r.y + 3 * CELL_H }}>
+            <div
+              className={cx("canvas-label__pill", `is-${f.state}`)}
+              data-handle
+              data-frame={f.project}
+              role="group"
+              aria-label={`${f.project || "No project"}: ${frameLabel[f.state]}`}
+              title="Drag to move the frame; double-click to open the project"
+              onPointerDown={(event) => onGrab(event, f.project)}
+              onDoubleClick={() => f.project && store.show({ kind: "project", project: f.project })}
+            >
+              <span className={cx("canvas-label__dot", `is-${f.state}`)} />
+              {f.project || "No project"}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+const Edges = memo(function Edges({ windows, selected }: { windows: CanvasWindow[]; selected?: string }) {
+  const byKey = new Map(windows.map((w) => [w.key, w]));
+  const lines = edges(windows);
+  if (!lines.length) return null;
+  return (
+    <svg className="canvas__edges" aria-hidden>
+      {lines.map((e) => {
+        const parent = pixels(byKey.get(e.parent)!);
+        const child = pixels(byKey.get(e.child)!);
+        const lit = !!selected && (e.parent === selected || e.child === selected);
+        return (
+          <g key={`${e.parent}>${e.child}`} className={cx("canvas-edge", lit && "is-selected")} data-edge={`${e.parent}>${e.child}`}>
+            <path d={edgePath(parent, child)} />
+            <circle cx={parent.x + parent.w / 2} cy={parent.y + parent.h} r={4} />
+            <circle cx={child.x + child.w / 2} cy={child.y} r={4} />
+          </g>
+        );
+      })}
+    </svg>
+  );
+});
+
+// MARK: Windows
+
+type WindowProps = {
+  window: CanvasWindow;
+  selected: boolean;
+  /** The selection outline's width in board pixels, so it stays 2 pixels on screen. */
+  ring?: number;
+  palette: TermPalette;
+  advance: number;
+  onGrab: (event: React.PointerEvent, key: string) => void;
+  onOpen: (window: CanvasWindow) => void;
+  onConfirm: (confirmation: Confirmation) => void;
+};
+
+const WindowView = memo(function WindowView({ window: w, selected, ring, palette, advance, onGrab, onOpen, onConfirm }: WindowProps) {
+  const topic = useApp((s) => (w.topic ? s.view.topics[w.topic] : undefined));
+  const busy = useApp((s) => !!w.topic && (s.stopping.has(w.topic) || s.interrupting.has(w.topic)));
+  const state = topic && topic.state !== "exited" ? topic.state : w.state;
+  const r = pixels(w);
+  const title = topic?.master ? "Master" : w.title;
+  return (
+    <div
+      className={cx("canvas-window", `is-${windowFrameState(state)}`, selected && "is-selected")}
+      data-window={w.key}
+      role="group"
+      aria-label={title}
+      aria-current={selected || undefined}
+      style={{ left: r.x, top: r.y, width: r.w, height: r.h, ...(ring ? { "--ring": `${ring}px` } : {}) } as React.CSSProperties}
+      onDoubleClick={(event) => {
+        if (within(event) && !(event.target as HTMLElement).closest("button")) onOpen(w);
+      }}
+    >
+      <div className="canvas-window__bar" data-handle onPointerDown={(event) => onGrab(event, w.key)} title={`${title} · ${stateLabel[state]}. Drag to move; double-click to open the chat.`}>
+        <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} />
+        <span className="canvas-window__title">{title}</span>
+        {busy && <Spinner size={12} label={w.topic && store.stopping.has(w.topic) ? "Stopping" : "Interrupting"} />}
+        <span className="canvas-window__provider">{PROVIDERS[w.provider] ?? w.provider}</span>
+        {topic && <WindowMenu topic={topic} title={title} onConfirm={onConfirm} />}
+      </div>
+      <div className="canvas-window__body">{w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}</div>
+    </div>
+  );
+});
+
+/** The chat's own actions, as its row in the chat list has them, with Interrupt first. */
+function WindowMenu({ topic, title, onConfirm }: { topic: Topic; title: string; onConfirm: (c: Confirmation) => void }) {
+  const actions = useChatActions(topic, title, onConfirm, { interrupt: true });
+  return (
+    <span className="canvas-window__actions" onContextMenu={actions.onContextMenu}>
+      {actions.more("canvas-window__more")}
+      {actions.layers}
+    </span>
+  );
+}
+
+function TerminalBody({ topic, peek, palette, advance, cols }: { topic: string; peek?: CanvasWindow["peek"]; palette: TermPalette; advance: number; cols: number }) {
+  const screen = useScreen(topic);
+  if (screen?.lines) return <ScreenView screen={screen} palette={palette} advance={advance} width={cols * CELL_W - 2 * INSET} />;
+  if (screen?.unavailable) return peek?.length ? <PeekList peek={peek} note="No terminal screen · latest messages" /> : <p className="canvas-window__note">No terminal screen.</p>;
+  return (
+    <p className="canvas-window__note" role="status">
+      Reading the terminal…
+    </p>
+  );
+}
+
+/** A terminal screen, as text: scaled so all its columns fit, the bottom rows showing. */
+const ScreenView = memo(function ScreenView({ screen, palette, advance, width }: { screen: Screen; palette: TermPalette; advance: number; width: number }) {
+  const lines = screen.lines ?? [];
+  const cols = screen.cols ?? Math.max(1, ...lines.map((line) => line.reduce((n, run) => n + run.t.length, 0)));
+  const size = fontFor(cols, width, advance);
+  return (
+    <pre className="term" style={{ fontSize: size, lineHeight: `${size * LINE}px` }} aria-label="Terminal screen">
+      {lines.map((line, i) => (
+        <div key={i}>
+          {line.length
+            ? line.map((run, j) => {
+                const style = runStyle(run, palette);
+                return Object.keys(style).length ? (
+                  <span key={j} style={style}>
+                    {run.t}
+                  </span>
+                ) : (
+                  run.t
+                );
+              })
+            : " "}
+        </div>
+      ))}
+    </pre>
+  );
+});
+
+function PeekList({ peek, note }: { peek: NonNullable<CanvasWindow["peek"]>; note: string }) {
+  return (
+    <div className="canvas-window__peek">
+      <span className="canvas-window__note">{note}</span>
+      <Peek messages={peek} />
+    </div>
+  );
+}
+
+/** An agent without a terminal screen: what it last said, or why nothing shows. */
+function PeekBody({ window: w }: { window: CanvasWindow }) {
+  if (w.peek?.length) return <PeekList peek={w.peek} note={w.terminal ? "No chat yet · latest messages" : "Outside tmux · latest messages"} />;
+  return <p className="canvas-window__note">{w.terminal ? "This agent has no chat yet, so its screen can’t be read." : "Outside tmux, with nothing said yet."}</p>;
+}
+
+// MARK: The prompt
+
+/** The selected window's prompt box, just below it on screen; it sends the way the chat does. */
+function Prompt({ window: w, rect, size }: { window: CanvasWindow; rect: Rect; size: Size }) {
+  const topic = useApp((s) => (w.topic ? s.view.topics[w.topic] : undefined));
+  const opened = useRef(Date.now());
+  // What was last sent from here, so its delivery shows.
+  const sent = useApp((s) => (w.topic ? lastSent(s.state.messages[w.topic], opened.current) : undefined));
+  const [queueMode, setQueueMode] = useState(false);
+  const noReply = useCallback(() => {}, []);
+  const clearPending = useCallback(() => {}, []);
+  const width = Math.min(Math.max(rect.w, 380), 620, size.w - 32);
+  const left = Math.max(16, Math.min(rect.x, size.w - width - 16));
+  // Below the window while it fits above the toolbar, else held just over the toolbar.
+  const below = rect.y + rect.h + 10;
+  const position = below + 150 < size.h - 72 ? { top: Math.max(16, below) } : { bottom: 72 };
+  const name = topic?.master ? "Master" : w.title;
+  return (
+    <div className="canvas__overlay canvas-prompt" style={{ left, width, ...position }} role="group" aria-label={`Prompt ${name}`}>
+      <div className="canvas-prompt__head">
+        <span className="canvas-prompt__to">
+          To <strong>{name}</strong>
+          {topic && <span className="muted"> · {stateLabel[topic.state]}</span>}
+        </span>
+        {sent && (
+          <span className="canvas-prompt__sent">
+            <DeliveryMark message={sent} />
+            {sent.delivery === "delivered" || sent.delivery === "accepted" ? "Sent" : null}
+          </span>
+        )}
+        {w.topic && (
+          <a className="canvas-prompt__open" href={`#/topic/${encodeURIComponent(w.topic)}`}>
+            Open chat <SquareArrowOutUpRight size={12} aria-hidden />
+          </a>
+        )}
+      </div>
+      {topic && topic.state !== "exited" ? (
+        <Composer topic={topic.id} setReplyTo={noReply} queueMode={queueMode} setQueueMode={setQueueMode} showsModes={topic.state === "running"} pending={NO_FILES} clearPending={clearPending} />
+      ) : (
+        <p className="canvas-prompt__none muted small">{w.topic ? "This agent has exited." : "This agent has no chat yet, so it can’t take a prompt from here."}</p>
+      )}
+    </div>
+  );
+}
+
+const NO_FILES: never[] = [];
+
+/** The newest message the owner sent to this chat since `since`. */
+function lastSent(messages: Message[] | undefined, since: number): Message | undefined {
+  for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
+    const m = messages![i];
+    if (m.ts < since) return undefined;
+    if (m.from === "owner" && m.clientId) return m;
+  }
+  return undefined;
+}
+
+// MARK: Controls
+
+function Toolbar(props: {
+  zoom: number;
+  onZoom: (factor: number) => void;
+  onReset: () => void;
+  onFit: () => void;
+  onTidy: () => void;
+  tidying: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  empty: boolean;
+}) {
+  const percent = Math.round(props.zoom * 100);
+  return (
+    <div className="canvas__overlay canvas__toolbar" role="toolbar" aria-label="Canvas">
+      <Button variant="ghost" size="sm" icon={<Undo2 size={16} />} label="Undo move" title={`Undo move (${mod} Z)`} onClick={props.onUndo} disabled={!props.canUndo} />
+      <Button variant="ghost" size="sm" icon={<Redo2 size={16} />} label="Redo move" title={`Redo move (${mod} Shift Z)`} onClick={props.onRedo} disabled={!props.canRedo} />
+      <span className="canvas__toolbar-rule" />
+      <Button variant="ghost" size="sm" icon={<WandSparkles size={16} />} label="Tidy" title="Lay every window out again" onClick={props.onTidy} busy={props.tidying} disabled={props.empty} />
+      <Button variant="ghost" size="sm" icon={<Maximize size={16} />} label="Fit all" title="Show every window" onClick={props.onFit} />
+      <span className="canvas__toolbar-rule" />
+      <Button variant="ghost" size="sm" icon={<Minus size={16} />} label="Zoom out" onClick={() => props.onZoom(1 / ZOOM_STEP)} />
+      <button type="button" className="canvas__zoom num" onClick={props.onReset} title="Zoom to 100%" aria-label={`Zoom ${percent}%, reset to 100%`}>
+        {percent}%
+      </button>
+      <Button variant="ghost" size="sm" icon={<Plus size={16} />} label="Zoom in" onClick={() => props.onZoom(ZOOM_STEP)} />
+    </div>
+  );
+}
+
+const MAP: Size = { w: 216, h: 136 };
+
+/** The whole board small, by frame state, with the part in view; a click or drag there moves the view. */
+function Minimap({ canvas, view, size, onCentre }: { canvas: Canvas; view: View; size: Size; onCentre: (point: Point) => void }) {
+  const content = contentBounds(canvas);
+  const shown = visible(view, size);
+  const [held, setHeld] = useState<MapScale>();
+  const map = held ?? mapScale(bounds(content ? [content, shown] : [shown])!, MAP, 10);
+  const centre = (event: { clientX: number; clientY: number }, element: Element, scale: MapScale) => {
+    const rect = element.getBoundingClientRect();
+    onCentre(fromMap(scale, { x: event.clientX - rect.left, y: event.clientY - rect.top }));
+  };
+  const box = (r: Rect) => ({ x: r.x * map.scale + map.x, y: r.y * map.scale + map.y, width: Math.max(1, r.w * map.scale), height: Math.max(1, r.h * map.scale) });
+  return (
+    <div className="canvas__overlay canvas__minimap" role="group" aria-label="Minimap">
+      <svg
+        width={MAP.w}
+        height={MAP.h}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          const element = event.currentTarget;
+          const scale = map;
+          setHeld(scale);
+          centre(event, element, scale);
+          follow(
+            event,
+            (dx, dy) => centre({ clientX: event.clientX + dx, clientY: event.clientY + dy }, element, scale),
+            () => setHeld(undefined),
+          );
+        }}
+      >
+        {canvas.frames.map((f) => (
+          <rect key={f.project} className={cx("canvas-map__frame", `is-${f.state}`)} rx={2} {...box(pixels(f))} />
+        ))}
+        {canvas.windows.map((w) => (
+          <rect key={w.key} className="canvas-map__window" {...box(pixels(w))} />
+        ))}
+        <rect className="canvas-map__view" rx={2} {...box(shown)} />
+      </svg>
+    </div>
+  );
+}
+
+/** The plan's limits for the selected agent, or Master's: how much of each window is used. */
+function UsageMeter({ topic }: { topic?: string }) {
+  const [info, setInfo] = useState<{ topic: string; info: AgentInfo }>();
+  const [open, setOpen] = useState(false);
+  const name = useApp((s) => (info ? (s.state.topics[info.topic]?.master ? "Master" : s.state.topics[info.topic]?.title) : undefined));
+  useEffect(() => {
+    if (!topic) return;
+    let alive = true;
+    const load = async () => {
+      const result = await store.agentInfo(topic, true);
+      if (alive && "info" in result) setInfo({ topic, info: result.info });
+    };
+    void load();
+    const timer = setInterval(load, 120_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [topic]);
+  const closeUsage = useCallback(() => setOpen(false), []);
+  if (!info) return null;
+  const limits = info.info.limits.slice(0, 2);
+  const provider = PROVIDERS[info.info.provider] ?? info.info.provider;
+  return (
+    <div className="canvas__overlay canvas__usage">
+      <button type="button" className="canvas-usage" onClick={() => setOpen(true)} title={`${name ?? provider}: usage and context`} aria-label={`Usage of ${name ?? provider}`}>
+        <span className="canvas-usage__who">{provider}</span>
+        {limits.length ? (
+          limits.map((limit, index) => {
+            const percent = Math.round(limit.usedPercent);
+            return (
+              <span key={`${limit.name}-${index}`} className="canvas-usage__limit">
+                <Meter percent={percent} label={limit.name} text={`${percent}% used`} />
+                <span className="num">{percent}%</span>
+                <span className="muted">{shortLimit(limit)}</span>
+              </span>
+            );
+          })
+        ) : (
+          <span className="muted">{info.info.supported ? "No limits recorded" : "Usage not readable"}</span>
+        )}
+      </button>
+      {open && <UsageDialog topic={info.topic} onClose={closeUsage} />}
+    </div>
+  );
+}

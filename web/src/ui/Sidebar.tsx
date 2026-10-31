@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
@@ -107,10 +107,11 @@ export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionP
  * menu (also on right click), and the note being recorded, all as its row in
  * the chat list offers them.
  */
-export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void) {
+export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void, { interrupt = false }: { interrupt?: boolean } = {}) {
   const pinned = useApp((s) => s.pins.chats.includes(topic.id));
   const count = useApp((s) => chat.unread(s.state, topic.id));
   const stopping = useApp((s) => s.stopping.has(topic.id));
+  const interrupting = useApp((s) => s.interrupting.has(topic.id));
   const menu = useMenu();
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
@@ -122,6 +123,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const [usage, setUsage] = useState(false);
   const closeUsage = useCallback(() => setUsage(false), []);
   const items: MenuItem[] = [
+    // Where the agent's terminal shows, as first in its chat's menu; it works only mid-turn.
+    ...(interrupt ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: topic.state !== "running" || interrupting, onSelect: () => void store.interruptAgent(topic.id) }, separator] : []),
     { label: "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) },
     { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) },
     ...(count ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) }] : []),

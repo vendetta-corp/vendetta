@@ -26,6 +26,8 @@ import {
 import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
 import { type Overview, parseOverview } from "../kit/overview";
+import { type Canvas, type CanvasMove, type Point, parseCanvas } from "../kit/canvas";
+import { type Screen, parseScreens } from "../kit/screen";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import { type AgentInfo, parseAgentInfo } from "../kit/usage";
 import { COMMANDS_TTL, type CommandList, parseCommands } from "../kit/commands";
@@ -188,6 +190,13 @@ export class AppStore {
   overview?: Overview;
   overviewError?: string;
   private overviewPending = false;
+  /** The board as the server last laid it out. */
+  canvas?: Canvas;
+  canvasError?: string;
+  /** Windows moved here that a reread has not shown yet, by key: drawn where they were dropped. */
+  canvasMoves: ReadonlyMap<string, Point> = new Map();
+  private canvasRead?: Promise<void>;
+  private canvasStale = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
   awaitingHistory = new Set<string>();
   /** Conversations resumed here, by key: they read as starting until the server shows them live. */
@@ -453,6 +462,8 @@ export class AppStore {
     this.schedules = undefined;
     this.history = undefined;
     this.overview = undefined;
+    this.canvas = undefined;
+    this.canvasMoves = new Map();
     this.projects = undefined;
     this.dropCommands();
     this.resuming = new Map();
@@ -1335,6 +1346,65 @@ export class AppStore {
     this.changed();
   }
 
+  /** Rereads the canvas; asked again while a read is out, it reads once more after it, and both callers wait for that. */
+  refreshCanvas(): Promise<void> {
+    if (this.canvasRead) {
+      this.canvasStale = true;
+      return this.canvasRead;
+    }
+    this.canvasRead = (async () => {
+      do {
+        this.canvasStale = false;
+        const outcome = await this.call("agents", "canvas", undefined, 20);
+        if (outcome.kind === "done") {
+          const canvas = parseCanvas(outcome.value);
+          this.canvas = canvas ?? this.canvas;
+          this.canvasError = canvas ? undefined : "The server sent a canvas this client cannot read";
+        } else this.canvasError = outcome.message;
+        this.changed();
+      } while (this.canvasStale);
+      this.canvasRead = undefined;
+    })();
+    return this.canvasRead;
+  }
+
+  /**
+   * Saves where windows were dropped. They show there at once and stay
+   * there until the reread that follows; a refused move puts them back.
+   */
+  async moveWindows(moves: CanvasMove[]): Promise<boolean> {
+    if (!moves.length) return true;
+    const held = new Map(this.canvasMoves);
+    const mine = moves.map((m) => ({ key: m.key, point: { x: m.x, y: m.y } }));
+    for (const { key, point } of mine) held.set(key, point);
+    this.canvasMoves = held;
+    this.changed();
+    const outcome = await this.call("agents", "canvas_move", { moves }, 20);
+    if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The windows may have moved.` : outcome.message, true);
+    await this.refreshCanvas();
+    // A later drop of the same window keeps its own place.
+    const left = new Map(this.canvasMoves);
+    for (const { key, point } of mine) if (left.get(key) === point) left.delete(key);
+    this.canvasMoves = left;
+    this.changed();
+    return outcome.kind === "done";
+  }
+
+  /** Lays every window out again, then rereads the board. */
+  async tidyCanvas(): Promise<boolean> {
+    const outcome = await this.call("agents", "canvas_tidy", undefined, 20);
+    if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The board may have been tidied.` : outcome.message, true);
+    await this.refreshCanvas();
+    return outcome.kind === "done";
+  }
+
+  /** These chats' terminal screens, each with the hash last read; nothing when the read failed. */
+  async readScreens(topics: { topic: string; hash?: string }[]): Promise<Screen[] | undefined> {
+    if (!topics.length) return [];
+    const outcome = await this.call("agents", "screens", { topics }, 10);
+    return outcome.kind === "done" ? parseScreens(outcome.value) : undefined;
+  }
+
   async refreshHistory(): Promise<void> {
     this.historyLoading = true;
     this.changed();
@@ -1395,12 +1465,12 @@ export class AppStore {
 
   /** What a chat's agent's own records say about its model, context, and usage.
    *  A read: a failure is a toast, and the dialog shows it too. */
-  async agentInfo(topic: string): Promise<{ info: AgentInfo } | { error: string }> {
+  async agentInfo(topic: string, quiet = false): Promise<{ info: AgentInfo } | { error: string }> {
     const outcome = await this.call("agents", "info", { topic }, 30);
     const info = outcome.kind === "done" ? parseAgentInfo(outcome.value) : undefined;
     if (info) return { info };
     const error = outcome.kind === "done" ? "The server sent usage this client cannot read" : outcome.message;
-    this.showToast(error, true);
+    if (!quiet) this.showToast(error, true);
     return { error };
   }
 
