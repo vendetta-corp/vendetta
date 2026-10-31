@@ -585,11 +585,11 @@ struct BoardSurface: View {
         focusing = nil
     }
 
-    /// Selects a tapped window and brings it close: centred in the board's
-    /// visible area, above the toolbar and the prompt box it brings up,
-    /// filling `CanvasCamera.focusShare` of it. With the prompt box already
-    /// up, at once; else once it has made room. A tap on the selected window
-    /// centres it again.
+    /// Selects a tapped window and brings it close enough to read: as wide as
+    /// the board's visible area, above the toolbar and the prompt box it
+    /// brings up, its top in view (`CanvasCamera.reading`). With the prompt
+    /// box already up, at once; else once it has made room. A tap on the
+    /// selected window brings it there again.
     private func select(tapped key: String) {
         let promptShows = selected != nil
         if selected != key { Haptics.select() }
@@ -613,7 +613,7 @@ struct BoardSurface: View {
             return
         }
         let area = CanvasRect(x: 0, y: 0, w: size.width, h: size.height - Self.toolbarRoom)
-        let target = CanvasCamera.focus(on: window.cells.points, in: area)
+        let target = CanvasCamera.reading(window.cells.points, in: area)
         fly(to: target, anchor: CGPoint(x: area.mid.x, y: area.mid.y))
     }
 

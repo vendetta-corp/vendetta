@@ -361,15 +361,24 @@ public struct CanvasCamera: Equatable, Sendable {
         return CanvasRect(x: corner.x, y: corner.y, w: viewport.w / zoom, h: viewport.h / zoom)
     }
 
-    /// How much of the visible area a window fills when a tap brings it close.
-    public static let focusShare = 0.6
+    /// What a window brought close to read keeps clear at the visible area's edges, in points.
+    public static let readingMargin = 16.0
+    /// The most a window brought close to read enlarges its chat's text over a chat's own.
+    public static let readingMost = 1.25
 
-    /// The camera that centres `rect` (board points) in `area` (viewport
-    /// points) at the largest zoom at which it fits in `share` of the area's
-    /// width and of its height, clamped.
-    public static func focus(on rect: CanvasRect, in area: CanvasRect, share: Double = focusShare) -> CanvasCamera {
-        let zoom = clamp(min(area.w * share / max(1, rect.w), area.h * share / max(1, rect.h)))
-        return CanvasCamera(x: area.mid.x - rect.mid.x * zoom, y: area.mid.y - rect.mid.y * zoom, zoom: zoom)
+    /// The camera that brings `rect` (board points) close enough to read in
+    /// `area` (viewport points): as wide as the area less its margins, where
+    /// a window's chat, laid out at a phone's reading width, reads at its own
+    /// size on a phone and never much larger on a wider screen; centred
+    /// across, and down when it fits, else with its top at the top, to read on
+    /// by panning.
+    public static func reading(_ rect: CanvasRect, in area: CanvasRect) -> CanvasCamera {
+        let width = min(area.w - 2 * readingMargin, CanvasLayout.readingWidth * readingMost)
+        let zoom = clamp(max(1, width) / max(1, rect.w))
+        let y =
+            rect.h * zoom <= area.h - 2 * readingMargin
+            ? area.mid.y - rect.mid.y * zoom : area.y + readingMargin - rect.y * zoom
+        return CanvasCamera(x: area.mid.x - rect.mid.x * zoom, y: y, zoom: zoom)
     }
 
     /// This camera's zoom times `factor`, clamped, with the board point `kept`
