@@ -1348,6 +1348,7 @@ impl Control {
             .iter()
             .map(|entry| (text(&entry["conversation_key"]), key(entry)))
             .collect();
+        let processes = codex::processes();
         let mut windows = Vec::new();
         let mut members = Vec::new();
         for entry in entries {
@@ -1356,9 +1357,20 @@ impl Control {
                 window["title"] = json!("Master");
             }
             let key = key(entry);
-            let parent = muxscope_protocol::process_identity(&text(&entry["process_key"]))
+            let process_key = text(&entry["process_key"]);
+            let parent = muxscope_protocol::process_identity(&process_key)
                 .and_then(|(_, _, pid, start)| {
                     crate::launch::launched_by(&text(&entry["server_key"]), pid, start)
+                        // Or else the agent its process runs under.
+                        .or_else(|| {
+                            let (parent, _) = processes.get(&pid)?;
+                            crate::alerts::caller(
+                                *parent,
+                                &processes,
+                                entries,
+                                codex::process_start,
+                            )
+                        })
                 })
                 .and_then(|launcher| windows_by_conversation.get(&launcher).cloned())
                 .filter(|parent| *parent != key);
@@ -1368,7 +1380,7 @@ impl Control {
             }
             members.push(crate::canvas::Member {
                 key,
-                process_key: text(&entry["process_key"]),
+                process_key,
                 project: text(&window["project"]),
                 title: text(&window["title"]),
                 parent,
@@ -1802,10 +1814,11 @@ impl Control {
             "canvas_move" => {
                 self.require_owner(name)?;
                 let args: CanvasMoves = serde_json::from_value(arguments)?;
-                let (_, members, _) = self.canvas_windows()?;
+                let (_, members, master) = self.canvas_windows()?;
                 crate::canvas::r#move(
                     &args.moves,
                     &members,
+                    &master,
                     chrono::Utc::now().timestamp_millis(),
                 )?;
                 Ok(json!({}))
@@ -1813,8 +1826,8 @@ impl Control {
             "canvas_tidy" => {
                 self.require_owner(name)?;
                 empty(&arguments)?;
-                let (_, members, master) = self.canvas_windows()?;
-                crate::canvas::tidy(&members, &master, chrono::Utc::now().timestamp_millis())?;
+                let (_, members, _) = self.canvas_windows()?;
+                crate::canvas::tidy(&members, chrono::Utc::now().timestamp_millis())?;
                 Ok(json!({}))
             }
             // Untrusted terminal output, for clients that draw it themselves.
