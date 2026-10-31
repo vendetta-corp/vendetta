@@ -80,6 +80,7 @@ PLIST
 
 # Install a Muxscope skill into the shared skills folder and link it for agents
 # that read their own; existing entries that are not ours are left alone.
+# Claude's muxscope skill is its Mod's folder, which install-claude writes.
 install_skill() (
     set -euo pipefail
     local source="$1" name shared link
@@ -89,6 +90,7 @@ install_skill() (
     install -m 644 -- "$source/SKILL.md" "$shared/SKILL.md"
     for folder in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
         [[ -d "$folder" ]] || continue
+        [[ "$name" == muxscope && "$folder" == "$HOME/.claude/skills" ]] && continue
         link="$folder/$name"
         if [[ ! -e "$link" && ! -L "$link" ]]; then
             ln -s -- "$shared" "$link"
@@ -154,6 +156,7 @@ main() {
     else
         install_schedule_service integrations/muxscope-schedule.service
     fi
+    install_skill integrations/skills/muxscope
     install_skill integrations/skills/muxscope-pages
     install_skill integrations/skills/muxscope-alerts
     install_web web

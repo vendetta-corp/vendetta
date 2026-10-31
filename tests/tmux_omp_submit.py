@@ -187,6 +187,12 @@ def main():
                     assert not subprocess.check_output(tmux + ['list-buffers'], env=env).strip(), \
                         'Temporary paste buffer leaked'
                     print(f'PASS real OMP submission {number}: exact text, one turn, rendered reply')
+                for request in requests[:len(prompts)]:
+                    system = json.dumps([message for message in request['messages']
+                                         if message['role'] in ('system', 'developer')])
+                    assert system.count('Read the `muxscope` skill') == 1, \
+                        f'The muxscope note is not in the system prompt once: {system[-600:]}'
+                print('PASS real OMP: every turn\'s system prompt points at the muxscope skill once')
                 agent = wait_for(idle, 'OMP did not become ready for the running-input check')
                 call('send_message', {'id': agent['id'], 'text': 'Start the owned held response.'})
                 assert held.wait(10), 'Owned model request did not start'

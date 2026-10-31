@@ -10,6 +10,10 @@ Muxscope app, even with notifications muted. `muxscope timer` starts a
 countdown the chat shows at once and rings when it ends. Both arrive in your
 own chat (the root chat when run outside an agent).
 
+Only the Muxscope app and web client show them. Telegram and Discord show
+neither, and the command still succeeds. If the owner follows you there, say
+it in your reply too.
+
 ```sh
 muxscope timer 90s "Start set 3: incline curl 14 kg x 12" --sound bell
 muxscope timer 25m "Pomodoro done: take 5"

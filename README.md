@@ -60,9 +60,13 @@ bash install.sh
 `muxscope-hud-kitty`, `muxscope-tabs`) into `~/.local/bin` and creates
 `~/.config/muxscope/config.toml` if it is absent. It also installs every provider
 integration, keeps your existing settings, and backs up any file it replaces. It
-also installs the `muxscope-pages` and `muxscope-alerts` agent skills into
-`~/.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills`. Put
-`~/.local/bin` on your `PATH`.
+also installs the `muxscope`, `muxscope-pages`, and `muxscope-alerts` agent skills
+into `~/.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills`
+(Claude's `muxscope` skill is its Mod's folder). `muxscope` tells an agent what
+reaches you away from the terminal: images, questions, voice and quoted messages,
+which apps show pages, alerts, and timers, and follow-ups it schedules for itself.
+Claude's Mod and the omp extension add one line to each session's system prompt
+pointing at it. Put `~/.local/bin` on your `PATH`.
 
 For a binary-only install, run `cargo build --release --locked`, copy the binaries
 from `target/release/`, and install integrations individually with the commands below.

@@ -15,6 +15,10 @@ type Signal = {
   state: string; activity: Activity; detail: string; updated_ms: number;
 };
 
+// The muxscope skill says what reaches the owner and how; this points every
+// session at it. Keep in step with integrations/claude/hooks/register.js.
+const ownerNote = "The owner may follow and answer this session away from this terminal, from their phone or another computer, through Muxscope (its app, web client, Telegram, or Discord). Read the `muxscope` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.";
+
 // Extension factories also run for in-process task agents. Only the first root
 // session owns this process's record; UI availability does not identify a root.
 const ownerKey = Symbol.for("muxscope.omp.observer");
@@ -403,6 +407,11 @@ export default function muxscope(pi: ExtensionAPI) {
   pi.on("session_switch", (_event, ctx) => start(ctx));
   pi.on("session_branch", (_event, ctx) => { if (host[ownerKey] === owner) start(ctx); });
   pi.on("session_tree", (_event, ctx) => { if (root(ctx)) invalidate(); });
+  // Task agents answer the root session, not the owner.
+  pi.on("before_agent_start", (event, ctx) => {
+    if (!root(ctx) || !Array.isArray(event.systemPrompt) || event.systemPrompt.includes(ownerNote)) return;
+    return { systemPrompt: [...event.systemPrompt, ownerNote] };
+  });
   pi.on("agent_start", (_event, ctx) => {
     if (!root(ctx)) return;
     active = true; phase = "working"; detail = "Working"; publish();

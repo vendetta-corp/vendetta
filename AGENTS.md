@@ -193,6 +193,10 @@ messaging is explicitly configured.
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain
   exact launch flags and binding identity across restore without moving credentials.
+- Agents learn what reaches the owner from the `muxscope` skill
+  (`integrations/skills/muxscope`), which Claude reads from its Mod's folder; the
+  Mod and the omp extension add one line pointing at it to each root session's
+  system prompt, never a teammate's or task agent's.
 - Gemini hooks preserve enable/trust settings. `integrations/muxscope-aider` is an
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested
   prompts in approval, unsupported versions unknown, and session IDs empty.
@@ -407,6 +411,8 @@ Claude Mod naming changes also run `python3 tests/claude_rename.py`, which check
 session started by hand is renamed before its first Muxscope prompt's turn ends.
 Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a
 session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
+Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
+which checks Claude lists the `muxscope` skill and its system prompt points at it once.
 Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the rendered
 status bar on isolated servers without requiring a desktop.
 Chooser tests run an owned worker (`tests/owned_worker.py`) on their isolated
@@ -427,5 +433,7 @@ credentials out of the repository. Never repurpose `HOME` or `CODEX_HOME` in tes
 
 Keep changes focused and preserve unrelated user edits. Commit each meaningful
 change before starting the next independent change. Update the README and example
-config when public behavior or defaults change. Do not add compatibility shims or
-migrations unless requested.
+config when public behavior or defaults change. Update the `muxscope`,
+`muxscope-pages`, and `muxscope-alerts` skills when what an agent can send the owner,
+or how it reaches them, changes. Do not add compatibility shims or migrations unless
+requested.
