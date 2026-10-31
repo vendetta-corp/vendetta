@@ -198,6 +198,8 @@ export class AppStore {
   renaming: ReadonlySet<string> = new Set();
   /** Chats whose agents are being stopped, until Muxscope answers. */
   stopping: ReadonlySet<string> = new Set();
+  /** Chats whose agents' turns are being interrupted, until Muxscope answers. */
+  interrupting: ReadonlySet<string> = new Set();
   /** Exited conversations whose deletion is being planned or carried out, by the key `resumeKey` gives. */
   deleting: ReadonlyMap<string, "planning" | "deleting"> = new Map();
   pairingError?: string;
@@ -457,6 +459,7 @@ export class AppStore {
     this.launches = [];
     this.renaming = new Set();
     this.stopping = new Set();
+    this.interrupting = new Set();
     this.endVoiceMode();
     this.speaker.stop();
     this.drafts = {};
@@ -1447,6 +1450,22 @@ export class AppStore {
     this.stopping = stopping;
     if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The agent may have stopped; check its chat before trying again.`, true);
+    this.changed();
+    return outcome;
+  }
+
+  /** Ends the turn a chat's agent is working on, as Escape does in its terminal; the
+   *  agent keeps running, and its topic event then shows it ready. Nothing is added
+   *  to the chat. Never resent. */
+  async interruptAgent(topic: string): Promise<RequestOutcome> {
+    this.interrupting = new Set(this.interrupting).add(topic);
+    this.changed();
+    const outcome = await this.call("agents", "interrupt", { topic }, 30);
+    const interrupting = new Set(this.interrupting);
+    interrupting.delete(topic);
+    this.interrupting = interrupting;
+    if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The turn may have ended; check its chat before trying again.`, true);
     this.changed();
     return outcome;
   }

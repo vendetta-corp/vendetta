@@ -667,8 +667,13 @@ function reply(topic: string | null, text: string, delay = 600, extra: J = {}) {
   later(() => emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text, ...extra }) }), delay);
 }
 
+/** Each chat's latest turn; an interrupted turn says nothing more. */
+const turns: Record<string, number> = {};
+
 /** Runs a turn: running, a growing progress message with separate responses, then a final reply. */
 function turn(topic: string, prompt: string) {
+  const run = (turns[topic] = (turns[topic] ?? 0) + 1);
+  const current = (fn: () => void) => () => turns[topic] === run && fn();
   setState(topic, "running");
   const progress = add({ topic, from: "agent", ts: Date.now(), text: "", format: "progress", plan: plan([["Look at it", "active"], ["Answer", "pending"]]) });
   const steps = [
@@ -677,19 +682,25 @@ function turn(topic: string, prompt: string) {
   ];
   let last = progress;
   steps.forEach((s, i) =>
-    later(() => {
-      last = derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() });
-      emit({ type: "edit", message: last });
-      // The read starts with the first step and finishes with the second.
-      setTools(topic, i === 0 ? [{ name: "Read", detail: "src/ui.rs" }] : []);
-    }, 700 + i * 900),
+    later(
+      current(() => {
+        last = derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() });
+        emit({ type: "edit", message: last });
+        // The read starts with the first step and finishes with the second.
+        setTools(topic, i === 0 ? [{ name: "Read", detail: "src/ui.rs" }] : []);
+      }),
+      700 + i * 900,
+    ),
   );
-  later(() => {
-    emit({ type: "edit", message: { ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() } });
-    emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.split("\n")[0].slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
-    setState(topic, "idle");
-    drainQueue(topic);
-  }, 700 + steps.length * 900 + 600);
+  later(
+    current(() => {
+      emit({ type: "edit", message: { ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() } });
+      emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.split("\n")[0].slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
+      setState(topic, "idle");
+      drainQueue(topic);
+    }),
+    700 + steps.length * 900 + 600,
+  );
 }
 
 function drainQueue(topic: string) {
@@ -1050,6 +1061,22 @@ function handle(ws: any, frame: J) {
             setState(topic.id, "exited");
             ok({});
           }, 300);
+        }
+        case "interrupt": {
+          // Escape in the agent's terminal: the turn ends and the agent waits for the next prompt, then the chat says so; nothing is added to it.
+          const topic = topics[frame.args?.topic];
+          if (!topic) return fail("That chat has no agent to interrupt");
+          if (topic.state === "question") return fail("A question is waiting; answer or cancel it first. Nothing was interrupted.");
+          if (topic.state === "approval") return fail("An approval is waiting in the agent's terminal; resolve it there first. Nothing was interrupted.");
+          if (topic.state !== "running") return fail("The agent isn't working on a turn. Nothing was interrupted.");
+          turns[topic.id] = (turns[topic.id] ?? 0) + 1;
+          ok({});
+          return later(() => {
+            if (topics[topic.id]?.state !== "running") return;
+            setState(topic.id, "idle");
+            // Its queue goes on as after any turn.
+            drainQueue(topic.id);
+          }, 500);
         }
         case "avatar": {
           // As the server: an emoji, a JPEG, PNG, or WebP in strict base64, or nothing to remove it.

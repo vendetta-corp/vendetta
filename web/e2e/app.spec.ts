@@ -783,6 +783,78 @@ test("stops an agent after confirming, without a message in its chat", async ({ 
   await expect(page.locator(".chat__title")).toContainText("Running");
 });
 
+test("puts Interrupt first in an agent chat's menu, usable only mid-turn", async ({ page }) => {
+  const menu = page.getByRole("menu");
+  for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 5120, height: 2160 }, { width: 390, height: 844 }]) {
+    await open(page, "#/topic/t1");
+    await page.setViewportSize(size);
+    await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+    await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
+    await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeEnabled();
+    await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeInViewport();
+    await page.keyboard.press("Escape");
+  }
+  // On a phone too, it ends the turn.
+  await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "Interrupt" }).click();
+  await expect(page.locator(".chat__title")).toContainText("Ready");
+  // Its place stays put where there is no turn to end.
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await open(page, "#/topic/t2");
+  await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("button", { name: "More", exact: true }).click();
+  await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
+  await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  // Muxscope's own chat has no agent to interrupt.
+  await page.goto("/#/root");
+  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
+  await expect(menu.getByRole("menuitem").first()).toHaveText("Voice mode");
+  await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toHaveCount(0);
+});
+
+test("interrupts a running agent's turn once, without a message in its chat", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "send" || frame.type === "agents") sent.push(frame);
+      } catch {}
+    }),
+  );
+  await open(page, "#/topic/t1", {}, { "agents.interrupt": 1200 });
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  const before = await page.locator(".message").count();
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Interrupt" }).click();
+  await expect(page.locator(".chat__head").getByRole("status", { name: "Interrupting" })).toBeVisible();
+  // While it is on its way, another cannot be sent.
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".chat__title")).toContainText("Ready");
+  await expect(page.getByRole("status", { name: "Interrupting" })).toHaveCount(0);
+  expect(await page.locator(".message").count()).toBe(before);
+  expect(sent.filter((f) => f.type === "send")).toEqual([]);
+  expect(sent.filter((f) => f.action === "interrupt").map((f) => f.args)).toEqual([{ topic: "t1" }]);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
+});
+
+test("shows why an interrupt was refused, and the turn goes on", async ({ page }) => {
+  // The turn ends on its own before the interrupt reaches the agent.
+  await open(page, "#/topic/t4", {}, { "agents.interrupt": 4000 });
+  await page.getByLabel("Message", { exact: true }).fill("Shorter please");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".chat__title")).toContainText("Running");
+  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Interrupt" }).click();
+  await expect(page.locator(".message--agent", { hasText: "Here is my answer" })).toBeVisible({ timeout: 8000 });
+  await expect(page.locator(".toast--error")).toHaveText("The agent isn't working on a turn. Nothing was interrupted.", { timeout: 8000 });
+  await expect(page.locator(".chat__title")).toContainText("Ready");
+});
+
 test("deletes an agent only after the router's confirmation", async ({ page }) => {
   await open(page, "#/topic/t5");
   await page.getByRole("button", { name: "More", exact: true }).last().click();

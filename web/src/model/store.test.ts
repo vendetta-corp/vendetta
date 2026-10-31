@@ -69,6 +69,43 @@ describe("stopping an agent", () => {
   });
 });
 
+describe("interrupting an agent's turn", () => {
+  it("asks Muxscope to interrupt it, reading as interrupting until the reply", async () => {
+    const { store, sent, receive } = connected();
+    const done = store.interruptAgent("t1");
+    expect(store.interrupting.has("t1")).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: "agents", action: "interrupt", args: { topic: "t1" } });
+    receive({ type: "agents_result", request: sent[0].request, action: "interrupt", ok: true, value: {} });
+    expect(await done).toEqual({ kind: "done", value: {} });
+    expect(store.interrupting.has("t1")).toBe(false);
+    // The chat's topic event shows it ready; success needs no toast.
+    expect(store.toast).toBeUndefined();
+  });
+
+  it("shows a refusal or an unknown outcome, and never resends", async () => {
+    const { store, sent, receive } = connected();
+    const refused = store.interruptAgent("t1");
+    receive({ type: "agents_result", request: sent[0].request, action: "interrupt", ok: false, uncertain: false, message: "The agent isn't working on a turn. Nothing was interrupted." });
+    expect(await refused).toMatchObject({ kind: "failed" });
+    expect(store.toast).toMatchObject({ text: "The agent isn't working on a turn. Nothing was interrupted.", error: true });
+    const unknown = store.interruptAgent("t1");
+    receive({ type: "agents_result", request: sent[1].request, action: "interrupt", ok: false, uncertain: true, message: "The core did not answer." });
+    expect(await unknown).toMatchObject({ kind: "uncertain" });
+    expect(store.toast?.error).toBe(true);
+    expect(store.toast?.text).toContain("The core did not answer.");
+    expect(sent).toHaveLength(2);
+    expect(store.interrupting.size).toBe(0);
+  });
+
+  it("fails offline without sending anything", async () => {
+    const store = new AppStore();
+    expect(await store.interruptAgent("t1")).toMatchObject({ kind: "failed" });
+    expect(store.toast?.error).toBe(true);
+    expect(store.interrupting.size).toBe(0);
+  });
+});
+
 describe("chat pictures", () => {
   it("sets an emoji, an image as plain base64, or removes the picture, through the agents request", async () => {
     const { store, sent, receive } = connected();
