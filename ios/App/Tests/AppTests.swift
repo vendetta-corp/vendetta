@@ -1,5 +1,6 @@
 import AVFoundation
 import MuxscopeKit
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -436,6 +437,74 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(CanvasMode.stored(in: defaults).readsScreens)
         defaults.set(CanvasMode.terminal.rawValue, forKey: CanvasMode.key)
         XCTAssertTrue(CanvasMode.stored(in: defaults).readsScreens)
+    }
+
+    func testChatWindowsSendTheirHeightsAndTheBoardMakesRoom() async throws {
+        defer {
+            MockSocket.heights = [:]
+            MockSocket.placed = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshCanvas()
+        XCTAssertTrue(MockSocket.sizesSent.isEmpty)
+        let reads = MockSocket.canvasReads
+        // Heights wait a moment to settle before they go.
+        model.proposeCanvasRows(["conv-t-master": 40, "conv-t-running": 24])
+        XCTAssertEqual(MockSocket.canvasReads, reads)
+        let reread = await wait(3) { MockSocket.canvasReads > reads && model.canvas?.windows.first { $0.key == "conv-t-master" }?.h == 40 }
+        XCTAssertTrue(reread)
+        // Only heights other than a terminal's.
+        XCTAssertEqual(MockSocket.sizesSent, [["key": "conv-t-master", "h": 40]])
+        // The same heights go with a move.
+        MockSocket.sizesSent = []
+        let moved = await model.moveWindows([WireCanvasMove(key: "conv-t-running", x: 0, y: 300)]).value
+        XCTAssertTrue(moved)
+        XCTAssertEqual(MockSocket.sizesSent, [["key": "conv-t-master", "h": 40]])
+        // Unchanged heights read nothing again.
+        let settled = MockSocket.canvasReads
+        model.proposeCanvasRows(["conv-t-master": 40])
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(MockSocket.canvasReads, settled)
+        // Never two windows of a project, or two frames, on each other.
+        let canvas = try XCTUnwrap(model.canvas)
+        func overlap(_ a: CanvasRect, _ b: CanvasRect) -> Bool { a.intersects(b) }
+        for (i, a) in canvas.windows.enumerated() {
+            for b in canvas.windows[(i + 1)...] where a.project == b.project {
+                XCTAssertFalse(overlap(a.cells, b.cells), "\(a.key) on \(b.key)")
+            }
+        }
+        for (i, a) in canvas.frames.enumerated() {
+            for b in canvas.frames[(i + 1)...] { XCTAssertFalse(overlap(a.cells, b.cells), "\(a.project) on \(b.project)") }
+        }
+        // Terminals again: no sizes, every window 24.
+        model.proposeCanvasRows([:])
+        let terminals = await wait(3) { model.canvas?.windows.allSatisfy { $0.h == 24 } == true }
+        XCTAssertTrue(terminals)
+        XCTAssertTrue(MockSocket.sizesSent.isEmpty)
+    }
+
+    func testAChatWindowMeasuresItsWholeExchangeInRows() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        func rows(_ topic: String) -> Int {
+            let content = GlanceContent(topic: topic, width: CanvasLayout.readingWidth)
+                .environment(model).environment(AudioPlayback())
+            let host = UIHostingController(rootView: content)
+            let size = host.sizeThatFits(in: CGSize(width: CanvasLayout.readingWidth, height: .greatestFiniteMagnitude))
+            return CanvasLayout.rows(content: size.height)
+        }
+        let master = rows("t-master")
+        let refactor = rows("t-question")
+        XCTAssertGreaterThanOrEqual(master, CanvasLayout.leastRows)
+        // A voice note and a question card take more room than a one-line reply.
+        XCTAssertGreaterThan(refactor, master)
+        // A long reply makes its window taller still.
+        model.send(text: String(repeating: "Find out why the scheduler retries twice. ", count: 30), topic: "t-master")
+        _ = await wait { (model.state.messages["t-master"]?.count ?? 0) > 1 }
+        XCTAssertGreaterThan(rows("t-master"), master)
     }
 
     func testHistoryPersistsAcrossLaunches() async {

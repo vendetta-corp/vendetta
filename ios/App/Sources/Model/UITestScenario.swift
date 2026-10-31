@@ -384,6 +384,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             case "overview":
                 value = overview()
             case "canvas":
+                Self.take(sizes: frame["args"]["sizes"])
+                Self.canvasReads += 1
                 value = canvas()
             case "canvas_move":
                 // As the worker: saves where live windows were dropped, in whole cells.
@@ -395,6 +397,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     return
                 }
                 let live = Set(canvasWindows().compactMap { $0["key"].string })
+                Self.take(sizes: frame["args"]["sizes"])
                 for move in moves where live.contains(move["key"].string ?? "") {
                     Self.placed[move["key"].string ?? ""] = (move["x"].int ?? 0, move["y"].int ?? 0)
                 }
@@ -933,6 +936,22 @@ extension MockSocket {
     nonisolated(unsafe) static var placed: [String: (x: Int, y: Int)] = [:]
     /// How many `canvas_move` requests arrived, for tests.
     nonisolated(unsafe) static var canvasMoves = 0
+    /// The heights the app draws windows at, by key, as its latest `sizes` said; the rest are 24.
+    nonisolated(unsafe) static var heights: [String: Int] = [:]
+    /// The latest `sizes` that arrived, and how many canvas reads did, for tests.
+    nonisolated(unsafe) static var sizesSent: [JSON] = []
+    nonisolated(unsafe) static var canvasReads = 0
+
+    /// Takes a request's `sizes`, kept to 8–400 rows.
+    static func take(sizes: JSON) {
+        let list = sizes.array ?? []
+        sizesSent = list
+        heights = Dictionary(
+            list.compactMap { size in size["key"].string.map { ($0, min(400, max(8, size["h"].int ?? 24))) } },
+            uniquingKeysWith: { _, last in last })
+    }
+
+    static func height(_ key: String) -> Int { heights[key] ?? window.h }
     /// The newest prompt sent to each chat, which its screen shows.
     nonisolated(unsafe) static var prompts: [String: String] = [:]
     static let screensSince = Date()
@@ -1059,13 +1078,14 @@ extension MockSocket {
         var height = 0
         func place(_ window: JSON, left: Int, top: Int) {
             let span = width(window)
+            let tall = Self.height(window["key"].string ?? "")
             places[window["key"].string ?? ""] = (left + (span - Self.window.w) / 2, top)
-            height = max(height, top + Self.window.h)
+            height = max(height, top + tall)
             let below = children(window["key"].string ?? "")
             let row = below.map(width).reduce(0, +) + Self.gap.x * max(0, below.count - 1)
             var x = left + (span - row) / 2
             for child in below {
-                place(child, left: x, top: top + Self.window.h + Self.gap.y)
+                place(child, left: x, top: top + tall + Self.gap.y)
                 x += width(child) + Self.gap.x
             }
         }
@@ -1110,17 +1130,62 @@ extension MockSocket {
             object["x"] = .number(Double(place.x))
             object["y"] = .number(Double(place.y))
             object["w"] = .number(Double(Self.window.w))
-            object["h"] = .number(Double(Self.window.h))
+            object["h"] = .number(Double(Self.height(key)))
             return .object(object)
         }
+        let cleared = clear(shown, projects: projects)
         return [
-            "as_of_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()), "windows": .array(shown),
+            "as_of_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()), "windows": .array(cleared),
             "frames": .array(projects.enumerated().map { index, project in
                 frame(
-                    project, shown.filter { $0["project"].string == project },
+                    project, cleared.filter { $0["project"].string == project },
                     color: Self.colorOrder[index % Self.colorOrder.count], parent: project == master ? nil : master)
             }),
         ]
+    }
+
+    /// No two windows of a project closer than 4 columns and 3 rows, and no two
+    /// frames closer than 4 columns and 2 rows: one that would moves down
+    /// just far enough to clear those placed before it.
+    func clear(_ windows: [JSON], projects: [String]) -> [JSON] {
+        func rect(_ w: JSON) -> (x: Int, y: Int, w: Int, h: Int) {
+            (w["x"].int ?? 0, w["y"].int ?? 0, w["w"].int ?? 0, w["h"].int ?? 0)
+        }
+        func moved(_ w: JSON, down: Int) -> JSON {
+            guard case .object(var object) = w else { return w }
+            object["y"] = .number(Double((w["y"].int ?? 0) + down))
+            return .object(object)
+        }
+        var placed: [JSON] = []
+        for project in projects {
+            var own: [JSON] = []
+            for var window in windows.filter({ $0["project"].string == project }) {
+                // Clear the windows of its project placed before it.
+                while let other = own.first(where: { o in
+                    let (a, b) = (rect(window), rect(o))
+                    return a.x < b.x + b.w + Self.gap.x && b.x < a.x + a.w + Self.gap.x
+                        && a.y < b.y + b.h + Self.gap.y && b.y < a.y + a.h + Self.gap.y
+                }) {
+                    window = moved(window, down: rect(other).y + rect(other).h + Self.gap.y - rect(window).y)
+                }
+                own.append(window)
+            }
+            // Then the frame clears the frames placed before it, moving whole.
+            let frameOf = { (members: [JSON]) -> (x: Int, y: Int, w: Int, h: Int) in
+                let f = self.frame(project, members, color: 0, parent: nil)
+                return (f["x"].int ?? 0, f["y"].int ?? 0, f["w"].int ?? 0, f["h"].int ?? 0)
+            }
+            let others = Set(placed.compactMap { $0["project"].string })
+            while let other = others.map({ p in frameOf(placed.filter { $0["project"].string == p }) }).first(where: { b in
+                let a = frameOf(own)
+                return a.x < b.x + b.w + 4 && b.x < a.x + a.w + 4 && a.y < b.y + b.h + 2 && b.y < a.y + a.h + 2
+            }) {
+                let down = other.y + other.h + 2 - frameOf(own).y
+                own = own.map { moved($0, down: down) }
+            }
+            placed += own
+        }
+        return placed
     }
 
     // MARK: Screens

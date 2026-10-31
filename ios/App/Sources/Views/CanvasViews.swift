@@ -172,6 +172,8 @@ struct BoardSurface: View {
     @AppStorage(CanvasMode.key) private var mode = CanvasMode.standard
     /// The window a tap selected, showing its two big buttons, and when they appeared.
     @State private var buttons: (key: String, since: TimeInterval)?
+    /// Each Chat view window's whole exchange, as tall as it lays out at the reading width.
+    @State private var measured: [String: CGFloat] = [:]
     /// A redraw at the zoom a gesture rests at.
     @State private var sharpen: Task<Void, Never>?
 
@@ -179,6 +181,15 @@ struct BoardSurface: View {
     static let toolbarRoom = 64.0
     /// How far a gesture's zoom strays from the drawn one before the board is drawn again.
     static let sharpenRatio = 1.4
+
+    /// The heights the board draws its windows at: in Chat view as tall as
+    /// their whole exchange, else a terminal's.
+    private func proposeRows() {
+        guard mode == .chat else { return model.proposeCanvasRows([:]) }
+        let live = Set(shown.windows.map(\.key))
+        model.proposeCanvasRows(
+            measured.filter { live.contains($0.key) }.mapValues { CanvasLayout.rows(content: Double($0)) })
+    }
 
     /// Keeps the region drawn in detail around the view.
     private func track() {
@@ -309,6 +320,25 @@ struct BoardSurface: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+        // Each chat window's whole exchange, laid out unseen at the reading
+        // width, so the worker makes the room it needs on the board.
+        .background {
+            if mode == .chat {
+                ZStack(alignment: .topLeading) {
+                    ForEach(shown.windows.filter { $0.topic.map { model.state.topics[$0] != nil } ?? false }) { window in
+                        GlanceContent(topic: window.topic ?? "", width: CanvasLayout.readingWidth)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured[window.key] = $0 }
+                    }
+                }
+                .frame(width: CanvasLayout.readingWidth, height: 1, alignment: .topLeading)
+                .hidden()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: measured) { proposeRows() }
+        .onChange(of: mode, initial: true) { proposeRows() }
         // What a window's long-press menu chose, carried out as its ⋯ menu would.
         .background {
             if let id = acting, let topic = model.state.topics[id] {
@@ -1146,100 +1176,151 @@ struct BigButtons: View {
     }
 }
 
-/// A window's chat at a glance, drawn with the chat's own views: the owner's
-/// newest message, the agent's newest after it, and what it is doing now.
-/// It never scrolls and takes no touches; a running agent's newest words
-/// show, a finished reply's start. Laid out at least a phone's reading width
-/// and scaled to the window, like its terminal's text.
+/// A window's chat at a glance: its whole latest exchange, nothing cut
+/// off, with the window as tall as it needs (`GlanceContent`), laid out at
+/// least a phone's reading width and scaled to the window, like its
+/// terminal's text. It never scrolls and takes no touches.
 struct ChatGlanceBody: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(ChatView.thinkingKey) private var showThinking = true
-    @AppStorage(ChatView.toolsKey) private var showTools = true
     let topic: String
     let width: Double
     /// The room under the title bar.
     let height: Double
     /// Drawn to be read; otherwise as bubbles' shapes, as for a window too small or far to read.
     let detailed: Bool
-    /// The messages' height as laid out, to show their end or their start.
+    /// The content's height as laid out, to fit it to the window whole.
     @State private var tall: CGFloat = 0
 
-    static let readingWidth = 360.0
-    static let workingHeight = 46.0
-
     var body: some View {
-        let info = model.state.topics[topic]
-        let running = info?.state == .running
-        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: running)
         if detailed {
-            let room = max(Self.readingWidth, width)
-            let scale = width / room
-            let full = height / scale
-            let view = max(0, full - (running ? Self.workingHeight : 0))
-            // Placed by position, never by alignment, so it lands the same everywhere.
-            VStack(spacing: 0) {
-                VStack(spacing: 6) {
-                    if glance.owner == nil && glance.agent == nil {
-                        // Nothing said yet: what the chat shows then.
-                        Text(info.map { model.shownState($0) == .starting ? AgentState.starting.label : "No messages yet" } ?? "")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 24)
-                    }
-                    if let owner = glance.owner {
-                        MessageRow(message: owner, latest: false, running: false, reply: { _ in }, open: { _ in })
-                            .equatable()
-                    }
-                    if let agent = glance.agent {
-                        MessageRow(message: agent, latest: true, running: running, reply: { _ in }, open: { _ in })
-                            .equatable()
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(width: room)
+            let room = max(CanvasLayout.readingWidth, width)
+            // Never larger than the window draws it, and never cut off: a little smaller where the title bar takes more.
+            let scale = min(width / room, tall > 0 ? height / tall : 1)
+            GlanceContent(topic: topic, width: room)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
-                // A running agent's newest words, a finished reply's start, faded where cut.
-                .position(x: room / 2, y: running ? view - tall / 2 : tall / 2)
-                .frame(width: room, height: view)
+                // Placed by position, never by alignment, so it lands the same everywhere.
+                .position(x: room / 2, y: tall / 2)
+                .frame(width: room, height: max(tall, 1))
+                .position(x: room / 2, y: max(tall, 1) / 2)
+                .frame(width: width, height: height)
+                .scaleEffect(scale, anchor: .topLeading)
                 .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: running
-                            ? [.init(color: .clear, location: 0), .init(color: .black, location: 0.1)]
-                            : [.init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
-                        startPoint: .top, endPoint: .bottom))
-                if running {
-                    WorkingBar(status: glance.status, tool: showTools ? info?.currentTool : nil) { EmptyView() }
-                        .frame(width: room, height: Self.workingHeight)
-                        .clipped()
-                }
-            }
-            .frame(width: room, height: full)
-            .position(x: room / 2, y: full / 2)
-            .frame(width: width, height: height)
-            .scaleEffect(scale, anchor: .topLeading)
-            .clipped()
-            .background(Color(uiColor: .systemBackground))
-            .allowsHitTesting(false)
-            .accessibilityElement(children: .combine)
+                .background(Color(uiColor: .systemBackground))
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
         } else {
+            let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: true, running: false)
             // The bubbles' shapes, cheap to draw.
-            VStack(spacing: height * 0.06) {
+            VStack(spacing: height * 0.04) {
                 if glance.owner != nil {
-                    RoundedRectangle(cornerRadius: height * 0.08).fill(Color.app.opacity(0.7))
+                    RoundedRectangle(cornerRadius: min(height, width) * 0.05).fill(Color.app.opacity(0.7))
                         .frame(width: width * 0.55, height: height * 0.18).frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 if glance.agent != nil {
-                    RoundedRectangle(cornerRadius: height * 0.08).fill(Color.secondary.opacity(0.25))
-                        .frame(width: width * 0.75, height: height * 0.4).frame(maxWidth: .infinity, alignment: .leading)
+                    RoundedRectangle(cornerRadius: min(height, width) * 0.05).fill(Color.secondary.opacity(0.25))
+                        .frame(width: width * 0.8, height: height * 0.6).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(width * 0.04)
             .frame(width: width, height: height, alignment: .top)
             .background(Color(uiColor: .systemBackground))
+        }
+    }
+}
+
+/// A window's whole latest exchange, drawn with the chat's own pieces: the
+/// owner's newest message, a voice note as a voice note with what it said;
+/// the agent's newest since, a reply, a response of the running turn, its
+/// thinking as this device shows thinking, or a question; and while it runs,
+/// its working line. Everything shows in full, at `width`.
+struct GlanceContent: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolsKey) private var showTools = true
+    let topic: String
+    let width: Double
+
+    var body: some View {
+        let info = model.state.topics[topic]
+        let running = info?.state == .running
+        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: running)
+        VStack(alignment: .leading, spacing: 8) {
+            if glance.owner == nil && glance.agent == nil {
+                Text(info.map { model.shownState($0) == .starting ? AgentState.starting.label : "No messages yet" } ?? "")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            }
+            if let owner = glance.owner { GlanceMessage(message: owner, running: false) }
+            if let agent = glance.agent { GlanceMessage(message: agent, running: running) }
+            if running {
+                HStack(spacing: 8) {
+                    WorkingDots()
+                    if showTools, let tool = info?.currentTool {
+                        CurrentToolLine(call: tool.call, others: tool.others)
+                    } else {
+                        Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+        .padding(10)
+        .frame(width: width, alignment: .topLeading)
+        .tint(.app)
+    }
+}
+
+/// One message of a window's exchange, in full: the chat's bubble and
+/// content, with nothing collapsed or excerpted.
+struct GlanceMessage: View {
+    let message: Message
+    var running: Bool
+
+    private var owner: Bool { message.from == .owner }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if owner { Spacer(minLength: 40) }
+            content.fixedSize(horizontal: false, vertical: true)
+            if !owner { Spacer(minLength: 24) }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if message.isThinking == true {
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 1).fill(Color.purple.opacity(0.35)).frame(width: 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Thinking", systemImage: "brain")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.purple.opacity(0.85))
+                    Text(RenderedMarkdown.inline(message.text)).font(.callout).italic().foregroundStyle(.secondary)
+                }
+            }
+            .padding(.leading, 4)
+        } else if message.format == .question, let card = QuestionCard(message: message) {
+            QuestionCardView(card: card, message: message)
+        } else {
+            MessageContent(message: message, active: running, collapsed: false, toggle: nil)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(
+                    owner
+                        ? AnyShapeStyle(LinearGradient(colors: [Color.app.opacity(0.85), Color.app], startPoint: .top, endPoint: .bottom))
+                        : AnyShapeStyle(Color(uiColor: .secondarySystemBackground)),
+                    in: BubbleShape(owner: owner, tail: true)
+                )
+                .overlay {
+                    if message.isFinal { BubbleShape(owner: false, tail: true).stroke(Color.app, lineWidth: 1.5) }
+                }
+                .foregroundStyle(owner ? Color.white : Color.primary)
+                .tint(owner ? .white : .app)
+                .environment(\.messageInk, owner ? MessageInk(text: .white, link: .white) : MessageInk())
         }
     }
 }

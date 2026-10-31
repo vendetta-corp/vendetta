@@ -229,18 +229,30 @@ extension WireCanvasWindow: Identifiable {
 
     public var move: WireCanvasMove { WireCanvasMove(key: key, x: x, y: y) }
 
-    /// The same window at another place.
+    /// The same window at another place; every other field, whatever the wire carries, kept.
     public func at(_ cell: CanvasCell) -> WireCanvasWindow {
-        WireCanvasWindow(
-            key: key, title: title, provider: provider, project: project, state: state, detail: detail,
-            updated_ms: updated_ms, topic: topic, conversation_key: conversation_key, parent: parent,
-            x: Int32(cell.x), y: Int32(cell.y), w: w, h: h, terminal: terminal, peek: peek)
+        guard let data = try? JSONEncoder().encode(self), case .object(var fields)? = try? JSONDecoder().decode(JSON.self, from: data)
+        else { return self }
+        fields["x"] = .number(Double(cell.x))
+        fields["y"] = .number(Double(cell.y))
+        return (try? JSON.object(fields).decode(WireCanvasWindow.self)) ?? self
     }
 }
 
 extension WireCanvasFrame: Identifiable {
     public var id: String { project }
     public var cells: CanvasRect { CanvasRect(x: Double(x), y: Double(y), w: Double(w), h: Double(h)) }
+}
+
+extension WireCanvasSize {
+    /// As `canvas` and `canvas_move` take it.
+    public var json: JSON { ["key": .string(key), "h": .number(Double(h))] }
+
+    /// The heights this client draws other than a terminal's, as `sizes` lists them, by key.
+    public static func list(_ rows: [String: Int]) -> [WireCanvasSize] {
+        rows.filter { $0.value != CanvasLayout.terminalRows }.sorted { $0.key < $1.key }
+            .map { WireCanvasSize(key: $0.key, h: UInt32(min(CanvasLayout.mostRows, max(CanvasLayout.leastRows, $0.value)))) }
+    }
 }
 
 extension WireCanvasMove {
@@ -618,6 +630,21 @@ public enum CanvasLayout {
 }
 
 extension CanvasLayout {
+    /// The width a window's chat is laid out at, in points: a phone's reading width.
+    public static let readingWidth = 360.0
+    /// The heights the board takes, in rows; a window's terminal is 24.
+    public static let leastRows = 8
+    public static let mostRows = 400
+    public static let terminalRows = 24
+
+    /// A Chat view window's height in rows: its title bar, and its chat laid
+    /// out `content` points tall at the reading width and drawn across the
+    /// window's 80 columns, rounded up to whole rows.
+    public static func rows(content: Double, columns: Int = 80) -> Int {
+        let points = barHeight + max(0, content) * Double(columns) * Board.cellWidth / readingWidth
+        return min(mostRows, max(leastRows, Int((points / Board.cellHeight).rounded(.up))))
+    }
+
     /// The least width on screen at which a window's text is drawn to be read; smaller, its rows are bars.
     public static let leastDetail = 72.0
     /// How far around the view windows are drawn in detail, as a share of the view on each side.

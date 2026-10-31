@@ -125,6 +125,11 @@ final class AppModel {
     @ObservationIgnored private var canvasStale = false
     /// The terminal screens the canvas shows, each window watching its own.
     @ObservationIgnored let screens = ScreenFeed()
+    /// The heights, in rows, this device draws canvas windows at, by key; sent
+    /// with every canvas read and move.
+    @ObservationIgnored private(set) var canvasRows: [String: Int] = [:]
+    @ObservationIgnored private var proposedRows: Task<Void, Never>?
+    static let rowsSettle: UInt64 = 300_000_000
     /// Chats of just-resumed conversations, empty until their history arrives.
     private(set) var awaitingHistory: Set<String> = []
     /// Conversations resumed from this device, by conversation key and chat,
@@ -289,6 +294,7 @@ final class AppModel {
         schedules = nil
         overview = nil
         canvas = nil
+        canvasRows = [:]
         heldMoves = [:]
         screens.clear()
         endVoiceMode()
@@ -903,7 +909,7 @@ final class AppModel {
             guard let self else { return }
             repeat {
                 canvasStale = false
-                switch await request("agents", "canvas", timeout: 20) {
+                switch await request("agents", "canvas", sizesArgs(), timeout: 20) {
                 case .done(let value):
                     if let parsed = Board.parse(value) {
                         canvas = parsed
@@ -932,7 +938,9 @@ final class AppModel {
         for move in moves { heldMoves[move.key] = (CanvasCell(x: Int(move.x), y: Int(move.y)), drop) }
         return Task { [weak self] in
             guard let self else { return false }
-            let outcome = await request("agents", "canvas_move", ["moves": .array(moves.map(\.json))], timeout: 20)
+            var args: [String: JSON] = ["moves": .array(moves.map(\.json))]
+            if case .object(let sizes) = sizesArgs() { args.merge(sizes) { $1 } }
+            let outcome = await request("agents", "canvas_move", .object(args), timeout: 20)
             switch outcome {
             case .done: break
             case .failed(let message):
@@ -947,6 +955,27 @@ final class AppModel {
             for move in moves where heldMoves[move.key]?.drop == drop { heldMoves[move.key] = nil }
             if case .done = outcome { return true }
             return false
+        }
+    }
+
+    /// The `sizes` this device's windows are drawn at, or nothing while every one is a terminal's.
+    private func sizesArgs() -> JSON {
+        let sizes = WireCanvasSize.list(canvasRows)
+        return sizes.isEmpty ? .null : ["sizes": .array(sizes.map(\.json))]
+    }
+
+    /// The heights the board draws its windows at, as they settle: once they
+    /// have held for a moment and differ from those sent, the board is read
+    /// again with them, so the worker makes room.
+    func proposeCanvasRows(_ rows: [String: Int]) {
+        proposedRows?.cancel()
+        proposedRows = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.rowsSettle)
+            guard let self, !Task.isCancelled else { return }
+            let kept = rows.filter { $0.value != CanvasLayout.terminalRows }
+            guard kept != canvasRows.filter({ $0.value != CanvasLayout.terminalRows }) else { return }
+            canvasRows = rows
+            await refreshCanvas()
         }
     }
 

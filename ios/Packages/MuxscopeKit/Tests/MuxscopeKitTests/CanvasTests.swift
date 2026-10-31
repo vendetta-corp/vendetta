@@ -6,10 +6,14 @@ func window(
     _ key: String, _ project: String, _ x: Int32, _ y: Int32, state: WireTopicState = .idle, topic: String? = "",
     parent: String? = nil, terminal: Bool = true
 ) -> WireCanvasWindow {
-    WireCanvasWindow(
-        key: key, title: key, provider: "claude", project: project, state: state, detail: "", updated_ms: 0,
-        topic: topic == "" ? "t-\(key)" : topic, conversation_key: key, parent: parent, x: x, y: y, w: 80, h: 24,
-        terminal: terminal, peek: nil)
+    var fields: [String: JSON] = [
+        "key": .string(key), "title": .string(key), "provider": "claude", "project": .string(project),
+        "state": .string(state.rawValue), "detail": "", "updated_ms": 0, "conversation_key": .string(key),
+        "x": .number(Double(x)), "y": .number(Double(y)), "w": 80, "h": 24, "terminal": .bool(terminal),
+    ]
+    if let topic = topic == "" ? "t-\(key)" : topic { fields["topic"] = .string(topic) }
+    if let parent { fields["parent"] = .string(parent) }
+    return try! JSON.object(fields).decode(WireCanvasWindow.self)
 }
 
 func board(_ windows: [WireCanvasWindow]) -> Board {
@@ -478,6 +482,24 @@ final class CanvasUndoTests: XCTestCase {
 }
 
 final class CanvasLayoutTests: XCTestCase {
+    func testAChatWindowIsAsTallAsItsTitleBarAndItsWholeChatInWholeRows() {
+        // 30 points of title bar, then the chat at 640 / 360 of its laid-out height.
+        XCTAssertEqual(CanvasLayout.rows(content: 0), 8)
+        XCTAssertEqual(CanvasLayout.rows(content: 100), 13)  // 30 + 177.8 = 207.8 points: 12.99 rows
+        XCTAssertEqual(CanvasLayout.rows(content: 279), 33)  // 30 + 496 = 526 points: 32.9 rows
+        XCTAssertEqual(CanvasLayout.rows(content: 281.25), 34)  // 30 + 500 = 530 points: 33.1 rows, up
+        XCTAssertEqual(CanvasLayout.rows(content: 270), 32)  // exactly 30 + 480 = 510 points: 31.9
+        XCTAssertEqual(CanvasLayout.rows(content: -5), 8)
+        XCTAssertEqual(CanvasLayout.rows(content: 1e7), 400)
+    }
+
+    func testSizesListOnlyHeightsOtherThanATerminalsKeptInBounds() {
+        XCTAssertEqual(
+            WireCanvasSize.list(["b": 40, "a": 24, "c": 3, "d": 900]),
+            [WireCanvasSize(key: "b", h: 40), WireCanvasSize(key: "c", h: 8), WireCanvasSize(key: "d", h: 400)])
+        XCTAssertEqual(WireCanvasSize(key: "k", h: 33).json, ["key": "k", "h": 33])
+    }
+
     func testOnlyWindowsNearTheViewAndBigEnoughAreDrawnToBeRead() {
         let near = window("a", "p", 0, 0)
         let far = window("b", "p", 1000, 0)
