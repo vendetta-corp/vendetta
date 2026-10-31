@@ -17,13 +17,18 @@ func board(_ windows: [WireCanvasWindow]) -> Board {
     for window in windows where !projects.contains(window.project) { projects.append(window.project) }
     return Board(
         asOfMs: 1, windows: windows,
-        frames: projects.compactMap { project in Board.frame(around: project, windows.filter { $0.project == project }) })
+        frames: projects.enumerated().compactMap { index, project in
+            Board.frame(
+                around: project, windows.filter { $0.project == project }, color: UInt32(index),
+                parent: index == 0 ? nil : projects[0])
+        })
 }
 
 final class CanvasFrameTests: XCTestCase {
     func testAFrameIsItsWindowsBoundsWithRoomForItsHeader() {
         let frame = Board.frame(around: "muxscope", [window("a", "muxscope", 10, 20), window("b", "muxscope", 94, 20)])
-        XCTAssertEqual(frame, WireCanvasFrame(project: "muxscope", state: .ready, x: 8, y: 17, w: 168, h: 28))
+        XCTAssertEqual(
+            frame, WireCanvasFrame(project: "muxscope", state: .ready, color: 0, parent: nil, x: 8, y: 17, w: 168, h: 28))
         XCTAssertNil(Board.frame(around: "none", []))
     }
 
@@ -40,9 +45,14 @@ final class CanvasFrameTests: XCTestCase {
         let canvas = board([window("a", "muxscope", 2, 3), window("b", "muxscope", 86, 3), window("c", "shop", 200, 3)])
         let moved = canvas.moving(["b": CanvasCell(x: 86, y: 40)])
         XCTAssertEqual(moved.windows.first { $0.key == "b" }.map { [$0.x, $0.y] }, [86, 40])
+        // Drawn again around its windows, it keeps its color and its place in the tree.
         XCTAssertEqual(
             moved.frames.first { $0.project == "muxscope" },
-            WireCanvasFrame(project: "muxscope", state: .ready, x: 0, y: 0, w: 168, h: 65))
+            WireCanvasFrame(project: "muxscope", state: .ready, color: 0, parent: nil, x: 0, y: 0, w: 168, h: 65))
+        let shop = canvas.moving(["c": CanvasCell(x: 210, y: 3)]).frames.first { $0.project == "shop" }
+        XCTAssertEqual(shop?.color, 1)
+        XCTAssertEqual(shop?.parent, "muxscope")
+        XCTAssertEqual(shop?.x, 208)
         XCTAssertEqual(moved.frames.first { $0.project == "shop" }, canvas.frames.first { $0.project == "shop" })
         // The original is untouched, and no move is no change.
         XCTAssertEqual(canvas.windows.first { $0.key == "b" }?.y, 3)
@@ -72,7 +82,7 @@ final class CanvasFrameTests: XCTestCase {
                 "updated_ms": 1, "conversation_key": "k1", "x": 0, "y": 3, "w": 80, "h": 24, "terminal": false,
                 "peek": [["owner": true, "response": false, "text": "hi", "ts_ms": 1]],
             ]],
-            "frames": [["project": "p", "state": "attention", "x": -2, "y": 0, "w": 84, "h": 28]],
+            "frames": [["project": "p", "state": "attention", "color": 7, "parent": "hub", "x": -2, "y": 0, "w": 84, "h": 28]],
         ]
         let canvas = try XCTUnwrap(Board.parse(value))
         XCTAssertEqual(canvas.asOfMs, 5)
@@ -82,6 +92,8 @@ final class CanvasFrameTests: XCTestCase {
         XCTAssertEqual(canvas.windows[0].peek?.first?.text, "hi")
         XCTAssertEqual(canvas.frames[0].state, .attention)
         XCTAssertEqual(canvas.frames[0].x, -2)
+        XCTAssertEqual(canvas.frames[0].color, 7)
+        XCTAssertEqual(canvas.frames[0].parent, "hub")
         XCTAssertNil(Board.parse(["windows": []]))
     }
 
@@ -95,6 +107,80 @@ final class CanvasFrameTests: XCTestCase {
         XCTAssertEqual(
             CanvasRect.bounds([CanvasRect(x: -5, y: 2, w: 10, h: 1), CanvasRect(x: 0, y: -1, w: 1, h: 1)]),
             CanvasRect(x: -5, y: -1, w: 10, h: 4))
+    }
+}
+
+final class CanvasTreeTests: XCTestCase {
+    func frame(_ project: String, parent: String? = nil, color: UInt32 = 0, x: Int32, y: Int32, w: UInt32 = 84, h: UInt32 = 28)
+        -> WireCanvasFrame
+    {
+        WireCanvasFrame(project: project, state: .ready, color: color, parent: parent, x: x, y: y, w: w, h: h)
+    }
+
+    func testEachProjectsColorIsAHueThirtyDegreesApartFrom45() {
+        XCTAssertEqual(ProjectColor.hue(0), 45)
+        XCTAssertEqual(ProjectColor.hue(1), 75)
+        XCTAssertEqual(ProjectColor.hue(10), 345)
+        XCTAssertEqual(ProjectColor.hue(11), 15)
+        XCTAssertEqual(Set((0..<12).map { ProjectColor.hue(UInt32($0)) }).count, 12)
+        // Out of range wraps, never crashes.
+        XCTAssertEqual(ProjectColor.hue(12), 45)
+    }
+
+    func testHSLBecomesTheExpectedRGB() {
+        XCTAssertEqual(ProjectColor.hsl(0, 1, 0.5), TermColor(r: 255, g: 0, b: 0))
+        XCTAssertEqual(ProjectColor.hsl(120, 1, 0.25), TermColor(r: 0, g: 128, b: 0))
+        XCTAssertEqual(ProjectColor.hsl(240, 1, 0.5), TermColor(r: 0, g: 0, b: 255))
+        XCTAssertEqual(ProjectColor.hsl(45, 0.65, 0.42), TermColor(r: 177, g: 142, b: 37))
+        XCTAssertEqual(ProjectColor.hsl(200, 0, 0.5), TermColor(r: 128, g: 128, b: 128))
+    }
+
+    func testProjectColorsReadOnBothThemes() {
+        // Most hues keep the suggested lightness; the bright ones darken by day, the deep ones lighten at night.
+        XCTAssertEqual(ProjectColor.rgb(6, dark: false), ProjectColor.hsl(225, 0.65, 0.42))
+        XCTAssertEqual(ProjectColor.rgb(5, dark: true), ProjectColor.hsl(195, 0.70, 0.62))
+        XCTAssertNotEqual(ProjectColor.rgb(1, dark: false), ProjectColor.hsl(75, 0.65, 0.42))
+        for color in UInt32(0)..<12 {
+            let light = ProjectColor.rgb(color, dark: false)
+            let dark = ProjectColor.rgb(color, dark: true)
+            XCTAssertGreaterThanOrEqual(light.contrast(ProjectColor.lightGround), 3, "light \(color)")
+            XCTAssertGreaterThanOrEqual(dark.contrast(ProjectColor.darkGround), 3, "dark \(color)")
+            // Each stays its own hue: no two projects look alike.
+            XCTAssertLessThan(light.luminance, dark.luminance)
+        }
+        XCTAssertEqual(Set((0..<12).map { ProjectColor.rgb(UInt32($0), dark: false) }).count, 12)
+    }
+
+    func testALineGoesDownHalfwayAcrossAndDownIntoTheChild() {
+        let master = frame("hub", color: 4, x: 100, y: 0, w: 84, h: 28)
+        let child = frame("shop", parent: "hub", color: 1, x: 0, y: 38)
+        let line = TreeLine(parent: master, child: child)
+        XCTAssertEqual(line.color, 4)
+        // Parent bottom middle (142, 28) cells, child top middle (42, 38): halfway at row 33.
+        XCTAssertEqual(
+            line.points,
+            [
+                CanvasPoint(x: 142 * 8, y: 28 * 16), CanvasPoint(x: 142 * 8, y: 33 * 16),
+                CanvasPoint(x: 42 * 8, y: 33 * 16), CanvasPoint(x: 42 * 8, y: 38 * 16),
+            ])
+        // A child dragged above its parent still meets it halfway.
+        let above = TreeLine(parent: master, child: frame("shop", parent: "hub", x: 0, y: -60))
+        XCTAssertEqual(above.points.map(\.y), [28 * 16, -16 * 16, -16 * 16, -60 * 16] as [Double])
+    }
+
+    func testLinesJoinFramesOnTheBoardAndFollowADrag() {
+        let frames = [
+            frame("hub", x: 0, y: 0), frame("a", parent: "hub", x: 0, y: 38), frame("b", parent: "gone", x: 100, y: 38),
+            frame("c", parent: "c", x: 200, y: 38),
+        ]
+        XCTAssertEqual(Board.treeLines(frames).map(\.id), ["hub>a"])
+        // Frames drawn again around dragged windows draw their lines again too.
+        let canvas = board([window("m", "hub", 2, 3), window("w", "work", 2, 40)])
+        let before = Board.treeLines(canvas.frames)
+        let after = Board.treeLines(canvas.moving(["w": CanvasCell(x: 60, y: 40)]).frames)
+        XCTAssertEqual(before.count, 1)
+        XCTAssertEqual(after.first?.points.last, CanvasPoint(x: (58 + 42) * 8, y: 37 * 16))
+        XCTAssertNotEqual(before, after)
     }
 }
 
@@ -256,7 +342,7 @@ final class CanvasLayoutTests: XCTestCase {
     }
 
     func testAHeaderSitsOverItsFirstWindows() {
-        let frame = WireCanvasFrame(project: "p", state: .ready, x: 8, y: 17, w: 168, h: 28)
+        let frame = WireCanvasFrame(project: "p", state: .ready, color: 0, parent: nil, x: 8, y: 17, w: 168, h: 28)
         XCTAssertEqual(CanvasLayout.labelAnchor(frame), CanvasPoint(x: 80, y: 320))
     }
 
