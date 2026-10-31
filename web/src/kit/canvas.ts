@@ -11,6 +11,7 @@ export type CanvasWindow = Wire.CanvasWindow;
 export type CanvasFrame = Wire.CanvasFrame;
 export type FrameState = Wire.FrameState;
 export type CanvasMove = Wire.CanvasMove;
+export type CanvasSize = Wire.CanvasSize;
 
 /** Board pixels per terminal cell: a cell is twice as tall as it is wide. */
 export const CELL_W = 8;
@@ -276,6 +277,38 @@ export type CanvasMode = "chat" | "terminal";
 /** A saved mode; the chat for anything else, as when nothing was saved. */
 export function canvasMode(value: unknown): CanvasMode {
   return value === "terminal" ? "terminal" : "chat";
+}
+
+/** Rows a window has unless a client draws it taller or shorter. */
+export const DEFAULT_ROWS = 24;
+/** The rows a window's title bar takes (30 pixels). */
+export const TITLE_ROWS = 2;
+/** The heights the board takes, in rows, and how many. */
+export const MIN_ROWS = 8;
+export const MAX_ROWS = 400;
+export const MAX_SIZES = 500;
+
+/**
+ * A Chat view window's rows: its title bar over its whole latest exchange,
+ * so nothing in it is cut off, at least 8 and at most 400.
+ */
+export function chatRows(contentPx: number): number {
+  return Math.min(MAX_ROWS, Math.max(MIN_ROWS, TITLE_ROWS + Math.ceil(Math.max(0, contentPx) / CELL_H)));
+}
+
+/** The `sizes` a read sends: the windows drawn taller or shorter than 24 rows, at most 500. */
+export function sizesToSend(rows: ReadonlyMap<string, number>): CanvasSize[] {
+  return [...rows]
+    .filter(([, h]) => h !== DEFAULT_ROWS)
+    .slice(0, MAX_SIZES)
+    .map(([key, h]) => ({ key, h }));
+}
+
+/** Whether two sets of heights would lay the board out the same. */
+export function sameSizes(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  const left = sizesToSend(a);
+  const right = sizesToSend(b);
+  return left.length === right.length && left.every((size) => b.get(size.key) === size.h);
 }
 
 /** What a window shows of its chat. */
