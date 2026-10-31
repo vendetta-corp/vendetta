@@ -2446,15 +2446,24 @@ async function dragBy(page: Page, target: ReturnType<Page["locator"]>, dx: numbe
 const frameBox = async (page: Page, project: string) => (await page.locator(`.canvas-frame[data-project="${project}"]`).boundingBox())!;
 const zoomText = (page: Page) => page.locator(".canvas__zoom");
 
-test("draws each project's frame in its color with its agents' windows, live screens, and lines to the agents they launched", async ({ page }) => {
+test("draws each project's frame in its color with its agents' windows, live screens, a tree under the Master's, and lines to the agents they launched", async ({ page }) => {
   await open(page);
   const overview = page.getByRole("main", { name: "Overview" });
   await expect(overview.locator(".canvas-frame")).toHaveCount(5);
   for (const label of ["hub: Ready", "muxscope: Needs you", "acme-art.shop: Ready", "dot: Working", "peak-coach: Ready"]) await expect(overview.getByRole("group", { name: label })).toBeVisible();
   await expect(overview.locator(".canvas-window")).toHaveCount(9);
-  // Each project's state is the dot in its header.
+  // Each project has its own color; its state is the dot in its header.
   await expect(overview.getByRole("group", { name: "muxscope: Needs you" }).locator(".canvas-label__dot")).toHaveClass(/is-attention/);
   await expect(overview.getByRole("group", { name: "dot: Working" }).locator(".canvas-label__dot")).toHaveClass(/is-running/);
+  const colors = await overview.locator(".canvas-frame").evaluateAll((frames) => frames.map((f) => getComputedStyle(f).borderTopColor));
+  expect(new Set(colors).size).toBe(5);
+  // The Master's project is on top, the others in a row beneath it, each joined to it by a line in its color.
+  const hub = await frameBox(page, "hub");
+  const children = ["acme-art.shop", "dot", "muxscope", "peak-coach"];
+  for (const project of children) expect((await frameBox(page, project)).y).toBeGreaterThan(hub.y + hub.height);
+  await expect(overview.locator("[data-tree]")).toHaveCount(4);
+  const hubColor = await overview.getByRole("group", { name: "hub: Ready" }).evaluate((pill) => getComputedStyle(pill).color);
+  for (const project of children) await expect(overview.locator(`[data-tree="hub>${project}"]`)).toHaveCSS("stroke", hubColor);
   // Master's lines run to the agents it launched in other frames, and one from an agent to its own.
   for (const edge of ["k-master>k-t1", "k-master>k-t4", "k-master>k-t7", "k-t1>k-t6", "k-t1>proc-b1-48211-7731"]) await expect(overview.locator(`[data-edge="${edge}"]`)).toHaveCount(1);
   // Each window's title bar names its agent and provider; its body is the terminal, in color.
@@ -2483,8 +2492,8 @@ test("dragging a window by its title bar saves the move, and its frame grows", a
   await dragBy(page, canvasWindow(page, "Checkout copy").locator(".canvas-window__bar"), 0, 140);
   await expect.poll(() => moves.length).toBe(1);
   expect(moves[0].moves).toHaveLength(1);
-  expect(moves[0].moves[0]).toMatchObject({ key: "k-t4", x: 92 });
-  expect(moves[0].moves[0].y).toBeGreaterThan(3 + 15);
+  expect(moves[0].moves[0]).toMatchObject({ key: "k-t4", x: 2 });
+  expect(moves[0].moves[0].y).toBeGreaterThan(41 + 15);
   await expect.poll(async () => (await frameBox(page, "acme-art.shop")).height).toBeGreaterThan(before.height + 100);
   // The board read after the move keeps it where it was dropped.
   await page.waitForTimeout(1200);
@@ -2495,16 +2504,25 @@ test("dragging a window by its title bar saves the move, and its frame grows", a
   expect(moves).toHaveLength(1);
 });
 
-test("dragging a frame by its header moves all its windows together", async ({ page }) => {
+test("dragging a frame by its header moves all its windows together, and its line to the frame above follows", async ({ page }) => {
   const moves = agentsSent(page, "canvas_move");
   await open(page);
   const window = canvasWindow(page, "Release notes");
   const was = (await window.boundingBox())!;
-  await dragBy(page, page.getByRole("group", { name: "muxscope: Needs you" }), 160, 0, { x: 0.5, y: 0.5 });
+  const line = page.locator('[data-tree="hub>muxscope"]');
+  const lineWas = (await line.boundingBox())!;
+  // While it is dragged, its line follows it.
+  const header = (await page.getByRole("group", { name: "muxscope: Needs you" }).boundingBox())!;
+  await page.mouse.move(header.x + header.width / 2, header.y + header.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(header.x + header.width / 2 + 160, header.y + header.height / 2, { steps: 8 });
+  await expect.poll(async () => (await line.boundingBox())!.width).toBeGreaterThan(lineWas.width + 120);
+  expect(moves).toHaveLength(0);
+  await page.mouse.up();
   await expect.poll(() => moves.length).toBe(1);
   const sent = moves[0].moves as { key: string; x: number; y: number }[];
   expect(sent.map((m) => m.key).sort()).toEqual(["k-t1", "k-t2", "k-t3", "k-t6"]);
-  const start: Record<string, [number, number]> = { "k-t1": [2, 34], "k-t2": [86, 34], "k-t3": [170, 34], "k-t6": [2, 60] };
+  const start: Record<string, [number, number]> = { "k-t1": [454, 41], "k-t2": [286, 41], "k-t3": [370, 41], "k-t6": [454, 68] };
   const shift = sent[0].x - start[sent[0].key][0];
   expect(shift).toBeGreaterThan(20);
   for (const m of sent) expect([m.x - start[m.key][0], m.y]).toEqual([shift, start[m.key][1]]);
@@ -2531,18 +2549,18 @@ test("tidies the board, and undoes and redoes the owner's moves", async ({ page 
   // Undo puts back what the tidy moved, redo tidies it again, and the keyboard does the same.
   await page.getByRole("button", { name: "Undo move" }).click();
   await expect.poll(() => moves.length).toBe(2);
-  expect(moves[1].moves).toEqual([{ key: "k-t4", x: 92, y: dropped }]);
+  expect(moves[1].moves).toEqual([{ key: "k-t4", x: 2, y: dropped }]);
   await expect.poll(ratio).toBeLessThan(tidy - 0.5);
   await page.getByRole("button", { name: "Redo move" }).click();
   await expect.poll(() => moves.length).toBe(3);
-  expect(moves[2].moves).toEqual([{ key: "k-t4", x: 92, y: 3 }]);
+  expect(moves[2].moves).toEqual([{ key: "k-t4", x: 2, y: 41 }]);
   await expect(page.getByRole("button", { name: "Redo move" })).toBeDisabled();
   await page.keyboard.press("Control+z");
   await expect.poll(() => moves.length).toBe(4);
-  expect(moves[3].moves).toEqual([{ key: "k-t4", x: 92, y: dropped }]);
+  expect(moves[3].moves).toEqual([{ key: "k-t4", x: 2, y: dropped }]);
   await page.keyboard.press("Control+Shift+z");
   await expect.poll(() => moves.length).toBe(5);
-  expect(moves[4].moves).toEqual([{ key: "k-t4", x: 92, y: 3 }]);
+  expect(moves[4].moves).toEqual([{ key: "k-t4", x: 2, y: 41 }]);
 });
 
 test("zooms with its buttons and the wheel, fits everything, and pans with the wheel and the minimap", async ({ page }) => {
@@ -2604,8 +2622,8 @@ test("a window's screen updates live, and only windows in view are read", async 
   expect(later.length).toBeLessThanOrEqual(24);
   expect(later.find((t) => t.topic === "t4")?.hash).toBeTruthy();
   expect(later.map((t) => t.topic)).not.toContain("t5");
-  // Zoomed in on one corner, the windows out of view are not read.
-  await open(page, "#/", { canvasView: JSON.stringify({ x: 0, y: 0, zoom: 1 }) });
+  // Zoomed in on the Master, at the top, the windows out of view below and beside it are not read.
+  await open(page, "#/", { canvasView: JSON.stringify({ x: -2150, y: 400, zoom: 1 }) });
   const count = reads.length;
   await expect.poll(() => reads.length).toBeGreaterThan(count + 1);
   const topics = (reads.at(-1)!.topics as { topic: string }[]).map((t) => t.topic);
