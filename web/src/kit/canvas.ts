@@ -286,12 +286,31 @@ export function edges(windows: CanvasWindow[]): Edge[] {
   return windows.filter((w) => w.parent && w.parent !== w.key && keys.has(w.parent)).map((w) => ({ parent: w.parent!, child: w.key }));
 }
 
-/** A smooth curve from the middle of the parent's bottom edge to the middle of the child's top (board pixels). */
-export function edgePath(parent: Rect, child: Rect): string {
-  const from = { x: parent.x + parent.w / 2, y: parent.y + parent.h };
-  const to = { x: child.x + child.w / 2, y: child.y };
-  const bend = Math.max(48, Math.abs(to.y - from.y) / 2);
-  return `M ${from.x} ${from.y} C ${from.x} ${from.y + bend} ${to.x} ${to.y - bend} ${to.x} ${to.y}`;
+export interface EdgeRoute {
+  /** An SVG path. */
+  d: string;
+  from: Point;
+  to: Point;
+}
+
+/**
+ * A smooth curve from the middle of the parent's bottom edge to the middle of
+ * the child's top (board pixels). A child that is not below its parent, as one
+ * beside it in a row of frames, is joined side to side instead, so the line
+ * never doubles back over either window.
+ */
+export function edgeRoute(parent: Rect, child: Rect): EdgeRoute {
+  if (child.y >= parent.y + parent.h) {
+    const from = { x: parent.x + parent.w / 2, y: parent.y + parent.h };
+    const to = { x: child.x + child.w / 2, y: child.y };
+    const bend = Math.max(48, (to.y - from.y) / 2);
+    return { d: `M ${from.x} ${from.y} C ${from.x} ${from.y + bend} ${to.x} ${to.y - bend} ${to.x} ${to.y}`, from, to };
+  }
+  const right = child.x + child.w / 2 >= parent.x + parent.w / 2;
+  const from = { x: right ? parent.x + parent.w : parent.x, y: parent.y + parent.h / 2 };
+  const to = { x: right ? child.x : child.x + child.w, y: child.y + child.h / 2 };
+  const bend = (right ? 1 : -1) * Math.max(48, Math.abs(to.x - from.x) / 2);
+  return { d: `M ${from.x} ${from.y} C ${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x} ${to.y}`, from, to };
 }
 
 // MARK: Undo

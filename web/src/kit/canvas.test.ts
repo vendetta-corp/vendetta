@@ -11,7 +11,7 @@ import {
   cellDelta,
   change,
   dotSpacing,
-  edgePath,
+  edgeRoute,
   edges,
   fit,
   frameAround,
@@ -181,8 +181,15 @@ describe("edges", () => {
   });
 
   test("curve from the parent's bottom middle to the child's top middle", () => {
-    const path = edgePath(pixels({ x: 0, y: 0, w: 80, h: 24 }), pixels({ x: 100, y: 40, w: 80, h: 24 }));
-    expect(path).toBe("M 320 384 C 320 512 1120 512 1120 640");
+    const route = edgeRoute(pixels({ x: 0, y: 0, w: 80, h: 24 }), pixels({ x: 100, y: 40, w: 80, h: 24 }));
+    expect(route).toEqual({ d: "M 320 384 C 320 512 1120 512 1120 640", from: { x: 320, y: 384 }, to: { x: 1120, y: 640 } });
+  });
+
+  test("a child beside its parent is joined side to side, toward it", () => {
+    const parent = pixels({ x: 0, y: 3, w: 80, h: 24 });
+    expect(edgeRoute(parent, pixels({ x: 92, y: 3, w: 80, h: 24 }))).toEqual({ d: "M 640 240 C 688 240 688 240 736 240", from: { x: 640, y: 240 }, to: { x: 736, y: 240 } });
+    expect(edgeRoute(parent, pixels({ x: -200, y: 10, w: 80, h: 24 })).from).toEqual({ x: 0, y: 240 });
+    expect(edgeRoute(parent, pixels({ x: -200, y: 10, w: 80, h: 24 })).to).toEqual({ x: -960, y: 352 });
   });
 });
 
