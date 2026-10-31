@@ -54,7 +54,7 @@ actions! {
     Schedule: "Schedules; new for the selection" => ["s"],
     Tasks: "Personal tasks" => ["p"],
     Calendar: "Personal tasks on a week calendar" => ["C"],
-    Overview: "Overview: what needs you, runs, ended, and comes up" => ["w", "Alt+w"],
+    Overview: "Overview: every agent's live terminal on a board, and what needs you" => ["w", "Alt+w"],
     NewAgent: "Launch a new agent in its project's Agents tab" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
     Preview: "Toggle right preview" => ["v"],
@@ -80,6 +80,67 @@ actions! {
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
+    PanLeft: "Pan the board left" => ["Shift+Left", "H"],
+    PanDown: "Pan the board down" => ["Shift+Down", "J"],
+    PanUp: "Pan the board up" => ["Shift+Up", "K"],
+    PanRight: "Pan the board right" => ["Shift+Right", "L"],
+    ZoomIn: "Zoom in" => ["+", "="],
+    ZoomOut: "Zoom out" => ["-"],
+    ZoomFit: "Fit every window; again, the selected one at 100%" => ["z"],
+    MoveWindow: "Move the selected window; Enter drops it, Esc puts it back" => ["m"],
+    MoveFrame: "Move the selected window's whole project frame" => ["M"],
+    Tidy: "Lay every window out again, after a confirmation" => ["T"],
+    Undo: "Undo your last move or tidy" => ["u"],
+    Redo: "Redo what was undone" => ["U", "Ctrl+r"],
+    Panel: "Show or hide the side panel: needs you, coming up, today, ended" => ["o"],
+    Prompt: "Send the selected agent a message" => ["i"],
+}
+
+use Action::*;
+
+/// Keys only the overview's board takes. They may share a key with a tree
+/// action, never with one another or with the tree actions the overview also
+/// takes, and never reserve hint letters.
+const BOARD: &[Action] = &[
+    PanLeft, PanDown, PanUp, PanRight, ZoomIn, ZoomOut, ZoomFit, MoveWindow, MoveFrame, Tidy, Undo,
+    Redo, Panel, Prompt,
+];
+
+/// The tree's actions the overview takes too.
+const SHARED: &[Action] = &[
+    Down,
+    Up,
+    Collapse,
+    Expand,
+    Confirm,
+    Cancel,
+    Backspace,
+    ClearInput,
+    NextProject,
+    PreviousProject,
+    PageDown,
+    PageUp,
+    First,
+    Last,
+    FocusHistory,
+    FocusMaster,
+    Help,
+    Overview,
+    PreviewEnter,
+    PreviewExit,
+    Stop,
+    Close,
+    Schedule,
+    Quit,
+    Abort,
+];
+
+/// An action's description in help.
+pub fn description(action: Action) -> &'static str {
+    DEFAULTS
+        .iter()
+        .find(|(a, _, _)| *a == action)
+        .map_or("", |(_, description, _)| *description)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -284,11 +345,31 @@ impl Keys {
             "keys.preview_exit needs at least one shortcut"
         );
         let mut seen = std::collections::HashMap::new();
-        for (action, values) in &self.bindings {
+        for (action, values) in self
+            .bindings
+            .iter()
+            .filter(|(action, _)| !BOARD.contains(action))
+        {
             for (label, binding) in values {
                 if let Some(previous) = seen.insert(binding, action) {
                     bail!(
                         "Shortcut {label:?} is bound to both keys.{} and keys.{}; override one with [] or another key",
+                        previous.key(),
+                        action.key()
+                    );
+                }
+            }
+        }
+        let mut board: std::collections::HashMap<&Binding, &Action> = seen
+            .iter()
+            .filter(|(_, action)| SHARED.contains(action))
+            .map(|(binding, action)| (*binding, *action))
+            .collect();
+        for action in BOARD {
+            for (label, binding) in &self.bindings[action] {
+                if let Some(previous) = board.insert(binding, action) {
+                    bail!(
+                        "Shortcut {label:?} is bound to both keys.{} and keys.{}, which the overview both takes; override one with [] or another key",
                         previous.key(),
                         action.key()
                     );
@@ -342,10 +423,23 @@ impl Keys {
         Ok(())
     }
 
+    /// The tree's action for a key; the overview's own keys never count.
     pub fn action(&self, event: KeyEvent) -> Option<Action> {
+        self.find(event, |action| !BOARD.contains(&action))
+    }
+
+    /// The overview's action for a key: its own first, then the tree's
+    /// actions it shares.
+    pub fn board_action(&self, event: KeyEvent) -> Option<Action> {
+        self.find(event, |action| BOARD.contains(&action))
+            .or_else(|| self.find(event, |action| SHARED.contains(&action)))
+    }
+
+    fn find(&self, event: KeyEvent, wanted: impl Fn(Action) -> bool) -> Option<Action> {
         let key = normalize(event.code, event.modifiers);
         self.bindings
             .iter()
+            .filter(|(action, _)| wanted(**action))
             .find(|(_, values)| values.iter().any(|(_, value)| value == &key))
             .map(|(action, _)| *action)
     }
@@ -376,7 +470,6 @@ impl Keys {
 
     /// Help grouped by purpose: each section's title and its keys with descriptions.
     pub fn sections(&self) -> Vec<(&'static str, Vec<(String, &'static str)>)> {
-        use Action::*;
         const SECTIONS: &[(&str, &[Action])] = &[
             (
                 "Navigate",
@@ -439,6 +532,7 @@ impl Keys {
                     Native,
                 ],
             ),
+            ("Overview", BOARD),
             (
                 "General",
                 &[Cancel, Backspace, ClearInput, Help, Quit, Abort],
@@ -451,10 +545,7 @@ impl Keys {
                     .iter()
                     .map(|action| {
                         let label = self.label(*action);
-                        let description = DEFAULTS
-                            .iter()
-                            .find(|(a, _, _)| a == action)
-                            .map_or("", |(_, description, _)| *description);
+                        let description = description(*action);
                         (
                             if label.is_empty() {
                                 "(unbound)".to_owned()
@@ -631,6 +722,43 @@ mod tests {
         let keys: Keys = toml::from_str("down = []").unwrap();
         assert_eq!(keys.label(Action::Down), "");
     }
+
+    #[test]
+    fn board_keys_share_tree_keys_without_reserving_hints() {
+        let keys = Keys::default();
+        let char = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::empty());
+        // + expands every branch in the tree and zooms in on the board.
+        assert_eq!(keys.action(char('+')), Some(Action::ExpandAll));
+        assert_eq!(keys.board_action(char('+')), Some(Action::ZoomIn));
+        assert_eq!(keys.action(char('m')), None);
+        assert_eq!(keys.board_action(char('m')), Some(Action::MoveWindow));
+        // The board takes the tree's shared keys as they are.
+        assert_eq!(keys.board_action(char('j')), Some(Action::Down));
+        assert_eq!(keys.board_action(char('x')), Some(Action::Close));
+        assert_eq!(
+            keys.board_action(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT)),
+            Some(Action::PanLeft)
+        );
+        // Tree-only keys mean nothing on the board.
+        assert_eq!(keys.board_action(char('/')), None);
+        // Board letters stay hint prefixes in the tree.
+        for letter in ['m', 'u', 'z', 'o', 'i'] {
+            assert!(keys.prefixes.contains(letter), "{letter}");
+        }
+        // A board key may reuse a tree-only key, never one the board shares.
+        let keys: Keys = toml::from_str("move_window = ['/']").unwrap();
+        assert_eq!(keys.board_action(char('/')), Some(Action::MoveWindow));
+        assert_eq!(keys.action(char('/')), Some(Action::Search));
+        let Err(error) = toml::from_str::<Keys>("move_window = ['x']") else {
+            panic!("a board key took the board's close");
+        };
+        assert!(
+            error.to_string().contains("keys.close and keys.move_window"),
+            "{error}"
+        );
+        assert!(toml::from_str::<Keys>("undo = ['z']").is_err());
+    }
+
     #[test]
     fn terminal_shift_encodings_match_without_ignoring_other_modifiers() {
         let keys = Keys::default();
