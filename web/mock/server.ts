@@ -160,14 +160,14 @@ add({
   topic: "t1",
   from: "agent",
   ts: now - 2 * minute,
-  // Thinking, a response, more thinking, and the latest response, separated as the server sends them.
+  // A response, thinking, another response, and the latest thinking, separated as the server sends them.
   text:
-    "The list has to rank exactly like the terminal chooser, or rows would jump between the two. Running agents lead, then the newest activity; ties keep the project's own order.\nThe composer depends on that: a voice note records against the selected row, so the selection must not move while it records.\nSo port the ranking first, then wire the composer, then check both against the fixtures.\u2029" +
     "Reading `src/ui.rs` to match the chooser's ordering.\u2029" +
-    "Ranking ported; the composer is next.\u2029" +
-    "Ported the ranking. Now wiring the composer.\n\n⏺ Bash(bun test)\n⏺ Edit(web/src/ui/Composer.tsx)",
+    "The list has to rank exactly like the terminal chooser, or rows would jump between the two. Running agents lead, then the newest activity; ties keep the project's own order.\nThe composer depends on that: a voice note records against the selected row, so the selection must not move while it records.\nSo port the ranking first, then wire the composer, then check both against the fixtures.\u2029" +
+    "Ported the ranking. Now wiring the composer.\n\n⏺ Bash(bun test)\n⏺ Edit(web/src/ui/Composer.tsx)\u2029" +
+    "The recorder already keeps the selected row, so the composer only has to pass it through.",
   format: "progress",
-  thinking: [0, 2],
+  thinking: [1, 3],
   plan: plan([
     ["Port the protocol state", "done"],
     ["Chat list", "done"],
@@ -179,12 +179,21 @@ const photos = [blob("image/svg+xml", svg(260, "HUD before"), { width: 1200, hei
 add({ topic: "t2", from: "agent", ts: now - 40 * minute, kind: "image", text: "", format: "plain", blob: photos[0] });
 add({ topic: "t2", from: "agent", ts: now - 39 * minute, kind: "image", text: "", format: "plain", blob: photos[1] });
 add({ topic: "t2", from: "agent", ts: now - 38 * minute, text: "Before and after the anchor change. Which corner should the panel stick to?", format: "markdown" });
+add({ topic: "t3", from: "owner", ts: now - 27 * minute, kind: "image", text: "Use this screenshot", format: "plain", blob: blob("image/svg+xml", svg(200, "Notes", 600, 400), { width: 600, height: 400 }), outcome: "rejected" });
+add({ topic: "t3", from: "agent", ts: now - 26 * minute, text: "Nothing was submitted. It is waiting for an approval in its terminal.", format: "plain" });
+add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
+const voice = blob("audio/wav", tone(3.2), { duration: 3 });
+add({ topic: "t4", from: "owner", ts: now - 300 * minute, kind: "voice", text: "", format: "plain", blob: voice, transcript: "Make the checkout copy shorter and friendlier.", outcome: "accepted" });
+add({ topic: "t4", from: "agent", ts: now - 290 * minute, text: "Done. The checkout now says **\"Almost yours\"** above the summary, and the button reads *Pay securely*.", format: "markdown" });
+const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><title>HUD anchor options</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}button{min-height:44px;padding:0 16px}</style></head><body><h1>HUD anchor</h1><p>Pick where the panel sits.</p><button id="pick" onclick="reply('Use the top right anchor')">Top right</button><script>function reply(t){const b=window.webkit?.messageHandlers?.muxscope;if(b)b.postMessage({reply:t});fetch('https://example.com').then(()=>document.body.dataset.net='open').catch(()=>document.body.dataset.net='blocked')}</script></body></html>`;
+add({ topic: "t2", from: "agent", ts: now - 36 * minute, text: "I drew the options as a page.\n\n[HUD anchor options](file:///home/me/.local/state/muxscope/pages/2026-10-25-hud-anchor.html)", blobs: [blob("text/html", Buffer.from(pageHtml).toString("base64"), { file_name: "2026-10-25-hud-anchor.html" })] });
+// The question it waits on, the newest thing it showed.
 const questionId = newId();
 messages.push(derive({
   id: questionId,
   topic: "t2",
   from: "agent",
-  ts: now - 37 * minute,
+  ts: now - 35 * minute,
   kind: "text",
   format: "question",
   text: "Question 1 of 1\nWhere should the HUD anchor?\n\nChoose one option.\n\n1. Top right (recommended)\nMatches the current layout\n\n2. Bottom right\nStays clear of tabs\n\n3. Follow the focused pane\n\nUse Other / custom to reply with your answer.\n",
@@ -219,14 +228,6 @@ messages.push(derive({
     [{ text: "Cancel", data: "q:hud:0:cancel-0" }],
   ],
 }));
-add({ topic: "t3", from: "owner", ts: now - 27 * minute, kind: "image", text: "Use this screenshot", format: "plain", blob: blob("image/svg+xml", svg(200, "Notes", 600, 400), { width: 600, height: 400 }), outcome: "rejected" });
-add({ topic: "t3", from: "agent", ts: now - 26 * minute, text: "Nothing was submitted. It is waiting for an approval in its terminal.", format: "plain" });
-add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
-const voice = blob("audio/wav", tone(3.2), { duration: 3 });
-add({ topic: "t4", from: "owner", ts: now - 300 * minute, kind: "voice", text: "", format: "plain", blob: voice, transcript: "Make the checkout copy shorter and friendlier.", outcome: "accepted" });
-add({ topic: "t4", from: "agent", ts: now - 290 * minute, text: "Done. The checkout now says **\"Almost yours\"** above the summary, and the button reads *Pay securely*.", format: "markdown" });
-const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><title>HUD anchor options</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}button{min-height:44px;padding:0 16px}</style></head><body><h1>HUD anchor</h1><p>Pick where the panel sits.</p><button id="pick" onclick="reply('Use the top right anchor')">Top right</button><script>function reply(t){const b=window.webkit?.messageHandlers?.muxscope;if(b)b.postMessage({reply:t});fetch('https://example.com').then(()=>document.body.dataset.net='open').catch(()=>document.body.dataset.net='blocked')}</script></body></html>`;
-add({ topic: "t2", from: "agent", ts: now - 36 * minute, text: "I drew the options as a page.\n\n[HUD anchor options](file:///home/me/.local/state/muxscope/pages/2026-10-25-hud-anchor.html)", blobs: [blob("text/html", Buffer.from(pageHtml).toString("base64"), { file_name: "2026-10-25-hud-anchor.html" })] });
 add({ topic: "t4", from: "agent", ts: now - 280 * minute, text: "## Copy audit\n\n" + Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: the checkout copy should stay short, warm, and specific about what happens next.`).join("\n\n") });
 add({ topic: "t5", from: "agent", ts: now - 480 * minute, kind: "album", text: "", format: "plain", blobs: [0, 1, 2, 3, 4].map((i) => blob("image/svg+xml", svg(i * 60, `Photo ${i + 1}`, 900, 900), { width: 900, height: 900 })) });
 add({ topic: "t5", from: "agent", ts: now - 470 * minute, kind: "document", text: "", format: "plain", blob: blob("text/plain", Buffer.from("SKU,Name\n1,Mug\n").toString("base64"), { file_name: "products.csv" }) });

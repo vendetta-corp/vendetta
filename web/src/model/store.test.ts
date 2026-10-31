@@ -17,9 +17,10 @@ vi.mock("./storage", () => ({
   credentials: { load: () => null, save() {}, clear() {} },
   persistence: { load: async () => undefined, save: async () => {}, clear: async () => {} },
   readLocal: (_name: string, fallback: unknown) => fallback,
-  writeLocal() {},
+  writeLocal: vi.fn(),
 }));
 
+import { writeLocal } from "./storage";
 import { AppStore } from "./store";
 
 /** A store whose frames go to `sent` instead of a connection, and which takes frames as if from the server. */
@@ -30,6 +31,18 @@ function connected() {
   const receive = (frame: Record<string, unknown>) => (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(frame);
   return { store, sent, receive };
 }
+
+describe("the canvas's view", () => {
+  it("shows chats until this browser chooses terminals, and keeps that choice", () => {
+    const store = new AppStore();
+    expect(store.canvasMode).toBe("chat");
+    store.setCanvasMode("terminal");
+    expect(store.canvasMode).toBe("terminal");
+    expect(writeLocal).toHaveBeenLastCalledWith("canvasMode", "terminal");
+    store.setCanvasMode("chat");
+    expect(writeLocal).toHaveBeenLastCalledWith("canvasMode", "chat");
+  });
+});
 
 describe("stopping an agent", () => {
   it("asks Muxscope to stop it instead of sending /stop, reading as stopping until the reply", async () => {
