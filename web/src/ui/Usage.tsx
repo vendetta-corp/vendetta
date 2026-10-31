@@ -24,7 +24,7 @@ import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner } from "./common";
 
 /** A horizontal bar of how much is used, colored by how full it is. */
-function Meter({ percent, label, text }: { percent: number; label: string; text: string }) {
+export function Meter({ percent, label, text }: { percent: number; label: string; text: string }) {
   const shown = Math.round(Math.min(100, Math.max(0, percent)));
   return (
     <div className="usage__track" data-fill={fill(shown)} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown} aria-valuetext={text}>

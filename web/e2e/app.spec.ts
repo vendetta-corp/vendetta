@@ -21,6 +21,9 @@ async function open(page: Page, route = "#/", prefs: Record<string, string> = {}
 
 const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });
 
+/** An agent's window on the canvas, by its title. */
+const canvasWindow = (page: Page, title: string) => page.getByRole("main", { name: "Overview" }).getByRole("group", { name: title, exact: true });
+
 /** The running agent's tool calls in flight, as the server's next topic event lists them. */
 async function inFlight(topic: string, tools: { name: string; detail?: string; done?: boolean }[]) {
   const response = await fetch(`${MOCK}/tools?topic=${topic}&tools=${encodeURIComponent(JSON.stringify(tools))}`);
@@ -293,7 +296,7 @@ test("shows tool calls in flight only in the open chat's working line", async ({
   await expect(page.locator(".working")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(needle);
   await page.goto("/#/");
-  await expect(page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Working" }).getByText("Web client parity")).toBeVisible();
+  await expect(canvasWindow(page, "Web client parity").getByLabel("Terminal screen")).toBeVisible();
   await expect(page.locator("body")).not.toContainText(needle);
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.locator(".sidebar")).toContainText("Web client parity");
@@ -2008,7 +2011,9 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   const needs = overview.getByRole("region", { name: "Needs you" });
   await expect(needs.getByText("Release notes")).toBeVisible();
   await expect(needs.getByText("Which breakpoint should the HUD use?")).toBeVisible();
-  await expect(overview.getByRole("region", { name: "Working" }).getByText("Web client parity")).toBeVisible();
+  // Working and ready agents are on the canvas beside it.
+  await expect(canvasWindow(page, "Web client parity")).toBeVisible();
+  await expect(overview.getByRole("region", { name: "Working" })).toHaveCount(0);
   await expect(overview.getByRole("region", { name: "Coming up" }).getByText("Needs recovery")).toBeVisible();
   const today = overview.getByRole("region", { name: "Today" });
   await expect(today.getByText("Renew the domain")).toBeVisible();
@@ -2034,18 +2039,18 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   await expect(page).toHaveURL(/#\/schedule\/daily-health-check$/);
 });
 
-test("peeks at what each live agent last said in the overview", async ({ page }) => {
+test("peeks at what agents that need you last said, and at an agent outside tmux on the canvas", async ({ page }) => {
   await open(page);
-  const overview = page.getByRole("main", { name: "Overview" });
-  const working = overview.getByRole("region", { name: "Working" }).getByRole("group", { name: "Latest messages" });
-  await expect(working.locator(".overview__said.is-owner")).toHaveText("Looks good. Keep going and show me the chat first.");
-  await expect(working.locator(".overview__said.is-step")).toHaveText("Wiring the ranking into the overview next.");
-  // Ready agents show only their last reply.
-  const ready = overview.getByRole("region", { name: "Ready" }).getByRole("group", { name: "Latest messages" });
-  await expect(ready.first().locator(".overview__said")).toHaveCount(1);
+  const needs = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Needs you" }).getByRole("group", { name: "Latest messages" });
+  await expect(needs.first().locator(".overview__said").first()).toHaveText("Nothing was submitted. It is waiting for an approval in its terminal.");
+  // An agent outside tmux has no screen: its window shows what it last said instead.
+  const photos = canvasWindow(page, "Product photos");
+  await expect(photos.getByText("Outside tmux · latest messages")).toBeVisible();
+  await expect(photos.locator(".overview__said.is-owner")).toHaveText("Export the product photos at 2x for the shop.");
+  await expect(photos.getByLabel("Terminal screen")).toHaveCount(0);
   // The peek opens the chat with the rest of the row.
-  await working.click();
-  await expect(page).toHaveURL(/#\/topic\/t1$/);
+  await needs.first().click();
+  await expect(page).toHaveURL(/#\/topic\/t3$/);
 });
 
 test("acts on an agent from the overview as from its chat row", async ({ page }) => {
@@ -2059,12 +2064,17 @@ test("acts on an agent from the overview as from its chat row", async ({ page })
   await dialog.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("Voice note sent to Release notes")).toBeVisible();
   await expect(overview).toBeVisible();
-  // Its actions menu stops it after confirming.
-  await overview.getByRole("button", { name: "Actions for Web client parity" }).click();
+  // A window's actions menu has the chat row's actions, Interrupt first, and stops it after confirming.
+  await canvasWindow(page, "Web client parity").getByRole("button", { name: "Actions for Web client parity" }).click();
+  await expect(page.getByRole("menuitem").first()).toHaveText("Interrupt");
+  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeEnabled();
   await expect(page.getByRole("menuitem", { name: "Delete agent and chat" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
-  await expect(overview.getByRole("region", { name: "Working" }).getByText("Web client parity")).toHaveCount(0);
+  await expect(canvasWindow(page, "Web client parity")).toHaveCount(0);
+  // An idle agent's Interrupt waits for a turn.
+  await canvasWindow(page, "Checkout copy").getByRole("button", { name: "Actions for Checkout copy" }).click();
+  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
 });
 
 test("opens the overview on a phone, where home is the chat list", async ({ page }) => {
@@ -2075,6 +2085,13 @@ test("opens the overview on a phone, where home is the chat list", async ({ page
   await page.getByRole("button", { name: "Overview" }).click();
   await expect(page).toHaveURL(/#\/overview$/);
   await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
+  // No canvas fits a phone: the overview lists working and ready agents too, ready ones by their last reply.
+  await expect(overview.locator(".canvas__viewport")).toHaveCount(0);
+  const working = overview.getByRole("region", { name: "Working" }).getByRole("group", { name: "Latest messages" });
+  await expect(working.locator(".overview__said.is-owner")).toHaveText("Looks good. Keep going and show me the chat first.");
+  await expect(working.locator(".overview__said.is-step")).toHaveText("Wiring the ranking into the overview next.");
+  const ready = overview.getByRole("region", { name: "Ready" }).getByRole("group", { name: "Latest messages" });
+  await expect(ready.first().locator(".overview__said")).toHaveCount(1);
   await page.getByRole("link", { name: "Chats" }).click();
   await expect(overview).toBeHidden();
 });
@@ -2109,13 +2126,12 @@ test("fills a new schedule's folder from its project, until one is typed", async
   await expect(dialog.getByLabel("Folder")).toHaveValue("/srv/elsewhere");
 });
 
-test("shows an agent still starting with a loader in its row, chat, history, and the overview", async ({ page }) => {
+test("shows an agent still starting with a loader in its row, chat, history, and its canvas window", async ({ page }) => {
   await open(page);
   const starting = row(page, "Resumed audit");
   await expect(starting.locator(".state-dot.is-starting")).toBeVisible();
   await expect(starting.locator(".row__subtitle")).toHaveText("Starting…");
-  const working = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Working" });
-  await expect(working.locator(".overview__item", { hasText: "Resumed audit" }).locator(".state-dot.is-starting")).toBeVisible();
+  await expect(canvasWindow(page, "Resumed audit").locator(".canvas-window__bar .state-dot.is-starting")).toBeVisible();
   await starting.click();
   const chat = page.getByRole("main", { name: "Resumed audit" });
   const status = chat.locator(".chat__title p");
@@ -2370,7 +2386,7 @@ test("sets a chat's picture to an emoji or an uploaded image wherever the chat s
   await expect(page.locator(".row--history", { hasText: "Checkout copy" }).locator("img.avatar__image")).toBeVisible();
   await page.getByRole("radio", { name: "Chats" }).click();
   await page.goto("/#/overview");
-  await expect(page.getByRole("main", { name: "Overview" }).locator(".overview__item", { hasText: "Checkout copy" }).locator("img.avatar__image")).toBeVisible();
+  await expect(canvasWindow(page, "Checkout copy").locator(".canvas-window__bar img.avatar__image")).toBeVisible();
   await page.reload();
   await expect(row(page, "Checkout copy").locator("img.avatar__image")).toBeVisible();
   // Removing it brings back the initials.
@@ -2397,4 +2413,275 @@ test("gives Master's chat a picture, but not the root chat", async ({ page }) =>
   await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Agents" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Change picture…" })).toHaveCount(0);
+});
+
+// MARK: The canvas
+
+/** The arguments of each `agents` request of this action the page sends. */
+function agentsSent(page: Page, action: string): Record<string, any>[] {
+  const sent: Record<string, any>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "agents" && frame.action === action) sent.push(frame.args ?? {});
+      } catch {}
+    }),
+  );
+  return sent;
+}
+
+/** Drags with the mouse from a point of the element (fractions of its box) by an offset, in steps. */
+async function dragBy(page: Page, target: ReturnType<Page["locator"]>, dx: number, dy: number, at = { x: 0.3, y: 0.5 }) {
+  const box = (await target.boundingBox())!;
+  const x = box.x + box.width * at.x;
+  const y = box.y + box.height * at.y;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
+  await page.mouse.move(x + dx, y + dy, { steps: 4 });
+  await page.mouse.up();
+}
+
+const frameBox = async (page: Page, project: string) => (await page.locator(`.canvas-frame[data-project="${project}"]`).boundingBox())!;
+const zoomText = (page: Page) => page.locator(".canvas__zoom");
+
+test("draws each project's frame by state with its agents' windows, live screens, and lines to the agents they launched", async ({ page }) => {
+  await open(page);
+  const overview = page.getByRole("main", { name: "Overview" });
+  await expect(overview.locator(".canvas-frame")).toHaveCount(5);
+  for (const label of ["hub: Ready", "muxscope: Needs you", "acme-art.shop: Ready", "dot: Working", "peak-coach: Ready"]) await expect(overview.getByRole("group", { name: label })).toBeVisible();
+  await expect(overview.locator(".canvas-window")).toHaveCount(9);
+  await expect(overview.locator('.canvas-frame[data-project="muxscope"]')).toHaveClass(/is-attention/);
+  // Master's lines run to the agents it launched in other frames, and one from an agent to its own.
+  for (const edge of ["k-master>k-t1", "k-master>k-t4", "k-master>k-t7", "k-t1>k-t6", "k-t1>proc-b1-48211-7731"]) await expect(overview.locator(`[data-edge="${edge}"]`)).toHaveCount(1);
+  // Each window's title bar names its agent and provider; its body is the terminal, in color.
+  const hud = canvasWindow(page, "Fix the HUD resize");
+  await expect(hud.locator(".canvas-window__provider")).toHaveText("Codex");
+  const screen = hud.getByLabel("Terminal screen");
+  await expect(screen).toContainText("Where should the HUD anchor?");
+  await expect(screen.locator("span", { hasText: "41 insertions(+)" })).toHaveCSS("color", "rgb(111, 200, 132)");
+  // An agent without a chat has no screen to read.
+  await expect(canvasWindow(page, "aider")).toContainText("no chat yet");
+  // Selecting a window lights its lines.
+  await canvasWindow(page, "Web client parity").locator(".canvas-window__body").click();
+  await expect(canvasWindow(page, "Web client parity")).toHaveClass(/is-selected/);
+  await expect(overview.locator('[data-edge="k-master>k-t1"]')).toHaveClass(/is-selected/);
+  await expect(overview.locator('[data-edge="k-master>k-t4"]')).not.toHaveClass(/is-selected/);
+  // A click on the board lets go of it.
+  const board = (await overview.locator(".canvas__viewport").boundingBox())!;
+  await page.mouse.click(board.x + 20, board.y + board.height / 2);
+  await expect(overview.locator(".canvas-window.is-selected")).toHaveCount(0);
+});
+
+test("dragging a window by its title bar saves the move, and its frame grows", async ({ page }) => {
+  const moves = agentsSent(page, "canvas_move");
+  await open(page);
+  const before = await frameBox(page, "acme-art.shop");
+  await dragBy(page, canvasWindow(page, "Checkout copy").locator(".canvas-window__bar"), 0, 140);
+  await expect.poll(() => moves.length).toBe(1);
+  expect(moves[0].moves).toHaveLength(1);
+  expect(moves[0].moves[0]).toMatchObject({ key: "k-t4", x: 92 });
+  expect(moves[0].moves[0].y).toBeGreaterThan(3 + 15);
+  await expect.poll(async () => (await frameBox(page, "acme-art.shop")).height).toBeGreaterThan(before.height + 100);
+  // The board read after the move keeps it where it was dropped.
+  await page.waitForTimeout(1200);
+  expect((await frameBox(page, "acme-art.shop")).height).toBeGreaterThan(before.height + 100);
+  // A drag that goes nowhere saves nothing.
+  await dragBy(page, canvasWindow(page, "Checkout copy").locator(".canvas-window__bar"), 1, 1);
+  await page.waitForTimeout(500);
+  expect(moves).toHaveLength(1);
+});
+
+test("dragging a frame by its header moves all its windows together", async ({ page }) => {
+  const moves = agentsSent(page, "canvas_move");
+  await open(page);
+  const window = canvasWindow(page, "Release notes");
+  const was = (await window.boundingBox())!;
+  await dragBy(page, page.getByRole("group", { name: "muxscope: Needs you" }), 160, 0, { x: 0.5, y: 0.5 });
+  await expect.poll(() => moves.length).toBe(1);
+  const sent = moves[0].moves as { key: string; x: number; y: number }[];
+  expect(sent.map((m) => m.key).sort()).toEqual(["k-t1", "k-t2", "k-t3", "k-t6"]);
+  const start: Record<string, [number, number]> = { "k-t1": [2, 34], "k-t2": [86, 34], "k-t3": [170, 34], "k-t6": [2, 60] };
+  const shift = sent[0].x - start[sent[0].key][0];
+  expect(shift).toBeGreaterThan(20);
+  for (const m of sent) expect([m.x - start[m.key][0], m.y]).toEqual([shift, start[m.key][1]]);
+  await expect.poll(async () => (await window.boundingBox())!.x).toBeGreaterThan(was.x + 120);
+});
+
+test("tidies the board, and undoes and redoes the owner's moves", async ({ page }) => {
+  const moves = agentsSent(page, "canvas_move");
+  const tidies = agentsSent(page, "canvas_tidy");
+  await open(page);
+  const ratio = async () => {
+    const box = await frameBox(page, "acme-art.shop");
+    return box.width / box.height;
+  };
+  const tidy = await ratio();
+  await expect(page.getByRole("button", { name: "Undo move" })).toBeDisabled();
+  await dragBy(page, canvasWindow(page, "Checkout copy").locator(".canvas-window__bar"), 0, 140);
+  await expect.poll(() => moves.length).toBe(1);
+  const dropped = moves[0].moves[0].y;
+  await expect.poll(ratio).toBeLessThan(tidy - 0.5);
+  await page.getByRole("button", { name: "Tidy" }).click();
+  await expect.poll(() => tidies.length).toBe(1);
+  await expect.poll(ratio).toBeCloseTo(tidy, 1);
+  // Undo puts back what the tidy moved, redo tidies it again, and the keyboard does the same.
+  await page.getByRole("button", { name: "Undo move" }).click();
+  await expect.poll(() => moves.length).toBe(2);
+  expect(moves[1].moves).toEqual([{ key: "k-t4", x: 92, y: dropped }]);
+  await expect.poll(ratio).toBeLessThan(tidy - 0.5);
+  await page.getByRole("button", { name: "Redo move" }).click();
+  await expect.poll(() => moves.length).toBe(3);
+  expect(moves[2].moves).toEqual([{ key: "k-t4", x: 92, y: 3 }]);
+  await expect(page.getByRole("button", { name: "Redo move" })).toBeDisabled();
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => moves.length).toBe(4);
+  expect(moves[3].moves).toEqual([{ key: "k-t4", x: 92, y: dropped }]);
+  await page.keyboard.press("Control+Shift+z");
+  await expect.poll(() => moves.length).toBe(5);
+  expect(moves[4].moves).toEqual([{ key: "k-t4", x: 92, y: 3 }]);
+});
+
+test("zooms with its buttons and the wheel, fits everything, and pans with the wheel and the minimap", async ({ page }) => {
+  await open(page);
+  const fitted = Number((await zoomText(page).textContent())!.replace("%", ""));
+  expect(fitted).toBeGreaterThan(10);
+  expect(fitted).toBeLessThan(100);
+  const shown = async () => Number((await zoomText(page).textContent())!.replace("%", ""));
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(async () => Math.abs((await shown()) - fitted * 1.25)).toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await expect.poll(async () => Math.abs((await shown()) - fitted / 1.25)).toBeLessThanOrEqual(1);
+  await zoomText(page).click();
+  await expect(zoomText(page)).toHaveText("100%");
+  await page.getByRole("button", { name: "Fit all" }).click();
+  await expect(zoomText(page)).toHaveText(`${fitted}%`);
+  // Ctrl and the wheel zoom around the pointer: the point under it stays put.
+  const master = canvasWindow(page, "Master");
+  const at = (await master.boundingBox())!;
+  await page.mouse.move(at.x + 10, at.y + 10);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await expect.poll(shown).toBeGreaterThan(fitted);
+  const zoomed = (await master.boundingBox())!;
+  expect(Math.abs(zoomed.x - at.x)).toBeLessThan(12);
+  expect(zoomed.width).toBeGreaterThan(at.width * 1.2);
+  // The wheel alone pans.
+  await page.mouse.wheel(0, 200);
+  await expect.poll(async () => (await master.boundingBox())!.y).toBeLessThan(zoomed.y - 150);
+  // The minimap moves the view to the point clicked.
+  await page.getByRole("button", { name: "Fit all" }).click();
+  const fit = (await master.boundingBox())!;
+  const map = (await page.getByRole("group", { name: "Minimap" }).boundingBox())!;
+  await page.mouse.click(map.x + map.width - 12, map.y + map.height - 12);
+  await expect.poll(async () => (await master.boundingBox())!.x).toBeLessThan(fit.x - 100);
+  expect((await master.boundingBox())!.y).toBeLessThan(fit.y);
+  // And the view stays for this browser.
+  const kept = (await master.boundingBox())!;
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect.poll(async () => (await master.boundingBox())?.x).toBeCloseTo(kept.x, -1);
+});
+
+test("a window's screen updates live, and only windows in view are read", async ({ page }) => {
+  const reads = agentsSent(page, "screens");
+  await open(page);
+  const screen = canvasWindow(page, "Checkout copy").getByLabel("Terminal screen");
+  await expect(screen).toContainText("Bash(bun run test)");
+  await fetch(`${MOCK}/screen?topic=t4&line=${encodeURIComponent("screen-needle-31c")}`);
+  await expect(screen).toContainText("screen-needle-31c", { timeout: 5000 });
+  // A running agent's screen moves on by itself.
+  const running = canvasWindow(page, "Web client parity").getByLabel("Terminal screen");
+  const shown = await running.textContent();
+  await expect.poll(() => running.textContent()).not.toBe(shown);
+  // Each read sends back the hash it holds, never more than 24 chats, and none without a terminal.
+  const later = reads.at(-1)!.topics as { topic: string; hash?: string }[];
+  expect(later.length).toBeLessThanOrEqual(24);
+  expect(later.find((t) => t.topic === "t4")?.hash).toBeTruthy();
+  expect(later.map((t) => t.topic)).not.toContain("t5");
+  // Zoomed in on one corner, the windows out of view are not read.
+  await open(page, "#/", { canvasView: JSON.stringify({ x: 0, y: 0, zoom: 1 }) });
+  const count = reads.length;
+  await expect.poll(() => reads.length).toBeGreaterThan(count + 1);
+  const topics = (reads.at(-1)!.topics as { topic: string }[]).map((t) => t.topic);
+  expect(topics).toContain("master");
+  expect(topics).not.toContain("t3");
+  expect(topics).not.toContain("t7");
+});
+
+test("the selected window's prompt box sends to its chat the usual way", async ({ page }) => {
+  await open(page);
+  await canvasWindow(page, "Checkout copy").locator(".canvas-window__body").click();
+  const prompt = page.getByRole("group", { name: "Prompt Checkout copy" });
+  await expect(prompt).toContainText("Ready");
+  await prompt.getByLabel("Message", { exact: true }).fill("Shorter, please");
+  await page.keyboard.press("Enter");
+  await expect(prompt.getByLabel("Delivered")).toBeVisible();
+  await expect(prompt.getByLabel("Message", { exact: true })).toHaveValue("");
+  // The turn shows on the window, and the prompt is in the chat.
+  await expect(canvasWindow(page, "Checkout copy").locator(".canvas-window__bar .state-dot.tone-live")).toBeVisible();
+  await expect(prompt).toContainText("Running");
+  await prompt.getByRole("link", { name: "Open chat" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+  await expect(page.locator(".message--owner", { hasText: "Shorter, please" })).toBeVisible();
+  // An agent without a chat takes no prompt from here.
+  await page.goto("/#/");
+  await canvasWindow(page, "aider").locator(".canvas-window__body").click();
+  const none = page.getByRole("group", { name: "Prompt aider" });
+  await expect(none).toContainText("no chat yet");
+  await expect(none.getByLabel("Message", { exact: true })).toHaveCount(0);
+});
+
+test("double-clicking a window opens its chat, and a frame's header its project", async ({ page }) => {
+  await open(page);
+  // Not from a dialog the window's menu opened.
+  await canvasWindow(page, "Training coach").getByRole("button", { name: "Actions for Training coach" }).click();
+  await page.getByRole("menuitem", { name: "Usage & Context" }).click();
+  await page.getByRole("dialog").getByRole("heading", { name: "Training coach" }).dblclick();
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await expect(page).not.toHaveURL(/#\/topic\//);
+  await canvasWindow(page, "Training coach").locator(".canvas-window__body").dblclick();
+  await expect(page).toHaveURL(/#\/topic\/t7$/);
+  await expect(page.getByRole("main", { name: "Training coach" })).toBeVisible();
+  await page.getByRole("button", { name: "Overview" }).click();
+  await page.getByRole("group", { name: "acme-art.shop: Ready" }).dblclick();
+  await expect(page).toHaveURL(/#\/project\/acme-art\.shop$/);
+});
+
+test("shows the plan's limits for Master, then for the selected agent, and opens its usage", async ({ page }) => {
+  await open(page);
+  const usage = page.getByRole("button", { name: /^Usage of / });
+  await expect(usage).toHaveAccessibleName("Usage of Master");
+  await expect(usage).toContainText("Claude");
+  await expect(usage).toContainText("5%5h");
+  await expect(usage).toContainText("61%wk");
+  await canvasWindow(page, "Fix the HUD resize").locator(".canvas-window__body").click();
+  await expect(usage).toHaveAccessibleName("Usage of Fix the HUD resize");
+  await expect(usage).toContainText("37%5h");
+  await expect(usage).toContainText("88%wk");
+  await usage.click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "Fix the HUD resize" })).toBeVisible();
+});
+
+test("hides the overview panel and remembers it", async ({ page }) => {
+  await open(page);
+  const panel = page.getByRole("complementary", { name: "Overview panel" });
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Hide the side panel" }).click();
+  await expect(panel).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Show the side panel" })).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await page.getByRole("button", { name: "Show the side panel" }).click();
+  await expect(panel.getByRole("region", { name: "Needs you" })).toBeVisible();
+});
+
+test("starts with the overview panel hidden where the board needs the room", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await expect(page.getByRole("complementary", { name: "Overview panel" })).toHaveCount(0);
+  await expect(canvasWindow(page, "Master").getByLabel("Terminal screen")).toBeVisible();
 });

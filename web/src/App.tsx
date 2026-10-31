@@ -3,10 +3,10 @@ import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as chat from "./kit/chatState";
 import { store, useApp } from "./model/store";
+import { Home } from "./ui/Canvas";
 import { Chat } from "./ui/Chat";
 import { cx } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";
-import { Overview } from "./ui/Overview";
 import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
@@ -95,7 +95,7 @@ export function App() {
       screen = <Settings />;
       break;
     default:
-      screen = <Overview />;
+      screen = <Home narrow={narrow} />;
   }
   const showingVoiceChat = voiceTopic !== null && route.kind === "topic";
   const inspectionHere = inspector && inspection?.topic === (route.kind === "topic" ? route.topic : undefined);

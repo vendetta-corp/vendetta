@@ -725,14 +725,18 @@ function placeNew(windows: J[]) {
     if (own.length) {
       const left = Math.min(...own.map((o) => o.x));
       const top = Math.min(...own.map((o) => o.y));
-      for (let i = 0; ; i++) {
-        const x = left + (i % 3) * (WIN_W + GAP_X);
-        const y = top + Math.floor(i / 3) * (WIN_H + GAP_Y);
-        if (!overlaps(x, y)) {
-          placed[w.key] = { x, y };
-          break;
-        }
-      }
+      // Other frames, widened by the gap frames keep.
+      const others = [...new Set(shown.map((o) => o.project))].filter((p) => p !== w.project).map((p) => frameOf(p, shown.filter((o) => o.project === p)));
+      const clear = (x: number, y: number) => {
+        const f = frameOf(w.project, [...own, { x, y, w: WIN_W, h: WIN_H, state: w.state }]);
+        return others.every((o) => f.x >= o.x + o.w + FRAME_GAP_X || o.x >= f.x + f.w + FRAME_GAP_X || f.y >= o.y + o.h + FRAME_GAP_Y || o.y >= f.y + f.h + FRAME_GAP_Y);
+      };
+      const slot = (i: number) => ({ x: left + (i % 3) * (WIN_W + GAP_X), y: top + Math.floor(i / 3) * (WIN_H + GAP_Y) });
+      // The first free place that keeps frames apart; with none near, the first free one.
+      let found: { x: number; y: number } | undefined;
+      for (let i = 0; i < 30 && !found; i++) if (!overlaps(slot(i).x, slot(i).y) && clear(slot(i).x, slot(i).y)) found = slot(i);
+      for (let i = 0; !found; i++) if (!overlaps(slot(i).x, slot(i).y)) found = slot(i);
+      placed[w.key] = found;
       continue;
     }
     const projects = [...new Set(shown.map((o) => o.project))];
