@@ -1,7 +1,8 @@
 //! The overview's board: every live agent as a window in its project's
-//! frame, where the worker's `canvas` places it, in terminal cells. The
-//! owner pans, zooms, selects by direction, and moves windows or whole
-//! frames; each drop goes back through `canvas_move`.
+//! frame, where the worker's `canvas` places it, in terminal cells, each
+//! frame in its project's color and joined to the frame above it in the
+//! board's tree. The owner pans, zooms, selects by direction, and moves
+//! windows or whole frames; each drop goes back through `canvas_move`.
 use crate::{
     dialog::{self, BG, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
     icons::IconSet,
@@ -33,6 +34,8 @@ const DOT: Color = Color::Rgb(62, 64, 84);
 /// A window too small for a border and a title row is a tile.
 const TILE_WIDTH: i32 = 12;
 const TILE_HEIGHT: i32 = 4;
+/// How far a tree line's color is from its parent's toward the board.
+const TREE_LINE: f64 = 0.5;
 
 /// A rectangle on the board, in cells.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -156,7 +159,8 @@ impl Window {
     }
 }
 
-/// What a frame's color says: its most urgent window, least urgent first.
+/// What a frame's header dot says: its most urgent window, least urgent
+/// first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tone {
     #[default]
@@ -201,7 +205,41 @@ impl Tone {
 pub(crate) struct Group {
     pub project: String,
     pub tone: Tone,
+    /// The project's own color, 0 to 11.
+    pub color: u8,
+    /// The project of the frame above it in the board's tree.
+    pub parent: Option<String>,
     pub cells: Cells,
+}
+
+impl Group {
+    pub(crate) fn hue(&self) -> Color {
+        project_color(self.color)
+    }
+}
+
+/// A project's color on the board: hue `45 + 30 × color` degrees, as light
+/// as the chooser's other accents, so it reads on the dark board.
+pub(crate) fn project_color(color: u8) -> Color {
+    hsl(f64::from((45 + 30 * u32::from(color)) % 360), 0.7, 0.74)
+}
+
+/// An HSL color: hue in degrees, saturation and lightness from 0 to 1.
+fn hsl(hue: f64, saturation: f64, lightness: f64) -> Color {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let sector = hue.rem_euclid(360.0) / 60.0;
+    let second = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
+    let (r, g, b) = match sector as u8 {
+        0 => (chroma, second, 0.0),
+        1 => (second, chroma, 0.0),
+        2 => (0.0, chroma, second),
+        3 => (0.0, second, chroma),
+        4 => (second, 0.0, chroma),
+        _ => (chroma, 0.0, second),
+    };
+    let base = lightness - chroma / 2.0;
+    let channel = |value: f64| ((value + base) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color::Rgb(channel(r), channel(g), channel(b))
 }
 
 /// The worker's board as last read.
@@ -230,6 +268,13 @@ impl Board {
                 .map(|frame| Group {
                     project: frame["project"].as_str().unwrap_or_default().to_owned(),
                     tone: Tone::parse(frame["state"].as_str().unwrap_or_default()),
+                    color: frame["color"]
+                        .as_u64()
+                        .map_or(0, |color| (color % 12) as u8),
+                    parent: frame["parent"]
+                        .as_str()
+                        .filter(|parent| !parent.is_empty())
+                        .map(str::to_owned),
                     cells: Cells {
                         x: frame["x"].as_i64().unwrap_or_default() as i32,
                         y: frame["y"].as_i64().unwrap_or_default() as i32,
@@ -603,10 +648,16 @@ impl Canvas {
                 let read = self.read.frames.iter().find(|f| f.project == project);
                 Some(match read {
                     Some(frame) if !moved.contains(project) => frame.clone(),
-                    _ => Group {
-                        project: project.to_owned(),
-                        tone: read.map_or(tone, |frame| frame.tone),
+                    // Moved, it keeps its color and its place in the tree.
+                    Some(frame) => Group {
                         cells: frame_around(members())?,
+                        ..frame.clone()
+                    },
+                    None => Group {
+                        project: project.to_owned(),
+                        tone,
+                        cells: frame_around(members())?,
+                        ..Group::default()
                     },
                 })
             })
@@ -1178,8 +1229,46 @@ impl Canvas {
         None
     }
 
-    /// Draws the board into `area`: its dots, frames, the lines from each
-    /// agent to those it launched, the windows, and the minimap.
+    /// The lines joining each frame to its parent's, beneath the windows and
+    /// their launch lines: down from the middle of the parent's bottom edge
+    /// halfway to the child's top, across, and down into the middle of the
+    /// child's top edge, in the parent's color, dimmed. Frames follow their
+    /// windows as they show, so the lines do too while they move.
+    fn tree_lines(&self, buffer: &mut Buffer, area: Rect, view: View) {
+        let spans: HashMap<&str, (Span2, Color)> = self
+            .frames
+            .iter()
+            .map(|frame| {
+                let span = self.frame_span(view, area, frame);
+                (frame.project.as_str(), (span, frame.hue()))
+            })
+            .collect();
+        let middle = |a: i32, b: i32| a + (b - a) / 2;
+        let mut lines = Lines::new(area);
+        for frame in &self.frames {
+            let Some((from, color)) = frame
+                .parent
+                .as_deref()
+                .filter(|parent| *parent != frame.project)
+                .and_then(|parent| spans.get(parent))
+            else {
+                continue;
+            };
+            let to = spans[frame.project.as_str()].0;
+            let start = (middle(from.x0, from.x1), from.y1 - 1);
+            let end = (middle(to.x0, to.x1), to.y0);
+            let turn = middle(start.1, end.1);
+            lines.trace(
+                &[start, (start.0, turn), (end.0, turn), end],
+                tint(*color, TREE_LINE),
+            );
+        }
+        lines.draw(buffer);
+    }
+
+    /// Draws the board into `area`: its dots, frames, the lines joining
+    /// them, the lines from each agent to those it launched, the windows,
+    /// and the minimap.
     pub(crate) fn draw(&self, buffer: &mut Buffer, area: Rect, ctx: &Ctx) -> Drawn {
         self.area.set(area);
         if !self.placed.get() && !self.windows.is_empty() && !area.is_empty() {
@@ -1202,6 +1291,7 @@ impl Canvas {
                 draw_frame(buffer, area, frame, span, view.zoom);
             }
         }
+        self.tree_lines(buffer, area, view);
         let selected = self.selected().map(|window| window.key.clone());
         let places: HashMap<&str, Span2> = self
             .windows
@@ -1302,7 +1392,7 @@ impl Canvas {
             for row in span.y0..span.y1 {
                 for column in span.x0..span.x1 {
                     if let Some(cell) = cell(buffer, inner, column, row) {
-                        cell.set_symbol(" ").set_bg(tint(frame.tone.color(), 0.55));
+                        cell.set_symbol(" ").set_bg(tint(frame.hue(), 0.55));
                     }
                 }
             }
@@ -1448,11 +1538,12 @@ fn sized(span: Span2) -> Buffer {
     ))
 }
 
-/// A project's frame: a rounded box in its state's color over a tint of
-/// it, headed by a dot and the project's name. Drawn straight into the
-/// board, only where it shows: a frame can be far larger than the screen.
+/// A project's frame: a rounded box in its project's color over a tint of
+/// it, headed by a dot in its state's color and the project's name. Drawn
+/// straight into the board, only where it shows: a frame can be far larger
+/// than the screen.
 fn draw_frame(buffer: &mut Buffer, area: Rect, frame: &Group, span: Span2, zoom: f64) {
-    let color = frame.tone.color();
+    let color = frame.hue();
     let tiny = span.width() < 4 || span.height() < 3;
     let fill = tint(color, if tiny { 0.35 } else { 0.1 });
     let (x1, y1) = (span.x1 - 1, span.y1 - 1);
@@ -1486,8 +1577,8 @@ fn draw_frame(buffer: &mut Buffer, area: Rect, frame: &Group, span: Span2, zoom:
     let room = usize::try_from(span.width() - 4).unwrap_or_default();
     let name = format!("{} ", dialog::head(&frame.project, room.saturating_sub(3)));
     let header = [
-        (" ● ".to_owned(), Style::default().fg(color)),
-        (name, Style::default().fg(FG).bold()),
+        (" ● ".to_owned(), Style::default().fg(frame.tone.color())),
+        (name, Style::default().fg(color).bold()),
     ];
     let mut column = x;
     for (text, style) in header {
@@ -1863,6 +1954,115 @@ fn path(
     Some((x, y, arrow))
 }
 
+/// The ways a line leaves a cell, as bits.
+const UP: u8 = 1;
+const DOWN: u8 = 2;
+const LEFT: u8 = 4;
+const RIGHT: u8 = 8;
+
+/// The line symbol for each set of ways out of its cell.
+const JOINS: [&str; 16] = [
+    " ", "│", "│", "│", "─", "╯", "╮", "┤", "─", "╰", "╭", "├", "─", "┴", "┬", "┼",
+];
+
+/// The ways a line symbol leaves its cell: a straight line both ways.
+fn ways(symbol: &str) -> Option<u8> {
+    JOINS
+        .iter()
+        .rposition(|join| *join == symbol)
+        .filter(|ways| *ways != 0)
+        .map(|ways| ways as u8)
+}
+
+/// Orthogonal lines drawn together, so that where they meet they join:
+/// each cell's ways out and color, and the ends that meet a frame's border.
+struct Lines {
+    area: Rect,
+    cells: HashMap<(i32, i32), (u8, Color)>,
+    ends: HashSet<(i32, i32)>,
+}
+
+impl Lines {
+    fn new(area: Rect) -> Self {
+        Self {
+            area,
+            cells: HashMap::new(),
+            ends: HashSet::new(),
+        }
+    }
+
+    /// A line through `points`, each turn a right angle, from one frame's
+    /// border to another's. Only the cells in the area count, so a line
+    /// across a vast board costs no more than the screen.
+    fn trace(&mut self, points: &[(i32, i32)], color: Color) {
+        let (Some(first), Some(last)) = (points.first(), points.last()) else {
+            return;
+        };
+        if first == last {
+            return;
+        }
+        self.ends.extend([*first, *last]);
+        let (left, right) = (i32::from(self.area.x), i32::from(self.area.right()) - 1);
+        let (top, bottom) = (i32::from(self.area.y), i32::from(self.area.bottom()) - 1);
+        for pair in points.windows(2) {
+            let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+            let cells: Vec<((i32, i32), u8)> = if y0 == y1 {
+                let (low, high) = (x0.min(x1), x0.max(x1));
+                if !(top..=bottom).contains(&y0) {
+                    continue;
+                }
+                (low.max(left)..=high.min(right))
+                    .map(|x| {
+                        let ways =
+                            if x > low { LEFT } else { 0 } | if x < high { RIGHT } else { 0 };
+                        ((x, y0), ways)
+                    })
+                    .collect()
+            } else if x0 == x1 {
+                let (low, high) = (y0.min(y1), y0.max(y1));
+                if !(left..=right).contains(&x0) {
+                    continue;
+                }
+                (low.max(top)..=high.min(bottom))
+                    .map(|y| {
+                        let ways = if y > low { UP } else { 0 } | if y < high { DOWN } else { 0 };
+                        ((x0, y), ways)
+                    })
+                    .collect()
+            } else {
+                continue;
+            };
+            for (place, ways) in cells.into_iter().filter(|(_, ways)| *ways != 0) {
+                let cell = self.cells.entry(place).or_insert((0, color));
+                *cell = (cell.0 | ways, color);
+            }
+        }
+    }
+
+    /// Draws the lines: a line's end joins the border it meets, in the
+    /// border's color, and is left out where no border shows.
+    fn draw(self, buffer: &mut Buffer) {
+        for ((x, y), (out, color)) in self.cells {
+            if self.ends.contains(&(x, y)) {
+                if let Some(cell) = cell(buffer, self.area, x, y)
+                    && let Some(border) = ways(cell.symbol())
+                {
+                    cell.set_symbol(JOINS[usize::from(border | out)]);
+                }
+                continue;
+            }
+            cross(
+                buffer,
+                self.area,
+                x,
+                y,
+                JOINS[usize::from(out)],
+                Style::default().fg(color),
+            );
+        }
+    }
+}
+
 /// A line symbol, crossing a line already there at right angles.
 fn cross(buffer: &mut Buffer, area: Rect, x: i32, y: i32, symbol: &str, style: Style) {
     let crossing = cell(buffer, area, x, y)
@@ -1895,7 +2095,25 @@ mod tests {
             ],
             "frames": [
                 {"project":"home","state":"running","x":-2,"y":-3,"w":84,"h":28},
-                {"project":"shop","state":"attention","x":88,"y":-3,"w":168,"h":28},
+                {"project":"shop","state":"attention","color":6,"x":88,"y":-3,"w":168,"h":28},
+            ],
+        })
+    }
+
+    /// The worker's tree: the Master's frame on top, two projects under it
+    /// side by side, 16 columns apart, 10 rows below, and centered under it.
+    fn tree() -> Value {
+        json!({
+            "as_of_ms": 0,
+            "windows": [
+                {"key":"m","title":"Master","provider":"claude","project":"home","state":"running","updated_ms":3,"pane":"","pid":11,"process_key":"pm","x":0,"y":0,"w":80,"h":24},
+                {"key":"a","title":"API","provider":"codex","project":"api","state":"idle","updated_ms":2,"pane":"","pid":12,"process_key":"pa","x":-50,"y":38,"w":80,"h":24},
+                {"key":"w","title":"Web","provider":"omp","project":"web","state":"question","updated_ms":1,"pane":"","pid":13,"process_key":"pw","x":50,"y":38,"w":80,"h":24},
+            ],
+            "frames": [
+                {"project":"home","state":"running","color":0,"x":-2,"y":-3,"w":84,"h":28},
+                {"project":"api","state":"ready","color":6,"parent":"home","x":-52,"y":35,"w":84,"h":28},
+                {"project":"web","state":"attention","color":3,"parent":"home","x":48,"y":35,"w":84,"h":28},
             ],
         })
     }
@@ -1992,19 +2210,155 @@ mod tests {
         );
         // Both children's arrowheads show, though one line runs on past the first.
         assert!(text.contains("┼▶│") && text.contains("─▶│"), "{text}");
-        // The frame is tinted by its most urgent state: the shop's question.
+        // The header's dot shows the frame's most urgent state, the shop's
+        // question; its name and border are the project's own color.
         let header = rows.iter().position(|row| row.contains("● shop")).unwrap();
         let column = rows[header]
             .find("● shop")
             .map(|at| rows[header][..at].chars().count())
             .unwrap();
         assert_eq!(buffer[(column as u16, header as u16)].fg, RED);
+        let shop = project_color(6);
+        assert_eq!(buffer[(column as u16 + 2, header as u16)].fg, shop);
+        assert_eq!(buffer[(column as u16 - 2, header as u16)].symbol(), "│");
+        assert_eq!(buffer[(column as u16 - 2, header as u16)].fg, shop);
+        // Without a color from the worker, a frame takes the first.
+        let home = rows.iter().position(|row| row.contains("● home")).unwrap();
+        let column = rows[home]
+            .find("● home")
+            .map(|at| rows[home][..at].chars().count())
+            .unwrap();
+        assert_eq!(
+            buffer[(column as u16 + 2, home as u16)].fg,
+            project_color(0)
+        );
+        // Frames without a parent stand alone: no tee joins a line to them.
+        assert!(!text.contains('┬') && !text.contains('┴'), "{text}");
         assert!(drawn.panes.contains(&("%2".to_owned(), 12)));
         // Selected first: the agent with a question, its terminal on screen.
         assert_eq!(canvas.selected().unwrap().key, "a");
         assert!(!drawn.terminal.is_empty());
         canvas.step(1, 0);
         assert_eq!(canvas.selected().unwrap().key, "b");
+    }
+
+    #[test]
+    fn project_colors_turn_around_the_hue_circle_and_read_on_the_board() {
+        assert_eq!(hsl(0.0, 1.0, 0.5), Color::Rgb(255, 0, 0));
+        assert_eq!(hsl(120.0, 1.0, 0.5), Color::Rgb(0, 255, 0));
+        assert_eq!(hsl(240.0, 1.0, 0.5), Color::Rgb(0, 0, 255));
+        // Color 0 is hue 45, an amber; 6 is half the circle on, a blue.
+        let Color::Rgb(r, g, b) = project_color(0) else {
+            unreachable!()
+        };
+        assert!(r > g && g > b, "{r} {g} {b}");
+        let Color::Rgb(r, g, b) = project_color(6) else {
+            unreachable!()
+        };
+        assert!(b > g && g > r, "{r} {g} {b}");
+        assert_eq!(project_color(12), project_color(0));
+        // Every one stands out from the board's background.
+        let luminance = |color: Color| {
+            let Color::Rgb(r, g, b) = color else {
+                unreachable!()
+            };
+            let linear = |channel: u8| {
+                let value = f64::from(channel) / 255.0;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        };
+        let colors: HashSet<_> = (0..12)
+            .map(|color| {
+                let shade = project_color(color);
+                let contrast = (luminance(shade) + 0.05) / (luminance(BG) + 0.05);
+                assert!(contrast > 6.0, "{color}: {contrast}");
+                format!("{shade:?}")
+            })
+            .collect();
+        assert_eq!(colors.len(), 12);
+    }
+
+    #[test]
+    fn tree_lines_join_each_frame_to_its_parent_and_follow_a_move() {
+        let mut canvas = Canvas::new();
+        canvas.update(Board::parse(&tree()).unwrap());
+        let shots = HashMap::new();
+        let (buffer, _) = render(&canvas, 200, 70, &shots);
+        // Fitted at 100%: board column x shows at x + 60, row y at y + 5.
+        let view = canvas.view.get();
+        assert_eq!((view.x, view.y, view.zoom), (-60.0, -5.0, 1.0));
+        let at = |buffer: &Buffer, x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
+        let line = tint(project_color(0), TREE_LINE);
+        // Down from the middle of the Master's frame's bottom edge, halfway,
+        // across to each child, and down into the middle of its top edge.
+        assert_eq!(at(&buffer, 100, 29), "┬");
+        assert_eq!(buffer[(100, 29)].fg, project_color(0));
+        for row in 30..34 {
+            assert_eq!(at(&buffer, 100, row), "│", "{row}");
+            assert_eq!(buffer[(100, row)].fg, line);
+        }
+        assert_eq!(at(&buffer, 100, 34), "┴");
+        assert_eq!(at(&buffer, 50, 34), "╭");
+        assert_eq!(at(&buffer, 75, 34), "─");
+        assert_eq!(at(&buffer, 150, 34), "╮");
+        assert_eq!(at(&buffer, 125, 34), "─");
+        assert_eq!(buffer[(125, 34)].fg, line);
+        for row in 35..40 {
+            assert_eq!(at(&buffer, 50, row), "│", "{row}");
+            assert_eq!(at(&buffer, 150, row), "│", "{row}");
+        }
+        assert_eq!(at(&buffer, 50, 40), "┴");
+        assert_eq!(buffer[(50, 40)].fg, project_color(6));
+        assert_eq!(at(&buffer, 150, 40), "┴");
+        assert_eq!(buffer[(150, 40)].fg, project_color(3));
+        // Each frame in its own color, in the minimap too.
+        let map = canvas.map.get().unwrap();
+        let fills: HashSet<Color> = buffer
+            .content()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                let position = buffer.pos_of(*index);
+                map.inner.contains(Position::new(position.0, position.1))
+            })
+            .map(|(_, cell)| cell.bg)
+            .collect();
+        for color in [0, 6, 3] {
+            assert!(fills.contains(&tint(project_color(color), 0.55)), "{color}");
+        }
+
+        // Moving the API's frame 10 right and 2 down moves its line with it.
+        canvas.select("a");
+        assert!(canvas.start_move(true));
+        canvas.nudge(10, 2);
+        let (buffer, _) = render(&canvas, 200, 70, &shots);
+        assert_eq!(canvas.view.get(), view);
+        assert_eq!(at(&buffer, 100, 29), "┬");
+        // The Web's line still turns at row 34; the API's now at 35.
+        assert_eq!(at(&buffer, 100, 34), "├");
+        assert_eq!(at(&buffer, 100, 35), "╯");
+        assert_eq!(at(&buffer, 60, 35), "╭");
+        assert_eq!(at(&buffer, 60, 42), "┴");
+        assert_eq!(buffer[(60, 42)].fg, project_color(6));
+        assert_eq!(ways(&at(&buffer, 50, 34)), None, "the old line is gone");
+        // Put back, it is where it was.
+        canvas.cancel_move();
+        let (buffer, _) = render(&canvas, 200, 70, &shots);
+        assert_eq!(at(&buffer, 100, 34), "┴");
+        assert_eq!(at(&buffer, 50, 40), "┴");
+
+        // A parent no longer on the board joins nothing.
+        let mut board = Board::parse(&tree()).unwrap();
+        board.frames[2].parent = Some("gone".into());
+        canvas.update(board);
+        let (buffer, _) = render(&canvas, 200, 70, &shots);
+        assert_eq!(at(&buffer, 100, 34), "╯");
+        assert_eq!(at(&buffer, 150, 40), "─");
     }
 
     #[test]
