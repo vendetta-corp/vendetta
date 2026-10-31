@@ -84,7 +84,7 @@ actions! {
     PanDown: "Pan the board down" => ["Shift+Down", "J"],
     PanUp: "Pan the board up" => ["Shift+Up", "K"],
     PanRight: "Pan the board right" => ["Shift+Right", "L"],
-    ZoomIn: "Zoom in" => ["+", "="],
+    ZoomIn: "Zoom in onto the selected window" => ["+", "="],
     ZoomOut: "Zoom out" => ["-"],
     ZoomFit: "Fit every window; again, the selected one at 100%" => ["z"],
     MoveWindow: "Move the selected window; Enter drops it, Esc puts it back" => ["m"],
@@ -246,6 +246,10 @@ pub struct Keys {
     digits: String,
     alphabet: String,
     prefixes: String,
+    /// The digits and first letters of hints on the overview's board, which
+    /// takes its own keys too.
+    board_digits: String,
+    board_prefixes: String,
 }
 
 impl Default for Keys {
@@ -265,6 +269,8 @@ impl Default for Keys {
             digits: "0123456789".into(),
             alphabet: "abcdefghijklmnopqrstuvwxyz".into(),
             prefixes: String::new(),
+            board_digits: String::new(),
+            board_prefixes: String::new(),
         };
         keys.validate().expect("Valid default shortcuts");
         keys
@@ -432,6 +438,14 @@ impl Keys {
             )
         });
         self.prefixes = self.alphabet.chars().filter(|c| !reserved(*c)).collect();
+        let taken = |c| {
+            board.contains_key(&Binding {
+                code: KeyCode::Char(c),
+                modifiers: KeyModifiers::empty(),
+            })
+        };
+        self.board_digits = self.digits.chars().filter(|c| !taken(*c)).collect();
+        self.board_prefixes = self.alphabet.chars().filter(|c| !taken(*c)).collect();
         ensure!(
             !self.prefixes.is_empty(),
             "Leave at least one jump letter unbound for hint prefixes"
@@ -591,25 +605,46 @@ impl Keys {
     }
 
     pub fn hint(&self, index: usize, count: usize) -> String {
-        if index < self.digits.len() {
-            return self.digits[index..index + 1].to_owned();
-        }
-        let n = index - self.digits.len();
-        let mut suffix_len = 1;
-        let mut capacity = self.alphabet.len();
-        while count.saturating_sub(self.digits.len()) > self.prefixes.len() * capacity {
-            suffix_len += 1;
-            capacity *= self.alphabet.len();
-        }
-        let mut label = vec![self.alphabet.as_bytes()[0]; suffix_len + 1];
-        label[0] = self.prefixes.as_bytes()[n / capacity];
-        let mut remaining = n % capacity;
-        for letter in label[1..].iter_mut().rev() {
-            *letter = self.alphabet.as_bytes()[remaining % self.alphabet.len()];
-            remaining /= self.alphabet.len();
-        }
-        String::from_utf8(label).expect("ASCII jump hint")
+        hint(&self.digits, &self.prefixes, &self.alphabet, index, count)
     }
+
+    /// A hint on the overview's board, whose own keys start none; empty
+    /// when every letter is a board key and the digits ran out.
+    pub fn board_hint(&self, index: usize, count: usize) -> String {
+        hint(
+            &self.board_digits,
+            &self.board_prefixes,
+            &self.alphabet,
+            index,
+            count,
+        )
+    }
+}
+
+/// The `index`th of `count` hints: a digit each, then a prefix letter and
+/// as many letters as the rest need.
+fn hint(digits: &str, prefixes: &str, alphabet: &str, index: usize, count: usize) -> String {
+    if index < digits.len() {
+        return digits[index..index + 1].to_owned();
+    }
+    if prefixes.is_empty() {
+        return String::new();
+    }
+    let n = index - digits.len();
+    let mut suffix_len = 1;
+    let mut capacity = alphabet.len();
+    while count.saturating_sub(digits.len()) > prefixes.len() * capacity {
+        suffix_len += 1;
+        capacity *= alphabet.len();
+    }
+    let mut label = vec![alphabet.as_bytes()[0]; suffix_len + 1];
+    label[0] = prefixes.as_bytes()[n / capacity];
+    let mut remaining = n % capacity;
+    for letter in label[1..].iter_mut().rev() {
+        *letter = alphabet.as_bytes()[remaining % alphabet.len()];
+        remaining /= alphabet.len();
+    }
+    String::from_utf8(label).expect("ASCII jump hint")
 }
 
 #[cfg(test)]
@@ -714,6 +749,30 @@ mod tests {
             legacy.action(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::empty())),
             Some(Action::Down)
         );
+    }
+
+    #[test]
+    fn board_hints_skip_the_overviews_own_keys() {
+        let keys = Keys::default();
+        let labels: Vec<_> = (0..400).map(|i| keys.board_hint(i, 400)).collect();
+        assert_eq!(labels[0], "0");
+        assert_eq!(labels[10], "baa");
+        assert_eq!(
+            labels.iter().collect::<HashSet<_>>().len(),
+            labels.len(),
+            "unique"
+        );
+        for label in &labels[10..] {
+            let first = label.chars().next().unwrap();
+            let key = KeyEvent::new(KeyCode::Char(first), KeyModifiers::empty());
+            assert_eq!(keys.board_action(key), None, "{label}");
+        }
+        // A tree key the board leaves alone may start a board hint.
+        assert!(keys.board_prefixes.contains('n') && !keys.board_prefixes.contains('m'));
+        // With every letter the board's, only digits are hints.
+        let keys: Keys = toml::from_str("jump_alphabet = 'ab'\nmove_window = ['b']").unwrap();
+        assert_eq!(keys.board_hint(3, 20), "3");
+        assert_eq!(keys.board_hint(10, 20), "");
     }
 
     #[test]

@@ -417,7 +417,7 @@ directory to clear history.
 ## Overview
 
 The overview shows every agent's terminal at once. Press **w** in the chooser,
-or **Alt+w** in tmux to open it in a popup.
+or **Alt+w** in tmux to open it in a popup. It opens with every window in view.
 
 Each live agent is a window on a board, inside its project's frame, and each
 project has a color of its own. The board is a tree: the Master's project on
@@ -441,7 +441,8 @@ on an ended agent selects it in the history, where Enter restores it.
 | ↑/↓/←/→, hjkl | Select the nearest window that way |
 | Tab / Shift+Tab | Next / previous frame |
 | Shift+arrows, HJKL | Pan |
-| + / - | Zoom in / out: below 100%, terminals shrink to colored blocks, then title tiles |
+| 0–9, letters | Type the hint on a window to select it; the view stays, and Enter opens it |
+| + / - | Zoom in onto the selected window / out: below 100% a window shows its newest messages, or its terminal's newest lines, then only its title |
 | z | Fit every window; again, the selected one at 100% |
 | Enter | Open the agent's pane; an ended agent's history entry, to restore it; a note's schedule |
 | i | Message the agent, with the same guards as the apps |
