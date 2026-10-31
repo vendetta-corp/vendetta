@@ -782,3 +782,17 @@ test("omp lists its extension, prompt, and skill commands read-only and bounded"
     expect(await f.request({ op: "commands", text: "extra" } as Omit<Request, "v" | "identity">)).toMatchObject({ ok: false, error: "invalid_request" });
   } finally { await f.close(); }
 });
+
+test("omp points the root session's system prompt at the muxscope skill once, never a task agent's", async () => {
+  const f = await interactiveFixture();
+  try {
+    const base = ["Owned system prompt."];
+    const result = await f.emit("before_agent_start", { prompt: "hi", systemPrompt: base });
+    expect(result.systemPrompt.slice(0, 1)).toEqual(base);
+    expect(result.systemPrompt).toHaveLength(2);
+    expect(result.systemPrompt[1]).toContain("`muxscope` skill");
+    expect(await f.emit("before_agent_start", { prompt: "again", systemPrompt: result.systemPrompt })).toBeUndefined();
+    const child = { ...f.ctx, sessionManager: { ...f.ctx.sessionManager, getSessionId: () => "child" } };
+    expect(await f.emit("before_agent_start", { prompt: "task", systemPrompt: base }, child)).toBeUndefined();
+  } finally { await f.close(); }
+});

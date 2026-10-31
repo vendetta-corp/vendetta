@@ -30,6 +30,10 @@ function nativeApi($) {
   };
 }
 
+// The muxscope skill says what reaches the owner and how; this points every
+// session at it. Keep in step with integrations/omp.ts.
+const OWNER_NOTE = 'The owner may follow and answer this session away from this terminal, from their phone or another computer, through Muxscope (its app, web client, Telegram, or Discord). Read the `muxscope` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.';
+
 /** @type {import('claude-code').Register} */
 export const register = on => {
   const bridge = new NativeBridge();
@@ -144,6 +148,14 @@ export const register = on => {
       continuation.ended(api, e.reason, () => settled === readiness.generation);
       return result;
     } catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+  });
+
+  // A --bare session keeps its one-line prompt; a teammate answers its lead, not the owner.
+  on('prompt.compose', async ($, e, next) => {
+    const result = await next(e);
+    if (e.traits.includes('bare') || e.traits.includes('teammate') ||
+        result.sections.some(section => section.id === 'muxscope:owner')) return result;
+    return { sections: [...result.sections, { id: 'muxscope:owner', text: OWNER_NOTE, scope: 'session' }] };
   });
 
   on('classic.StopFailure', async ($, e, next) => {

@@ -1027,3 +1027,20 @@ test('the helper gets the session\'s commands once per change, helper, and sessi
   assert.equal(posted().length, before);
   assert.equal(ran, 0);
 });
+
+test('sessions are pointed at the muxscope skill once, after the engine\'s sections; bare sessions and teammates are not', async () => {
+  const hooks = [];
+  register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
+  const compose = hooks.find(h => h.event === 'prompt.compose').fn;
+  const engine = { sections: [{ id: 'intro', text: 'Intro', scope: 'shared' }, { id: 'memory', text: 'Memory', scope: 'session' }] };
+  const result = await compose({}, { traits: ['skills'] }, async () => engine);
+  assert.deepEqual(result.sections.slice(0, 2), engine.sections);
+  assert.equal(result.sections.length, 3);
+  const note = result.sections[2];
+  assert.equal(note.id, 'muxscope:owner');
+  assert.equal(note.scope, 'session');
+  assert.match(note.text, /`muxscope` skill/);
+  assert.equal(await compose({}, { traits: [] }, async () => result), result);
+  for (const trait of ['bare', 'teammate'])
+    assert.equal(await compose({}, { traits: [trait] }, async () => engine), engine);
+});

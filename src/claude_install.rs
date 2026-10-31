@@ -43,6 +43,11 @@ const FILES: &[(&str, &str)] = &[
         ".claude-plugin/plugin.json",
         include_str!("../integrations/claude/.claude-plugin/plugin.json"),
     ),
+    // Claude lists the Mod's folder as the muxscope skill too.
+    (
+        "SKILL.md",
+        include_str!("../integrations/skills/muxscope/SKILL.md"),
+    ),
 ];
 
 pub(crate) fn install() -> Result<()> {
