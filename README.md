@@ -472,9 +472,11 @@ a task, or an ended conversation in the history, where Enter restores it; **x**
 deletes an ended conversation. A compact terminal shows that list alone, with
 running and ready agents too.
 
-The web client shows the same board with no chat open, sharing its layout:
-each window is the agent's live terminal, with its chat's actions menu; select
-one to send it a message, and double-click it to open its chat. Drag windows
+The web client shows the same board with no chat open, sharing its layout,
+once its windows are laid out at their chats' heights: each window shows its
+chat or its live terminal; hold or right-click anywhere on one for its menu,
+Open chat and Voice note first, then its chat's actions. Select one to send it
+a message, and double-click it to open its chat. Drag windows
 and frames, pan by dragging the board or inside a window (a finger's flick
 glides on), zoom, fit, tidy, and undo there too. The side panel holds the
 same lists, and narrow screens show the lists alone. The iPhone app shows the
