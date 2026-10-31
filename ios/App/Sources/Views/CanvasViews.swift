@@ -1,6 +1,7 @@
 import MuxscopeKit
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The overview: every live agent's terminal as a window on a board, one
 /// frame per project, lines from each agent to those it launched, and the
@@ -245,15 +246,13 @@ struct BoardSurface: View {
         let dark = scheme == .dark
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                BoardTouches(handler: handler(shown))
-                    .accessibilityHidden(true)
                 if let camera, let current {
                     BoardDots(camera: current)
                     // The board at its own size, its origin at the viewport's, which it never resizes.
                     let extent = BoardContent.extent(shown, zoom: camera.zoom)
                     BoardContent(
                         canvas: shown, zoom: camera.zoom, selected: selected, dark: dark, detail: detail, mode: mode,
-                        stop: { stopping = $0 }, resume: { resuming = $0 })
+                        choose: { choose($1, for: $0) }, resume: { resuming = $0 })
                         .equatable()
                         .fixedSize()
                         .position(x: extent.width / 2, y: extent.height / 2)
@@ -273,6 +272,10 @@ struct BoardSurface: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                     .allowsHitTesting(false)
                 }
+                // Over everything drawn: every touch on the board is the board's,
+                // whatever a window shows where it lands.
+                BoardTouches(handler: handler(shown))
+                    .accessibilityHidden(true)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
@@ -644,6 +647,9 @@ struct BoardSurface: View {
                 if case .pinch = start { return }
                 halt()
                 switch hit(point, board) {
+                case .menu(let key) where hasMenu(key, board):
+                    // Its ⋯ took the touch and opens the window's menu.
+                    start = nil
                 case .bar(let key), .menu(let key):
                     start = .windows([key], select: key)
                 case .label(let project):
@@ -722,6 +728,9 @@ struct BoardSurface: View {
                     } else {
                         select(tapped: key)
                     }
+                case .menu(let key) where hasMenu(key, board):
+                    // Its ⋯ opened the window's menu.
+                    break
                 case .bar(let key), .menu(let key):
                     select(tapped: key)
                 case .note(let key):
@@ -734,13 +743,14 @@ struct BoardSurface: View {
             },
             doubleTapped: { point in zoomIn(at: point) },
             twoFingerTapped: { point in zoomOut(at: point) },
-            menu: { point in menu(at: point, board) })
+            menu: { point in menu(at: point, board) },
+            actions: { point in actions(at: point, board) })
     }
 
-    /// A window's actions where the owner presses and holds: those of its ⋯
-    /// menu, for a window with a chat; on a frame's header, its project's
-    /// colors; nothing on the board. Holding a window selects it once its
-    /// menu closes.
+    /// What a window, its title bar or anything it shows, opens where the
+    /// owner presses and holds; on a frame's header, its project's colors; on
+    /// a note, its schedule; nothing on the board. Holding a window selects it
+    /// once its menu closes.
     private func menu(at point: CGPoint, _ board: Board) -> BoardTouches.Menu? {
         guard let current else { return nil }
         if case .label(let project) = hit(point, board), let frame = board.frames.first(where: { $0.project == project }),
@@ -757,29 +767,58 @@ struct BoardSurface: View {
         }
         guard
             let window = CanvasLayout.window(
-                at: CanvasPoint(x: point.x, y: point.y), canvas: board, camera: current, labels: labels(board, camera: current))
+                at: CanvasPoint(x: point.x, y: point.y), canvas: board, camera: current, labels: labels(board, camera: current)),
+            let menu = windowMenu(window)
         else { return nil }
+        return BoardTouches.Menu(
+            key: window.key, rect: CGRect(current.toScreen(window.cells.points)), corner: min(10, max(3, 10 * current.zoom)),
+            menu: menu, closed: { selected = window.key })
+    }
+
+    /// The ⋯ at the end of a window's title bar under a touch, which opens the window's menu at once.
+    private func actions(at point: CGPoint, _ board: Board) -> BoardTouches.Menu? {
+        guard let current, case .menu(let key) = hit(point, board), let window = board.windows.first(where: { $0.key == key }),
+            let menu = windowMenu(window)
+        else { return nil }
+        let rect = current.toScreen(window.cells.points)
+        let bar = CanvasLayout.bar(windowHeight: rect.h, zoom: current.zoom)
+        return BoardTouches.Menu(
+            key: key, rect: CGRect(x: rect.maxX - bar, y: rect.y, width: bar, height: bar), corner: 0, menu: menu, closed: {})
+    }
+
+    /// A window's menu, as holding it or its ⋯ opens it: a live chat's
+    /// actions, as its chat's ⋯ menu has them; an ended conversation's chat,
+    /// when it has one here, and Resume, when history has it; none for a
+    /// window with neither.
+    private func windowMenu(_ window: WireCanvasWindow) -> UIMenu? {
         if window.exited == true {
             let choices = bigButtons(window).map { choice in
                 UIAction(title: choice.title, image: UIImage(systemName: choice.symbol)) { _ in choice.action() } as UIMenuElement
             }
             guard !choices.isEmpty else { return nil }
-            let title = window.topic.flatMap { model.state.topics[$0]?.title } ?? window.title
-            return BoardTouches.Menu(
-                key: window.key, rect: CGRect(current.toScreen(window.cells.points)), corner: min(10, max(3, 10 * current.zoom)),
-                menu: UIMenu(title: title, children: choices), closed: { selected = window.key })
+            return UIMenu(title: window.topic.flatMap { model.state.topics[$0]?.title } ?? window.title, children: choices)
         }
         guard let id = window.topic, let topic = model.state.topics[id] else { return nil }
-        let menu = ChatAction.uiMenu(
+        return ChatAction.uiMenu(
             for: topic, title: topic.master ? "Master" : topic.title, interrupt: true, pinned: model.pins.pinned(chat: id),
             interrupting: model.interrupting.contains(id), open: true
-        ) { action in
-            acting = id
-            request = ChatActionRequest(action: action)
+        ) { action in choose(action, for: id) }
+    }
+
+    /// Whether a window has a menu, and so a ⋯ that opens it.
+    private func hasMenu(_ key: String, _ board: Board) -> Bool {
+        guard let window = board.windows.first(where: { $0.key == key }) else { return false }
+        if window.exited == true {
+            let choices = model.endedChoices(window)
+            return choices.chat != nil || choices.resume != nil
         }
-        return BoardTouches.Menu(
-            key: window.key, rect: CGRect(current.toScreen(window.cells.points)), corner: min(10, max(3, 10 * current.zoom)),
-            menu: menu, closed: { selected = window.key })
+        return window.topic.flatMap { model.state.topics[$0] } != nil
+    }
+
+    /// Carries out a chat's action chosen on the board, as its ⋯ menu would.
+    private func choose(_ action: ChatAction, for topic: String) {
+        acting = topic
+        request = ChatActionRequest(action: action)
     }
 
     /// A project's 12 colors as swatches, as its frame will look in each, the current one checked.
@@ -967,7 +1006,8 @@ struct BoardContent: View, Equatable {
     /// Where windows' text is drawn to be read, in board points; elsewhere their rows are bars.
     let detail: CanvasRect?
     let mode: CanvasMode
-    var stop: (Topic) -> Void
+    /// A chat's action, as its window's menu chooses it.
+    var choose: (String, ChatAction) -> Void
     var resume: (HistoryEntry) -> Void
 
     /// A reread that changed nothing draws nothing again.
@@ -1006,7 +1046,7 @@ struct BoardContent: View, Equatable {
                 let rect = camera.toScreen(window.cells.points)
                 CanvasWindowView(
                     window: window, rect: rect, zoom: zoom, selected: window.key == selected, dark: dark,
-                    detailed: CanvasLayout.detailed(window, zoom: zoom, region: detail), mode: mode, stop: stop, resume: resume)
+                    detailed: CanvasLayout.detailed(window, zoom: zoom, region: detail), mode: mode, choose: choose, resume: resume)
                     .equatable()
                     .frame(width: rect.w, height: rect.h)
                     .offset(x: rect.x, y: rect.y)
@@ -1215,8 +1255,9 @@ struct NoteView: View {
 
 // MARK: Windows
 
-/// An agent's window: its title bar with the chat's avatar, state, and
-/// actions, over its live terminal screen or, without one, what it last said.
+/// An agent's window: its title bar with the chat's avatar, state, and ⋯,
+/// over its chat, its live terminal screen or, without one, what it last
+/// said. Only drawn: the board's touch view over it reads every touch.
 struct CanvasWindowView: View, Equatable {
     @Environment(AppModel.self) private var model
     @Environment(AudioPlayback.self) private var playback
@@ -1231,7 +1272,8 @@ struct CanvasWindowView: View, Equatable {
     let dark: Bool
     let detailed: Bool
     let mode: CanvasMode
-    var stop: (Topic) -> Void
+    /// A chat's action, as the window's menu chooses it.
+    var choose: (String, ChatAction) -> Void
     var resume: (HistoryEntry) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
@@ -1255,16 +1297,17 @@ struct CanvasWindowView: View, Equatable {
         let bar = CanvasLayout.bar(windowHeight: rect.h, zoom: zoom)
         let palette = dark ? TermPalette.dark : TermPalette.light
         let corner = min(10, max(3, 10 * zoom))
+        // An ended conversation's chat, when it has one, and Resume, when history has it.
+        let resumable = ended ? model.endedChoices(window).resume : nil
         VStack(spacing: 0) {
-            titleBar(title: title, state: state, bar: bar, topic: topic)
+            titleBar(title: title, state: state, bar: bar, topic: topic, menu: ended ? topic != nil || resumable != nil : topic != nil)
             Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5)
             content(bar: bar)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(palette.bg))
         }
-        // Touches reach the board beneath, which knows what they are on; only the menu takes its own.
+        // The board's touch view, over every window, reads what a touch is on.
         .allowsHitTesting(false)
-        .overlay(alignment: .topTrailing) { menu(topic: topic, title: title, bar: bar) }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -1279,13 +1322,21 @@ struct CanvasWindowView: View, Equatable {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title), \(ended ? "Ended" : state.label)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityAction(named: "Open Chat") {
-            if let topic = window.topic { model.push(.topic(topic)) }
+        // The first of its menu; the rest are in the prompt box's ⋯ once it is selected.
+        .accessibilityAction(named: ChatAction.open.title) {
+            if let topic { choose(topic.id, .open) }
+        }
+        .accessibilityAction(named: ended ? "Resume" : ChatAction.voiceNote.title) {
+            if let resumable {
+                resume(resumable)
+            } else if !ended, let topic {
+                choose(topic.id, .voiceNote)
+            }
         }
         .accessibilityIdentifier("canvas-window-\(window.key)")
     }
 
-    private func titleBar(title: String, state: AgentState, bar: Double, topic: Topic?) -> some View {
+    private func titleBar(title: String, state: AgentState, bar: Double, topic: Topic?, menu: Bool) -> some View {
         let busy = window.topic.map { model.stopping.contains($0) || model.interrupting.contains($0) } ?? false
         return HStack(spacing: bar * 0.28) {
             AgentAvatar(
@@ -1319,45 +1370,19 @@ struct CanvasWindowView: View, Equatable {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            // Room for the menu over the bar's end.
-            Color.clear.frame(width: topic == nil && !ended ? bar * 0.3 : bar, height: bar)
+            if menu {
+                // A tap here opens the window's menu (`BoardTouches`).
+                Image(systemName: "ellipsis")
+                    .font(.system(size: bar * 0.42, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: bar, height: bar)
+            } else {
+                Color.clear.frame(width: bar * 0.3, height: bar)
+            }
         }
         .padding(.leading, bar * 0.24)
         .frame(height: bar)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
-    }
-
-    /// The chat's own actions, as its row in the chat list has them, with Interrupt first.
-    @ViewBuilder
-    private func menu(topic: Topic?, title: String, bar: Double) -> some View {
-        let glyph = Image(systemName: "ellipsis")
-            .font(.system(size: bar * 0.42, weight: .bold))
-            .foregroundStyle(.secondary)
-            .frame(width: bar, height: bar)
-            .contentShape(Rectangle())
-        if ended {
-            // An ended conversation's chat, when it has one, and Resume, when history has it.
-            let entry = model.endedChoices(window).resume
-            if topic != nil || entry != nil {
-                Menu {
-                    if let topic {
-                        Button("Open Chat", systemImage: "bubble.left.and.bubble.right") { model.push(.topic(topic.id)) }
-                    }
-                    if let entry {
-                        Button("Resume", systemImage: "arrow.counterclockwise") { resume(entry) }
-                    }
-                } label: {
-                    glyph
-                }
-                .accessibilityLabel("Actions for \(title)")
-                .accessibilityIdentifier("canvas-menu-\(window.key)")
-            }
-        } else if let topic {
-            glyph
-                .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, placement: .menu))
-                .accessibilityLabel("Actions for \(title)")
-                .accessibilityIdentifier("canvas-menu-\(window.key)")
-        }
     }
 
     @ViewBuilder
@@ -2093,11 +2118,12 @@ final class FrameClock: NSObject {
     }
 }
 
-/// The board's touches, read by UIKit recognizers beneath everything drawn
-/// on it: one finger pans the board, wherever it starts on a window's screen,
-/// or drags a window by its title bar or a frame by its header; two pinch; a
-/// tap selects, a double tap zooms in, and a two-finger tap zooms out, as in
-/// Maps; holding a window opens its actions.
+/// The board's touches, read by UIKit recognizers on a view over everything
+/// drawn on it, so whatever a window shows never takes one: one finger pans
+/// the board, wherever it starts on a window's chat or terminal, or drags a
+/// window by its title bar or a frame by its header; two pinch, wherever they
+/// are; a tap selects, a double tap zooms in, and a two-finger tap zooms out,
+/// as in Maps; holding a window, anywhere on it, opens its menu, as does its ⋯.
 struct BoardTouches: UIViewRepresentable {
     struct Handler {
         /// A finger touched down with none already down; true if that stopped the board gliding.
@@ -2116,8 +2142,10 @@ struct BoardTouches: UIViewRepresentable {
         var doubleTapped: (CGPoint) -> Void
         /// Two fingers tapping together, at their midpoint.
         var twoFingerTapped: (CGPoint) -> Void
-        /// The menu a long press here opens, if it is on a window with a chat.
+        /// The menu a long press here opens, if it is on a window with one, a frame's header, or a note.
         var menu: (CGPoint) -> Menu?
+        /// The ⋯ of a window here, which opens its menu at once, if it has one.
+        var actions: (CGPoint) -> Menu?
     }
 
     /// A window's actions, opened by pressing and holding it.
@@ -2141,8 +2169,14 @@ struct BoardTouches: UIViewRepresentable {
         view.handler = handler
     }
 
+    /// Takes every touch on the board. The board's recognizers are its own;
+    /// the press a window's menu waits on is on `presses`, a view that fills
+    /// it, as a list's rows are in the list that scrolls them; a window's ⋯
+    /// is `actions`, placed under the finger that touches it.
     final class TouchView: UIView, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
         var handler: Handler
+        let presses = UIView()
+        let actions = UIButton(type: .custom)
         /// The window whose menu was asked for, and whether it shows now.
         private var shown: Menu?
         private var showing = false
@@ -2150,6 +2184,7 @@ struct BoardTouches: UIViewRepresentable {
         private let pinch = UIPinchGestureRecognizer()
         private let tap = UITapGestureRecognizer()
         private let twoFingerTap = UITapGestureRecognizer()
+        private let touchDown = TouchDown()
         /// The last tap, which a second one soon after and near it makes a double tap.
         private var lastTap: (at: CGPoint, time: TimeInterval)?
         static let doubleTapTime: TimeInterval = 0.4
@@ -2159,8 +2194,8 @@ struct BoardTouches: UIViewRepresentable {
         private var pinchedThisTouch = false
         /// The touch down now stopped the board gliding: lifting it is not a tap.
         private var stoppedGlide = false
-        /// The board's own recognizers; any other on this view is a window's menu's.
-        private var own: [UIGestureRecognizer] { [pan, pinch, tap, twoFingerTap] }
+        /// The board's own recognizers.
+        var own: [UIGestureRecognizer] { [pan, pinch, tap, twoFingerTap, touchDown] }
 
         init(handler: Handler) {
             self.handler = handler
@@ -2177,24 +2212,48 @@ struct BoardTouches: UIViewRepresentable {
             // A short pinch moves its fingers less than a tap allows; it must not
             // also zoom back out as a two-finger tap when they lift.
             twoFingerTap.require(toFail: pinch)
-            for recognizer in [pan, pinch, tap, twoFingerTap] as [UIGestureRecognizer] {
+            touchDown.landed = { [weak self] touches in self?.landed(touches) }
+            for recognizer in own {
                 recognizer.delegate = self
                 addGestureRecognizer(recognizer)
             }
+            presses.backgroundColor = .clear
+            presses.isMultipleTouchEnabled = true
             // Pressing and holding a window, or a secondary click, opens its actions.
-            addInteraction(UIContextMenuInteraction(delegate: self))
+            presses.addInteraction(UIContextMenuInteraction(delegate: self))
+            addSubview(presses)
+            actions.backgroundColor = .clear
+            actions.showsMenuAsPrimaryAction = true
+            actions.isAccessibilityElement = false
+            addSubview(actions)
         }
 
         required init?(coder: NSCoder) { fatalError("not used") }
 
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            // A new touch, with no finger already down, starts afresh, and stops the board where it glides.
-            if event?.allTouches?.allSatisfy({ $0.phase == .began }) ?? true {
-                pinchedThisTouch = false
-                stoppedGlide = handler.touched()
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            presses.frame = bounds
+        }
+
+        /// Every touch on the board lands here, never on what is drawn under
+        /// it: on a window's ⋯, the button that opens its menu; anywhere else,
+        /// `presses`, under the board's own recognizers.
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
+            // Whatever the event says of itself: SwiftUI may ask with none.
+            if !showing, let button = handler.actions(point) {
+                actions.frame = button.rect
+                actions.menu = button.menu
+                return actions
             }
-            if let touch = touches.first, event?.allTouches?.count ?? 1 == 1 { down = touch.location(in: self) }
-            super.touchesBegan(touches, with: event)
+            return presses
+        }
+
+        /// The first finger of a touch: a new touch starts afresh, and stops the board where it glides.
+        private func landed(_ touches: Set<UITouch>) {
+            pinchedThisTouch = false
+            stoppedGlide = handler.touched()
+            down = touches.count == 1 ? touches.first?.location(in: self) : nil
         }
 
         @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
@@ -2269,7 +2328,7 @@ struct BoardTouches: UIViewRepresentable {
         ) -> Bool {
             // A swipe across the board pans it: the screens around it, as the
             // navigation's swipes back from the edge or from anywhere, wait for its pan.
-            guard recognizer === pan, other.view !== self else { return false }
+            guard recognizer === pan, other.view !== self, other.view !== presses, other.view !== actions else { return false }
             if backSwipes.contains(where: { $0 === other }) { return true }
             guard other is UIPanGestureRecognizer, let view = other.view else { return false }
             return isDescendant(of: view)
@@ -2288,17 +2347,18 @@ struct BoardTouches: UIViewRepresentable {
         func gestureRecognizer(
             _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
-            // Taps and the pinch never wait on one another; the pan gives way to the pinch above.
-            // A press a window's menu waits on never stops the pan or the pinch, which
-            // stop it as they begin (`cancelPress`); taps still give way to the menu,
-            // and nothing begins while it shows.
-            other.view !== self || recognizer === pan || recognizer === pinch || own.contains { $0 === other }
+            // The board's recognizers never wait on one another (the pan gives way to
+            // the pinch above), nor on anything else around. The press a window's menu
+            // waits on never stops the pan or the pinch, which stop it as they begin
+            // (`cancelPress`); taps still give way to it, and nothing begins while it shows.
+            guard other.view === presses else { return true }
+            return recognizer !== tap && recognizer !== twoFingerTap
         }
 
         /// Stops the press a window's menu waits on, so the menu never opens over a board that moves.
         private func cancelPress() {
             guard !showing else { return }
-            for recognizer in gestureRecognizers ?? [] where !own.contains(where: { $0 === recognizer }) {
+            for recognizer in presses.gestureRecognizers ?? [] {
                 recognizer.isEnabled = false
                 recognizer.isEnabled = true
             }
@@ -2368,6 +2428,26 @@ struct BoardTouches: UIViewRepresentable {
             parameters.backgroundColor = .clear
             return UITargetedPreview(
                 view: view, parameters: parameters, target: UIPreviewTarget(container: self, center: CGPoint(x: rect.midX, y: rect.midY)))
+        }
+    }
+
+    /// Tells of the fingers of a new touch as they land, before any other
+    /// recognizer decides or the view hears of them, and recognizes nothing.
+    final class TouchDown: UIGestureRecognizer {
+        var landed: (Set<UITouch>) -> Void = { _ in }
+
+        override init(target: Any?, action: Selector?) {
+            super.init(target: target, action: action)
+            cancelsTouchesInView = false
+            delaysTouchesEnded = false
+        }
+
+        convenience init() { self.init(target: nil, action: nil) }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            // Only the first of a touch: failed, it hears nothing more until every finger lifts.
+            landed(touches)
+            state = .failed
         }
     }
 }

@@ -517,22 +517,33 @@ final class AppModelTests: XCTestCase {
         let handler = BoardTouches.Handler(
             touched: { false }, panBegan: { _ in }, panMoved: { _, _ in }, panEnded: { _, _, _ in }, pinchBegan: { _ in },
             pinchMoved: { _, _ in }, pinchEnded: {}, tapped: { _ in }, doubleTapped: { _ in }, twoFingerTapped: { _ in },
-            menu: { _ in nil })
+            menu: { _ in nil }, actions: { _ in nil })
         let view = BoardTouches.TouchView(handler: handler)
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        view.layoutIfNeeded()
         let own = (view.gestureRecognizers ?? []).filter { $0.delegate === view }
         let pan = try XCTUnwrap(own.first { $0 is UIPanGestureRecognizer })
         let pinch = try XCTUnwrap(own.first { $0 is UIPinchGestureRecognizer })
         let tap = try XCTUnwrap(own.first { ($0 as? UITapGestureRecognizer)?.numberOfTouchesRequired == 1 })
-        XCTAssertTrue(view.interactions.contains { $0 is UIContextMenuInteraction })
-        // A stand-in for the press a window's menu waits on, on the same view, as UIKit puts it.
+        // The board's recognizers on the touch view, the menu's press on the view it
+        // holds over the whole board, which every touch lands on, as a list holds its rows.
+        XCTAssertEqual(Set(own.map(ObjectIdentifier.init)), Set(view.own.map(ObjectIdentifier.init)))
+        XCTAssertTrue(view.presses.interactions.contains { $0 is UIContextMenuInteraction })
+        XCTAssertFalse(view.interactions.contains { $0 is UIContextMenuInteraction })
+        XCTAssertEqual(view.presses.frame, view.bounds)
+        XCTAssertTrue(view.hitTest(CGPoint(x: 200, y: 400), with: nil) === view.presses)
+        XCTAssertNil(view.hitTest(CGPoint(x: 500, y: 400), with: nil))
+        // A stand-in for the press a window's menu waits on, where UIKit puts it.
         let press = UILongPressGestureRecognizer()
-        view.addGestureRecognizer(press)
+        view.presses.addGestureRecognizer(press)
         XCTAssertTrue(view.gestureRecognizer(pan, shouldRecognizeSimultaneouslyWith: press))
         XCTAssertTrue(view.gestureRecognizer(pinch, shouldRecognizeSimultaneouslyWith: press))
         // A tap still gives way to the menu, and the board's own gestures still go together.
         XCTAssertFalse(view.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: press))
         XCTAssertTrue(view.gestureRecognizer(pan, shouldRecognizeSimultaneouslyWith: tap))
         XCTAssertTrue(view.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: pinch))
+        // Nothing on or under the board makes the pan wait.
+        XCTAssertFalse(view.gestureRecognizer(pan, shouldBeRequiredToFailBy: press))
     }
 
     func testAWindowsChatShowsTheOwnersAndTheAgentsNewestAndScreensAreReadOnlyForTerminals() async throws {
@@ -672,6 +683,72 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertFalse(takers(shown: false).isEmpty, "the chat's own text and blocks are UIKit views")
         XCTAssertEqual(takers(shown: true).count, 0)
+    }
+
+    /// The board as the app draws it, in a window of a phone's size, and its touch view once laid out.
+    func board(_ model: AppModel) async throws -> (window: UIWindow, touches: BoardTouches.TouchView) {
+        await model.refreshCanvas()
+        let canvas = try XCTUnwrap(model.shownCanvas)
+        let host = UIHostingController(rootView: BoardSurface(canvas: canvas).environment(model).environment(AudioPlayback()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.isHidden = false
+        func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
+        var touches: BoardTouches.TouchView?
+        _ = await wait {
+            host.view.layoutIfNeeded()
+            touches = all(host.view).lazy.compactMap { $0 as? BoardTouches.TouchView }.first { $0.bounds.width > 0 }
+            return touches != nil
+        }
+        return (window, try XCTUnwrap(touches))
+    }
+
+    func testEveryTouchOnTheBoardIsTheBoardsWhateverAWindowShows() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let (window, touches) = try await board(model)
+        defer { window.isHidden = true }
+        // Wherever a finger lands on the board, over a window's chat as anywhere,
+        // the touch is the board's touch view's, where its pan, pinch, taps, and
+        // windows' menus read it; its controls (the minimap, top right, and the
+        // toolbar, at the bottom) keep their own.
+        let area = touches.convert(touches.bounds, to: window)
+        let windows = Set(model.shownCanvas?.windows.map(\.key) ?? [])
+        var onWindows = 0
+        for x in stride(from: area.minX + 4, to: area.maxX, by: 12) {
+            for y in stride(from: area.minY + 4, to: area.maxY - 80, by: 12) {
+                if x > area.maxX - 160, y < area.minY + 110 { continue }
+                let point = CGPoint(x: x, y: y)
+                let local = touches.convert(point, from: window)
+                if let menu = touches.handler.menu(local), windows.contains(menu.key) { onWindows += 1 }
+                let hit = try XCTUnwrap(window.hitTest(point, with: nil), "nothing at \(point)")
+                // A window's ⋯ is the button that opens its menu.
+                let ours = touches.handler.actions(local) == nil ? touches.presses : touches.actions
+                XCTAssertTrue(hit === ours, "\(type(of: hit)) took the touch at \(point)")
+            }
+        }
+        XCTAssertGreaterThan(onWindows, 20, "the board shows windows with menus")
+        // A window's ⋯ opens the same menu as holding the window, at once.
+        let canvas = try XCTUnwrap(model.shownCanvas)
+        let running = try XCTUnwrap(canvas.windows.first { $0.topic == "t-running" })
+        var dots: CGPoint?
+        for x in stride(from: touches.bounds.maxX, to: 0, by: -3) where dots == nil {
+            for y in stride(from: 0, to: touches.bounds.maxY, by: 3) {
+                if let menu = touches.handler.actions(CGPoint(x: x, y: y)), menu.key == running.key {
+                    dots = CGPoint(x: x, y: y)
+                    break
+                }
+            }
+        }
+        let point = try XCTUnwrap(dots, "no ⋯ for \(running.key)")
+        XCTAssertTrue(touches.hitTest(point, with: nil) === touches.actions)
+        XCTAssertTrue(touches.actions.showsMenuAsPrimaryAction)
+        let held = try XCTUnwrap(touches.handler.menu(point)?.menu)
+        XCTAssertEqual(touches.actions.menu?.title, held.title)
+        XCTAssertEqual(
+            touches.actions.menu?.children.compactMap { ($0 as? UIMenu)?.children.map(\.title) },
+            held.children.compactMap { ($0 as? UIMenu)?.children.map(\.title) })
     }
 
     func testWindowPicturesAndHeightsWaitWhileTheBoardMovesAndFollowWhenItRests() async {
