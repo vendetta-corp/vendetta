@@ -243,6 +243,8 @@ struct BoardSurface: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("canvas-board")
             .onAppear { resize(geo.size) }
             .onChange(of: geo.size) { _, size in resize(size) }
         }
@@ -1583,6 +1585,8 @@ struct BoardTouches: UIViewRepresentable {
         static let doubleTapTime: TimeInterval = 0.4
         /// Where the latest touch went down: what a pan starts on.
         private var down: CGPoint?
+        /// Two fingers pinched since they went down: lifting them is not a two-finger tap.
+        private var pinchedThisTouch = false
 
         init(handler: Handler) {
             self.handler = handler
@@ -1596,6 +1600,9 @@ struct BoardTouches: UIViewRepresentable {
             tap.addTarget(self, action: #selector(tapped))
             twoFingerTap.numberOfTouchesRequired = 2
             twoFingerTap.addTarget(self, action: #selector(twoFingerTapped))
+            // A short pinch moves its fingers less than a tap allows; it must not
+            // also zoom back out as a two-finger tap when they lift.
+            twoFingerTap.require(toFail: pinch)
             for recognizer in [pan, pinch, tap, twoFingerTap] as [UIGestureRecognizer] {
                 recognizer.delegate = self
                 addGestureRecognizer(recognizer)
@@ -1607,6 +1614,8 @@ struct BoardTouches: UIViewRepresentable {
         required init?(coder: NSCoder) { fatalError("not used") }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            // A new touch, with no finger already down, starts afresh.
+            if event?.allTouches?.allSatisfy({ $0.phase == .began }) ?? true { pinchedThisTouch = false }
             if let touch = touches.first, event?.allTouches?.count ?? 1 == 1 { down = touch.location(in: self) }
             super.touchesBegan(touches, with: event)
         }
@@ -1631,6 +1640,7 @@ struct BoardTouches: UIViewRepresentable {
         @objc private func pinched(_ recognizer: UIPinchGestureRecognizer) {
             switch recognizer.state {
             case .began:
+                pinchedThisTouch = true
                 // A pinch takes over from a one-finger pan or drag, which ends where it is.
                 if pan.state == .began || pan.state == .changed {
                     pan.isEnabled = false
@@ -1659,7 +1669,7 @@ struct BoardTouches: UIViewRepresentable {
         }
 
         @objc private func twoFingerTapped(_ recognizer: UITapGestureRecognizer) {
-            guard recognizer.state == .ended, recognizer.numberOfTouches >= 2 else { return }
+            guard recognizer.state == .ended, recognizer.numberOfTouches >= 2, !pinchedThisTouch else { return }
             handler.twoFingerTapped(recognizer.location(in: self))
         }
 
