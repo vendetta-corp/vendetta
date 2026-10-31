@@ -304,6 +304,17 @@ public struct CanvasCamera: Equatable, Sendable {
         return CanvasRect(x: corner.x, y: corner.y, w: viewport.w / zoom, h: viewport.h / zoom)
     }
 
+    /// How much of the visible area a window fills when a tap brings it close.
+    public static let focusShare = 0.6
+
+    /// The camera that centres `rect` (board points) in `area` (viewport
+    /// points) at the largest zoom at which it fits in `share` of the area's
+    /// width and of its height, clamped.
+    public static func focus(on rect: CanvasRect, in area: CanvasRect, share: Double = focusShare) -> CanvasCamera {
+        let zoom = clamp(min(area.w * share / max(1, rect.w), area.h * share / max(1, rect.h)))
+        return CanvasCamera(x: area.mid.x - rect.mid.x * zoom, y: area.mid.y - rect.mid.y * zoom, zoom: zoom)
+    }
+
     /// This camera's zoom times `factor`, clamped, with the board point `kept`
     /// at the viewport point `at`: as a double tap zooms where the finger is.
     public func zoomed(by factor: Double, keeping kept: CanvasPoint, at point: CanvasPoint) -> CanvasCamera {

@@ -287,6 +287,25 @@ final class CanvasCameraTests: XCTestCase {
         XCTAssertEqual(CanvasCamera(x: 0, y: 0, zoom: 0.1).zoomed(by: 0.5, keeping: under, at: at).zoom, CanvasCamera.minZoom)
     }
 
+    func testATappedWindowFillsSixtyPercentOfTheVisibleAreaCentred() {
+        // A window 640 × 384 board points, an area 400 wide and 600 tall below the bar.
+        let window = CanvasRect(x: 1000, y: 200, w: 640, h: 384)
+        let area = CanvasRect(x: 0, y: 0, w: 400, h: 600)
+        let camera = CanvasCamera.focus(on: window, in: area)
+        // Width binds: 0.6 × 400 / 640.
+        XCTAssertEqual(camera.zoom, 0.375, accuracy: 1e-9)
+        let shown = camera.toScreen(window)
+        XCTAssertEqual(shown.w, 240, accuracy: 1e-9)
+        XCTAssertEqual(shown.mid.x, 200, accuracy: 1e-9)
+        XCTAssertEqual(shown.mid.y, 300, accuracy: 1e-9)
+        // A wide, short area: height binds.
+        let short = CanvasCamera.focus(on: window, in: CanvasRect(x: 0, y: 0, w: 2000, h: 300))
+        XCTAssertEqual(short.toScreen(window).h, 180, accuracy: 1e-9)
+        // Never beyond the zoom limits.
+        XCTAssertEqual(CanvasCamera.focus(on: CanvasRect(x: 0, y: 0, w: 8, h: 16), in: area).zoom, CanvasCamera.maxZoom)
+        XCTAssertEqual(CanvasCamera.focusShare, 0.6)
+    }
+
     func testAnAnimatedZoomKeepsItsAnchorStillAndLandsExactly() {
         let from = CanvasCamera(x: 10, y: 20, zoom: 0.2)
         let at = CanvasPoint(x: 200, y: 400)
