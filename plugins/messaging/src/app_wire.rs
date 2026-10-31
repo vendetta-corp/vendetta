@@ -648,6 +648,16 @@ pub struct CanvasMove {
     pub y: i32,
 }
 
+/// A window's height on this client's board, in rows: in Chat view, its
+/// title bar and its whole latest exchange at 80 columns.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasSize {
+    pub key: String,
+    pub h: u32,
+}
+
 /// A chat's terminal screen, as `screens` sends it.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -974,6 +974,7 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "canvas" => "canvas",
         "canvas_move" => "canvas_move",
         "canvas_tidy" => "canvas_tidy",
+        "canvas_color" => "canvas_color",
         _ => bail!("Unsupported agent action"),
     };
     let mut arguments = match args {
@@ -981,10 +982,22 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         Value::Object(_) => args.clone(),
         _ => bail!("Agent arguments must be an object"),
     };
+    if matches!(action, "canvas" | "canvas_move") {
+        let sizes: Vec<wire::CanvasSize> = match &args["sizes"] {
+            Value::Null => Vec::new(),
+            sizes => serde_json::from_value(sizes.clone()).context("Invalid canvas sizes")?,
+        };
+        arguments = json!({ "sizes": sizes });
+    }
     if action == "canvas_move" {
         let moves: Vec<wire::CanvasMove> =
             serde_json::from_value(args["moves"].clone()).context("Invalid canvas moves")?;
-        arguments = json!({ "moves": moves });
+        arguments["moves"] = json!(moves);
+    }
+    if action == "canvas_color" {
+        let project = args["project"].as_str().context("Missing canvas project")?;
+        let color = args["color"].as_u64().context("Missing canvas color")?;
+        arguments = json!({ "project": project, "color": color });
     }
     // The plan travels as the opaque text `delete_plan` gave, so clients
     // never reinterpret it.
