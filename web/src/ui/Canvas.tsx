@@ -3,7 +3,7 @@
 // a tree under the Master's, lines from each agent to those it launched, and
 // the overview's lists beside it. The owner pans, zooms, drags windows and
 // frames (saved on the server), and prompts the selected window.
-import { Maximize, MessageSquareText, Mic, Minus, PanelRightOpen, Plus, Redo2, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
+import { Check, Maximize, MessageSquareText, Mic, Minus, PanelRightOpen, Plus, Redo2, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CELL_H,
@@ -15,6 +15,7 @@ import {
   type MapScale,
   type Moves,
   NO_MOVES,
+  PROJECT_COLOR_NAMES,
   type Point,
   type Rect,
   type Size,
@@ -55,7 +56,7 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Spinner, cx, mod } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Menu, type MenuItem, Spinner, cx, mod } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
@@ -355,7 +356,7 @@ function Board({ canvas }: { canvas: Canvas }) {
   const menuOpened = useCallback(() => setMenu(undefined), []);
   /** Drags windows by their title bar, or a frame by its header: whole cells, saved on the drop; a title bar held still opens its window's menu. */
   const grab = useCallback(
-    (event: React.PointerEvent, keys: string[], selecting?: string) => {
+    (event: React.PointerEvent, keys: string[], selecting?: string, held?: (at: Point) => void) => {
       if (event.button !== 0 || !within(event) || (event.target as HTMLElement).closest("button")) return;
       event.stopPropagation();
       const zoom = latest.current.view?.zoom ?? 1;
@@ -374,19 +375,25 @@ function Board({ canvas }: { canvas: Canvas }) {
           const set = new Set(keys);
           commit(positions(latest.current.canvas.windows.filter((w) => set.has(w.key))), d.x, d.y);
         },
-        hold: menuFor ? (at) => openMenu(menuFor, at) : undefined,
+        hold: menuFor ? (at) => openMenu(menuFor, at) : held,
       });
     },
     [commit, openMenu, select],
   );
   const grabWindow = useCallback((event: React.PointerEvent, key: string) => grab(event, [key], key), [grab]);
+  /** A frame's colors, chosen from its header: a right-click or a held press opens them. */
+  const [colors, setColors] = useState<{ project: string; at: Point }>();
+  const openColors = useCallback((project: string, at: Point) => setColors({ project, at }), []);
+  const closeColors = useCallback(() => setColors(undefined), []);
   const grabFrame = useCallback(
     (event: React.PointerEvent, project: string) =>
       grab(
         event,
         latest.current.canvas.windows.filter((w) => w.project === project).map((w) => w.key),
+        undefined,
+        (at) => openColors(project, at),
       ),
-    [grab],
+    [grab, openColors],
   );
   const open = useCallback((w: CanvasWindow) => {
     if (w.topic) store.show({ kind: "topic", topic: w.topic });
@@ -516,7 +523,7 @@ function Board({ canvas }: { canvas: Canvas }) {
             onConfirm={setConfirm}
           />
         ))}
-        <Labels frames={shown.frames} zoom={view?.zoom ?? 1} dark={dark} onGrab={grabFrame} />
+        <Labels frames={shown.frames} zoom={view?.zoom ?? 1} dark={dark} onGrab={grabFrame} onColors={openColors} />
       </div>
       {!canvas.windows.length && (
         <div className="canvas__state">
@@ -532,6 +539,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       )}
       <UsageMeter topic={selectedWindow?.topic ?? masterTopic} />
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+      {colors && <ColorMenu project={colors.project} color={canvas.frames.find((f) => f.project === colors.project)?.color} at={colors.at} dark={dark} onClose={closeColors} />}
     </div>
   );
 }
@@ -568,8 +576,20 @@ const Tree = memo(function Tree({ frames, dark }: { frames: CanvasFrame[]; dark:
   );
 });
 
-/** Each frame's header: its project in its color and its state as a dot, readable at any zoom; dragging it moves the whole frame. */
-const Labels = memo(function Labels({ frames, zoom, dark, onGrab }: { frames: CanvasFrame[]; zoom: number; dark: boolean; onGrab: (event: React.PointerEvent, project: string) => void }) {
+/** Each frame's header: its project in its color and its state as a dot, readable at any zoom; dragging it moves the whole frame, and a right-click or a held press offers its colors. */
+const Labels = memo(function Labels({
+  frames,
+  zoom,
+  dark,
+  onGrab,
+  onColors,
+}: {
+  frames: CanvasFrame[];
+  zoom: number;
+  dark: boolean;
+  onGrab: (event: React.PointerEvent, project: string) => void;
+  onColors: (project: string, at: Point) => void;
+}) {
   return (
     <div className="canvas__labels" style={{ "--label-scale": Math.max(1, 0.8 / zoom) } as React.CSSProperties}>
       {frames.map((f) => {
@@ -582,8 +602,12 @@ const Labels = memo(function Labels({ frames, zoom, dark, onGrab }: { frames: Ca
               data-frame={f.project}
               role="group"
               aria-label={`${f.project || "No project"}: ${frameLabel[f.state]}`}
-              title="Drag to move the frame; double-click to open the project"
+              title="Drag to move the frame; double-click to open the project; right-click for its color"
               onPointerDown={(event) => onGrab(event, f.project)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                onColors(f.project, { x: event.clientX, y: event.clientY });
+              }}
               onDoubleClick={() => f.project && store.show({ kind: "project", project: f.project })}
             >
               <span className={cx("canvas-label__dot", `is-${f.state}`)} />
@@ -616,6 +640,23 @@ const Edges = memo(function Edges({ windows, selected }: { windows: CanvasWindow
     </svg>
   );
 });
+
+/** The 12 project colors as swatches, the project's own chosen; picking one gives it that color. */
+function ColorMenu({ project, color, at, dark, onClose }: { project: string; color?: number; at: Point; dark: boolean; onClose: () => void }) {
+  const items: MenuItem[] = PROJECT_COLOR_NAMES.map((name, index) => ({
+    label: name,
+    icon: (
+      <span className="swatch-dot" style={{ "--swatch": projectColor(index, dark) } as React.CSSProperties} aria-hidden>
+        {index === color && <Check size={11} strokeWidth={3} />}
+      </span>
+    ),
+    selected: index === color,
+    onSelect: () => {
+      if (index !== color) void store.setProjectColor(project, index);
+    },
+  }));
+  return <Menu items={items} at={at} onClose={onClose} />;
+}
 
 // MARK: Windows
 

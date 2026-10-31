@@ -9,6 +9,7 @@ import {
   MIN_ZOOM,
   NO_MOVES,
   PROJECT_COLORS,
+  PROJECT_COLOR_NAMES,
   PROJECT_CONTRAST,
   PROJECT_TONES,
   bigButtons,
@@ -314,6 +315,12 @@ describe("project colors", () => {
     expect(Array.from({ length: PROJECT_COLORS }, (_, color) => projectHue(color))).toEqual([45, 75, 105, 135, 165, 195, 225, 255, 285, 315, 345, 15]);
     expect(projectHue(12)).toBe(45);
     expect(projectHue(-1)).toBe(15);
+  });
+
+  test("each of the 12 has its own name, by its hue", () => {
+    expect(PROJECT_COLOR_NAMES).toHaveLength(PROJECT_COLORS);
+    expect(new Set(PROJECT_COLOR_NAMES).size).toBe(PROJECT_COLORS);
+    expect([PROJECT_COLOR_NAMES[0], PROJECT_COLOR_NAMES[6], PROJECT_COLOR_NAMES[11]]).toEqual(["Amber", "Blue", "Vermilion"]);
   });
 
   test("HSL to hex", () => {

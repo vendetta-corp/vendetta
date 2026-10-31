@@ -1416,6 +1416,14 @@ export class AppStore {
     void this.refreshCanvas();
   }
 
+  /** Gives a project another of the 12 colors, then rereads the board. */
+  async setProjectColor(project: string, color: number): Promise<boolean> {
+    const outcome = await this.call("agents", "canvas_color", { project, color }, 20);
+    if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The color may have changed.` : outcome.message, true);
+    await this.refreshCanvas();
+    return outcome.kind === "done";
+  }
+
   /** Lays every window out again, then rereads the board. */
   async tidyCanvas(): Promise<boolean> {
     const outcome = await this.call("agents", "canvas_tidy", undefined, 20);

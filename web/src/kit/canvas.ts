@@ -407,6 +407,9 @@ export function hslHex(h: number, s: number, l: number): string {
   return "#" + [r, g, b].map((v) => Math.round((v + m) * 255).toString(16).padStart(2, "0")).join("");
 }
 
+/** What each project color is called, by its number: its hue from amber round to vermilion. */
+export const PROJECT_COLOR_NAMES = ["Amber", "Lime", "Green", "Emerald", "Teal", "Sky", "Blue", "Indigo", "Purple", "Magenta", "Rose", "Vermilion"] as const;
+
 /** Borders and labels in a project's color read at least this well on the board. */
 export const PROJECT_CONTRAST = 4.5;
 

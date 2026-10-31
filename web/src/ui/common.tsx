@@ -294,6 +294,8 @@ export interface MenuItem {
   items?: MenuItem[];
   separator?: boolean;
   hint?: string;
+  /** One of a set to choose from: shown as chosen or not, its own icon kept. */
+  selected?: boolean;
 }
 
 export const separator: MenuItem = { label: "", separator: true };
@@ -345,8 +347,9 @@ export function Menu({ items, at, onClose, side }: { items: MenuItem[]; at: { x:
         <div key={`${depth}-${item.label}`}>
           <button
             type="button"
-            role="menuitem"
-            className={cx("menu__item", item.danger && "is-danger", depth > 0 && "is-nested")}
+            role={item.selected === undefined ? "menuitem" : "menuitemradio"}
+            aria-checked={item.selected}
+            className={cx("menu__item", item.danger && "is-danger", depth > 0 && "is-nested", item.selected && "is-selected")}
             disabled={item.disabled}
             aria-expanded={item.items ? open === item.label : undefined}
             onClick={() => {

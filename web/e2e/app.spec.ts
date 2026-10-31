@@ -2741,10 +2741,9 @@ test("right-clicking a window, its title bar or its screen, opens its actions me
   await expect(page.getByRole("menuitem", { name: "Delete agent and chat" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
-  // The empty board and a frame's header show nothing new.
+  // The empty board shows nothing new; a frame's header offers its colors instead.
   const board = (await page.locator(".canvas__viewport").boundingBox())!;
   await page.mouse.click(board.x + board.width - 400, board.y + 40, { button: "right" });
-  await page.getByRole("group", { name: "acme-art.shop: Ready" }).click({ button: "right" });
   await page.waitForTimeout(300);
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
@@ -3107,6 +3106,41 @@ test("a double click opens the chat, and its second click never presses a big bu
   await page.mouse.click(body.x + body.width * 0.25, body.y + body.height / 2, { delay: 0 });
   await page.waitForTimeout(300);
   await expect(page).toHaveURL(/#\/$/);
+});
+
+test("a frame's header offers the 12 project colors, its own checked, and picking one recolors the project", async ({ page }) => {
+  const picks = agentsSent(page, "canvas_color");
+  await open(page);
+  const label = page.getByRole("group", { name: "hub: Ready" });
+  const frame = page.locator('.canvas-frame[data-project="hub"]');
+  const colorOf = (target: ReturnType<Page["locator"]>) => target.evaluate((el) => getComputedStyle(el).getPropertyValue("--project").trim());
+  const amber = await colorOf(frame);
+  await label.click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitemradio")).toHaveCount(12);
+  await expect(menu.getByRole("menuitemradio", { name: "Amber" })).toHaveAttribute("aria-checked", "true");
+  await expect(menu.getByRole("menuitemradio", { name: "Sky" })).toHaveAttribute("aria-checked", "false");
+  // Each swatch is that color as this theme draws it.
+  expect(await menu.getByRole("menuitemradio", { name: "Amber" }).locator(".swatch-dot").evaluate((el) => getComputedStyle(el).getPropertyValue("--swatch").trim())).toBe(amber);
+  await menu.getByRole("menuitemradio", { name: "Sky" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => picks.length).toBe(1);
+  expect(picks[0]).toEqual({ project: "hub", color: 5 });
+  await expect.poll(() => colorOf(frame)).not.toBe(amber);
+  const sky = await colorOf(frame);
+  // Its header and the lines from it change with it.
+  expect(await colorOf(label)).toBe(sky);
+  expect(await colorOf(page.locator('[data-tree="hub>dot"]'))).toBe(sky);
+  // A held press on the header opens them too, the new one checked, and the color holds after a reload.
+  const at = middle((await label.boundingBox())!);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await expect(menu.getByRole("menuitemradio", { name: "Sky" })).toHaveAttribute("aria-checked", "true");
+  await page.mouse.up();
+  await page.keyboard.press("Escape");
+  expect(picks).toHaveLength(1);
+  await page.reload();
+  await expect.poll(() => colorOf(frame)).toBe(sky);
 });
 
 test("shows the plan's limits for Master, then for the selected agent, and opens its usage", async ({ page }) => {
