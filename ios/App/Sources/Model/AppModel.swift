@@ -130,6 +130,8 @@ final class AppModel {
     private(set) var renaming: Set<String> = []
     /// Chats whose agent is being stopped, until the server answers.
     private(set) var stopping: Set<String> = []
+    /// Chats whose agent's turn is being interrupted, until the server answers.
+    private(set) var interrupting: Set<String> = []
     private(set) var projects: [ProjectSession] = []
     /// Pinned projects and chats, kept on this device.
     private(set) var pins: Pins = {
@@ -977,6 +979,21 @@ final class AppModel {
         stopping.insert(topic)
         defer { stopping.remove(topic) }
         switch await request("agents", "stop", ["topic": .string(topic)]) {
+        case .done:
+            Haptics.success()
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        }
+    }
+
+    /// Ends a chat's agent's current turn, as Escape does in its terminal; the
+    /// agent keeps running and nothing is added to the chat. Its topic event
+    /// then shows it ready. One request at a time per chat.
+    func interrupt(topic: String) async {
+        guard interrupting.insert(topic).inserted else { return }
+        defer { interrupting.remove(topic) }
+        switch await request("agents", "interrupt", ["topic": .string(topic)]) {
         case .done:
             Haptics.success()
         case .failed(let message), .uncertain(let message):

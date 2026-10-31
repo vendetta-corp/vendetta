@@ -279,6 +279,29 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.toast?.text, "That timer has already ended")
     }
 
+    func testInterruptEndsOnlyARunningTurnWithOneRequest() async {
+        defer { MockSocket.interrupted = [] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.interrupt(topic: "t-master")
+        XCTAssertEqual(model.toast?.text, "The agent isn't working on a turn. Nothing was interrupted.")
+        model.toast = nil
+        let count = model.state.messages["t-running"]?.count
+        // While the first is in flight its item is disabled, and another tap sends nothing.
+        let first = Task { await model.interrupt(topic: "t-running") }
+        await Task.yield()
+        XCTAssertTrue(model.interrupting.contains("t-running"))
+        await model.interrupt(topic: "t-running")
+        XCTAssertTrue(model.interrupting.contains("t-running"))
+        await first.value
+        let ready = await wait { model.state.topics["t-running"]?.state == .idle }
+        XCTAssertTrue(ready)
+        XCTAssertNil(model.toast)
+        XCTAssertTrue(model.interrupting.isEmpty)
+        XCTAssertEqual(model.state.messages["t-running"]?.count, count)
+    }
+
     func testHistoryPersistsAcrossLaunches() async {
         let first = model()
         first.start()

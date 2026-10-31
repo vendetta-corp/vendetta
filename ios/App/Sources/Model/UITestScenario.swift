@@ -52,6 +52,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var names: [String: String] = [:]
     /// Chats whose agent the stop action ended.
     nonisolated(unsafe) static var stopped: Set<String> = []
+    /// Chats whose running turn the interrupt action ended, shown ready.
+    nonisolated(unsafe) static var interrupted: Set<String> = []
     /// Chat pictures as the avatar action set them, and uploaded images by blob ID.
     nonisolated(unsafe) static var pictures: [String: JSON] = [:]
     nonisolated(unsafe) static var pictureData: [String: Data] = [:]
@@ -364,6 +366,19 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 Self.stopped.insert(topic)
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
+            case "interrupt":
+                // As the server: only a running turn ends, and the chat then shows the agent
+                // ready; nothing is added to it.
+                let topic = frame["args"]["topic"].string ?? ""
+                guard snapshot()["topics"].array?.first(where: { $0["id"].string == topic })?["state"] == "running" else {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "The agent isn't working on a turn. Nothing was interrupted."])
+                    return
+                }
+                Self.running.remove(topic)
+                Self.interrupted.insert(topic)
+                value = [:]
+                renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "rename":
                 // As the server: the chat's new title follows the answer as its topic event.
                 let topic = frame["args"]["topic"].string ?? ""
@@ -601,6 +616,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "group": .string(group),
             "master": .bool(master), "read": "0", "created_ms": 0,
         ]
+        if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
         topic["avatar"] = pictures[id]
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
