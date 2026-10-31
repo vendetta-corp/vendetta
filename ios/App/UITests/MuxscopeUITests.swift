@@ -137,6 +137,37 @@ final class MuxscopeUITests: XCTestCase {
         screenshot(app, "interrupt-ready")
     }
 
+    /// The board's zoom, as its toolbar reads it.
+    func zoom(_ app: XCUIApplication) -> Int {
+        let label = app.buttons["canvas-zoom"].label
+        return Int(label.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()) ?? 0
+    }
+
+    func testAPinchKeepsItsZoomWhereverItStops() {
+        let app = launch()
+        let overview = app.buttons["overview"]
+        XCTAssertTrue(overview.waitForExistence(timeout: 5))
+        overview.tap()
+        let board = app.otherElements["canvas-board"]
+        XCTAssertTrue(board.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["canvas-zoom"].waitForExistence(timeout: 5))
+        // Just before and after where windows start drawing their text (about 1.34 times
+        // the whole board on a phone) and where a pinch redraws the board (1.4 times),
+        // short and quick, and further.
+        for scale in [1.2, 1.3, 1.33, 1.36, 1.39, 1.42, 1.6, 2.5] {
+            app.buttons["canvas-fit"].tap()
+            sleep(1)
+            let before = zoom(app)
+            board.pinch(withScale: scale, velocity: 2)
+            // Long enough for any glide or redraw a lifted pinch might start.
+            sleep(2)
+            let after = zoom(app)
+            XCTAssertGreaterThan(after, before, "a pinch of \(scale) from \(before)% ended at \(after)%")
+            XCTAssertGreaterThanOrEqual(Double(after), Double(before) * (1 + (scale - 1) * 0.5), "pinch of \(scale)")
+        }
+        screenshot(app, "pinched")
+    }
+
     func testSearchFindsMessages() {
         let app = launch()
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
