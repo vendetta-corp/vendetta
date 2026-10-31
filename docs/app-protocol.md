@@ -317,20 +317,23 @@ draw: every live agent as a window, in one frame per project, positions and
 sizes in terminal cells. `{as_of_ms, windows, frames}`: windows
 `{key,title,provider,project,state,detail,updated_ms,topic?,conversation_key,parent?,x,y,w,h,terminal,peek?}`,
 `parent` the `key` of the window whose agent launched this one, `terminal`
-whether `screens` has its screen (otherwise show `peek`, as in the overview);
+whether `screens` has its screen, read by its `topic` (without either, show
+`peek`, as in the overview);
 frames `{project,state,x,y,w,h}`, `state` the most urgent of its windows:
 `attention` (a question or approval), `running`, `ready`, or `unknown`. A
 frame is its windows' bounds widened by 2 columns on each side, 3 rows above
 for its header, and 1 below; recompute it the same way while dragging.
 `canvas_move {moves:[{key,x,y}]}` saves where windows were dropped (moving a
 frame moves all its windows) and `canvas_tidy` lays every window out again;
-both reply `{}`. Clients reread `canvas` after their own changes, on `topic`
-events, and every 10 seconds while it shows.
+both reply `{}`, ignoring keys no longer on the board. Clients reread
+`canvas` after their own changes, on `topic` events, and every 10 seconds
+while it shows.
 
 `screens {topics:[{topic,hash?}]}`, at most 24, replies
 `{screens:[{topic,hash?,cols?,rows?,lines?,unavailable?}]}`: each chat's
 visible terminal screen, `lines` rows of runs
-`{t,fg?,bg?,b?,d?,i?,u?,v?}` (text; colors `"0"` to `"15"` from the client's
+`{t,fg?,bg?,b?,d?,i?,u?,v?}` (text, one character per column, a wide
+character once for its two; colors `"0"` to `"15"` from the client's
 palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), without
 `lines` while `hash` is the one sent; `unavailable` is `no_terminal`,
 `not_live`, or `error`. Poll it about once a second for the windows in view.
