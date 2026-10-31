@@ -13,7 +13,8 @@ messaging is explicitly configured.
 - `src/server.rs`: the chooser's connection to the worker's control socket.
 - `src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
-- `src/overview.rs` and `src/overview_ui.rs`: the worker's `overview` snapshot every client renders, and the chooser's overview screen (`w`, or `--overview` from tmux's Alt+w).
+- `src/overview.rs` and `src/overview_ui.rs`: the worker's `overview` snapshot every client renders, and the chooser's overview screen (`w`, or `--overview` from tmux's Alt+w): the canvas with a side panel of what needs the owner, comes up, and ended, or that list alone when compact.
+- `src/canvas.rs` and `src/canvas_ui.rs`: the worker's `canvas` layout, and the chooser's board: frames, windows with their panes' live terminals, launch lines, zoom, minimap, selection by direction, and moves.
 - `src/host.rs`: the `Host` trait, everything the core asks of a terminal host: panes, project sessions, capture, pinned input, and placing a launch; tmux implements it. `Control` and schedule dispatch use only this.
 - `src/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `crates/tmux`: the `muxscope-tmux` crate, the tmux host: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
