@@ -184,6 +184,47 @@ final class CanvasTreeTests: XCTestCase {
     }
 }
 
+final class ChatMenuTests: XCTestCase {
+    func testAWindowsMenuPutsInterruptFirstThenTheChatListsActions() {
+        let running = Topic(id: "t", title: "Fix", state: .running)
+        XCTAssertEqual(
+            ChatAction.menu(for: running, interrupt: true, pinned: false),
+            [[.interrupt], [.voiceNote, .pin, .status, .terminal, .rename, .picture, .stop, .delete]])
+        XCTAssertTrue(ChatAction.enabled(.interrupt, topic: running, interrupting: false))
+        // Only once until the server answers.
+        XCTAssertFalse(ChatAction.enabled(.interrupt, topic: running, interrupting: true))
+        // The chat list has no Interrupt.
+        XCTAssertEqual(ChatAction.menu(for: running, interrupt: false, pinned: true).first?.first, .voiceNote)
+    }
+
+    func testAnIdleWindowCannotBeInterruptedAndTheMasterIsNeverRenamedOrDeleted() {
+        let idle = Topic(id: "m", title: "Master", state: .idle, master: true)
+        let menu = ChatAction.menu(for: idle, interrupt: true, pinned: true)
+        XCTAssertEqual(menu, [[.interrupt], [.voiceNote, .unpin, .status, .terminal, .picture, .stop]])
+        XCTAssertFalse(ChatAction.enabled(.interrupt, topic: idle, interrupting: false))
+        XCTAssertTrue(menu.joined().filter { $0 != .interrupt }.allSatisfy { ChatAction.enabled($0, topic: idle, interrupting: false) })
+        // An exited agent is not stopped.
+        let exited = Topic(id: "x", title: "Done", state: .exited)
+        XCTAssertFalse(ChatAction.menu(for: exited, interrupt: true, pinned: false).joined().contains(.stop))
+        XCTAssertEqual(ChatAction.allCases.filter(\.destructive), [.stop, .delete])
+    }
+
+    func testAPressFindsTheWindowUnderItButNotAHeaderOrTheBoard() {
+        let canvas = board([window("a", "p", 2, 3), window("b", "p", 50, 3)])
+        let camera = CanvasCamera(x: 0, y: 0, zoom: 1)
+        let labels = [(project: "p", rect: CanvasRect(x: 16, y: 10, w: 100, h: 30))]
+        let at = { (x: Double, y: Double) in
+            CanvasLayout.window(at: CanvasPoint(x: x, y: y), canvas: canvas, camera: camera, labels: labels)?.key
+        }
+        XCTAssertEqual(at(200, 60), "a")
+        XCTAssertEqual(at(200, 300), "a")
+        XCTAssertEqual(at(450, 300), "b")
+        XCTAssertEqual(at(1035, 60), "b")
+        XCTAssertNil(at(20, 20))
+        XCTAssertNil(at(2000, 60))
+    }
+}
+
 final class CanvasCameraTests: XCTestCase {
     func testFitCentresEverythingAndNeverZoomsPastItsLimit() {
         let content = CanvasRect(x: 100, y: 50, w: 2000, h: 1000)

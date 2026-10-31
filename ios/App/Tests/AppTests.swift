@@ -373,6 +373,33 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(master.screen)
     }
 
+    func testALongPressedWindowsMenuIsItsChatMenuWithInterruptFirst() throws {
+        func titles(_ menu: UIMenu) -> [[String]] {
+            menu.children.compactMap { $0 as? UIMenu }.map { $0.children.compactMap { ($0 as? UIAction)?.title } }
+        }
+        func action(_ menu: UIMenu, _ title: String) -> UIAction? {
+            menu.children.compactMap { $0 as? UIMenu }.flatMap(\.children).compactMap { $0 as? UIAction }.first { $0.title == title }
+        }
+        let running = Topic(id: "t-running", title: "Fix flaky tests", state: .running)
+        let menu = ChatAction.uiMenu(for: running, title: "Fix flaky tests", interrupt: true, pinned: false, interrupting: false) { _ in }
+        XCTAssertEqual(menu.title, "Fix flaky tests")
+        XCTAssertEqual(
+            titles(menu),
+            [["Interrupt"], ["Send Voice Note", "Pin", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+        XCTAssertFalse(try XCTUnwrap(action(menu, "Interrupt")).attributes.contains(.disabled))
+        XCTAssertTrue(try XCTUnwrap(action(menu, "Stop Agent")).attributes.contains(.destructive))
+        XCTAssertTrue(try XCTUnwrap(action(menu, "Delete Agent…")).attributes.contains(.destructive))
+        XCTAssertFalse(try XCTUnwrap(action(menu, "Pin")).attributes.contains(.destructive))
+        // While its interrupt is out, a second one can't be chosen.
+        let busy = ChatAction.uiMenu(for: running, title: "Fix flaky tests", interrupt: true, pinned: false, interrupting: true) { _ in }
+        XCTAssertTrue(try XCTUnwrap(action(busy, "Interrupt")).attributes.contains(.disabled))
+        // An idle Master: nothing to interrupt, unpin, and no rename or delete.
+        let master = Topic(id: "t-master", title: "Master", state: .idle, master: true)
+        let idle = ChatAction.uiMenu(for: master, title: "Master", interrupt: true, pinned: true, interrupting: false) { _ in }
+        XCTAssertEqual(titles(idle), [["Interrupt"], ["Send Voice Note", "Unpin", "Check Status", "View Terminal", "Change Picture…", "Stop Agent"]])
+        XCTAssertTrue(try XCTUnwrap(action(idle, "Interrupt")).attributes.contains(.disabled))
+    }
+
     func testHistoryPersistsAcrossLaunches() async {
         let first = model()
         first.start()
