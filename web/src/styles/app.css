@@ -4896,6 +4896,17 @@ html.on-canvas body,
 .canvas__minimap svg {
   display: block;
 }
+/* A project color in its menu: a dot, ticked when it is the project's. */
+.swatch-dot {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-ink) 18%, transparent);
+  color: var(--color-paper);
+}
 .canvas-map__frame {
   fill: color-mix(in oklab, var(--project) 28%, transparent);
   stroke: var(--project);

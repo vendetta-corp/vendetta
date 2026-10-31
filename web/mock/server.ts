@@ -1565,6 +1565,13 @@ function handle(ws: any, frame: J) {
           move(moves, frame.args?.sizes);
           return ok({});
         }
+        case "canvas_color": {
+          // As the worker: a live project's color, kept from then on.
+          const { project, color } = frame.args ?? {};
+          if (typeof project !== "string" || !Number.isInteger(color) || color < 0 || color > 11) return fail("canvas_color needs a project and a color from 0 to 11");
+          if (canvasWindows().some((w) => w.project === project)) colors[project] = color;
+          return ok({});
+        }
         case "canvas_tidy":
           tidy();
           return ok({});
