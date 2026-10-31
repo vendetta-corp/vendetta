@@ -20,6 +20,7 @@
 		444EDC4610AA1D2D2900127F /* HomeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */; };
 		459C780CC8CF9D334D81A5A5 /* PinnedPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46EE59086ED1CC3104401589 /* PinnedPages.swift */; };
 		4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56923ECE9202866D0A11B2 /* TopicListView.swift */; };
+		4EE376C704F3FBAC2AB23258 /* Rasters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E3762A656E51478697BC4D6 /* Rasters.swift */; };
 		54C76DE2E76098C26335CEE1 /* Accent.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE13AC499B1CAECEC4FE969 /* Accent.swift */; };
 		554F2AEF051209AFCC9B6DD7 /* LinkText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE12EAEF2AE27DD2C2204438 /* LinkText.swift */; };
 		55DCD2CA5399BA28E8698BEB /* AlertViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4F47FD6EE4003A43FADCF9 /* AlertViews.swift */; };
@@ -94,6 +95,7 @@
 		8896837EDC557B6434599A82 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		8BB234EE78110DE86A8B0099 /* SchedulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchedulesView.swift; sourceTree = "<group>"; };
 		8D00547046B8ED7E12A7F0F9 /* PageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageViews.swift; sourceTree = "<group>"; };
+		8E3762A656E51478697BC4D6 /* Rasters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Rasters.swift; sourceTree = "<group>"; };
 		9C431E702A970E67C0343002 /* MuxscopeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MuxscopeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A22EA8D1B019467094777513 /* Speech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speech.swift; sourceTree = "<group>"; };
 		A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
@@ -237,6 +239,7 @@
 				501EA88741B3CE4CC419D329 /* AppModel.swift */,
 				46AFF7C462168BABA2843C9E /* Media.swift */,
 				FC0397985142518243B94E0C /* Pages.swift */,
+				8E3762A656E51478697BC4D6 /* Rasters.swift */,
 				4AD141AA9A56096CA2DEFAB1 /* Screens.swift */,
 				A22EA8D1B019467094777513 /* Speech.swift */,
 				1B25F514E3E9B7F424CBCC9D /* Storage.swift */,
@@ -394,6 +397,7 @@
 				459C780CC8CF9D334D81A5A5 /* PinnedPages.swift in Sources */,
 				3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */,
 				C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */,
+				4EE376C704F3FBAC2AB23258 /* Rasters.swift in Sources */,
 				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,
 				F0ED8603FA8E0F68E7C72933 /* SchedulesView.swift in Sources */,
 				61569E766B5D0B863B204FFC /* Screens.swift in Sources */,

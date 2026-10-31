@@ -508,6 +508,18 @@ final class CanvasLayoutTests: XCTestCase {
         XCTAssertEqual(WireCanvasSize(key: "k", h: 33).json, ["key": "k", "h": 33])
     }
 
+    func testChatPicturesAreDrawnAtTwoZoomsAndNeverEnlarged() throws {
+        for zoom in [0.09, 0.2, 0.4, 0.41, 0.71, 1.0, 1.1] {
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(CanvasLayout.pictureZoom(zoom)), zoom, "\(zoom)")
+        }
+        // A pinch within either range reuses its picture.
+        XCTAssertEqual(CanvasLayout.pictureZoom(0.1), CanvasLayout.pictureZoom(0.4))
+        XCTAssertEqual(CanvasLayout.pictureZoom(0.5), CanvasLayout.pictureZoom(1.1))
+        XCTAssertNotEqual(CanvasLayout.pictureZoom(0.4), CanvasLayout.pictureZoom(0.5))
+        XCTAssertNil(CanvasLayout.pictureZoom(1.5))
+        XCTAssertNil(CanvasLayout.pictureZoom(0))
+    }
+
     func testOnlyWindowsNearTheViewAndBigEnoughAreDrawnToBeRead() {
         let near = window("a", "p", 0, 0)
         let far = window("b", "p", 1000, 0)
