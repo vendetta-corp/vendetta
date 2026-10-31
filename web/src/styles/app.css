@@ -4596,28 +4596,34 @@ a.overview__item:hover {
 .canvas__tree {
   opacity: 0.5;
 }
-/* 2 pixels on screen at any zoom: Chrome scales a non-scaling stroke with the board's CSS transform anyway. */
+/*
+ * The board's lines keep their size on screen at any zoom through `--px`, screen
+ * pixels per board pixel: Chrome scales a non-scaling stroke with the board's
+ * CSS transform anyway. The tree's are 2 pixels.
+ */
 .canvas-tree {
   fill: none;
   stroke: var(--project);
   stroke-width: calc(2px * var(--px, 1));
   stroke-linejoin: round;
 }
+/* Launch lines are 1.75 pixels with 7-pixel dots at their ends; a selected window's are brighter and heavier. */
 .canvas-edge path {
   fill: none;
   stroke: var(--canvas-edge);
-  stroke-width: 1.75;
-  vector-effect: non-scaling-stroke;
+  stroke-width: calc(1.75px * var(--px, 1));
 }
 .canvas-edge circle {
   fill: var(--canvas-edge);
+  r: calc(3.5px * var(--px, 1));
 }
 .canvas-edge.is-selected path {
   stroke: var(--color-accent);
-  stroke-width: 2.5;
+  stroke-width: calc(2.5px * var(--px, 1));
 }
 .canvas-edge.is-selected circle {
   fill: var(--color-accent);
+  r: calc(4.5px * var(--px, 1));
 }
 .canvas-window {
   position: absolute;
