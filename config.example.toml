@@ -443,7 +443,7 @@ new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confir
 quit = ["q"]
 abort = ["Ctrl+c"]
 # The overview's board only. These may reuse a tree-only key, never one the
-# overview also takes, such as arrows, Enter, Esc, Tab, g, S, x, s, or ?.
+# overview also takes, such as arrows, Enter, Esc, Tab, g, S, x, R, s, or ?.
 pan_left = ["Shift+Left", "H"]
 pan_down = ["Shift+Down", "J"]
 pan_up = ["Shift+Up", "K"]
@@ -458,3 +458,5 @@ undo = ["u"] # your last move or tidy
 redo = ["U", "Ctrl+r"]
 panel = ["o"] # side panel: needs you, coming up, today, recently ended
 prompt = ["i"] # message the selected agent
+actions = ["a", "Menu", "Shift+F10"] # the selected window's actions menu; right-click a window for it too
+interrupt = [] # end the selected agent's running turn; also in its actions menu

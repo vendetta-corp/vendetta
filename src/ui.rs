@@ -1116,9 +1116,9 @@ impl App {
         }
     }
 
-    /// The tree's stop, close, or schedule for the overview's selected agent,
-    /// selected in the tree and confirmed over the overview; an ended
-    /// conversation's close deletes it from the history, as there.
+    /// The tree's stop, close, rename, or schedule for the overview's
+    /// selected agent, selected in the tree and confirmed over the overview;
+    /// an ended conversation's close deletes it from the history, as there.
     fn overview_action(
         &mut self,
         action: Action,
@@ -1199,6 +1199,14 @@ impl App {
                 self.tags = tags;
             }
             Action::Schedule => self.open_schedules(socket),
+            // The agent's own name, which every app shows.
+            Action::Rename => match self.name_subject() {
+                Some((key, input)) => self.mode = Mode::Name { key, input },
+                None => {
+                    self.error =
+                        "Its pane shows more than one agent; rename it from the tree.".into()
+                }
+            },
             _ => {}
         }
     }
@@ -2707,7 +2715,8 @@ impl App {
             );
             // Typing needs the terminal on screen, as in the tree's preview.
             self.preview_area = screen.terminal_area();
-            // Its agents' close and stop confirm over it.
+            // Its agents' close and stop confirm over it, and a rename asks
+            // for the name there.
             match &self.mode {
                 Mode::Kill { deletion } => {
                     let deletion = deletion.clone();
@@ -2717,6 +2726,7 @@ impl App {
                     let targets = targets.clone();
                     self.draw_stop(frame, &targets);
                 }
+                Mode::Name { .. } => self.draw_name(frame),
                 _ => {}
             }
             return;
@@ -3434,9 +3444,7 @@ impl App {
                 let title = self.rename_subject().map_or_else(|| "Rename".to_owned(), |(subject, _)| format!("Rename {subject}"));
                 self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
             }
-            Mode::Name { input, .. } => {
-                self.overlay(frame, "Rename agent", format!("{input}█\nEvery app shows this name; saved empty, the agent's own title returns.\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
-            }
+            Mode::Name { .. } => self.draw_name(frame),
             Mode::Kill { deletion } => {
                 let deletion = deletion.clone();
                 self.draw_deletion(frame, &deletion);
@@ -3595,6 +3603,20 @@ impl App {
                 .map(|line| Line::styled(line.to_owned(), Style::default().fg(MUTED))),
         );
         Text::from(lines)
+    }
+
+    /// The agent's new name being typed, over the tree or the overview.
+    fn draw_name(&mut self, frame: &mut Frame) {
+        let Mode::Name { input, .. } = &self.mode else {
+            return;
+        };
+        let text = format!(
+            "{input}█\nEvery app shows this name; saved empty, the agent's own title returns.\n{} saves · {} clears · {} cancels",
+            self.config.keys.label(Action::Confirm),
+            self.config.keys.label(Action::ClearInput),
+            self.config.keys.label(Action::Cancel)
+        );
+        self.overlay(frame, "Rename agent", text, 78);
     }
 
     fn overlay<'a>(
@@ -4297,39 +4319,45 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 }
                 continue;
             }
-            // A close or stop confirmation over the overview takes its keys,
-            // as its agent's terminal does while typing into it.
+            // A close, stop, or rename over the overview takes its keys, as
+            // its agent's terminal does while typing into it.
             if let Some(screen) = &mut app.overview
                 && app.schedule_manager.is_none()
                 && app.interaction.is_none()
-                && !matches!(app.mode, Mode::Kill { .. } | Mode::Stop(_))
+                && !matches!(
+                    app.mode,
+                    Mode::Kill { .. } | Mode::Stop(_) | Mode::Name { .. }
+                )
             {
-                if let Event::Mouse(mouse) = event {
-                    screen.mouse(mouse);
-                } else if let Event::Paste(text) = &event {
-                    screen.paste(text);
-                } else if let Event::Key(key) = event
-                    && key.kind != KeyEventKind::Release
-                {
-                    if app.config.keys.board_action(key) == Some(Action::Abort) {
-                        return Ok(None);
+                let outcome = match event {
+                    Event::Mouse(mouse) => screen.mouse(mouse),
+                    Event::Paste(text) => {
+                        screen.paste(&text);
+                        crate::overview_ui::Outcome::Stay
                     }
-                    app.error.clear();
-                    app.notice.clear();
-                    match screen.key(key, &app.config.keys) {
-                        crate::overview_ui::Outcome::Stay => {}
-                        crate::overview_ui::Outcome::Close if screen.standalone => return Ok(None),
-                        crate::overview_ui::Outcome::Close => app.overview = None,
-                        crate::overview_ui::Outcome::Open(entry) => {
-                            if let Some(target) = app.open_overview(entry, &tmux) {
-                                return Ok(Some(target));
-                            }
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        if app.config.keys.board_action(key) == Some(Action::Abort) {
+                            return Ok(None);
                         }
-                        crate::overview_ui::Outcome::Act(action, entry) => {
-                            app.overview_action(action, entry, &tmux.socket)
-                        }
-                        crate::overview_ui::Outcome::Type => app.overview_type(),
+                        app.error.clear();
+                        app.notice.clear();
+                        screen.key(key, &app.config.keys)
                     }
+                    _ => crate::overview_ui::Outcome::Stay,
+                };
+                match outcome {
+                    crate::overview_ui::Outcome::Stay => {}
+                    crate::overview_ui::Outcome::Close if screen.standalone => return Ok(None),
+                    crate::overview_ui::Outcome::Close => app.overview = None,
+                    crate::overview_ui::Outcome::Open(entry) => {
+                        if let Some(target) = app.open_overview(entry, &tmux) {
+                            return Ok(Some(target));
+                        }
+                    }
+                    crate::overview_ui::Outcome::Act(action, entry) => {
+                        app.overview_action(action, entry, &tmux.socket)
+                    }
+                    crate::overview_ui::Outcome::Type => app.overview_type(),
                 }
                 continue;
             }
@@ -5546,7 +5574,7 @@ mod tests {
         );
         assert_eq!(app.tags, tagged, "tags are kept");
         app.mode = Mode::Normal;
-        app.overview_action(Action::Close, entry, socket);
+        app.overview_action(Action::Close, entry.clone(), socket);
         let Mode::Kill { deletion } = &app.mode else {
             panic!("no close confirmation: {}", app.error)
         };
@@ -5557,6 +5585,18 @@ mod tests {
                 .filter(|other| other.id != pane.id)
                 .all(|other| !Deletion::contains(&deletion.targets, other))
         );
+        app.mode = Mode::Normal;
+        // Rename asks for the agent's own name, starting from its title.
+        app.overview_action(Action::Rename, entry, socket);
+        let Mode::Name { key, input } = &app.mode else {
+            panic!("no rename: {}", app.error)
+        };
+        let agent = &pane.agents[0];
+        assert_eq!(
+            *key,
+            crate::names::key(agent.provider, agent.pid, &agent.session_id)
+        );
+        assert_eq!(*input, agent.title);
         app.mode = Mode::Normal;
         let gone = crate::overview_ui::Entry::Agent {
             pid: 1,

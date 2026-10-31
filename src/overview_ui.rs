@@ -53,7 +53,7 @@ pub(crate) enum Outcome {
     Stay,
     Close,
     Open(Entry),
-    /// The tree's stop, close, or schedule for this entry.
+    /// The tree's stop, close, rename, or schedule for this entry.
     Act(Action, Entry),
     /// Type into the selected window's terminal.
     Type,
@@ -88,10 +88,13 @@ impl Worker {
                 .map_err(|error| format!("{error:#}")),
             #[cfg(test)]
             Self::Log(log, agents) => {
-                log.lock().unwrap().push((method.to_owned(), params));
+                log.lock()
+                    .unwrap()
+                    .push((method.to_owned(), params.clone()));
                 Ok(match method {
                     "list_agents" => agents.clone(),
                     "send_message" => json!({"submitted": true}),
+                    "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
                     _ => json!({}),
                 })
             }
@@ -107,6 +110,76 @@ struct Prompt {
     text: String,
     /// Sent and waiting for the worker; nothing more is typed or sent.
     sending: Option<mpsc::Receiver<Result<String, (String, bool)>>>,
+}
+
+/// The live agent the owner acts on, as the board or the list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Chosen {
+    process_key: String,
+    pid: u32,
+    title: String,
+    /// Its overview state, as `running` or `idle`.
+    state: String,
+    /// Its tmux pane, or empty outside tmux.
+    pane: String,
+}
+
+/// A window's actions, in the apps' order with Interrupt first, and what
+/// each says. Each is the overview's own key's action, so it does what that
+/// key does.
+const MENU: [(Action, &str); 8] = [
+    (Action::Interrupt, "Interrupt"),
+    (Action::Confirm, "Open its pane"),
+    (Action::Prompt, "Message"),
+    (Action::PreviewEnter, "Type into its terminal"),
+    (Action::Rename, "Rename"),
+    (Action::Schedule, "Schedule"),
+    (Action::Stop, "Stop"),
+    (Action::Close, "Close its terminal"),
+];
+
+/// The actions menu's items for an agent in overview `state`, with a tmux
+/// pane or not, on the board or the compact list: each with its label and
+/// whether it can act. Interrupt only while it runs, as in the apps, and
+/// typing only into a pane on the board.
+pub(crate) fn menu_items(
+    state: &str,
+    pane: bool,
+    board: bool,
+) -> Vec<(Action, &'static str, bool)> {
+    MENU.iter()
+        .map(|&(action, label)| {
+            let enabled = match action {
+                Action::Interrupt => state == "running",
+                Action::PreviewEnter => pane && board,
+                _ => true,
+            };
+            (action, label, enabled)
+        })
+        .collect()
+}
+
+/// The menu's rows, each an item's index or `None` for a separator: after
+/// Interrupt, and before Stop and Close, as the apps part them.
+fn menu_rows() -> Vec<Option<usize>> {
+    MENU.iter()
+        .enumerate()
+        .flat_map(|(index, (action, _))| {
+            let part = matches!(action, Action::Confirm | Action::Stop);
+            part.then_some(None).into_iter().chain([Some(index)])
+        })
+        .collect()
+}
+
+/// The actions menu for one live agent, which closes when another takes
+/// its place.
+struct Menu {
+    process_key: String,
+    pid: u32,
+    /// The item Enter picks.
+    selected: usize,
+    /// Opened by a right-click here; otherwise beside the window.
+    at: Option<(u16, u16)>,
 }
 
 /// The panes to capture, by pane ID, and how often.
@@ -146,6 +219,12 @@ pub(crate) struct Screen {
     /// The owner showed or hid the panel; otherwise it follows the width.
     panel: Option<bool>,
     prompt: Option<Prompt>,
+    /// A window's actions menu.
+    menu: Option<Menu>,
+    /// Where the menu's rows were last drawn.
+    menu_area: Cell<Rect>,
+    /// An interrupt sent and waiting for the worker.
+    interrupting: Option<mpsc::Receiver<Result<String, String>>>,
     /// Asking whether to tidy the board.
     tidy: bool,
     help: bool,
@@ -215,6 +294,9 @@ impl Screen {
             focus: Focus::Board,
             panel: None,
             prompt: None,
+            menu: None,
+            menu_area: Cell::default(),
+            interrupting: None,
             tidy: false,
             help: false,
             saving: Vec::new(),
@@ -301,6 +383,22 @@ impl Screen {
                 self.status = Some((error, true));
             }
             None => {}
+        }
+        match self.interrupting.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(result)) => {
+                self.interrupting = None;
+                self.status = Some(match result {
+                    Ok(notice) => (notice, false),
+                    Err(error) => (error, true),
+                });
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.interrupting = None,
+            _ => {}
+        }
+        // A menu never acts for an agent that took its window's place.
+        if self.menu.is_some() && self.menu_agent().is_none() {
+            self.menu = None;
+            self.status = Some(("That agent is gone; its actions menu closed.".into(), true));
         }
     }
 
@@ -447,8 +545,8 @@ impl Screen {
         })
     }
 
-    /// The selected live agent's process, pid, and title, for a message.
-    fn recipient(&self) -> Option<(String, u32, String)> {
+    /// The selected live agent: the board's window, or the list's entry.
+    fn chosen(&self) -> Option<Chosen> {
         if self.listing() {
             let (_, agent) = self.listed().into_iter().nth(self.selected)?;
             let agent = agent?;
@@ -458,18 +556,190 @@ impl Screen {
                 ),
                 title => title,
             };
-            return Some((
-                text(&agent["process_key"]).to_owned(),
-                agent["pid"].as_u64().unwrap_or_default() as u32,
-                title.to_owned(),
-            ));
+            return Some(Chosen {
+                process_key: text(&agent["process_key"]).to_owned(),
+                pid: agent["pid"].as_u64().unwrap_or_default() as u32,
+                title: title.to_owned(),
+                state: text(&agent["state"]).to_owned(),
+                pane: text(&agent["pane"]).to_owned(),
+            });
         }
         let window = self.canvas.selected()?;
-        Some((
-            window.process_key.clone(),
-            window.pid,
-            window.name().to_owned(),
-        ))
+        Some(Chosen {
+            process_key: window.process_key.clone(),
+            pid: window.pid,
+            title: window.name().to_owned(),
+            state: window.state.clone(),
+            pane: window.pane.clone(),
+        })
+    }
+
+    /// The selected live agent's process, pid, and title, for a message.
+    fn recipient(&self) -> Option<(String, u32, String)> {
+        self.chosen()
+            .map(|agent| (agent.process_key, agent.pid, agent.title))
+    }
+
+    /// The open menu's agent, while it is still the one selected.
+    fn menu_agent(&self) -> Option<Chosen> {
+        let menu = self.menu.as_ref()?;
+        self.chosen()
+            .filter(|agent| agent.process_key == menu.process_key && agent.pid == menu.pid)
+    }
+
+    /// Opens the actions menu for the selected live agent, at a right-click
+    /// or beside its window, with Open picked.
+    fn open_menu(&mut self, at: Option<(u16, u16)>) {
+        match self.chosen() {
+            Some(agent) => {
+                self.menu = Some(Menu {
+                    process_key: agent.process_key,
+                    pid: agent.pid,
+                    selected: MENU
+                        .iter()
+                        .position(|(action, _)| *action == Action::Confirm)
+                        .unwrap_or_default(),
+                    at,
+                })
+            }
+            None => self.status = Some(("Select a live agent for its actions.".into(), true)),
+        }
+    }
+
+    /// Arrows move between the items that can act, Enter picks one, each
+    /// item's own key picks it, and Esc closes the menu.
+    fn menu_key(&mut self, action: Option<Action>) -> Outcome {
+        let Some(agent) = self.menu_agent() else {
+            self.menu = None;
+            return Outcome::Stay;
+        };
+        let items = menu_items(&agent.state, !agent.pane.is_empty(), !self.compact());
+        let Some(menu) = &mut self.menu else {
+            return Outcome::Stay;
+        };
+        let count = items.len();
+        let enabled: Vec<usize> = (0..count).filter(|&index| items[index].2).collect();
+        // The nearest item that can act, that way, wrapping around.
+        let step = |from: usize, forward: bool| {
+            (1..=count)
+                .map(|offset| {
+                    if forward {
+                        (from + offset) % count
+                    } else {
+                        (from + count - offset) % count
+                    }
+                })
+                .find(|index| items[*index].2)
+                .unwrap_or(from)
+        };
+        match action {
+            Some(Action::Cancel | Action::Quit | Action::Actions) => self.menu = None,
+            Some(Action::Down | Action::NextProject) => menu.selected = step(menu.selected, true),
+            Some(Action::Up | Action::PreviousProject) => {
+                menu.selected = step(menu.selected, false)
+            }
+            Some(Action::First) => menu.selected = enabled.first().copied().unwrap_or(0),
+            Some(Action::Last) => menu.selected = enabled.last().copied().unwrap_or(0),
+            Some(Action::Confirm) => {
+                let picked = items[menu.selected.min(count - 1)].0;
+                return self.pick(picked);
+            }
+            Some(action) if items.iter().any(|item| item.0 == action) => {
+                return self.pick(action);
+            }
+            _ => {}
+        }
+        Outcome::Stay
+    }
+
+    /// Closes the menu and does what the item's own key does: the menu
+    /// itself sends nothing.
+    fn pick(&mut self, action: Action) -> Outcome {
+        self.menu = None;
+        self.act(action)
+    }
+
+    /// What the overview's keys do for the selected agent: open, message,
+    /// type, interrupt, and the tree's stop, close, rename, and schedule.
+    fn act(&mut self, action: Action) -> Outcome {
+        match action {
+            Action::Prompt => match self.recipient() {
+                Some((process_key, pid, title)) => {
+                    self.prompt = Some(Prompt {
+                        process_key,
+                        pid,
+                        title,
+                        text: String::new(),
+                        sending: None,
+                    })
+                }
+                None => self.status = Some(("Select a live agent to message.".into(), true)),
+            },
+            Action::Interrupt => self.interrupt(),
+            Action::Stop | Action::Close | Action::Rename | Action::Schedule => {
+                if let Some(entry) = self.target() {
+                    return Outcome::Act(action, entry);
+                }
+            }
+            Action::PreviewEnter => {
+                if self.listing() {
+                    self.follow_list();
+                }
+                if self.compact() || self.typing_target().is_none() {
+                    self.status = Some((
+                        "Select a window on the board whose agent runs in a tmux pane.".into(),
+                        true,
+                    ));
+                    return Outcome::Stay;
+                }
+                self.focus = Focus::Board;
+                // Typing needs the terminal at full size.
+                if self.canvas.zoom() < 1.0 {
+                    self.canvas.full_size();
+                } else {
+                    self.canvas.reveal();
+                }
+                return Outcome::Type;
+            }
+            Action::Confirm => {
+                if let Some(entry) = self.target() {
+                    return Outcome::Open(entry);
+                }
+            }
+            _ => {}
+        }
+        Outcome::Stay
+    }
+
+    /// Asks the worker to end the selected agent's running turn. Only while
+    /// it runs: idle, or with a question or approval, nothing is sent.
+    fn interrupt(&mut self) {
+        let Some(agent) = self.chosen() else {
+            self.status = Some(("Select a live agent to interrupt.".into(), true));
+            return;
+        };
+        if agent.state != "running" {
+            self.status = Some((
+                format!("{} isn't working on a turn; nothing was sent.", agent.title),
+                true,
+            ));
+            return;
+        }
+        if self.interrupting.is_some() {
+            return;
+        }
+        let worker = self.worker.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.status = Some((format!("Interrupting {}…", agent.title), false));
+        std::thread::spawn(move || {
+            let _ = sender.send(interrupt(
+                &worker,
+                &agent.process_key,
+                agent.pid,
+                &agent.title,
+            ));
+        });
+        self.interrupting = Some(receiver);
     }
 
     /// The board follows the list to the selected live agent's window.
@@ -557,9 +827,13 @@ impl Screen {
             self.move_key(action);
             return Outcome::Stay;
         }
+        if self.menu.is_some() {
+            return self.menu_key(action);
+        }
         match action {
             Some(Action::Cancel | Action::Quit | Action::Overview) => return Outcome::Close,
             Some(Action::Help) => self.help = true,
+            Some(Action::Actions) => self.open_menu(None),
             Some(Action::Panel) if !self.compact() => {
                 let shown = !self.shown.get().list.is_empty();
                 self.panel = Some(!shown);
@@ -573,47 +847,8 @@ impl Screen {
                     Focus::List => Focus::Board,
                 };
             }
-            Some(Action::Prompt) => match self.recipient() {
-                Some((process_key, pid, title)) => {
-                    self.prompt = Some(Prompt {
-                        process_key,
-                        pid,
-                        title,
-                        text: String::new(),
-                        sending: None,
-                    })
-                }
-                None => self.status = Some(("Select a live agent to message.".into(), true)),
-            },
-            Some(action @ (Action::Stop | Action::Close | Action::Schedule)) => {
-                if let Some(entry) = self.target() {
-                    return Outcome::Act(action, entry);
-                }
-            }
-            Some(Action::PreviewEnter) => {
-                if self.listing() {
-                    self.follow_list();
-                }
-                if self.compact() || self.typing_target().is_none() {
-                    self.status = Some((
-                        "Select a window on the board whose agent runs in a tmux pane.".into(),
-                        true,
-                    ));
-                    return Outcome::Stay;
-                }
-                self.focus = Focus::Board;
-                // Typing needs the terminal at full size.
-                if self.canvas.zoom() < 1.0 {
-                    self.canvas.full_size();
-                } else {
-                    self.canvas.reveal();
-                }
-                return Outcome::Type;
-            }
-            Some(Action::Confirm) => {
-                if let Some(entry) = self.target() {
-                    return Outcome::Open(entry);
-                }
+            Some(action) if MENU.iter().any(|(item, _)| *item == action) => {
+                return self.act(action);
             }
             _ if self.listing() => self.list_key(action),
             _ => self.board_key(action),
@@ -732,14 +967,55 @@ impl Screen {
         }
     }
 
-    /// On the board, as the board takes it; in the list, a click selects
-    /// the entry under it and the wheel moves the selection.
-    pub(crate) fn mouse(&mut self, mouse: MouseEvent) {
+    /// A click on an open menu's item picks it, and anywhere else closes
+    /// it. On the board, a right-click on a window opens its actions menu
+    /// there, and the rest is the board's; in the list, a click selects the
+    /// entry under it and the wheel moves the selection.
+    pub(crate) fn mouse(&mut self, mouse: MouseEvent) -> Outcome {
         if self.help || self.tidy || self.prompt.is_some() {
-            return;
+            return Outcome::Stay;
+        }
+        let position = Position::new(mouse.column, mouse.row);
+        if self.menu.is_some() {
+            let rows = self.menu_area.get();
+            let outer = Rect::new(
+                rows.x.saturating_sub(1),
+                rows.y.saturating_sub(1),
+                rows.width + 2,
+                rows.height + 2,
+            );
+            // The item under the pointer, when it can act.
+            let item = rows
+                .contains(position)
+                .then(|| menu_rows().get(usize::from(mouse.row - rows.y)).copied())
+                .flatten()
+                .flatten()
+                .filter(|&index| {
+                    self.menu_agent().is_some_and(|agent| {
+                        menu_items(&agent.state, !agent.pane.is_empty(), !self.compact())[index].2
+                    })
+                });
+            match (mouse.kind, item) {
+                (MouseEventKind::Moved, Some(index)) => {
+                    if let Some(menu) = &mut self.menu {
+                        menu.selected = index;
+                    }
+                }
+                (MouseEventKind::Down(MouseButton::Left), Some(index)) => {
+                    return self.pick(MENU[index].0);
+                }
+                // Its border, a separator, or an item that cannot act.
+                (MouseEventKind::Down(_), _) if outer.contains(position) => {}
+                // Elsewhere a click closes it; a right-click on a window
+                // goes on to open that window's menu.
+                (MouseEventKind::Down(_), _) => self.menu = None,
+                _ => {}
+            }
+            if self.menu.is_some() || mouse.kind != MouseEventKind::Down(MouseButton::Right) {
+                return Outcome::Stay;
+            }
         }
         let shown = self.shown.get();
-        let position = Position::new(mouse.column, mouse.row);
         let on_board = !shown.compact
             && (shown.board.contains(position)
                 || (self.canvas.dragging()
@@ -748,13 +1024,19 @@ impl Screen {
             if matches!(mouse.kind, MouseEventKind::Down(_)) {
                 self.focus = Focus::Board;
             }
+            if mouse.kind == MouseEventKind::Down(MouseButton::Right) {
+                if self.canvas.context(mouse.column, mouse.row) {
+                    self.open_menu(Some((mouse.column, mouse.row)));
+                }
+                return Outcome::Stay;
+            }
             if let Some(moves) = self.canvas.mouse(mouse) {
                 self.save_moves(moves);
             }
-            return;
+            return Outcome::Stay;
         }
         if !shown.compact && !shown.list.contains(position) {
-            return;
+            return Outcome::Stay;
         }
         let count = self.entries().len();
         match mouse.kind {
@@ -783,9 +1065,10 @@ impl Screen {
                     self.selected = entry;
                 }
             }
-            _ => return,
+            _ => return Outcome::Stay,
         }
         self.follow_list();
+        Outcome::Stay
     }
 
     /// Draws the overview; `typing` says the owner types into the selected
@@ -859,6 +1142,25 @@ impl Screen {
                 prompt,
             );
         }
+        self.menu_area.set(Rect::default());
+        if let (Some(menu), Some(agent)) = (&self.menu, self.menu_agent()) {
+            // Beside its window, as the apps' ⋯ button sits on it.
+            let window = self
+                .canvas
+                .selected()
+                .filter(|window| !compact && window.process_key == agent.process_key)
+                .and_then(|_| self.canvas.selected_area());
+            let rows = draw_menu(
+                frame,
+                keys,
+                menu,
+                &agent,
+                if board.is_empty() { list } else { board },
+                window,
+                !compact,
+            );
+            self.menu_area.set(rows);
+        }
         // A message replaces the hints, never mixes with them.
         let footer = regions[2];
         let message = status
@@ -879,10 +1181,21 @@ impl Screen {
                 };
                 frame.render_widget(dialog::status(&text, tone), footer);
             }
-            None => frame.render_widget(
-                Paragraph::new(dialog::action_hints(keys, &self.hints(typing, listing))),
-                footer,
-            ),
+            None => {
+                // The menu's first key is enough to find it.
+                let hints: Vec<(String, &str)> = self
+                    .hints(typing, listing)
+                    .into_iter()
+                    .map(|(action, label)| {
+                        let key = match action {
+                            Action::Actions => keys.first_label(action),
+                            _ => keys.label(action),
+                        };
+                        (key, label)
+                    })
+                    .collect();
+                frame.render_widget(Paragraph::new(dialog::hints(&hints)), footer)
+            }
         }
         if self.tidy {
             dialog::confirm(
@@ -921,10 +1234,18 @@ impl Screen {
                 (Action::Cancel, "put back"),
             ];
         }
+        if self.menu.is_some() {
+            return vec![
+                (Action::Down, "move"),
+                (Action::Confirm, "choose"),
+                (Action::Cancel, "close"),
+            ];
+        }
         let mut hints = vec![(Action::Confirm, "open")];
         match self.target() {
             Some(Entry::Agent { exited: true, .. }) => hints.push((Action::Close, "delete")),
             Some(Entry::Agent { exited: false, .. }) => {
+                hints.push((Action::Actions, "actions"));
                 hints.push((Action::Prompt, "message"));
                 if !self.compact() {
                     hints.push((Action::PreviewEnter, "type"));
@@ -1094,6 +1415,48 @@ fn deliver(
                 "The worker did not confirm the message, so it may have arrived; it was not sent again: {error}"
             ),
             false,
+        )),
+    }
+}
+
+/// Ends the running turn of the live agent running as `process` through the
+/// worker's `interrupt_agent`, as Escape does in its terminal. The worker's
+/// state is checked first, so an idle agent, a question, or an approval gets
+/// nothing; a refusal sent nothing, and an unconfirmed interrupt is never
+/// sent again.
+fn interrupt(worker: &Worker, process: &str, pid: u32, title: &str) -> Result<String, String> {
+    use muxscope_protocol::InputBlockReason;
+    let refused = |reason: InputBlockReason| format!("Not interrupted: {}", reason.message());
+    let listed = worker
+        .call("list_agents", json!({}))
+        .map_err(|error| format!("Nothing was sent: {error}"))?;
+    let agent = list(&listed["agents"])
+        .iter()
+        .find(|agent| agent["process_key"] == process && agent["pid"] == pid)
+        .ok_or_else(|| format!("{title} is gone; nothing was sent."))?;
+    match text(&agent["state"]) {
+        _ if agent["question_pending"] == true => {
+            return Err(refused(InputBlockReason::QuestionPending));
+        }
+        "running" => {}
+        "approval" => return Err(refused(InputBlockReason::Approval)),
+        "input" => return Err(refused(InputBlockReason::QuestionPending)),
+        _ => return Err(refused(InputBlockReason::NotRunning)),
+    }
+    let id = text(&agent["id"]);
+    match worker.call("interrupt_agent", json!({"id": id})) {
+        Ok(reply) if reply["id"] == id && reply["interrupt_sent"] == true => {
+            Ok(format!("Interrupted {title}."))
+        }
+        Ok(reply) if reply["id"] == id && reply["rejected"] == true => Err(refused(
+            serde_json::from_value(reply["reason"].clone())
+                .unwrap_or(InputBlockReason::Unavailable),
+        )),
+        Ok(_) => Err(format!(
+            "The worker's reply did not say whether {title} was interrupted; it was not sent again."
+        )),
+        Err(error) => Err(format!(
+            "The worker did not confirm the interrupt, so it may have arrived; it was not sent again: {error}"
         )),
     }
 }
@@ -1294,6 +1657,135 @@ fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &Prompt) {
     );
 }
 
+/// A window's actions menu in the dialogs' look: the agent's name over its
+/// items, each with its configured key, those that cannot act dimmed. It
+/// opens at a right-click, else under its window's top-right corner, else
+/// in the middle of `bounds`, and always on screen. Returns where its rows
+/// are.
+fn draw_menu(
+    frame: &mut Frame,
+    keys: &Keys,
+    menu: &Menu,
+    agent: &Chosen,
+    bounds: Rect,
+    window: Option<Rect>,
+    board: bool,
+) -> Rect {
+    let items = menu_items(&agent.state, !agent.pane.is_empty(), board);
+    let shortcuts: Vec<String> = items
+        .iter()
+        .map(|(action, _, _)| keys.label(*action))
+        .collect();
+    let label_width = items
+        .iter()
+        .map(|(_, label, _)| dialog::width(label))
+        .max()
+        .unwrap_or_default();
+    let key_width = shortcuts
+        .iter()
+        .map(|key| dialog::width(key))
+        .max()
+        .unwrap_or_default();
+    let screen = frame.area();
+    // A border, the marker, a label, a gap, a key, and a margin.
+    let fitted = label_width + key_width + 7;
+    let width = (fitted.max((dialog::width(&agent.title) + 6).min(48)) as u16).min(screen.width);
+    let rows = menu_rows();
+    let height = (rows.len() as u16 + 2).min(screen.height);
+    let bounds = if bounds.width >= width && bounds.height >= height {
+        bounds
+    } else {
+        screen
+    };
+    let (x, y) = match (menu.at, window) {
+        // Right of and below the pointer, or flipped to fit.
+        (Some((column, row)), _) => (
+            if column + width <= bounds.right() {
+                column
+            } else {
+                (column + 1).saturating_sub(width)
+            },
+            if row + height <= bounds.bottom() {
+                row
+            } else {
+                (row + 1).saturating_sub(height)
+            },
+        ),
+        (None, Some(window)) => (window.right().saturating_sub(width), window.y + 1),
+        (None, None) => (
+            bounds.x + bounds.width.saturating_sub(width) / 2,
+            bounds.y + bounds.height.saturating_sub(height) / 2,
+        ),
+    };
+    let rect = Rect::new(
+        x.min(bounds.right().saturating_sub(width)).max(bounds.x),
+        y.min(bounds.bottom().saturating_sub(height)).max(bounds.y),
+        width,
+        height,
+    );
+    frame.render_widget(Clear, rect);
+    let title = dialog::head(
+        &dialog::one_line(&agent.title),
+        usize::from(width.saturating_sub(4)),
+    );
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(BLUE))
+        .title(Span::styled(
+            format!(" {title} "),
+            Style::default().fg(BLUE).bold(),
+        ))
+        .style(Style::default().bg(dialog::BG).fg(FG));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let lines: Vec<Line> = rows
+        .iter()
+        .map(|row| {
+            let Some(index) = *row else {
+                return Line::styled(
+                    "─".repeat(usize::from(inner.width)),
+                    Style::default().fg(SURFACE),
+                );
+            };
+            let (action, label, enabled) = items[index];
+            let key = &shortcuts[index];
+            let color = if !enabled {
+                MUTED
+            } else if matches!(action, Action::Stop | Action::Close) {
+                RED
+            } else {
+                FG
+            };
+            let gap = usize::from(inner.width)
+                .saturating_sub(dialog::width(label) + dialog::width(key) + 2)
+                .max(1);
+            let active = index == menu.selected;
+            let line = Line::from(vec![
+                Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE)),
+                Span::styled(label, Style::default().fg(color)),
+                Span::raw(" ".repeat(gap)),
+                Span::styled(
+                    key.clone(),
+                    if enabled {
+                        Style::default().fg(BLUE).bold()
+                    } else {
+                        Style::default().fg(MUTED)
+                    },
+                ),
+                Span::raw(" "),
+            ]);
+            if active {
+                line.style(Style::default().bg(SURFACE))
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+    inner
+}
+
 /// The overview's keys, from the configuration.
 fn draw_help(frame: &mut Frame, keys: &Keys) {
     let mut rows: Vec<(String, &str)> = vec![
@@ -1323,6 +1815,7 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
             keys.label(Action::Close),
             "Close its terminal; delete an ended conversation",
         ),
+        (keys.label(Action::Rename), "Rename the selected agent"),
         (keys.label(Action::Schedule), "Schedule it"),
         (
             keys.label(Action::FocusHistory),
@@ -1354,7 +1847,7 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         .collect();
     lines.push(Line::default());
     lines.push(Line::styled(
-        "Mouse: click selects; drag a title to move its window, a frame's header to move the frame, or the board to pan; the wheel pans, with Ctrl it zooms; click the minimap to look there.",
+        "Mouse: click selects; right-click a window for its actions; drag a title to move its window, a frame's header to move the frame, or the board to pan; the wheel pans, with Ctrl it zooms; click the minimap to look there.",
         Style::default().fg(MUTED),
     ));
     let screen = frame.area();
@@ -1858,7 +2351,10 @@ mod tests {
         let (sender, results) = mpsc::sync_channel(4);
         let (refresh, _requests) = mpsc::sync_channel(1);
         let log = Arc::new(Mutex::new(Vec::new()));
-        let agents = json!({"agents":[{"id":"a1","process_key":"p3","pid":3},{"id":"a2","process_key":"p4","pid":4}]});
+        let agents = json!({"agents":[
+            {"id":"a1","process_key":"p3","pid":3,"state":"input","question_pending":true},
+            {"id":"a2","process_key":"p4","pid":4,"state":"running","question_pending":false},
+        ]});
         let mut screen = Screen::with(results, refresh, Worker::Log(log.clone(), agents), true);
         sender
             .send(Read {
@@ -2063,6 +2559,199 @@ mod tests {
         }
         assert!(screen.prompt.is_none());
         assert_eq!(screen.status, Some(("Sent to Ask.".into(), false)));
+    }
+
+    #[test]
+    fn the_menu_offers_interrupt_only_while_its_agent_runs() {
+        let running = menu_items("running", true, true);
+        assert_eq!(
+            running
+                .iter()
+                .map(|(action, label, _)| (*action, *label))
+                .collect::<Vec<_>>(),
+            [
+                (Action::Interrupt, "Interrupt"),
+                (Action::Confirm, "Open its pane"),
+                (Action::Prompt, "Message"),
+                (Action::PreviewEnter, "Type into its terminal"),
+                (Action::Rename, "Rename"),
+                (Action::Schedule, "Schedule"),
+                (Action::Stop, "Stop"),
+                (Action::Close, "Close its terminal"),
+            ]
+        );
+        assert!(running.iter().all(|(_, _, enabled)| *enabled));
+        // Idle, asking, waiting for an approval, or starting: everything
+        // but Interrupt.
+        for state in ["idle", "question", "approval", "starting", "unknown"] {
+            let items = menu_items(state, true, true);
+            assert!(!items[0].2, "{state}");
+            assert!(items[1..].iter().all(|(_, _, enabled)| *enabled), "{state}");
+        }
+        // Typing needs a pane on the board.
+        assert!(!menu_items("running", false, true)[3].2);
+        assert!(!menu_items("running", true, false)[3].2);
+        // A separator after Interrupt and before Stop, as in the apps.
+        assert_eq!(
+            menu_rows(),
+            [
+                Some(0),
+                None,
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5),
+                None,
+                Some(6),
+                Some(7)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_actions_menu_does_what_each_key_does_and_sends_nothing_itself() {
+        let (mut screen, _, log) = screen();
+        draw(&screen, 140, 40, false);
+        // The question is selected; its menu opens beside its window with
+        // Open picked, each item showing its key.
+        assert!(matches!(
+            press(&mut screen, KeyCode::Char('a')),
+            Outcome::Stay
+        ));
+        let text = draw(&screen, 140, 40, false);
+        for row in [
+            "Interrupt",
+            "Open its pane",
+            "Message",
+            "Type into its terminal   Shift+Enter",
+            "Rename",
+            "Schedule",
+            "Stop",
+            "Close its terminal",
+        ] {
+            assert!(text.contains(row), "{row}\n{text}");
+        }
+        assert!(text.contains("▌Open its pane"), "{text}");
+        assert!(
+            text.contains("Enter\u{a0}choose") && text.contains("Esc\u{a0}close"),
+            "{text}"
+        );
+        // It opens under its window's top-right corner, inside the board.
+        let window = screen.canvas.selected_area().unwrap();
+        let rows = screen.menu_area.get();
+        assert_eq!(rows.right() + 1, window.right(), "{rows:?} {window:?}");
+        assert_eq!(rows.y, window.y + 2, "{rows:?} {window:?}");
+        // Esc closes the menu, not the overview.
+        assert!(matches!(press(&mut screen, KeyCode::Esc), Outcome::Stay));
+        assert!(screen.menu.is_none());
+        // Interrupt cannot act on a question: the arrows pass it by.
+        press(&mut screen, KeyCode::Char('a'));
+        press(&mut screen, KeyCode::Up);
+        assert_eq!(screen.menu.as_ref().unwrap().selected, 7);
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Down);
+        assert_eq!(screen.menu.as_ref().unwrap().selected, 2);
+        // Enter picks Message: the message box, as i opens it.
+        press(&mut screen, KeyCode::Enter);
+        assert!(screen.menu.is_none());
+        assert_eq!(screen.prompt.as_ref().unwrap().title, "Ask");
+        press(&mut screen, KeyCode::Esc);
+        // An item's own key works in the menu: S is the tree's stop.
+        press(&mut screen, KeyCode::Char('a'));
+        assert!(matches!(
+            press(&mut screen, KeyCode::Char('S')),
+            Outcome::Act(Action::Stop, Entry::Agent { pid: 3, .. })
+        ));
+        assert!(screen.menu.is_none());
+        press(&mut screen, KeyCode::Char('a'));
+        assert!(matches!(
+            press(&mut screen, KeyCode::Char('R')),
+            Outcome::Act(Action::Rename, Entry::Agent { pid: 3, .. })
+        ));
+        // A configured interrupt key refuses the question, sending nothing.
+        let keys: Keys = toml::from_str("interrupt = ['I']").unwrap();
+        screen.key(KeyEvent::from(KeyCode::Char('a')), &keys);
+        screen.key(KeyEvent::from(KeyCode::Char('I')), &keys);
+        assert!(screen.menu.is_none());
+        assert_eq!(
+            screen.status,
+            Some((
+                "Ask isn't working on a turn; nothing was sent.".into(),
+                true
+            ))
+        );
+        assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+        // The running agent's Interrupt goes to the worker for its exact id.
+        press(&mut screen, KeyCode::Right);
+        press(&mut screen, KeyCode::Char('a'));
+        press(&mut screen, KeyCode::Up);
+        assert_eq!(screen.menu.as_ref().unwrap().selected, 0);
+        press(&mut screen, KeyCode::Enter);
+        assert_eq!(wait(&log, "interrupt_agent"), json!({"id": "a2"}));
+        for _ in 0..400 {
+            screen.poll();
+            if screen.interrupting.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(screen.status, Some(("Interrupted Work.".into(), false)));
+        let methods: Vec<String> = log.lock().unwrap().iter().map(|(m, _)| m.clone()).collect();
+        assert_eq!(methods, ["list_agents", "interrupt_agent"]);
+    }
+
+    #[test]
+    fn a_right_click_opens_the_menu_of_the_window_under_it() {
+        let (mut screen, _, _) = screen();
+        draw(&screen, 140, 40, false);
+        screen.canvas.select_process("p4");
+        let work = screen.canvas.selected_area().unwrap();
+        screen.canvas.select_process("p3");
+        let click = |kind, column, row| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::empty(),
+        };
+        let (column, row) = (work.x + 4, work.y + 5);
+        screen.mouse(click(MouseEventKind::Down(MouseButton::Right), column, row));
+        assert_eq!(screen.canvas.selected().unwrap().key, "k4");
+        assert_eq!(screen.menu.as_ref().unwrap().process_key, "p4");
+        // At the pointer.
+        let text = draw(&screen, 140, 40, false);
+        let rows = screen.menu_area.get();
+        assert_eq!((rows.x, rows.y), (column + 1, row + 1), "{text}");
+        // Clicking an item picks it.
+        let message = menu_rows().iter().position(|row| *row == Some(2)).unwrap() as u16;
+        screen.mouse(click(
+            MouseEventKind::Down(MouseButton::Left),
+            rows.x + 3,
+            rows.y + message,
+        ));
+        assert!(screen.menu.is_none());
+        assert_eq!(screen.prompt.as_ref().unwrap().title, "Work");
+        press(&mut screen, KeyCode::Esc);
+        // A click beside it closes it; so does a right-click on the empty
+        // board, which opens nothing.
+        screen.mouse(click(MouseEventKind::Down(MouseButton::Right), column, row));
+        draw(&screen, 140, 40, false);
+        assert!(screen.menu.is_some());
+        let board = screen.shown.get().board;
+        let empty = (board.x + 1, board.bottom() - 2);
+        screen.mouse(click(
+            MouseEventKind::Down(MouseButton::Left),
+            empty.0,
+            empty.1,
+        ));
+        assert!(screen.menu.is_none());
+        screen.mouse(click(
+            MouseEventKind::Down(MouseButton::Right),
+            empty.0,
+            empty.1,
+        ));
+        assert!(screen.menu.is_none());
+        assert_eq!(screen.canvas.selected().unwrap().key, "k4");
     }
 
     #[test]
