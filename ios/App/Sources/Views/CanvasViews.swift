@@ -164,6 +164,8 @@ struct BoardSurface: View {
     /// An animated move of the camera, and where it lands.
     @State private var flight: Task<Void, Never>?
     @State private var landing: CanvasCamera?
+    /// A tapped window to bring close once the prompt box it brings up has made room.
+    @State private var focusing: String?
 
     /// Room the toolbar keeps at the bottom when the board fits.
     static let toolbarRoom = 64.0
@@ -291,17 +293,20 @@ struct BoardSurface: View {
         let wider = next.width != size.width
         let shorter = next.height < size.height
         size = next
-        if camera == nil || (fitting && (wider || selected == nil)) {
+        if let key = focusing {
+            focus(on: key)
+        } else if camera == nil || (fitting && (wider || selected == nil)) {
             fitAll()
         } else if shorter {
             reveal()
         }
     }
 
-    /// Pans the selected window up into view when the prompt box or the
-    /// keyboard covers it, keeping its title bar on screen.
+    /// Pans the selected window up into view when the keyboard, or the
+    /// prompt box of a window selected without a tap, covers it, keeping its
+    /// title bar on screen.
     private func reveal() {
-        guard let camera, live == nil, let window = selectedWindow else { return }
+        guard let camera, live == nil, landing == nil, let window = selectedWindow else { return }
         let rect = camera.toScreen(window.cells.points)
         let bottom = size.height - Self.toolbarRoom
         guard rect.maxY > bottom else { return }
@@ -357,6 +362,39 @@ struct BoardSurface: View {
         flight?.cancel()
         flight = nil
         landing = nil
+        focusing = nil
+    }
+
+    /// Selects a tapped window and brings it close: centred in the board's
+    /// visible area, above the toolbar and the prompt box it brings up,
+    /// filling `CanvasCamera.focusShare` of it. With the prompt box already
+    /// up, at once; else once it has made room. A tap on the selected window
+    /// centres it again.
+    private func select(tapped key: String) {
+        let promptShows = selected != nil
+        if selected != key { Haptics.select() }
+        selected = key
+        fitting = false
+        if promptShows {
+            focus(on: key)
+        } else {
+            focusing = key
+            // If the board's size never changes, as beside the lists, it comes close anyway.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                if focusing == key { focus(on: key) }
+            }
+        }
+    }
+
+    private func focus(on key: String) {
+        focusing = nil
+        guard let window = shown.windows.first(where: { $0.key == key }), size.width > 0, size.height > Self.toolbarRoom else {
+            return
+        }
+        let area = CanvasRect(x: 0, y: 0, w: size.width, h: size.height - Self.toolbarRoom)
+        let target = CanvasCamera.focus(on: window.cells.points, in: area)
+        fly(to: target, anchor: CGPoint(x: area.mid.x, y: area.mid.y))
     }
 
     /// Ends any move and drawn-ahead view, so the camera can be set at once.
@@ -365,9 +403,12 @@ struct BoardSurface: View {
         live = nil
     }
 
-    /// Twice as close where the finger is, as in Maps; at the closest, back to everything.
+    /// Twice as close where the finger is, as in Maps, from where a move under
+    /// way lands, as after the first tap of a double tap brought a window
+    /// close; at the closest, back to everything.
     private func zoomIn(at point: CGPoint) {
         guard let current else { return }
+        focusing = nil
         let base = landing ?? current
         if base.atMostZoom {
             guard let fit = fitCamera else { return }
@@ -383,6 +424,7 @@ struct BoardSurface: View {
     /// Half as close around two fingers' midpoint.
     private func zoomOut(at point: CGPoint) {
         guard let current else { return }
+        focusing = nil
         fitting = false
         let at = CanvasPoint(x: point.x, y: point.y)
         fly(to: (landing ?? current).zoomed(by: 0.5, keeping: current.toBoard(at), at: at), anchor: point)
@@ -505,9 +547,9 @@ struct BoardSurface: View {
             tapped: { point in
                 switch hit(point, board) {
                 case .bar(let key), .body(let key), .menu(let key):
-                    if selected != key { Haptics.select() }
-                    selected = key
+                    select(tapped: key)
                 case .board:
+                    focusing = nil
                     selected = nil
                 case .label: break
                 }
