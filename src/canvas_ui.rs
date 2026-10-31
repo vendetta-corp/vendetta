@@ -478,6 +478,15 @@ struct Pending {
     at: Instant,
 }
 
+/// What a right-click on the board is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// A window, now selected.
+    Window,
+    /// A frame's header, by its project.
+    Header(String),
+}
+
 /// Where the minimap was drawn and which board point each cell shows.
 #[derive(Clone, Copy, Debug, Default)]
 struct Map {
@@ -525,6 +534,10 @@ pub(crate) struct Canvas {
     drag: Option<Drag>,
     undo: Vec<Vec<Move>>,
     redo: Vec<Vec<Move>>,
+    /// Project colors applied and not yet on the worker's board, with when.
+    held: HashMap<String, (u8, Instant)>,
+    /// The color picker's choice for a project, while it is open.
+    preview: Option<(String, u8)>,
 }
 
 impl Default for Canvas {
@@ -550,6 +563,8 @@ impl Canvas {
             drag: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            held: HashMap::new(),
+            preview: None,
         }
     }
 
@@ -562,6 +577,13 @@ impl Canvas {
                     && (window.x, window.y) != (pending.x, pending.y)
                     && pending.at.elapsed() < PENDING
             })
+        });
+        self.held.retain(|project, (color, at)| {
+            board
+                .frames
+                .iter()
+                .any(|frame| frame.project == *project && frame.color != *color)
+                && at.elapsed() < PENDING
         });
         self.read = board;
         self.rebuild();
@@ -640,7 +662,7 @@ impl Canvas {
                 projects.push(project);
             }
         }
-        let frames = projects
+        let mut frames: Vec<Group> = projects
             .into_iter()
             .filter_map(|project| {
                 let members = || windows.iter().filter(move |w| w.project == project);
@@ -662,8 +684,50 @@ impl Canvas {
                 })
             })
             .collect();
+        // Colors the owner chose show before the worker's board has them.
+        for frame in &mut frames {
+            if let Some((color, _)) = self.held.get(&frame.project) {
+                frame.color = *color;
+            }
+            if let Some((_, color)) = self
+                .preview
+                .as_ref()
+                .filter(|(project, _)| *project == frame.project)
+            {
+                frame.color = *color;
+            }
+        }
         self.windows = windows;
         self.frames = frames;
+    }
+
+    /// The color a project's frame shows, when it has one.
+    pub(crate) fn color(&self, project: &str) -> Option<u8> {
+        self.frames
+            .iter()
+            .find(|frame| frame.project == project)
+            .map(|frame| frame.color)
+    }
+
+    /// Shows a project's frame in the picker's choice, or with `None` in its
+    /// own color again.
+    pub(crate) fn preview_color(&mut self, preview: Option<(String, u8)>) {
+        self.preview = preview;
+        self.rebuild();
+    }
+
+    /// Shows an applied color until the worker's board has it.
+    pub(crate) fn hold_color(&mut self, project: &str, color: u8) {
+        self.held
+            .insert(project.to_owned(), (color % 12, Instant::now()));
+        self.rebuild();
+    }
+
+    /// The worker refused or may not have saved a project's color: its
+    /// frame shows the worker's again.
+    pub(crate) fn color_failed(&mut self, project: &str) {
+        self.held.remove(project);
+        self.rebuild();
     }
 
     pub(crate) fn windows(&self) -> &[Window] {
@@ -1106,9 +1170,10 @@ impl Canvas {
     }
 
     /// A right-click selects the window under it, whose actions menu opens
-    /// there; the minimap, a frame, the empty board, and a move or drag in
-    /// progress take none.
-    pub(crate) fn context(&mut self, column: u16, row: u16) -> bool {
+    /// there, or names the frame whose header is under it; the minimap, the
+    /// rest of a frame, the empty board, and a move or drag in progress take
+    /// none.
+    pub(crate) fn context(&mut self, column: u16, row: u16) -> Option<Spot> {
         let position = Position::new(column, row);
         let on_map = self.map.get().is_some_and(|map| {
             let inner = map.inner;
@@ -1125,16 +1190,17 @@ impl Canvas {
             || self.drag.is_some()
             || !self.area.get().contains(position)
         {
-            return false;
+            return None;
         }
-        let Some(key) = self
+        if let Some(key) = self
             .window_at(column, row)
             .map(|(window, _)| window.key.clone())
-        else {
-            return false;
-        };
-        self.select(&key);
-        true
+        {
+            self.select(&key);
+            return Some(Spot::Window);
+        }
+        self.header_at(column, row)
+            .map(|frame| Spot::Header(frame.project.clone()))
     }
 
     /// Where the selected window shows on screen, within the board.
@@ -2680,7 +2746,7 @@ mod tests {
         assert_eq!(canvas.selected().unwrap().key, "a");
         // Inside the API window's body, well below its title.
         let (column, row) = (api.x0 as u16 + 10, api.y0 as u16 + 6);
-        assert!(canvas.context(column, row));
+        assert_eq!(canvas.context(column, row), Some(Spot::Window));
         assert_eq!(canvas.selected().unwrap().key, "b");
         assert_eq!(
             canvas.selected_area(),
@@ -2692,18 +2758,71 @@ mod tests {
             ))
         );
         // The Master's title row counts too.
-        assert!(canvas.context(master.x0 as u16 + 3, master.y0 as u16));
+        assert_eq!(
+            canvas.context(master.x0 as u16 + 3, master.y0 as u16),
+            Some(Spot::Window)
+        );
         assert_eq!(canvas.selected().unwrap().key, "m");
-        // The empty board below every frame, a frame's header, and the
-        // minimap take no menu and keep the selection.
-        assert!(!canvas.context(10, 50));
-        assert!(!canvas.context(shop.x0 as u16 + 2, shop.y0 as u16 - 2));
+        // A frame's header names its project, for its color, and keeps the
+        // selection.
+        assert_eq!(
+            canvas.context(shop.x0 as u16 + 2, shop.y0 as u16 - 2),
+            Some(Spot::Header("shop".into()))
+        );
+        assert_eq!(canvas.selected().unwrap().key, "m");
+        // The empty board below every frame, a frame's side, and the
+        // minimap take nothing and keep the selection.
+        assert_eq!(canvas.context(10, 50), None);
+        assert_eq!(canvas.context(api.x1 as u16 + 1, api.y0 as u16 + 6), None);
         let map = canvas.map.get().unwrap().inner;
-        assert!(!canvas.context(map.x + 1, map.y + 1));
+        assert_eq!(canvas.context(map.x + 1, map.y + 1), None);
         assert_eq!(canvas.selected().unwrap().key, "m");
         // Nor does a window while a move is under way.
         assert!(canvas.start_move(false));
-        assert!(!canvas.context(column, row));
+        assert_eq!(canvas.context(column, row), None);
         assert_eq!(canvas.selected().unwrap().key, "m");
+    }
+
+    #[test]
+    fn a_projects_color_previews_and_holds_until_the_worker_shows_it() {
+        let mut canvas = canvas();
+        let shop = |canvas: &Canvas| {
+            canvas
+                .frames
+                .iter()
+                .find(|f| f.project == "shop")
+                .unwrap()
+                .color
+        };
+        assert_eq!(canvas.color("shop"), Some(6));
+        assert_eq!(canvas.color("gone"), None);
+        // The picker's choice shows on the frame, and goes with it.
+        canvas.preview_color(Some(("shop".into(), 9)));
+        assert_eq!(shop(&canvas), 9);
+        assert_eq!(canvas.color("home"), Some(0));
+        canvas.update(Board::parse(&fixture()).unwrap());
+        assert_eq!(shop(&canvas), 9, "a reread keeps the preview");
+        canvas.preview_color(None);
+        assert_eq!(shop(&canvas), 6);
+        // Applied, it holds until the worker's board has it.
+        canvas.hold_color("shop", 2);
+        assert_eq!(canvas.color("shop"), Some(2));
+        canvas.update(Board::parse(&fixture()).unwrap());
+        assert_eq!(canvas.color("shop"), Some(2));
+        let mut recolored = fixture();
+        recolored["frames"][1]["color"] = json!(2);
+        canvas.update(Board::parse(&recolored).unwrap());
+        assert!(canvas.held.is_empty());
+        assert_eq!(canvas.color("shop"), Some(2));
+        // Refused, the frame shows the worker's again.
+        canvas.update(Board::parse(&fixture()).unwrap());
+        canvas.hold_color("shop", 4);
+        canvas.color_failed("shop");
+        assert_eq!(canvas.color("shop"), Some(6));
+        // And it lets go after a while even when the worker never shows it.
+        canvas.hold_color("shop", 4);
+        canvas.held.get_mut("shop").unwrap().1 = Instant::now() - PENDING;
+        canvas.update(Board::parse(&fixture()).unwrap());
+        assert_eq!(canvas.color("shop"), Some(6));
     }
 }

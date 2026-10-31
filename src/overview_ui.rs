@@ -4,7 +4,7 @@
 //! history, tasks, or the canvas change; the app and web client render the
 //! same snapshots.
 use crate::{
-    canvas_ui::{self, Board, Canvas, Move},
+    canvas_ui::{self, Board, Canvas, Move, Spot},
     codex::State,
     dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
     icons::{Icon, IconSet},
@@ -122,18 +122,20 @@ struct Chosen {
     state: String,
     /// Its tmux pane, or empty outside tmux.
     pane: String,
+    project: String,
 }
 
 /// A window's actions, in the apps' order with Interrupt first, and what
 /// each says. Each is the overview's own key's action, so it does what that
 /// key does.
-const MENU: [(Action, &str); 8] = [
+const MENU: [(Action, &str); 9] = [
     (Action::Interrupt, "Interrupt"),
     (Action::Confirm, "Open its pane"),
     (Action::Prompt, "Message"),
     (Action::PreviewEnter, "Type into its terminal"),
     (Action::Rename, "Rename"),
     (Action::Schedule, "Schedule"),
+    (Action::ProjectColor, "Project color…"),
     (Action::Stop, "Stop"),
     (Action::Close, "Close its terminal"),
 ];
@@ -185,8 +187,26 @@ struct Menu {
 /// The panes to capture, by pane ID, and how often.
 type Wanted = (Vec<(String, TerminalRef)>, Duration);
 
-/// A save's moves, and whether the worker took them.
-type Saved = (Vec<Move>, Result<(), String>);
+/// What a save changes, which the board shows until the worker has it.
+enum Change {
+    Moves(Vec<Move>),
+    /// A project's color.
+    Color(String),
+}
+
+/// A save's change, and whether the worker took it.
+type Saved = (Change, Result<(), String>);
+
+/// The 12 project colors in two rows of six, in hue order.
+const SWATCH_ROW: u8 = 6;
+
+/// A project's color picker: the color its frame showed when it opened,
+/// and the one chosen, which its frame shows meanwhile.
+struct Picker {
+    project: String,
+    current: u8,
+    selected: u8,
+}
 
 /// The board's live terminals: which panes to capture and how often, and
 /// each one's newest capture.
@@ -223,6 +243,11 @@ pub(crate) struct Screen {
     menu: Option<Menu>,
     /// Where the menu's rows were last drawn.
     menu_area: Cell<Rect>,
+    /// A project's color picker.
+    picker: Option<Picker>,
+    /// Where the picker and each of its swatches were last drawn.
+    picker_area: Cell<Rect>,
+    swatches: RefCell<Vec<(Rect, u8)>>,
     /// An interrupt sent and waiting for the worker.
     interrupting: Option<mpsc::Receiver<Result<String, String>>>,
     /// Asking whether to tidy the board.
@@ -296,6 +321,9 @@ impl Screen {
             prompt: None,
             menu: None,
             menu_area: Cell::default(),
+            picker: None,
+            picker_area: Cell::default(),
+            swatches: RefCell::default(),
             interrupting: None,
             tidy: false,
             help: false,
@@ -345,15 +373,18 @@ impl Screen {
                 saved = true;
                 false
             }
-            Ok((moves, Err(error))) => {
-                failures.push((moves, error));
+            Ok((change, Err(error))) => {
+                failures.push((change, error));
                 false
             }
             Err(mpsc::TryRecvError::Empty) => true,
             Err(mpsc::TryRecvError::Disconnected) => false,
         });
-        for (moves, error) in failures {
-            self.canvas.failed(&moves);
+        for (change, error) in failures {
+            match change {
+                Change::Moves(moves) => self.canvas.failed(&moves),
+                Change::Color(project) => self.canvas.color_failed(&project),
+            }
             self.status = Some((format!("Not saved, and not tried again: {error}"), true));
         }
         if saved {
@@ -399,6 +430,17 @@ impl Screen {
         if self.menu.is_some() && self.menu_agent().is_none() {
             self.menu = None;
             self.status = Some(("That agent is gone; its actions menu closed.".into(), true));
+        }
+        // Nor does a picker color a project that left the board.
+        if let Some(picker) = &self.picker
+            && self.canvas.color(&picker.project).is_none()
+        {
+            let project = picker.project.clone();
+            self.close_picker();
+            self.status = Some((
+                format!("{project} left the board; its color picker closed."),
+                true,
+            ));
         }
     }
 
@@ -562,6 +604,7 @@ impl Screen {
                 title: title.to_owned(),
                 state: text(&agent["state"]).to_owned(),
                 pane: text(&agent["pane"]).to_owned(),
+                project: text(&agent["project"]).to_owned(),
             });
         }
         let window = self.canvas.selected()?;
@@ -571,6 +614,7 @@ impl Screen {
             title: window.name().to_owned(),
             state: window.state.clone(),
             pane: window.pane.clone(),
+            project: window.project.clone(),
         })
     }
 
@@ -676,6 +720,12 @@ impl Screen {
                 None => self.status = Some(("Select a live agent to message.".into(), true)),
             },
             Action::Interrupt => self.interrupt(),
+            Action::ProjectColor => match self.chosen() {
+                Some(agent) => self.open_picker(agent.project),
+                None => {
+                    self.status = Some(("Select a live agent to color its project.".into(), true))
+                }
+            },
             Action::Stop | Action::Close | Action::Rename | Action::Schedule => {
                 if let Some(entry) = self.target() {
                     return Outcome::Act(action, entry);
@@ -755,12 +805,12 @@ impl Screen {
         }
     }
 
-    fn save(&mut self, method: &'static str, params: Value, moves: Vec<Move>) {
+    fn save(&mut self, method: &'static str, params: Value, change: Change) {
         let (sender, receiver) = mpsc::channel();
         let worker = self.worker.clone();
         std::thread::spawn(move || {
             let result = worker.call(method, params).map(|_| ());
-            let _ = sender.send((moves, result));
+            let _ = sender.send((change, result));
         });
         self.saving.push(receiver);
     }
@@ -770,7 +820,81 @@ impl Screen {
             .iter()
             .map(|change| json!({"key": change.key, "x": change.x, "y": change.y}))
             .collect::<Vec<_>>()});
-        self.save("canvas_move", params, moves);
+        self.save("canvas_move", params, Change::Moves(moves));
+    }
+
+    /// Opens the color picker for a project on the board, its color now
+    /// chosen.
+    fn open_picker(&mut self, project: String) {
+        let Some(color) = self.canvas.color(&project) else {
+            self.status = Some((format!("{project} has no frame on the board."), true));
+            return;
+        };
+        self.menu = None;
+        self.picker = Some(Picker {
+            project,
+            current: color,
+            selected: color,
+        });
+    }
+
+    /// Closes the picker; its project's frame shows its own color again.
+    fn close_picker(&mut self) {
+        self.picker = None;
+        self.canvas.preview_color(None);
+    }
+
+    /// Chooses a color in the picker, which its frame shows meanwhile.
+    fn choose_color(&mut self, color: u8) {
+        if let Some(picker) = &mut self.picker {
+            picker.selected = color % 12;
+            let preview = (picker.project.clone(), picker.selected);
+            self.canvas.preview_color(Some(preview));
+        }
+    }
+
+    /// Gives the picker's project its chosen color through the worker's
+    /// `canvas_color`, then rereads the board; the frame shows it until
+    /// then. The color it has already is not sent.
+    fn apply_color(&mut self) {
+        let Some(picker) = self.picker.take() else {
+            return;
+        };
+        self.canvas.preview_color(None);
+        if picker.selected == picker.current {
+            return;
+        }
+        self.canvas.hold_color(&picker.project, picker.selected);
+        self.save(
+            "canvas_color",
+            json!({"project": picker.project, "color": picker.selected}),
+            Change::Color(picker.project),
+        );
+    }
+
+    /// Arrows move between the colors, a row of six up or down, Enter
+    /// applies the chosen one, and Esc or the picker's own key puts the
+    /// frame's color back.
+    fn picker_key(&mut self, action: Option<Action>) {
+        let Some(picker) = &self.picker else {
+            return;
+        };
+        let step = |by: i32| (i32::from(picker.selected) + by).rem_euclid(12) as u8;
+        let row = i32::from(SWATCH_ROW);
+        let color = match action {
+            Some(Action::Collapse | Action::PreviousProject) => step(-1),
+            Some(Action::Expand | Action::NextProject) => step(1),
+            Some(Action::Up) => step(-row),
+            Some(Action::Down) => step(row),
+            Some(Action::First) => 0,
+            Some(Action::Last) => 11,
+            Some(Action::Confirm) => return self.apply_color(),
+            Some(Action::Cancel | Action::Quit | Action::ProjectColor) => {
+                return self.close_picker();
+            }
+            _ => return,
+        };
+        self.choose_color(color);
     }
 
     /// Sends the written message the guarded way: the worker revalidates the
@@ -812,7 +936,7 @@ impl Screen {
                 Some(Action::Confirm) => {
                     self.tidy = false;
                     self.canvas.before_tidy();
-                    self.save("canvas_tidy", json!({}), Vec::new());
+                    self.save("canvas_tidy", json!({}), Change::Moves(Vec::new()));
                 }
                 Some(Action::Cancel | Action::Quit) => self.tidy = false,
                 _ => {}
@@ -825,6 +949,10 @@ impl Screen {
         }
         if self.canvas.moving().is_some() {
             self.move_key(action);
+            return Outcome::Stay;
+        }
+        if self.picker.is_some() {
+            self.picker_key(action);
             return Outcome::Stay;
         }
         if self.menu.is_some() {
@@ -967,15 +1095,36 @@ impl Screen {
         }
     }
 
-    /// A click on an open menu's item picks it, and anywhere else closes
-    /// it. On the board, a right-click on a window opens its actions menu
-    /// there, and the rest is the board's; in the list, a click selects the
-    /// entry under it and the wheel moves the selection.
+    /// A click on an open picker's swatch applies its color, and anywhere
+    /// else puts the frame's back; a click on an open menu's item picks it,
+    /// and anywhere else closes it. On the board, a right-click on a window
+    /// opens its actions menu there, on a frame's header its color picker,
+    /// and the rest is the board's; in the list, a click selects the entry
+    /// under it and the wheel moves the selection.
     pub(crate) fn mouse(&mut self, mouse: MouseEvent) -> Outcome {
         if self.help || self.tidy || self.prompt.is_some() {
             return Outcome::Stay;
         }
         let position = Position::new(mouse.column, mouse.row);
+        if self.picker.is_some() {
+            let swatch = self
+                .swatches
+                .borrow()
+                .iter()
+                .find(|(area, _)| area.contains(position))
+                .map(|(_, color)| *color);
+            match (mouse.kind, swatch) {
+                (MouseEventKind::Moved, Some(color)) => self.choose_color(color),
+                (MouseEventKind::Down(MouseButton::Left), Some(color)) => {
+                    self.choose_color(color);
+                    self.apply_color();
+                }
+                (MouseEventKind::Down(_), _) if self.picker_area.get().contains(position) => {}
+                (MouseEventKind::Down(_), _) => self.close_picker(),
+                _ => {}
+            }
+            return Outcome::Stay;
+        }
         if self.menu.is_some() {
             let rows = self.menu_area.get();
             let outer = Rect::new(
@@ -1025,8 +1174,10 @@ impl Screen {
                 self.focus = Focus::Board;
             }
             if mouse.kind == MouseEventKind::Down(MouseButton::Right) {
-                if self.canvas.context(mouse.column, mouse.row) {
-                    self.open_menu(Some((mouse.column, mouse.row)));
+                match self.canvas.context(mouse.column, mouse.row) {
+                    Some(Spot::Window) => self.open_menu(Some((mouse.column, mouse.row))),
+                    Some(Spot::Header(project)) => self.open_picker(project),
+                    None => {}
                 }
                 return Outcome::Stay;
             }
@@ -1161,6 +1312,13 @@ impl Screen {
             );
             self.menu_area.set(rows);
         }
+        self.picker_area.set(Rect::default());
+        self.swatches.borrow_mut().clear();
+        if let Some(picker) = &self.picker {
+            let (area, swatches) = draw_picker(frame, keys, picker);
+            self.picker_area.set(area);
+            *self.swatches.borrow_mut() = swatches;
+        }
         // A message replaces the hints, never mixes with them.
         let footer = regions[2];
         let message = status
@@ -1232,6 +1390,13 @@ impl Screen {
                 (Action::PanDown, "move more"),
                 (Action::Confirm, "drop"),
                 (Action::Cancel, "put back"),
+            ];
+        }
+        if self.picker.is_some() {
+            return vec![
+                (Action::Expand, "move"),
+                (Action::Confirm, "apply"),
+                (Action::Cancel, "cancel"),
             ];
         }
         if self.menu.is_some() {
@@ -1786,6 +1951,120 @@ fn draw_menu(
     inner
 }
 
+/// A project's color picker in the dialogs' look, its border in the chosen
+/// color: the 12 colors as swatches, two rows of six in hue order, the
+/// chosen one boxed and the project's color now marked ●. Returns where the
+/// picker is and where each swatch is.
+fn draw_picker(frame: &mut Frame, keys: &Keys, picker: &Picker) -> (Rect, Vec<(Rect, u8)>) {
+    let screen = frame.area();
+    // Narrower swatches on a phone.
+    let block: u16 = if screen.width >= 46 { 5 } else { 3 };
+    let cell = block + 2;
+    let grid = cell * u16::from(SWATCH_ROW);
+    let title = format!(
+        "Color of {}",
+        dialog::head(&dialog::one_line(&picker.project), 40)
+    );
+    let width = (grid + 4)
+        .max(dialog::width(&title) as u16 + 6)
+        .min(screen.width);
+    // A blank row, two rows of swatches, a blank row, and the hints.
+    let height = 11.min(screen.height);
+    let outer = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    let inner = dialog::modal_colored(
+        frame,
+        &title,
+        width,
+        height,
+        canvas_ui::project_color(picker.selected),
+    );
+    let (x0, y0) = (inner.x + inner.width.saturating_sub(grid) / 2, inner.y + 1);
+    let mut swatches = Vec::new();
+    for color in 0..12 {
+        let (row, column) = (color / SWATCH_ROW, color % SWATCH_ROW);
+        let area = Rect::new(
+            x0 + u16::from(column) * cell,
+            y0 + u16::from(row) * 3,
+            cell,
+            3,
+        )
+        .intersection(inner);
+        if area.is_empty() {
+            continue;
+        }
+        swatches.push((area, color));
+        if color == picker.selected {
+            frame.render_widget(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(FG).bold()),
+                area,
+            );
+        }
+        let shade = canvas_ui::project_color(color);
+        let buffer = frame.buffer_mut();
+        for offset in 0..block {
+            let place = Position::new(area.x + 1 + offset, area.y + 1);
+            if !inner.contains(place) {
+                continue;
+            }
+            let cell = &mut buffer[(place.x, place.y)];
+            if color == picker.current && offset == block / 2 {
+                cell.set_symbol("●").set_fg(dialog::BG).set_bg(shade);
+            } else {
+                cell.set_symbol("█").set_fg(shade);
+            }
+        }
+    }
+    if inner.height > 1 {
+        let hints = Rect {
+            y: inner.bottom() - 1,
+            height: 1,
+            ..inner
+        };
+        frame.render_widget(
+            Paragraph::new(dialog::hints(&[
+                (arrows(keys), "choose"),
+                (keys.label(Action::Confirm), "apply"),
+                (keys.label(Action::Cancel), "cancel"),
+            ])),
+            hints,
+        );
+    }
+    (outer, swatches)
+}
+
+/// The keys that move between colors, as arrows when they are.
+fn arrows(keys: &Keys) -> String {
+    let labels = [Action::Collapse, Action::Expand, Action::Up, Action::Down]
+        .map(|action| keys.first_label(action));
+    let glyphs: Vec<&str> = labels
+        .iter()
+        .map(|label| match label.as_str() {
+            "Left" => "←",
+            "Right" => "→",
+            "Up" => "↑",
+            "Down" => "↓",
+            _ => "",
+        })
+        .collect();
+    if glyphs.iter().all(|glyph| !glyph.is_empty()) {
+        glyphs.concat()
+    } else {
+        labels
+            .iter()
+            .filter(|label| !label.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+}
+
 /// The overview's keys, from the configuration.
 fn draw_help(frame: &mut Frame, keys: &Keys) {
     let mut rows: Vec<(String, &str)> = vec![
@@ -1847,7 +2126,7 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         .collect();
     lines.push(Line::default());
     lines.push(Line::styled(
-        "Mouse: click selects; right-click a window for its actions; drag a title to move its window, a frame's header to move the frame, or the board to pan; the wheel pans, with Ctrl it zooms; click the minimap to look there.",
+        "Mouse: click selects; right-click a window for its actions, a frame's header for its color; drag a title to move its window, a frame's header to move the frame, or the board to pan; the wheel pans, with Ctrl it zooms; click the minimap to look there.",
         Style::default().fg(MUTED),
     ));
     let screen = frame.area();
@@ -2366,14 +2645,18 @@ mod tests {
         (screen, sender, log)
     }
 
-    fn draw(screen: &Screen, width: u16, height: u16, compact: bool) -> String {
+    fn drawn(screen: &Screen, width: u16, height: u16, compact: bool) -> Buffer {
         let icons = IconSet::detect(crate::config::Icons::Text);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| screen.draw(frame, &Keys::default(), &icons, false, None, compact))
             .unwrap();
-        let buffer = terminal.backend().buffer().clone();
+        terminal.backend().buffer().clone()
+    }
+
+    fn draw(screen: &Screen, width: u16, height: u16, compact: bool) -> String {
+        let buffer = drawn(screen, width, height, compact);
         (0..buffer.area.height)
             .map(|row| {
                 (0..buffer.area.width)
@@ -2576,6 +2859,7 @@ mod tests {
                 (Action::PreviewEnter, "Type into its terminal"),
                 (Action::Rename, "Rename"),
                 (Action::Schedule, "Schedule"),
+                (Action::ProjectColor, "Project color…"),
                 (Action::Stop, "Stop"),
                 (Action::Close, "Close its terminal"),
             ]
@@ -2602,9 +2886,10 @@ mod tests {
                 Some(3),
                 Some(4),
                 Some(5),
-                None,
                 Some(6),
-                Some(7)
+                None,
+                Some(7),
+                Some(8)
             ]
         );
     }
@@ -2627,6 +2912,7 @@ mod tests {
             "Type into its terminal   Shift+Enter",
             "Rename",
             "Schedule",
+            "Project color…",
             "Stop",
             "Close its terminal",
         ] {
@@ -2648,7 +2934,7 @@ mod tests {
         // Interrupt cannot act on a question: the arrows pass it by.
         press(&mut screen, KeyCode::Char('a'));
         press(&mut screen, KeyCode::Up);
-        assert_eq!(screen.menu.as_ref().unwrap().selected, 7);
+        assert_eq!(screen.menu.as_ref().unwrap().selected, 8);
         press(&mut screen, KeyCode::Down);
         press(&mut screen, KeyCode::Down);
         assert_eq!(screen.menu.as_ref().unwrap().selected, 2);
@@ -2752,6 +3038,271 @@ mod tests {
         ));
         assert!(screen.menu.is_none());
         assert_eq!(screen.canvas.selected().unwrap().key, "k4");
+    }
+
+    /// Each recorded `canvas_color` call's parameters.
+    fn colorings(log: &Log) -> Vec<Value> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == "canvas_color")
+            .map(|(_, params)| params.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_picker_moves_between_colors_and_applies_one_through_the_worker() {
+        let (mut screen, _, log) = screen();
+        draw(&screen, 140, 40, false);
+        // c opens the picker for the selected window's project, whose frame
+        // has the first color.
+        press(&mut screen, KeyCode::Char('c'));
+        let picker = screen.picker.as_ref().unwrap();
+        assert_eq!(
+            (picker.project.as_str(), picker.current, picker.selected),
+            ("a", 0, 0)
+        );
+        let buffer = drawn(&screen, 140, 40, false);
+        let text = draw(&screen, 140, 40, false);
+        assert!(text.contains("Color of a"), "{text}");
+        assert!(
+            text.contains("Enter\u{a0}apply") && text.contains("Esc\u{a0}cancel"),
+            "{text}"
+        );
+        assert!(text.contains("←→↑↓\u{a0}choose"), "{text}");
+        // Two rows of six swatches in hue order; the current one marked and
+        // boxed, as chosen.
+        let swatches = screen.swatches.borrow().clone();
+        assert_eq!(
+            swatches.iter().map(|(_, color)| *color).collect::<Vec<_>>(),
+            (0..12).collect::<Vec<u8>>()
+        );
+        let (first, _) = swatches[0];
+        assert_eq!(swatches[6].0.y, first.y + 3);
+        assert_eq!(swatches[1].0.x, first.x + first.width);
+        let row = |y: u16| {
+            (first.x..first.x + 6 * first.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        assert_eq!(row(first.y), format!("╭─────╮{}", " ".repeat(35)));
+        assert_eq!(row(first.y + 1), format!("│██●██│{}", " █████ ".repeat(5)));
+        assert_eq!(row(first.y + 4), " █████ ".repeat(6));
+        assert_eq!(
+            buffer[(first.x + 1, first.y + 1)].fg,
+            canvas_ui::project_color(0)
+        );
+        assert_eq!(
+            buffer[(first.x + 3, first.y + 1)].bg,
+            canvas_ui::project_color(0)
+        );
+        assert_eq!(
+            buffer[(first.x + 8, first.y + 1)].fg,
+            canvas_ui::project_color(1)
+        );
+        // Arrows move between colors, the frame and the picker's border
+        // showing each; Up and Down go a row, and they wrap around.
+        for (key, color) in [
+            (KeyCode::Right, 1),
+            (KeyCode::Down, 7),
+            (KeyCode::Up, 1),
+            (KeyCode::Left, 0),
+            (KeyCode::Left, 11),
+            (KeyCode::Right, 0),
+            (KeyCode::End, 11),
+            (KeyCode::Home, 0),
+            (KeyCode::Char('l'), 1),
+        ] {
+            press(&mut screen, key);
+            assert_eq!(screen.picker.as_ref().unwrap().selected, color, "{key:?}");
+            assert_eq!(screen.canvas.color("a"), Some(color), "{key:?}");
+        }
+        let buffer = drawn(&screen, 140, 40, false);
+        let picker = screen.picker_area.get();
+        assert_eq!(buffer[(picker.x, picker.y)].symbol(), "╭");
+        assert_eq!(buffer[(picker.x, picker.y)].fg, canvas_ui::project_color(1));
+        let text = draw(&screen, 140, 40, false);
+        assert!(
+            text.contains("│█████│"),
+            "the chosen swatch is boxed\n{text}"
+        );
+        // Esc puts the frame's color back and sends nothing.
+        assert!(matches!(press(&mut screen, KeyCode::Esc), Outcome::Stay));
+        assert!(screen.picker.is_none());
+        assert_eq!(screen.canvas.color("a"), Some(0));
+        assert!(!draw(&screen, 140, 40, false).contains("Color of a"));
+        // So does the picker's own key.
+        press(&mut screen, KeyCode::Char('c'));
+        press(&mut screen, KeyCode::Right);
+        press(&mut screen, KeyCode::Char('c'));
+        assert!(screen.picker.is_none());
+        assert_eq!(screen.canvas.color("a"), Some(0));
+        // Enter on the color it has closes it, sending nothing.
+        press(&mut screen, KeyCode::Char('c'));
+        press(&mut screen, KeyCode::Enter);
+        assert!(screen.picker.is_none());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(colorings(&log).is_empty(), "{:?}", log.lock().unwrap());
+        // Enter on another applies it through the worker, the frame
+        // showing it meanwhile; the board is read again once it is saved.
+        press(&mut screen, KeyCode::Char('c'));
+        press(&mut screen, KeyCode::Right);
+        press(&mut screen, KeyCode::Right);
+        press(&mut screen, KeyCode::Enter);
+        assert!(screen.picker.is_none());
+        assert_eq!(screen.canvas.color("a"), Some(2));
+        assert_eq!(
+            wait(&log, "canvas_color"),
+            json!({"project": "a", "color": 2})
+        );
+        for _ in 0..400 {
+            screen.poll();
+            if screen.saving.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(screen.saving.is_empty());
+        assert_eq!(screen.status, None);
+        assert_eq!(screen.canvas.color("a"), Some(2));
+        assert_eq!(colorings(&log).len(), 1);
+    }
+
+    #[test]
+    fn the_menu_and_a_right_click_on_a_header_open_the_picker() {
+        let (mut screen, _, log) = screen();
+        draw(&screen, 140, 40, false);
+        // The menu's item opens it for the window's project, as c does.
+        press(&mut screen, KeyCode::Char('a'));
+        let text = draw(&screen, 140, 40, false);
+        let line = text
+            .lines()
+            .find(|line| line.contains("Project color…"))
+            .unwrap();
+        let after = &line[line.find("Project color…").unwrap() + "Project color…".len()..];
+        assert!(after.trim_start().starts_with("c "), "{text}");
+        press(&mut screen, KeyCode::Char('c'));
+        assert!(screen.menu.is_none());
+        assert_eq!(screen.picker.as_ref().unwrap().project, "a");
+        press(&mut screen, KeyCode::Esc);
+        press(&mut screen, KeyCode::Char('a'));
+        let item = MENU
+            .iter()
+            .position(|(action, _)| *action == Action::ProjectColor)
+            .unwrap();
+        while screen.menu.as_ref().unwrap().selected != item {
+            press(&mut screen, KeyCode::Down);
+        }
+        press(&mut screen, KeyCode::Enter);
+        assert_eq!(screen.picker.as_ref().unwrap().project, "a");
+        press(&mut screen, KeyCode::Esc);
+        // A right-click on the frame's header opens it there, keeping the
+        // selection.
+        let click = |kind, column, row| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::empty(),
+        };
+        let text = draw(&screen, 140, 40, false);
+        let (row, line) = text
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("● a "))
+            .unwrap();
+        let column = line[..line.find("● a ").unwrap()].chars().count() as u16;
+        let selected = screen.canvas.selected().unwrap().key.clone();
+        screen.mouse(click(
+            MouseEventKind::Down(MouseButton::Right),
+            column + 2,
+            row as u16,
+        ));
+        assert_eq!(screen.picker.as_ref().unwrap().project, "a");
+        assert_eq!(screen.canvas.selected().unwrap().key, selected);
+        // The pointer over a swatch chooses it; a click elsewhere in the
+        // picker keeps it open, and outside it puts the color back.
+        draw(&screen, 140, 40, false);
+        let swatches = screen.swatches.borrow().clone();
+        let (area, color) = swatches[9];
+        screen.mouse(click(MouseEventKind::Moved, area.x + 2, area.y + 1));
+        assert_eq!(screen.picker.as_ref().unwrap().selected, color);
+        assert_eq!(screen.canvas.color("a"), Some(9));
+        let picker = screen.picker_area.get();
+        screen.mouse(click(
+            MouseEventKind::Down(MouseButton::Left),
+            picker.x + 1,
+            picker.bottom() - 2,
+        ));
+        assert!(screen.picker.is_some());
+        screen.mouse(click(
+            MouseEventKind::Down(MouseButton::Left),
+            picker.x.saturating_sub(2),
+            picker.y,
+        ));
+        assert!(screen.picker.is_none());
+        assert_eq!(screen.canvas.color("a"), Some(0));
+        assert!(colorings(&log).is_empty());
+        // A click on a swatch applies its color.
+        screen.mouse(click(
+            MouseEventKind::Down(MouseButton::Right),
+            column + 2,
+            row as u16,
+        ));
+        draw(&screen, 140, 40, false);
+        let (area, color) = screen.swatches.borrow()[4];
+        screen.mouse(click(
+            MouseEventKind::Down(MouseButton::Left),
+            area.x + 3,
+            area.y + 1,
+        ));
+        assert!(screen.picker.is_none());
+        assert_eq!(
+            wait(&log, "canvas_color"),
+            json!({"project": "a", "color": color})
+        );
+        assert_eq!(screen.canvas.color("a"), Some(4));
+    }
+
+    #[test]
+    fn a_refused_color_shows_the_error_and_the_workers_color() {
+        let (mut screen, sender, _) = screen();
+        draw(&screen, 140, 40, false);
+        screen.canvas.hold_color("a", 5);
+        let (result, receiver) = mpsc::channel();
+        result
+            .send((
+                Change::Color("a".into()),
+                Err("unknown method canvas_color".into()),
+            ))
+            .unwrap();
+        screen.saving.push(receiver);
+        screen.poll();
+        assert_eq!(screen.canvas.color("a"), Some(0));
+        assert_eq!(
+            screen.status,
+            Some((
+                "Not saved, and not tried again: unknown method canvas_color".into(),
+                true
+            ))
+        );
+        // A picker whose project leaves the board closes.
+        press(&mut screen, KeyCode::Char('c'));
+        assert!(screen.picker.is_some());
+        let mut empty = board();
+        empty["windows"] = json!([]);
+        empty["frames"] = json!([]);
+        sender
+            .send(Read {
+                canvas: Ok(empty),
+                overview: Ok(overview()),
+            })
+            .unwrap();
+        screen.poll();
+        assert!(screen.picker.is_none());
+        assert_eq!(
+            screen.status,
+            Some(("a left the board; its color picker closed.".into(), true))
+        );
     }
 
     #[test]
