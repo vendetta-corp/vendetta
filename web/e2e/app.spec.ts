@@ -2466,6 +2466,16 @@ test("draws each project's frame in its color with its agents' windows, live scr
   for (const project of children) await expect(overview.locator(`[data-tree="hub>${project}"]`)).toHaveCSS("stroke", hubColor);
   // Master's lines run to the agents it launched in other frames, and one from an agent to its own.
   for (const edge of ["k-master>k-t1", "k-master>k-t4", "k-master>k-t7", "k-t1>k-t6", "k-t1>proc-b1-48211-7731"]) await expect(overview.locator(`[data-edge="${edge}"]`)).toHaveCount(1);
+  // Zoomed out to fit, they keep their size on screen: 1.75 pixels, with 7-pixel dots at their ends.
+  const onScreen = (edge: string) =>
+    overview.locator(`[data-edge="${edge}"]`).evaluate((line) => {
+      const zoom = new DOMMatrix(getComputedStyle(line.closest(".canvas__board")!).transform).a;
+      return { zoom, stroke: parseFloat(getComputedStyle(line.querySelector("path")!).strokeWidth) * zoom, dot: line.querySelector("circle")!.getBoundingClientRect().width };
+    });
+  const fitted = await onScreen("k-master>k-t1");
+  expect(fitted.zoom).toBeLessThan(0.5);
+  expect(fitted.stroke).toBeCloseTo(1.75, 1);
+  expect(fitted.dot).toBeCloseTo(7, 0);
   // Each window's title bar names its agent and provider; its body is the terminal, in color.
   const hud = canvasWindow(page, "Fix the HUD resize");
   await expect(hud.locator(".canvas-window__provider")).toHaveText("Codex");
@@ -2479,6 +2489,9 @@ test("draws each project's frame in its color with its agents' windows, live scr
   await expect(canvasWindow(page, "Web client parity")).toHaveClass(/is-selected/);
   await expect(overview.locator('[data-edge="k-master>k-t1"]')).toHaveClass(/is-selected/);
   await expect(overview.locator('[data-edge="k-master>k-t4"]')).not.toHaveClass(/is-selected/);
+  const lit = await onScreen("k-master>k-t1");
+  expect(lit.stroke).toBeCloseTo(2.5, 1);
+  expect(lit.dot).toBeCloseTo(9, 0);
   // A click on the board lets go of it.
   const board = (await overview.locator(".canvas__viewport").boundingBox())!;
   await page.mouse.click(board.x + 20, board.y + board.height / 2);
