@@ -12,28 +12,28 @@ func window(
         terminal: terminal, peek: nil)
 }
 
-func board(_ windows: [WireCanvasWindow]) -> Canvas {
+func board(_ windows: [WireCanvasWindow]) -> Board {
     var projects: [String] = []
     for window in windows where !projects.contains(window.project) { projects.append(window.project) }
-    return Canvas(
+    return Board(
         asOfMs: 1, windows: windows,
-        frames: projects.compactMap { project in Canvas.frame(around: project, windows.filter { $0.project == project }) })
+        frames: projects.compactMap { project in Board.frame(around: project, windows.filter { $0.project == project }) })
 }
 
 final class CanvasFrameTests: XCTestCase {
     func testAFrameIsItsWindowsBoundsWithRoomForItsHeader() {
-        let frame = Canvas.frame(around: "muxscope", [window("a", "muxscope", 10, 20), window("b", "muxscope", 94, 20)])
+        let frame = Board.frame(around: "muxscope", [window("a", "muxscope", 10, 20), window("b", "muxscope", 94, 20)])
         XCTAssertEqual(frame, WireCanvasFrame(project: "muxscope", state: .ready, x: 8, y: 17, w: 168, h: 28))
-        XCTAssertNil(Canvas.frame(around: "none", []))
+        XCTAssertNil(Board.frame(around: "none", []))
     }
 
     func testTakesItsMostUrgentWindowsState() {
-        XCTAssertEqual(Canvas.frameState([.idle, .running, .question]), .attention)
-        XCTAssertEqual(Canvas.frameState([.idle, .approval]), .attention)
-        XCTAssertEqual(Canvas.frameState([.idle, .starting]), .running)
-        XCTAssertEqual(Canvas.frameState([.idle, .unknown]), .ready)
-        XCTAssertEqual(Canvas.frameState([.unknown, .exited]), .unknown)
-        XCTAssertEqual(Canvas.frameState([]), .unknown)
+        XCTAssertEqual(Board.frameState([.idle, .running, .question]), .attention)
+        XCTAssertEqual(Board.frameState([.idle, .approval]), .attention)
+        XCTAssertEqual(Board.frameState([.idle, .starting]), .running)
+        XCTAssertEqual(Board.frameState([.idle, .unknown]), .ready)
+        XCTAssertEqual(Board.frameState([.unknown, .exited]), .unknown)
+        XCTAssertEqual(Board.frameState([]), .unknown)
     }
 
     func testMovingAWindowGrowsItsFrameAndLeavesOtherProjectsAlone() {
@@ -74,7 +74,7 @@ final class CanvasFrameTests: XCTestCase {
             ]],
             "frames": [["project": "p", "state": "attention", "x": -2, "y": 0, "w": 84, "h": 28]],
         ]
-        let canvas = try XCTUnwrap(Canvas.parse(value))
+        let canvas = try XCTUnwrap(Board.parse(value))
         XCTAssertEqual(canvas.asOfMs, 5)
         XCTAssertEqual(canvas.windows.map(\.key), ["k1"])
         XCTAssertNil(canvas.windows[0].topic)
@@ -82,7 +82,7 @@ final class CanvasFrameTests: XCTestCase {
         XCTAssertEqual(canvas.windows[0].peek?.first?.text, "hi")
         XCTAssertEqual(canvas.frames[0].state, .attention)
         XCTAssertEqual(canvas.frames[0].x, -2)
-        XCTAssertNil(Canvas.parse(["windows": []]))
+        XCTAssertNil(Board.parse(["windows": []]))
     }
 
     func testMovesGoAsCanvasMoveTakesThem() {
@@ -134,8 +134,8 @@ final class CanvasCameraTests: XCTestCase {
         XCTAssertEqual(
             CanvasCamera(x: -200, y: 100, zoom: 0.5).visible(CanvasSize(w: 800, h: 600)),
             CanvasRect(x: 400, y: -200, w: 1600, h: 1200))
-        XCTAssertEqual(Canvas.cellDelta(dx: 8 * 5 * 0.5, dy: 16 * -2 * 0.5, zoom: 0.5), CanvasCell(x: 5, y: -2))
-        XCTAssertEqual(Canvas.cellDelta(dx: 2, dy: 2, zoom: 1), CanvasCell(x: 0, y: 0))
+        XCTAssertEqual(Board.cellDelta(dx: 8 * 5 * 0.5, dy: 16 * -2 * 0.5, zoom: 0.5), CanvasCell(x: 5, y: -2))
+        XCTAssertEqual(Board.cellDelta(dx: 2, dy: 2, zoom: 1), CanvasCell(x: 0, y: 0))
     }
 
     func testDotsNeverCrowdCloserThan14Points() {
@@ -167,15 +167,15 @@ final class CanvasScreenOrderTests: XCTestCase {
             window("chatless", "p", 100, 30, topic: nil),
             window("picked", "p", 100, 0),
         ]
-        XCTAssertEqual(Canvas.pollOrder(windows, camera: camera, viewport: viewport), ["t-middle", "t-picked", "t-corner"])
+        XCTAssertEqual(Board.pollOrder(windows, camera: camera, viewport: viewport), ["t-middle", "t-picked", "t-corner"])
         XCTAssertEqual(
-            Canvas.pollOrder(windows, camera: camera, viewport: viewport, selected: "corner"),
+            Board.pollOrder(windows, camera: camera, viewport: viewport, selected: "corner"),
             ["t-corner", "t-middle", "t-picked"])
     }
 
     func testAtMostTheLimit() {
         let many = (0..<40).map { window("w\($0)", "p", Int32($0 % 8) * 20, Int32($0 / 8) * 10) }
-        XCTAssertEqual(Canvas.pollOrder(many, camera: CanvasCamera(x: 0, y: 0, zoom: 0.5), viewport: viewport).count, 24)
+        XCTAssertEqual(Board.pollOrder(many, camera: CanvasCamera(x: 0, y: 0, zoom: 0.5), viewport: viewport).count, 24)
     }
 }
 
@@ -185,7 +185,7 @@ final class CanvasEdgeTests: XCTestCase {
             window("m", "dot", 0, 0), window("a", "p", 0, 40, parent: "m"), window("b", "q", 90, 40, parent: "gone"),
             window("c", "q", 0, 80, parent: "c"),
         ]
-        XCTAssertEqual(Canvas.edges(windows), [CanvasEdge(parent: "m", child: "a")])
+        XCTAssertEqual(Board.edges(windows), [CanvasEdge(parent: "m", child: "a")])
     }
 
     func testCurvesFromTheParentsBottomMiddleToTheChildsTopMiddle() {
@@ -251,7 +251,7 @@ final class CanvasLayoutTests: XCTestCase {
         XCTAssertEqual(CanvasLayout.bar(windowHeight: 384, zoom: 1), 30)
         XCTAssertEqual(CanvasLayout.bar(windowHeight: 384 * 0.2, zoom: 0.2), 20)
         XCTAssertEqual(CanvasLayout.bar(windowHeight: 384 * 0.08, zoom: 0.08), 384 * 0.08 * 0.45, accuracy: 1e-9)
-        XCTAssertEqual(CanvasLayout.labelScale(zoom: 0.1), 0.8)
+        XCTAssertEqual(CanvasLayout.labelScale(zoom: 0.1), 0.65)
         XCTAssertEqual(CanvasLayout.labelScale(zoom: 1.5), 1.5)
     }
 

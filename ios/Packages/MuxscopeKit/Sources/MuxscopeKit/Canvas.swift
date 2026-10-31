@@ -1,9 +1,9 @@
 import Foundation
 
-/// The canvas: every live agent as a window on a board, one frame per project.
+/// The canvas, a board: every live agent as a window, one frame per project.
 /// The server lays it out in terminal cells; the app draws it, moves it while
 /// the owner drags, and keeps the owner's moves to undo.
-public struct Canvas: Equatable, Sendable {
+public struct Board: Equatable, Sendable {
     public var asOfMs: Int64
     public var windows: [WireCanvasWindow]
     public var frames: [WireCanvasFrame]
@@ -15,8 +15,8 @@ public struct Canvas: Equatable, Sendable {
     }
 
     /// The `canvas` reply.
-    public static func parse(_ value: JSON) -> Canvas? {
-        (try? value.decode(WireCanvas.self)).map { Canvas(asOfMs: $0.as_of_ms, windows: $0.windows, frames: $0.frames) }
+    public static func parse(_ value: JSON) -> Board? {
+        (try? value.decode(WireCanvas.self)).map { Board(asOfMs: $0.as_of_ms, windows: $0.windows, frames: $0.frames) }
     }
 
     /// Board points per terminal cell: a cell is twice as tall as it is wide.
@@ -59,7 +59,7 @@ public struct Canvas: Equatable, Sendable {
 
     /// The canvas with these windows moved, in cells: their frames are drawn
     /// again around them, and every other frame stays as the server sent it.
-    public func moving(_ moves: [String: CanvasCell]) -> Canvas {
+    public func moving(_ moves: [String: CanvasCell]) -> Board {
         guard !moves.isEmpty else { return self }
         var moved: [String] = []
         let windows = self.windows.map { window -> WireCanvasWindow in
@@ -75,7 +75,7 @@ public struct Canvas: Equatable, Sendable {
         for project in moved where !frames.contains(where: { $0.project == project }) {
             if let frame = Self.frame(around: project, windows.filter { $0.project == project }) { frames.append(frame) }
         }
-        return Canvas(asOfMs: asOfMs, windows: windows, frames: frames)
+        return Board(asOfMs: asOfMs, windows: windows, frames: frames)
     }
 
     /// Everything on the board, in board points.
@@ -178,7 +178,7 @@ public struct CanvasRect: Equatable, Sendable {
 
     /// Board points from cells.
     public var points: CanvasRect {
-        CanvasRect(x: x * Canvas.cellWidth, y: y * Canvas.cellHeight, w: w * Canvas.cellWidth, h: h * Canvas.cellHeight)
+        CanvasRect(x: x * Board.cellWidth, y: y * Board.cellHeight, w: w * Board.cellWidth, h: h * Board.cellHeight)
     }
 
     public func intersects(_ other: CanvasRect) -> Bool {
@@ -297,7 +297,7 @@ public struct CanvasCamera: Equatable, Sendable {
 
     /// How far apart the board's dots are on screen: a cell multiple that never gets too dense.
     public static func dotSpacing(_ zoom: Double) -> Double {
-        var spacing = Canvas.cellWidth * 3 * zoom
+        var spacing = Board.cellWidth * 3 * zoom
         while spacing < 14 { spacing *= 2 }
         return spacing
     }
@@ -448,20 +448,20 @@ public enum CanvasLayout {
         min(max(barHeight * zoom, leastBar), windowHeight * mostBarShare)
     }
 
-    /// A frame header's scale on screen: its size at full zoom, never below 0.8 of it.
-    public static func labelScale(zoom: Double) -> Double { max(zoom, 0.8) }
+    /// A frame header's scale on screen: its size at full zoom, never below 0.65 of it.
+    public static func labelScale(zoom: Double) -> Double { max(zoom, 0.65) }
 
     /// The bottom-left corner of a frame's header, on the board: over its first windows.
     public static func labelAnchor(_ frame: WireCanvasFrame) -> CanvasPoint {
         CanvasPoint(
-            x: Double(Int(frame.x) + Canvas.framePad.left) * Canvas.cellWidth,
-            y: Double(Int(frame.y) + Canvas.framePad.top) * Canvas.cellHeight)
+            x: Double(Int(frame.x) + Board.framePad.left) * Board.cellWidth,
+            y: Double(Int(frame.y) + Board.framePad.top) * Board.cellHeight)
     }
 
     /// What a touch is on, topmost first: a frame's header, then a window's
     /// menu button or title bar or body (the last drawn on top), then the board.
     public static func hit(
-        _ point: CanvasPoint, canvas: Canvas, camera: CanvasCamera, labels: [(project: String, rect: CanvasRect)]
+        _ point: CanvasPoint, canvas: Board, camera: CanvasCamera, labels: [(project: String, rect: CanvasRect)]
     ) -> CanvasHit {
         for label in labels.reversed() where label.rect.contains(point) { return .label(label.project) }
         for window in canvas.windows.reversed() {
