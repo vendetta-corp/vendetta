@@ -460,10 +460,12 @@ each window is the agent's live terminal, with its chat's actions menu; select
 one to send it a message, and double-click it to open its chat. Drag windows
 and frames, pan, zoom, fit, tidy, and undo there too. The side panel holds the
 same lists, and narrow screens show the lists alone. The iPhone app shows the
-overview from a grid button: each live agent with its newest messages beneath
-it, a ready one only its last reply, and its chat's own controls: a voice note
-and the actions menu, with stop and delete. An ended conversation resumes after
-a confirmation.
+board from a grid button: one finger pans and two zoom, a window's title bar or
+a frame's header drags, a tap selects a window to message from the box below,
+and a double tap opens its chat. Its toolbar undoes, tidies, fits, and zooms,
+and the minimap moves the view. The lists open from their own button, beside
+the board where there is room; an ended conversation resumes there after a
+confirmation.
 
 ## Floating panel and tab labels
 
