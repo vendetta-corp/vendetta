@@ -426,6 +426,33 @@ final class CanvasUndoTests: XCTestCase {
 }
 
 final class CanvasLayoutTests: XCTestCase {
+    func testOnlyWindowsNearTheViewAndBigEnoughAreDrawnToBeRead() {
+        let near = window("a", "p", 0, 0)
+        let far = window("b", "p", 1000, 0)
+        let region = CanvasRect(x: -100, y: -100, w: 1000, h: 800)
+        XCTAssertTrue(CanvasLayout.detailed(near, zoom: 0.5, region: region))
+        XCTAssertFalse(CanvasLayout.detailed(far, zoom: 0.5, region: region))
+        // 640 points wide: below 72 on screen, bars.
+        XCTAssertFalse(CanvasLayout.detailed(near, zoom: 0.1, region: region))
+        XCTAssertTrue(CanvasLayout.detailed(near, zoom: 0.12, region: nil))
+    }
+
+    func testTheDetailRegionMovesOnlyNearItsEdgeOrWhenFarTooBig() {
+        let view = CanvasRect(x: 0, y: 0, w: 400, h: 800)
+        let region = try! XCTUnwrap(CanvasLayout.detailRegion(current: nil, visible: view))
+        XCTAssertEqual(region, CanvasRect(x: -200, y: -400, w: 800, h: 1600))
+        // A small pan stays inside: nothing redraws.
+        XCTAssertNil(CanvasLayout.detailRegion(current: region, visible: CanvasRect(x: 150, y: 300, w: 400, h: 800)))
+        // Past its edge, it moves with the view.
+        XCTAssertEqual(
+            CanvasLayout.detailRegion(current: region, visible: CanvasRect(x: 450, y: 0, w: 400, h: 800)),
+            CanvasRect(x: 250, y: -400, w: 800, h: 1600))
+        // Zoomed far in, a region many times the view shrinks to it.
+        XCTAssertNotNil(CanvasLayout.detailRegion(current: region, visible: CanvasRect(x: 0, y: 0, w: 80, h: 160)))
+        XCTAssertTrue(region.contains(view))
+        XCTAssertFalse(view.contains(region))
+    }
+
     func testTitleBarsStayGrabbableWithoutFillingSmallWindows() {
         XCTAssertEqual(CanvasLayout.bar(windowHeight: 384, zoom: 1), 30)
         XCTAssertEqual(CanvasLayout.bar(windowHeight: 384 * 0.2, zoom: 0.2), 20)

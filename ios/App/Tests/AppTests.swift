@@ -368,6 +368,9 @@ final class AppModelTests: XCTestCase {
         // Each row is styled once for the theme, its backgrounds by column.
         XCTAssertEqual(master.rows(dark: true).count, 30)
         XCTAssertTrue(master.rows(dark: false).contains { !$0.fills.isEmpty })
+        XCTAssertTrue(master.rows(dark: false).contains { !$0.bars.isEmpty })
+        XCTAssertEqual(master.text(dark: true).count, 30)
+        XCTAssertTrue(master.text(dark: true).contains { String($0.characters).contains("accept edits") })
         // A chat that leaves the board forgets its screen.
         model.screens.keep(["t-coach"])
         XCTAssertNil(master.screen)
