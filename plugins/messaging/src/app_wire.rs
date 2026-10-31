@@ -571,6 +571,125 @@ pub struct OverviewTask {
     pub overdue: bool,
 }
 
+/// The canvas: every live agent as a window on a board, in one frame per
+/// project. Positions and sizes are in terminal cells.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Canvas {
+    pub as_of_ms: Millis,
+    pub windows: Vec<CanvasWindow>,
+    pub frames: Vec<CanvasFrame>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasWindow {
+    /// What `canvas_move` takes: the conversation, or the process before
+    /// its provider names one.
+    pub key: String,
+    pub title: String,
+    pub provider: String,
+    pub project: String,
+    pub state: TopicState,
+    pub detail: String,
+    pub updated_ms: Millis,
+    /// Its app chat, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub conversation_key: String,
+    /// The `key` of the window whose agent launched this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    /// It runs in a terminal whose screen `screens` sends; otherwise show
+    /// its `peek`.
+    pub terminal: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peek: Vec<OverviewMessage>,
+}
+
+/// What a project's frame shows: its most urgent window.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameState {
+    /// A question or an approval.
+    Attention,
+    Running,
+    Ready,
+    Unknown,
+}
+
+/// A project's frame: its windows' bounds, with room for its header.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasFrame {
+    pub project: String,
+    pub state: FrameState,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasMove {
+    pub key: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// A chat's terminal screen, as `screens` sends it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Screen {
+    pub topic: String,
+    /// Changes whenever the screen does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cols: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u32>,
+    /// Absent when `hash` is the one the client sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<Vec<ScreenRun>>>,
+    /// `no_terminal`, `not_live`, or `error`, when there is no screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+/// Text in one style. A color is `"0"` to `"15"`, the client's terminal
+/// palette, or `"#rrggbb"`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenRun {
+    pub t: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    /// Bold.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub b: bool,
+    /// Dim.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub d: bool,
+    /// Italic.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub i: bool,
+    /// Underlined.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub u: bool,
+    /// Inverse: foreground and background swapped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub v: bool,
+}
+
 /// A frame of the given `type` with the value's fields.
 pub(crate) fn frame<T: Serialize>(kind: &str, value: &T) -> serde_json::Value {
     let mut frame = serde_json::to_value(value).expect("wire types serialize");

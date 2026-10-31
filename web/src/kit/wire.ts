@@ -376,3 +376,94 @@ export interface Overview {
 	tasks: OverviewTasks;
 }
 
+export interface CanvasWindow {
+	/**
+	 * What `canvas_move` takes: the conversation, or the process before
+	 * its provider names one.
+	 */
+	key: string;
+	title: string;
+	provider: string;
+	project: string;
+	state: TopicState;
+	detail: string;
+	updated_ms: number;
+	/** Its app chat, when it has one. */
+	topic?: string;
+	conversation_key: string;
+	/** The `key` of the window whose agent launched this one. */
+	parent?: string;
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+	/**
+	 * It runs in a terminal whose screen `screens` sends; otherwise show
+	 * its `peek`.
+	 */
+	terminal: boolean;
+	peek?: OverviewMessage[];
+}
+
+/** What a project's frame shows: its most urgent window. */
+export type FrameState = "attention" | "running" | "ready" | "unknown";
+
+/** A project's frame: its windows' bounds, with room for its header. */
+export interface CanvasFrame {
+	project: string;
+	state: FrameState;
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+
+/**
+ * The canvas: every live agent as a window on a board, in one frame per
+ * project. Positions and sizes are in terminal cells.
+ */
+export interface Canvas {
+	as_of_ms: number;
+	windows: CanvasWindow[];
+	frames: CanvasFrame[];
+}
+
+export interface CanvasMove {
+	key: string;
+	x: number;
+	y: number;
+}
+
+/**
+ * Text in one style. A color is `"0"` to `"15"`, the client's terminal
+ * palette, or `"#rrggbb"`.
+ */
+export interface ScreenRun {
+	t: string;
+	fg?: string;
+	bg?: string;
+	/** Bold. */
+	b?: boolean;
+	/** Dim. */
+	d?: boolean;
+	/** Italic. */
+	i?: boolean;
+	/** Underlined. */
+	u?: boolean;
+	/** Inverse: foreground and background swapped. */
+	v?: boolean;
+}
+
+/** A chat's terminal screen, as `screens` sends it. */
+export interface Screen {
+	topic: string;
+	/** Changes whenever the screen does. */
+	hash?: string;
+	cols?: number;
+	rows?: number;
+	/** Absent when `hash` is the one the client sent. */
+	lines?: ScreenRun[][];
+	/** `no_terminal`, `not_live`, or `error`, when there is no screen. */
+	unavailable?: string;
+}
+
