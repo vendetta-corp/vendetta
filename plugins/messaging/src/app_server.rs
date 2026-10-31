@@ -989,6 +989,13 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         };
         arguments = json!({ "sizes": sizes });
     }
+    if matches!(action, "canvas" | "canvas_move" | "canvas_tidy") {
+        let exited = match &args["exited"] {
+            Value::Null => false,
+            exited => exited.as_bool().context("Invalid canvas exited flag")?,
+        };
+        arguments["exited"] = json!(exited);
+    }
     if action == "canvas_move" {
         let moves: Vec<wire::CanvasMove> =
             serde_json::from_value(args["moves"].clone()).context("Invalid canvas moves")?;
@@ -1816,8 +1823,25 @@ fn canvas(value: &Value) -> wire::Canvas {
                     w: size(&window["w"]),
                     h: size(&window["h"]),
                     terminal: !text(&window["pane"]).is_empty(),
+                    exited: window["exited"].as_bool().unwrap_or_default(),
                     peek: peek(&window["peek"]),
                 }
+            })
+            .collect(),
+        notes: items(&value["notes"])
+            .iter()
+            .filter(|note| note["kind"] == "schedule")
+            .map(|note| wire::CanvasNote {
+                key: text(&note["key"]),
+                kind: wire::NoteKind::Schedule,
+                id: text(&note["id"]),
+                title: text(&note["title"]),
+                detail: text(&note["detail"]),
+                project: text(&note["project"]),
+                x: int(&note["x"]),
+                y: int(&note["y"]),
+                w: size(&note["w"]),
+                h: size(&note["h"]),
             })
             .collect(),
         frames: items(&value["frames"])

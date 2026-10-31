@@ -579,6 +579,34 @@ pub struct Canvas {
     pub as_of_ms: Millis,
     pub windows: Vec<CanvasWindow>,
     pub frames: Vec<CanvasFrame>,
+    /// What started windows besides the owner and other agents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<CanvasNote>,
+}
+
+/// A note on the board for what started agents: a schedule. It sits in the
+/// frame of the agents it started, above them; their `parent` is its `key`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasNote {
+    pub key: String,
+    pub kind: NoteKind,
+    /// The schedule's id, which the schedule screens open.
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub project: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteKind {
+    Schedule,
 }
 
 #[typeshare]
@@ -597,7 +625,8 @@ pub struct CanvasWindow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     pub conversation_key: String,
-    /// The `key` of the window whose agent launched this one.
+    /// The `key` of the window whose agent launched this one, or of the
+    /// note for the schedule that did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub x: i32,
@@ -607,6 +636,10 @@ pub struct CanvasWindow {
     /// It runs in a terminal whose screen `screens` sends; otherwise show
     /// its `peek`.
     pub terminal: bool,
+    /// An ended conversation: one that started a live window, or any, when
+    /// the client asked for them.
+    #[serde(default)]
+    pub exited: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peek: Vec<OverviewMessage>,
 }
