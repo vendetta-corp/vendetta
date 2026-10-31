@@ -1135,16 +1135,6 @@ struct BoardTouches: UIViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError("not used") }
 
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            // Swiping in from the left edge still goes back; a pan there waits for it.
-            var responder: UIResponder? = self
-            while let next = responder?.next, !(next is UINavigationController) { responder = next }
-            if let back = (responder?.next as? UINavigationController)?.interactivePopGestureRecognizer {
-                pan.require(toFail: back)
-            }
-        }
-
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             if let touch = touches.first, event?.allTouches?.count ?? 1 == 1 { down = touch.location(in: self) }
             super.touchesBegan(touches, with: event)
@@ -1201,6 +1191,27 @@ struct BoardTouches: UIViewRepresentable {
             // Never a pan while two fingers pinch.
             if recognizer === pan, pinch.state == .began || pinch.state == .changed { return false }
             return super.gestureRecognizerShouldBegin(recognizer)
+        }
+
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            // A swipe across the board pans it: the screens around it, as the
+            // navigation's swipes back from the edge or from anywhere, wait for its pan.
+            guard recognizer === pan, other.view !== self else { return false }
+            if backSwipes.contains(where: { $0 === other }) { return true }
+            guard other is UIPanGestureRecognizer, let view = other.view else { return false }
+            return isDescendant(of: view)
+        }
+
+        /// The swipes back of the navigation showing the board.
+        private var backSwipes: [UIGestureRecognizer] {
+            var next = self.next
+            while let responder = next, !(responder is UINavigationController) { next = responder.next }
+            guard let navigation = next as? UINavigationController else { return [] }
+            var swipes = [navigation.interactivePopGestureRecognizer]
+            if #available(iOS 26.0, *) { swipes.append(navigation.interactiveContentPopGestureRecognizer) }
+            return swipes.compactMap { $0 }
         }
 
         func gestureRecognizer(
