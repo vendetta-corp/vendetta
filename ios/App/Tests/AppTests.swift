@@ -688,11 +688,14 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(takers(shown: true).count, 0)
     }
 
-    /// The board as the app draws it, in a window of a phone's size, and its touch view once laid out.
-    func board(_ model: AppModel) async throws -> (window: UIWindow, touches: BoardTouches.TouchView) {
-        await model.refreshCanvas()
+    /// The board as the app draws it, in a window of a phone's size, and its
+    /// touch view once laid out; opened `opening`, or long enough ago to show at once.
+    func board(
+        _ model: AppModel, opening: BoardOpening = BoardOpening(reads: -1, at: 0)
+    ) async throws -> (window: UIWindow, touches: BoardTouches.TouchView) {
         let canvas = try XCTUnwrap(model.shownCanvas)
-        let host = UIHostingController(rootView: BoardSurface(canvas: canvas).environment(model).environment(AudioPlayback()))
+        let host = UIHostingController(
+            rootView: BoardSurface(canvas: canvas, opening: opening).environment(model).environment(AudioPlayback()))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = host
         window.isHidden = false
@@ -706,12 +709,92 @@ final class AppModelTests: XCTestCase {
         return (window, try XCTUnwrap(touches))
     }
 
+    /// Whether the board takes a touch in the middle of its touch view: once shown, never before.
+    func shown(_ window: UIWindow, _ touches: BoardTouches.TouchView) -> Bool {
+        // What SwiftUI changed, laid out: a test's awaits don't turn the run loop.
+        window.rootViewController?.view.layoutIfNeeded()
+        let hit = window.hitTest(touches.convert(CGPoint(x: touches.bounds.midX, y: touches.bounds.midY), to: window), with: nil)
+        return hit === touches.presses || hit === touches.actions
+    }
+
+    func testABoardJustOpenedWaitsForTheCanvasLaidOutWithItsChatsHeights() async throws {
+        defer { MockSocket.heights = [:] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let opened = model.canvasReads
+        let rows = ["conv-t-master": 40]
+        func load(measuring: Bool = false) -> BoardLoad {
+            BoardLoad(
+                read: model.canvasReads > opened, failed: model.canvasError != nil, measuring: measuring,
+                sizes: WireCanvasSize.list(rows), laidOut: model.canvasLaidOut)
+        }
+        // Nothing read since it opened.
+        XCTAssertFalse(load().ready)
+        await model.refreshCanvas()
+        XCTAssertEqual(model.canvasReads, opened + 1)
+        // Read, laid out with no heights: every window a terminal's.
+        XCTAssertEqual(model.canvasLaidOut, [])
+        XCTAssertFalse(load(measuring: true).ready)
+        XCTAssertFalse(load().ready)
+        // The heights its chats make go, and the canvas laid out with them comes back.
+        model.proposeCanvasRows(rows)
+        let laidOut = await wait(3) { load().ready }
+        XCTAssertTrue(laidOut)
+        XCTAssertEqual(model.canvas?.windows.first { $0.key == "conv-t-master" }?.h, 40)
+        XCTAssertEqual(model.canvasReads, opened + 2)
+    }
+
+    func testTheBoardShowsOnceItsWindowsAreAsTallAsTheirChats() async throws {
+        defer { MockSocket.heights = [:] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        // A canvas read before the board opened, every window a terminal's height.
+        await model.refreshCanvas()
+        XCTAssertEqual(model.canvasLaidOut, [])
+        let opened = ProcessInfo.processInfo.systemUptime
+        let (window, touches) = try await board(model, opening: BoardOpening(reads: model.canvasReads, at: opened))
+        defer { window.isHidden = true }
+        // Unseen, and untouchable, while its chats are measured and the canvas is laid out again with them.
+        XCTAssertFalse(shown(window, touches))
+        let showed = await wait(BoardLoad.mostWait + 1) { self.shown(window, touches) }
+        XCTAssertTrue(showed)
+        let waited = ProcessInfo.processInfo.systemUptime - opened
+        XCTAssertLessThan(waited, BoardLoad.mostWait - 0.2, "the board waited it out instead of showing once laid out")
+        // It showed laid out with its chats' heights: the canvas it has was read with them.
+        let laidOut = try XCTUnwrap(model.canvasLaidOut)
+        XCTAssertFalse(laidOut.isEmpty)
+        for size in laidOut {
+            XCTAssertEqual(model.canvas?.windows.first { $0.key == size.key }?.h, size.h, size.key)
+        }
+    }
+
+    func testABoardShowsWhatItHasOnceItHasWaitedLongEnough() async throws {
+        defer { MockSocket.heights = [:] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshCanvas()
+        // Opened a while ago, and no read it waits for ever comes back: it shows once the wait is over.
+        let opened = ProcessInfo.processInfo.systemUptime - (BoardLoad.mostWait - 1.5)
+        let (window, touches) = try await board(model, opening: BoardOpening(reads: model.canvasReads + 100, at: opened))
+        defer { window.isHidden = true }
+        XCTAssertFalse(shown(window, touches))
+        let showed = await wait(3) { self.shown(window, touches) }
+        XCTAssertTrue(showed)
+        XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - opened, BoardLoad.mostWait - 0.05)
+    }
+
     func testEveryTouchOnTheBoardIsTheBoardsWhateverAWindowShows() async throws {
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
+        await model.refreshCanvas()
         let (window, touches) = try await board(model)
         defer { window.isHidden = true }
+        let open = await wait { self.shown(window, touches) }
+        XCTAssertTrue(open)
         // Wherever a finger lands on the board, over a window's chat as anywhere,
         // the touch is the board's touch view's, where its pan, pinch, taps, and
         // windows' menus read it; its controls (the minimap, top right, and the
@@ -720,6 +803,8 @@ final class AppModelTests: XCTestCase {
         let windows = Set(model.shownCanvas?.windows.map(\.key) ?? [])
         var onWindows = 0
         var menus: [String: UIMenu] = [:]
+        // Each window's top right, as near as the samples found it.
+        var corners: [String: CGPoint] = [:]
         for x in stride(from: area.minX + 4, to: area.maxX, by: 12) {
             for y in stride(from: area.minY + 4, to: area.maxY - 80, by: 12) {
                 if x > area.maxX - 160, y < area.minY + 110 { continue }
@@ -728,6 +813,7 @@ final class AppModelTests: XCTestCase {
                 if let menu = touches.handler.menu(local), windows.contains(menu.key) {
                     onWindows += 1
                     menus[menu.key] = menu.menu
+                    corners[menu.key] = CGPoint(x: max(corners[menu.key]?.x ?? 0, local.x), y: min(corners[menu.key]?.y ?? .infinity, local.y))
                 }
                 let hit = try XCTUnwrap(window.hitTest(point, with: nil), "nothing at \(point)")
                 // A window's ⋯ is the button that opens its menu.
@@ -744,9 +830,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(Set(endedTitles).isSubset(of: ["Open Chat", "Resume"]), "\(endedTitles)")
         // A window's ⋯ opens the same menu as holding the window, at once.
         let running = try XCTUnwrap(canvas.windows.first { $0.topic == "t-running" })
+        let corner = try XCTUnwrap(corners[running.key])
         var dots: CGPoint?
-        for x in stride(from: touches.bounds.maxX, to: 0, by: -3) where dots == nil {
-            for y in stride(from: 0, to: touches.bounds.maxY, by: 3) {
+        for x in stride(from: corner.x + 12, to: corner.x - 24, by: -1) where dots == nil {
+            for y in stride(from: corner.y - 12, to: corner.y + 24, by: 1) {
                 if let menu = touches.handler.actions(CGPoint(x: x, y: y)), menu.key == running.key {
                     dots = CGPoint(x: x, y: y)
                     break

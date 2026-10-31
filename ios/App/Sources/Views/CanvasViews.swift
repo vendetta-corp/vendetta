@@ -15,6 +15,10 @@ struct CanvasScreen: View {
     /// The lists beside the board where there is room.
     @AppStorage("canvasPanel") private var panel = true
     @State private var width: CGFloat = 0
+    /// When the board opened, which it waits from to show.
+    @State private var opening: BoardOpening?
+    /// The board has been read since it opened: rereads wait a moment, so a burst of changes reads once.
+    @State private var primed = false
 
     /// Wide enough for the lists beside a board that still shows its windows.
     private var roomy: Bool { width >= 900 }
@@ -81,10 +85,16 @@ struct CanvasScreen: View {
         // the lists' clock-driven parts each minute.
         .task(id: "\(model.link == .online)|\(agentStates)") {
             guard model.link == .online else { return }
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            guard !Task.isCancelled else { return }
+            if primed {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            primed = true
             await model.refreshCanvas()
             await model.refreshOverview()
+        }
+        .onAppear {
+            if opening == nil { opening = BoardOpening(reads: model.canvasReads, at: ProcessInfo.processInfo.systemUptime) }
         }
         .task(id: scenePhase == .active && model.link == .online) {
             guard scenePhase == .active, model.link == .online else { return }
@@ -101,13 +111,28 @@ struct CanvasScreen: View {
 
     @ViewBuilder private var board: some View {
         if let canvas = model.shownCanvas {
-            BoardSurface(canvas: canvas)
+            BoardSurface(
+                canvas: canvas, opening: opening ?? BoardOpening(reads: model.canvasReads, at: ProcessInfo.processInfo.systemUptime))
         } else if let error = model.canvasError {
             ContentUnavailableView("Canvas Unavailable", systemImage: "square.grid.2x2", description: Text(error))
         } else {
-            ProgressView("Reading the canvas")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            BoardLoading()
         }
+    }
+}
+
+/// When the board opened: the canvas reads finished by then, and the time.
+struct BoardOpening: Equatable {
+    var reads: Int
+    var at: TimeInterval
+}
+
+/// The board while it is read and laid out.
+struct BoardLoading: View {
+    var body: some View {
+        ProgressView("Reading the canvas")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("canvas-loading")
     }
 }
 
@@ -157,7 +182,14 @@ struct BoardSurface: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.toolsKey) private var showTools = true
     let canvas: Board
+    /// When the board opened: it shows once laid out as it will stay (`BoardLoad`).
+    let opening: BoardOpening
+    /// Shown: once it has, nothing hides it again.
+    @State private var revealed = false
     /// The camera the board is drawn for; `live` moves it while a gesture
     /// runs, and the board is drawn again, sharp, once it ends.
     @State private var camera: CanvasCamera?
@@ -186,8 +218,9 @@ struct BoardSurface: View {
     @State private var detail: CanvasRect?
     /// Every window's chat, or every window's terminal, as this device keeps it.
     @AppStorage(CanvasMode.key) private var mode = CanvasMode.standard
-    /// Each Chat view window's whole exchange, as tall as it lays out at the reading width.
-    @State private var measured: [String: CGFloat] = [:]
+    /// Each Chat view window's whole exchange, as tall as it lays out at the
+    /// reading width, and the version of it measured.
+    @State private var measured: [String: ExchangeMeasurer.Measure] = [:]
     /// A redraw at the zoom a gesture rests at.
     @State private var sharpen: Task<Void, Never>?
     /// Each frame of a glide after a pan lets go moving.
@@ -195,13 +228,51 @@ struct BoardSurface: View {
 
     /// Room the toolbar keeps at the bottom when the board fits.
     static let toolbarRoom = 64.0
-    /// The heights the board draws its windows at: in Chat view as tall as
-    /// their whole exchange, else a terminal's.
-    private func proposeRows() {
-        guard mode == .chat else { return model.proposeCanvasRows([:]) }
+
+    /// The windows with a chat here, whose exchanges Chat view measures.
+    private var chats: [ExchangeMeasurer.Chat] {
+        canvas.windows.compactMap { window in
+            window.topic.flatMap { model.state.topics[$0] != nil ? ExchangeMeasurer.Chat(key: window.key, topic: $0) : nil }
+        }
+    }
+
+    /// Whether a Chat view window's exchange is still to be measured as it is now.
+    private var measuring: Bool {
+        mode == .chat
+            && chats.contains { chat in
+                measured[chat.key]?.version
+                    != ExchangeMeasurer.version(
+                        model, topic: chat.topic, showThinking: showThinking, showTools: showTools, typeSize: typeSize)
+            }
+    }
+
+    /// The heights the board draws its windows at, in rows: in Chat view as
+    /// tall as their whole exchange, else a terminal's.
+    private var rows: [String: Int] {
+        guard mode == .chat else { return [:] }
         let live = Set(shown.windows.map(\.key))
-        model.proposeCanvasRows(
-            measured.filter { live.contains($0.key) }.mapValues { CanvasLayout.rows(content: Double($0)) })
+        return measured.filter { live.contains($0.key) }.mapValues { CanvasLayout.rows(content: Double($0.height)) }
+    }
+
+    /// Sends the heights once every exchange is measured as it is now, so the board is laid out once for all of them.
+    private func proposeRows() {
+        guard !measuring else { return }
+        model.proposeCanvasRows(rows)
+    }
+
+    /// What the board waits on before it first shows.
+    private var load: BoardLoad {
+        BoardLoad(
+            read: model.canvasReads > opening.reads, failed: model.canvasError != nil, measuring: measuring,
+            sizes: WireCanvasSize.list(rows), laidOut: model.canvasLaidOut)
+    }
+
+    /// Shows the board, laid out as it will stay, with all of it in view.
+    private func showBoard() {
+        guard !revealed else { return }
+        fitting = true
+        fitAll()
+        withAnimation(.easeOut(duration: 0.2)) { revealed = true }
     }
 
     /// Keeps the pictures of windows drawn in detail, and lets go of the rest.
@@ -284,14 +355,21 @@ struct BoardSurface: View {
                 }
             }
         }
+        // Until it is laid out as it will stay, the board is drawn unseen, so
+        // its pictures and heights are ready, and only once shown takes a touch.
+        .opacity(revealed ? 1 : 0)
+        .allowsHitTesting(revealed)
         .background(Color(uiColor: .systemGroupedBackground))
+        .overlay {
+            if !revealed { BoardLoading() }
+        }
         .overlay(alignment: .bottom) {
-            if let current {
+            if revealed, let current {
                 toolbar(current).padding(.bottom, 10)
             }
         }
         .overlay(alignment: .topTrailing) {
-            if let current, !canvas.windows.isEmpty {
+            if revealed, let current, !canvas.windows.isEmpty {
                 BoardMinimap(canvas: shown, camera: current, viewport: size, onMove: { centre($0, ended: $1) })
                     .padding(10)
             }
@@ -342,17 +420,22 @@ struct BoardSurface: View {
         }
         .background {
             if mode == .chat {
-                ExchangeMeasurer(
-                    chats: canvas.windows.compactMap { window in
-                        window.topic.flatMap { model.state.topics[$0] != nil ? ExchangeMeasurer.Chat(key: window.key, topic: $0) : nil }
-                    },
-                    report: { measured[$0] = $1 }
-                )
-                .equatable()
+                ExchangeMeasurer(chats: chats, report: { measured[$0] = $1 })
+                    .equatable()
             }
         }
         .onChange(of: measured) { proposeRows() }
         .onChange(of: mode, initial: true) { proposeRows() }
+        // The board shows once it is laid out as it will stay, or once it has waited long enough.
+        .onChange(of: revealed ? nil : load, initial: true) { _, load in
+            if load?.ready == true { showBoard() }
+        }
+        .task {
+            let wait = opening.at + BoardLoad.mostWait - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            guard !Task.isCancelled else { return }
+            showBoard()
+        }
         // What a window's long-press menu chose, carried out as its ⋯ menu would.
         .background {
             if let id = acting, let topic = model.state.topics[id] {
@@ -1373,14 +1456,27 @@ struct ExchangeMeasurer: View, Equatable {
         let topic: String
     }
 
+    /// An exchange's height, and the version of it laid out.
+    struct Measure: Equatable {
+        var version: String
+        var height: CGFloat
+    }
+
     let chats: [Chat]
-    let report: (String, CGFloat) -> Void
+    let report: (String, Measure) -> Void
 
     static func == (a: Self, b: Self) -> Bool { a.chats == b.chats }
 
+    /// What a chat's exchange shows at this text size, changing whenever its height may.
+    static func version(
+        _ model: AppModel, topic: String, showThinking: Bool, showTools: Bool, typeSize: DynamicTypeSize
+    ) -> String {
+        GlanceContent.version(model, topic: topic, showThinking: showThinking, showTools: showTools) + "|\(typeSize)"
+    }
+
     var body: some View {
         let versions = chats.map {
-            GlanceContent.version(model, topic: $0.topic, showThinking: showThinking, showTools: showTools) + "|\(typeSize)"
+            Self.version(model, topic: $0.topic, showThinking: showThinking, showTools: showTools, typeSize: typeSize)
         }
         Color.clear
             .frame(width: 0, height: 0)
@@ -1390,7 +1486,7 @@ struct ExchangeMeasurer: View, Equatable {
                     model.rasters.measure(
                         chat.key, version: version,
                         view: GlanceContent.offscreen(topic: chat.topic, model: model, playback: playback, typeSize: typeSize)
-                    ) { report(chat.key, $0) }
+                    ) { report(chat.key, Measure(version: version, height: $0)) }
                 }
             }
     }

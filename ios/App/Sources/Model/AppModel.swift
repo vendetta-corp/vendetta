@@ -119,6 +119,10 @@ final class AppModel {
     private(set) var overviewError: String?
     private(set) var canvas: Board?
     private(set) var canvasError: String?
+    /// Canvas reads finished, whatever came of them, so a board just opened knows when one has come since.
+    private(set) var canvasReads = 0
+    /// The window heights the canvas was last laid out with, as `sizes` sent them.
+    private(set) var canvasLaidOut: [WireCanvasSize]?
     /// Windows dropped on this device, shown where they went until the reread that follows their move.
     private var heldMoves: [String: (cell: CanvasCell, drop: UUID)] = [:]
     @ObservationIgnored private var canvasRead: Task<Void, Never>?
@@ -925,10 +929,12 @@ final class AppModel {
             repeat {
                 canvasStale = false
                 let args = canvasArgs(sizes: true)
+                let sizes = WireCanvasSize.list(canvasRows)
                 switch await request("agents", "canvas", args.isEmpty ? .null : .object(args), timeout: 20) {
                 case .done(let value):
                     if let parsed = Board.parse(value) {
                         canvas = parsed
+                        canvasLaidOut = sizes
                         canvasError = nil
                         screens.keep(Set(parsed.windows.compactMap(\.topic)))
                     } else {
@@ -937,6 +943,7 @@ final class AppModel {
                 case .failed(let message), .uncertain(let message):
                     canvasError = message
                 }
+                canvasReads += 1
             } while canvasStale
             canvasRead = nil
         }

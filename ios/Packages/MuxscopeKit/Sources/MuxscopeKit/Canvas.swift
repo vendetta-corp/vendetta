@@ -490,6 +490,43 @@ public struct CanvasGlide: Equatable, Sendable {
     }
 }
 
+// MARK: Opening
+
+/// Whether a board just opened can show, drawn as it will stay: once a
+/// canvas read has come back since it opened (and with it everything the
+/// server sent before, its chats' messages among them), each chat window's
+/// exchange is measured as it is now, and the latest canvas was laid out with
+/// the heights those make. A read that failed shows what there is at once.
+/// The board waits no longer than `mostWait` after opening, whatever comes.
+public struct BoardLoad: Equatable, Sendable {
+    /// A canvas read finished since the board opened.
+    public var read: Bool
+    /// The latest read failed.
+    public var failed: Bool
+    /// A chat window's exchange is still to be measured as it is now.
+    public var measuring: Bool
+    /// The heights the board draws its windows at, as `sizes` sends them.
+    public var sizes: [WireCanvasSize]
+    /// The heights the latest canvas was laid out with; none before one came.
+    public var laidOut: [WireCanvasSize]?
+
+    /// The longest a board waits to show, in seconds after it opened.
+    public static let mostWait = 3.0
+
+    public init(read: Bool, failed: Bool, measuring: Bool, sizes: [WireCanvasSize], laidOut: [WireCanvasSize]?) {
+        self.read = read
+        self.failed = failed
+        self.measuring = measuring
+        self.sizes = sizes
+        self.laidOut = laidOut
+    }
+
+    public var ready: Bool {
+        guard read else { return false }
+        return failed || (!measuring && laidOut == sizes)
+    }
+}
+
 // MARK: The tree of frames
 
 /// The line from a frame to one under it in the board's tree, in the
