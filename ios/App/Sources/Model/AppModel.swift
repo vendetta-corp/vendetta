@@ -20,7 +20,8 @@ enum Route: Hashable {
     case projectSchedules(String)
     case schedule(String)
     case settings
-    /// What needs you, works, ended, and comes up, across every project.
+    /// Every agent's terminal on the canvas, with what needs you, works,
+    /// ended, and comes up, across every project.
     case overview
 
     /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
@@ -116,6 +117,14 @@ final class AppModel {
     private(set) var historyError: String?
     private(set) var overview: Overview?
     private(set) var overviewError: String?
+    private(set) var canvas: Board?
+    private(set) var canvasError: String?
+    /// Windows dropped on this device, shown where they went until the reread that follows their move.
+    private var heldMoves: [String: (cell: CanvasCell, drop: UUID)] = [:]
+    @ObservationIgnored private var canvasRead: Task<Void, Never>?
+    @ObservationIgnored private var canvasStale = false
+    /// The terminal screens the canvas shows, each window watching its own.
+    @ObservationIgnored let screens = ScreenFeed()
     /// Chats of just-resumed conversations, empty until their history arrives.
     private(set) var awaitingHistory: Set<String> = []
     /// Conversations resumed from this device, by conversation key and chat,
@@ -278,6 +287,10 @@ final class AppModel {
         state = ChatState()
         tasks = nil
         schedules = nil
+        overview = nil
+        canvas = nil
+        heldMoves = [:]
+        screens.clear()
         endVoiceMode()
         speaker.stop()
         drafts = [:]
@@ -872,6 +885,100 @@ final class AppModel {
         }
     }
 
+    // MARK: The canvas
+
+    /// The board as the server last sent it, with this device's drops where they went.
+    var shownCanvas: Board? {
+        canvas?.moving(heldMoves.mapValues(\.cell))
+    }
+
+    /// Rereads the canvas; asked again while a read is out, it reads once more
+    /// after it, and both callers wait for that. A failure keeps the last one shown.
+    func refreshCanvas() async {
+        if let canvasRead {
+            canvasStale = true
+            return await canvasRead.value
+        }
+        let read = Task { @MainActor [weak self] in
+            guard let self else { return }
+            repeat {
+                canvasStale = false
+                switch await request("agents", "canvas", timeout: 20) {
+                case .done(let value):
+                    if let parsed = Board.parse(value) {
+                        canvas = parsed
+                        canvasError = nil
+                        screens.keep(Set(parsed.windows.compactMap(\.topic)))
+                    } else {
+                        canvasError = "The server sent a canvas this app cannot read"
+                    }
+                case .failed(let message), .uncertain(let message):
+                    canvasError = message
+                }
+            } while canvasStale
+            canvasRead = nil
+        }
+        canvasRead = read
+        await read.value
+    }
+
+    /// Saves where windows were dropped. They show there at once and stay
+    /// there until the reread that follows; a refused move puts them back.
+    /// Nothing is sent again, whatever the outcome. The task tells whether it was saved.
+    @discardableResult
+    func moveWindows(_ moves: [WireCanvasMove]) -> Task<Bool, Never> {
+        guard !moves.isEmpty else { return Task { true } }
+        let drop = UUID()
+        for move in moves { heldMoves[move.key] = (CanvasCell(x: Int(move.x), y: Int(move.y)), drop) }
+        return Task { [weak self] in
+            guard let self else { return false }
+            let outcome = await request("agents", "canvas_move", ["moves": .array(moves.map(\.json))], timeout: 20)
+            switch outcome {
+            case .done: break
+            case .failed(let message):
+                Haptics.error()
+                toast = Toast(text: message, isError: true)
+            case .uncertain(let message):
+                Haptics.error()
+                toast = Toast(text: "\(message) The windows may have moved.", isError: true)
+            }
+            await refreshCanvas()
+            // A later drop of the same window keeps its own place.
+            for move in moves where heldMoves[move.key]?.drop == drop { heldMoves[move.key] = nil }
+            if case .done = outcome { return true }
+            return false
+        }
+    }
+
+    /// Lays every window out again, then rereads the board.
+    @discardableResult
+    func tidyCanvas() async -> Bool {
+        let outcome = await request("agents", "canvas_tidy", timeout: 20)
+        switch outcome {
+        case .done: Haptics.success()
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) The board may have been tidied.", isError: true)
+        }
+        await refreshCanvas()
+        if case .done = outcome { return true }
+        return false
+    }
+
+    /// Reads these chats' terminal screens, sending each hash last read so
+    /// unchanged ones come back without lines. Screens are only ever shown.
+    func readScreens(_ topics: [String]) async {
+        guard isOnline, !topics.isEmpty else { return }
+        if case .done(let value) = await request("agents", "screens", screens.request(topics), timeout: 10),
+            let list = Screen.list(value)
+        {
+            screens.apply(list)
+        }
+    }
+
     /// Opens the chat a notification names by `muxscope://conversation/<hash>`:
     /// the first 32 hex digits of SHA-256 over its conversation key.
     func openConversation(_ hash: String) async {
@@ -1446,5 +1553,12 @@ final class AppModel {
     func show(_ route: Route) {
         if case .topic(let id?) = route, state.topics[id] == nil { return }
         if wide { selection = route } else { path = [route] }
+    }
+
+    /// Opens a route over the screen shown, so going back returns to it; wide
+    /// layouts show it beside the list.
+    func push(_ route: Route) {
+        if case .topic(let id?) = route, state.topics[id] == nil { return }
+        if wide { selection = route } else { path.append(route) }
     }
 }

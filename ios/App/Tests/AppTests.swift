@@ -304,6 +304,61 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-running"]?.count, count)
     }
 
+    func testTheCanvasShowsDropsAtOnceSavesThemAndTidies() async throws {
+        defer { MockSocket.placed = [:] }
+        MockSocket.placed = [:]
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshCanvas()
+        let canvas = try XCTUnwrap(model.canvas)
+        // Every live agent, the Master's frame first, a launched agent's line, one outside tmux with its peek, and one without a chat.
+        XCTAssertEqual(canvas.frames.first?.project, "muxscope-master")
+        XCTAssertTrue(Board.edges(canvas.windows).contains(CanvasEdge(parent: "conv-t-master", child: "conv-t-running")))
+        let coach = try XCTUnwrap(canvas.windows.first { $0.topic == "t-coach" })
+        XCTAssertFalse(coach.terminal)
+        XCTAssertFalse(coach.peek?.isEmpty ?? true)
+        XCTAssertTrue(canvas.windows.contains { $0.topic == nil && $0.terminal })
+        XCTAssertFalse(canvas.windows.contains { $0.topic == "t-docs" })
+        let master = try XCTUnwrap(canvas.windows.first { $0.key == "conv-t-master" })
+        // A drop shows at once, before the server answers, and its frame follows.
+        let saved = model.moveWindows([WireCanvasMove(key: master.key, x: master.x, y: master.y - 40)])
+        XCTAssertEqual(model.shownCanvas?.windows.first { $0.key == master.key }?.y, master.y - 40)
+        XCTAssertEqual(model.shownCanvas?.frames.first { $0.project == "muxscope-master" }?.y, master.y - 43)
+        let ok = await saved.value
+        XCTAssertTrue(ok)
+        XCTAssertEqual(model.canvas?.windows.first { $0.key == master.key }?.y, master.y - 40)
+        XCTAssertEqual(model.shownCanvas, model.canvas)
+        // Tidy lays it out again for every app.
+        let tidied = await model.tidyCanvas()
+        XCTAssertTrue(tidied)
+        XCTAssertEqual(model.canvas?.windows.first { $0.key == master.key }?.y, master.y)
+        XCTAssertNil(model.toast)
+    }
+
+    func testScreensKeepTheirLinesWhileUnchangedAndSayWhyWhenThereIsNone() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.readScreens(["t-master", "t-coach"])
+        let master = model.screens.slot("t-master")
+        let first = try XCTUnwrap(master.screen)
+        XCTAssertEqual(first.cols, 100)
+        XCTAssertEqual(first.lines?.count, 30)
+        XCTAssertNotNil(first.hash)
+        XCTAssertEqual(model.screens.slot("t-coach").screen?.unavailable, "no_terminal")
+        // Read again with its hash, an unchanged screen comes back without lines and stays shown.
+        XCTAssertEqual(model.screens.request(["t-master"]), ["topics": [["topic": "t-master", "hash": .string(first.hash ?? "")]]])
+        await model.readScreens(["t-master"])
+        XCTAssertEqual(master.screen, first)
+        // Each row is styled once for the theme, its backgrounds by column.
+        XCTAssertEqual(master.rows(dark: true).count, 30)
+        XCTAssertTrue(master.rows(dark: false).contains { !$0.fills.isEmpty })
+        // A chat that leaves the board forgets its screen.
+        model.screens.keep(["t-coach"])
+        XCTAssertNil(master.screen)
+    }
+
     func testHistoryPersistsAcrossLaunches() async {
         let first = model()
         first.start()

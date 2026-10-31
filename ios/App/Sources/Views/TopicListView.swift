@@ -467,6 +467,8 @@ struct ChatListRow: View {
 
 /// A chat's actions wherever it is listed: swipe left to delete, stop, pin, or
 /// record a voice note, right to mark read, and the same in its context menu.
+/// With `menu`, the content is instead a button that opens the same actions.
+/// `interrupt` puts Interrupt first, where the agent's terminal shows.
 /// `stop` asks before stopping.
 struct ChatActions: ViewModifier {
     @Environment(AppModel.self) private var model
@@ -474,6 +476,8 @@ struct ChatActions: ViewModifier {
     var topic: Topic
     var title: String
     var stop: (Topic) -> Void
+    var interrupt = false
+    var menu = false
     @State private var deleting = false
     @State private var renaming = false
     @State private var picturing = false
@@ -481,8 +485,37 @@ struct ChatActions: ViewModifier {
     @State private var recording = false
 
     func body(content: Content) -> some View {
+        Group {
+            if menu {
+                Menu { items } label: { content }
+            } else {
+                row(content)
+            }
+        }
+        .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Ask to Delete", role: .destructive) {
+                model.send(text: "/delete", topic: topic.id)
+                // Muxscope's own Yes/No arrives in the chat.
+                model.show(.topic(topic.id))
+            }
+        } message: {
+            Text("Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.")
+        }
+        .sheet(isPresented: $recording) {
+            QuickVoiceNote(topic: topic.id, title: title)
+                .environment(model)
+                .presentationDetents([.height(250)])
+                .presentationDragIndicator(.visible)
+        }
+        .modifier(RenameAlert(topic: topic.id, title: title, isPresented: $renaming))
+        .sheet(isPresented: $picturing) {
+            ChatPictureSheet(topic: topic.id).environment(model)
+        }
+    }
+
+    private func row(_ content: Content) -> some View {
         let pinned = model.pins.pinned(chat: topic.id)
-        content
+        return content
             .swipeActions(edge: .leading) {
                 if model.state.unread(topic.id) > 0 {
                     Button {
@@ -518,43 +551,36 @@ struct ChatActions: ViewModifier {
                 .tint(.app)
             }
             .contextMenu {
-                Button { recording = true } label: { Label("Send Voice Note", systemImage: "mic") }
-                Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
-                    pinned ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
-                }
-                QuickActions(topic: topic.id, state: topic.state)
-                if !topic.master {
-                    Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
-                }
-                Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
-                if topic.state != .exited {
-                    Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
-                }
-                if !topic.master {
-                    Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
-                }
+                items
             } preview: {
                 ChatPreview(topic: topic.id).environment(model).environment(playback)
             }
-            .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
-                Button("Ask to Delete", role: .destructive) {
-                    model.send(text: "/delete", topic: topic.id)
-                    // Muxscope's own Yes/No arrives in the chat.
-                    model.show(.topic(topic.id))
-                }
-            } message: {
-                Text("Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.")
+    }
+
+    @ViewBuilder private var items: some View {
+        if interrupt {
+            // First, so it never moves; only a running turn can end.
+            Button { Task { await model.interrupt(topic: topic.id) } } label: {
+                Label("Interrupt", systemImage: "hand.raised")
             }
-            .sheet(isPresented: $recording) {
-                QuickVoiceNote(topic: topic.id, title: title)
-                    .environment(model)
-                    .presentationDetents([.height(250)])
-                    .presentationDragIndicator(.visible)
-            }
-            .modifier(RenameAlert(topic: topic.id, title: title, isPresented: $renaming))
-            .sheet(isPresented: $picturing) {
-                ChatPictureSheet(topic: topic.id).environment(model)
-            }
+            .disabled(topic.state != .running || model.interrupting.contains(topic.id))
+            Divider()
+        }
+        Button { recording = true } label: { Label("Send Voice Note", systemImage: "mic") }
+        Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
+            model.pins.pinned(chat: topic.id) ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
+        }
+        QuickActions(topic: topic.id, state: topic.state)
+        if !topic.master {
+            Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
+        }
+        Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
+        if topic.state != .exited {
+            Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
+        }
+        if !topic.master {
+            Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
+        }
     }
 }
 

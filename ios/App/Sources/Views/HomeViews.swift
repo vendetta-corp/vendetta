@@ -320,17 +320,13 @@ struct PinsSheet: View {
     }
 }
 
-/// The overview: what needs you, what works, what is ready or ended, what is
-/// scheduled next, and today's tasks, as the server prepares them.
-struct OverviewView: View {
+/// The overview's lists, beside or over the canvas: what needs you, what
+/// works, what is ready or ended, what is scheduled next, and today's tasks,
+/// as the server prepares them. The canvas keeps them current.
+struct OverviewLists: View {
     @Environment(AppModel.self) private var model
     @State private var resuming: HistoryEntry?
     @State private var stopping: Topic?
-
-    /// Changes whenever an agent appears, leaves, or changes state.
-    private var agentStates: String {
-        model.state.topics.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.state.rawValue)" }.joined(separator: ",")
-    }
 
     var body: some View {
         List {
@@ -342,16 +338,8 @@ struct OverviewView: View {
                 Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }
             }
         }
-        .navigationTitle("Overview")
         .refreshable { await model.refreshOverview() }
-        // Reread when agents change, and each minute for the clock-driven parts.
-        .task(id: agentStates) { await model.refreshOverview() }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
-                await model.refreshOverview()
-            }
-        }
+        .accessibilityIdentifier("overview-lists")
         .confirmationDialog(
             "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
             titleVisibility: .visible
@@ -428,7 +416,7 @@ struct OverviewView: View {
                 nothing("Nothing due today.")
             }
             ForEach(wire.tasks.items, id: \.id) { task in
-                Button { model.show(.task(task.id)) } label: {
+                Button { model.push(.task(task.id)) } label: {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(task.title).font(.body.weight(.medium)).lineLimit(2)
@@ -451,7 +439,7 @@ struct OverviewView: View {
                 nothing("No agents are running.")
             }
             ForEach(wire.projects, id: \.name) { project in
-                Button { model.show(.project(project.name)) } label: {
+                Button { model.push(.project(project.name)) } label: {
                     HStack {
                         Text(project.name).font(.body.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 8)
@@ -523,14 +511,14 @@ struct OverviewView: View {
         let meta = [agent.project, agent.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
         return Button {
             if let topic = agent.topic, model.state.topics[topic] != nil, !exited {
-                model.show(.topic(topic))
+                model.push(.topic(topic))
             } else if exited, !agent.id.isEmpty {
                 resuming = HistoryEntry(
                     wire: WireHistoryEntry(
                         id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
                         updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key))
             } else if let topic = agent.topic, model.state.topics[topic] != nil {
-                model.show(.topic(topic))
+                model.push(.topic(topic))
             }
         } label: {
             HStack(spacing: 12) {
@@ -571,7 +559,7 @@ struct OverviewView: View {
     }
 
     private func scheduleRow(_ schedule: WireOverviewSchedule, zone: TimeZone) -> some View {
-        Button { model.show(.schedule(schedule.id)) } label: {
+        Button { model.push(.schedule(schedule.id)) } label: {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(schedule.prompt.isEmpty ? schedule.id : schedule.prompt).font(.body.weight(.medium)).lineLimit(2)
