@@ -476,6 +476,7 @@ struct ChatActionRequest: Equatable {
 extension ChatAction {
     var title: String {
         switch self {
+        case .open: "Open Chat"
         case .interrupt: "Interrupt"
         case .voiceNote: "Send Voice Note"
         case .pin: "Pin"
@@ -491,6 +492,7 @@ extension ChatAction {
 
     var symbol: String {
         switch self {
+        case .open: "bubble.left"
         case .interrupt: "hand.raised"
         case .voiceNote: "mic"
         case .pin: "pin"
@@ -508,12 +510,12 @@ extension ChatAction {
     /// as `ChatActions`, each choice handed to `choose`.
     @MainActor
     static func uiMenu(
-        for topic: Topic, title: String, interrupt: Bool, pinned: Bool, interrupting: Bool,
+        for topic: Topic, title: String, interrupt: Bool, pinned: Bool, interrupting: Bool, open: Bool = false,
         choose: @escaping (ChatAction) -> Void
     ) -> UIMenu {
         UIMenu(
             title: title,
-            children: menu(for: topic, interrupt: interrupt, pinned: pinned).map { section in
+            children: menu(for: topic, interrupt: interrupt, pinned: pinned, open: open).map { section in
                 UIMenu(
                     options: .displayInline,
                     children: section.map { action in
@@ -646,6 +648,7 @@ struct ChatActions: ViewModifier {
     /// Carries out a chosen action; stopping and deleting ask first.
     private func perform(_ action: ChatAction) {
         switch action {
+        case .open: model.push(.topic(topic.id))
         case .interrupt:
             guard ChatAction.enabled(.interrupt, topic: topic, interrupting: model.interrupting.contains(topic.id)) else { return }
             Task { await model.interrupt(topic: topic.id) }

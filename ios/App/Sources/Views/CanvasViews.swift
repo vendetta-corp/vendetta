@@ -161,6 +161,9 @@ struct BoardSurface: View {
     /// The chat whose long-press menu was last used, and the action chosen there.
     @State private var acting: String?
     @State private var request: ChatActionRequest?
+    /// An animated move of the camera, and where it lands.
+    @State private var flight: Task<Void, Never>?
+    @State private var landing: CanvasCamera?
 
     /// Room the toolbar keeps at the bottom when the board fits.
     static let toolbarRoom = 64.0
@@ -308,33 +311,103 @@ struct BoardSurface: View {
 
     /// Shows every window, above the toolbar.
     private func fitAll() {
-        guard size.width > 0, size.height > Self.toolbarRoom else { return }
+        guard let fit = fitCamera else { return }
+        land()
+        camera = fit
+    }
+
+    /// The camera that shows every window, above the toolbar.
+    private var fitCamera: CanvasCamera? {
+        guard size.width > 0, size.height > Self.toolbarRoom else { return nil }
         let room = CanvasSize(w: size.width, h: size.height - Self.toolbarRoom)
         let board = model.shownCanvas ?? canvas
-        camera = board.contentBounds.map { CanvasCamera.fit($0, viewport: room, padding: 16) }
+        return board.contentBounds.map { CanvasCamera.fit($0, viewport: room, padding: 16) }
             ?? CanvasCamera.centre(on: CanvasPoint(x: 0, y: 0), viewport: room, zoom: 1)
+    }
+
+    // MARK: Animated moves
+
+    /// Moves the camera to `target` over a moment, keeping the board point
+    /// under `anchor` on a straight course, then draws the board sharp there.
+    /// A new move, a gesture, or a button stops it where it is.
+    private func fly(to target: CanvasCamera, anchor: CGPoint, duration: Double = 0.3) {
+        guard let from = current else { return }
+        flight?.cancel()
+        landing = target
+        let anchor = CanvasPoint(x: anchor.x, y: anchor.y)
+        flight = Task { @MainActor in
+            let start = ProcessInfo.processInfo.systemUptime
+            while !Task.isCancelled {
+                let t = min(1, (ProcessInfo.processInfo.systemUptime - start) / duration)
+                // Ease out: quick at first, settling gently.
+                live = CanvasCamera.between(from, target, anchor: anchor, progress: 1 - pow(1 - t, 3))
+                if t >= 1 { break }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            camera = target
+            live = nil
+            landing = nil
+            flight = nil
+        }
+    }
+
+    /// Stops a move where it is, as a gesture takes over.
+    private func halt() {
+        flight?.cancel()
+        flight = nil
+        landing = nil
+    }
+
+    /// Ends any move and drawn-ahead view, so the camera can be set at once.
+    private func land() {
+        halt()
         live = nil
+    }
+
+    /// Twice as close where the finger is, as in Maps; at the closest, back to everything.
+    private func zoomIn(at point: CGPoint) {
+        guard let current else { return }
+        let base = landing ?? current
+        if base.atMostZoom {
+            guard let fit = fitCamera else { return }
+            fitting = true
+            fly(to: fit, anchor: CGPoint(x: size.width / 2, y: size.height / 2))
+            return
+        }
+        fitting = false
+        let at = CanvasPoint(x: point.x, y: point.y)
+        fly(to: base.zoomed(by: 2, keeping: current.toBoard(at), at: at), anchor: point)
+    }
+
+    /// Half as close around two fingers' midpoint.
+    private func zoomOut(at point: CGPoint) {
+        guard let current else { return }
+        fitting = false
+        let at = CanvasPoint(x: point.x, y: point.y)
+        fly(to: (landing ?? current).zoomed(by: 0.5, keeping: current.toBoard(at), at: at), anchor: point)
     }
 
     private func zoom(by factor: Double) {
         guard let current else { return }
         Haptics.select()
         fitting = false
+        land()
         camera = current.zoomed(at: CanvasPoint(x: size.width / 2, y: size.height / 2), to: current.zoom * factor)
-        live = nil
     }
 
     private func zoom(to zoom: Double) {
         guard let current else { return }
         Haptics.select()
         fitting = false
+        land()
         camera = current.zoomed(at: CanvasPoint(x: size.width / 2, y: size.height / 2), to: zoom)
-        live = nil
     }
 
     /// Puts a board point in the middle, from the minimap; drawn sharp once the finger lifts.
     private func centre(_ point: CanvasPoint, ended: Bool) {
         guard let current else { return }
+        halt()
         fitting = false
         let next = CanvasCamera.centre(on: point, viewport: CanvasSize(w: size.width, h: size.height), zoom: current.zoom)
         if ended {
@@ -373,6 +446,7 @@ struct BoardSurface: View {
             panBegan: { point in
                 guard let current else { return }
                 if case .pinch = start { return }
+                halt()
                 switch hit(point, board) {
                 case .bar(let key), .menu(let key):
                     start = .windows([key], select: key)
@@ -416,6 +490,7 @@ struct BoardSurface: View {
             },
             pinchBegan: { point in
                 guard let current else { return }
+                halt()
                 start = .pinch(current, at: CanvasPoint(x: point.x, y: point.y))
             },
             pinchMoved: { scale, point in
@@ -437,15 +512,8 @@ struct BoardSurface: View {
                 case .label: break
                 }
             },
-            doubleTapped: { point in
-                switch hit(point, board) {
-                case .bar(let key), .body(let key), .menu(let key):
-                    if let topic = board.windows.first(where: { $0.key == key })?.topic { model.push(.topic(topic)) }
-                case .label(let project):
-                    if !project.isEmpty { model.push(.project(project)) }
-                case .board: break
-                }
-            },
+            doubleTapped: { point in zoomIn(at: point) },
+            twoFingerTapped: { point in zoomOut(at: point) },
             menu: { point in menu(at: point, board) })
     }
 
@@ -460,7 +528,7 @@ struct BoardSurface: View {
         else { return nil }
         let menu = ChatAction.uiMenu(
             for: topic, title: topic.master ? "Master" : topic.title, interrupt: true, pinned: model.pins.pinned(chat: id),
-            interrupting: model.interrupting.contains(id)
+            interrupting: model.interrupting.contains(id), open: true
         ) { action in
             acting = id
             request = ChatActionRequest(action: action)
@@ -1161,7 +1229,8 @@ struct CanvasPrompt: View {
 
 /// The board's touches, read by UIKit recognizers beneath everything drawn
 /// on it: one finger pans the board, or drags a window by its title bar or a
-/// frame by its header; two pinch; a tap selects and a double tap opens.
+/// frame by its header; two pinch; a tap selects, a double tap zooms in, and
+/// a two-finger tap zooms out, as in Maps; holding a window opens its actions.
 struct BoardTouches: UIViewRepresentable {
     struct Handler {
         var panBegan: (CGPoint) -> Void
@@ -1175,6 +1244,8 @@ struct BoardTouches: UIViewRepresentable {
         var tapped: (CGPoint) -> Void
         /// A second tap soon after the first, near it.
         var doubleTapped: (CGPoint) -> Void
+        /// Two fingers tapping together, at their midpoint.
+        var twoFingerTapped: (CGPoint) -> Void
         /// The menu a long press here opens, if it is on a window with a chat.
         var menu: (CGPoint) -> Menu?
     }
@@ -1208,6 +1279,7 @@ struct BoardTouches: UIViewRepresentable {
         private let pan = UIPanGestureRecognizer()
         private let pinch = UIPinchGestureRecognizer()
         private let tap = UITapGestureRecognizer()
+        private let twoFingerTap = UITapGestureRecognizer()
         /// The last tap, which a second one soon after and near it makes a double tap.
         private var lastTap: (at: CGPoint, time: TimeInterval)?
         static let doubleTapTime: TimeInterval = 0.4
@@ -1224,7 +1296,9 @@ struct BoardTouches: UIViewRepresentable {
             pinch.addTarget(self, action: #selector(pinched))
             // A tap selects at once; a second one soon after opens what it selected.
             tap.addTarget(self, action: #selector(tapped))
-            for recognizer in [pan, pinch, tap] as [UIGestureRecognizer] {
+            twoFingerTap.numberOfTouchesRequired = 2
+            twoFingerTap.addTarget(self, action: #selector(twoFingerTapped))
+            for recognizer in [pan, pinch, tap, twoFingerTap] as [UIGestureRecognizer] {
                 recognizer.delegate = self
                 addGestureRecognizer(recognizer)
             }
@@ -1286,10 +1360,15 @@ struct BoardTouches: UIViewRepresentable {
             }
         }
 
+        @objc private func twoFingerTapped(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, recognizer.numberOfTouches >= 2 else { return }
+            handler.twoFingerTapped(recognizer.location(in: self))
+        }
+
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             // Never a pan while two fingers pinch, and nothing moves the board while a window's menu shows.
             if recognizer === pan, pinch.state == .began || pinch.state == .changed { return false }
-            if showing, [pan, pinch, tap].contains(where: { $0 === recognizer }) { return false }
+            if showing, [pan, pinch, tap, twoFingerTap].contains(where: { $0 === recognizer }) { return false }
             return super.gestureRecognizerShouldBegin(recognizer)
         }
 
@@ -1319,7 +1398,7 @@ struct BoardTouches: UIViewRepresentable {
         ) -> Bool {
             // Taps and the pinch never wait on one another; the pan gives way to the pinch above.
             // A window's menu is never shown while a pan, drag, or tap goes on, nor they while it shows.
-            other.view !== self || [pan, pinch, tap].contains { $0 === other }
+            other.view !== self || [pan, pinch, tap, twoFingerTap].contains { $0 === other }
         }
 
         // MARK: A window's menu
