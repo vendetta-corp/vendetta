@@ -97,8 +97,13 @@ struct CanvasScreen: View {
 
 // MARK: The board
 
+extension WireCanvasFrame {
+    /// The project's own color, as it reads on this theme.
+    func tint(dark: Bool) -> Color { Color(ProjectColor.rgb(color, dark: dark)) }
+}
+
 extension WireFrameState {
-    /// Frames by what their agents need: red asks, amber works, green is ready, grey is unknown.
+    /// A frame's header dot by what its agents need: red asks, amber works, green is ready, grey is unknown.
     var color: Color {
         switch self {
         case .attention: .red
@@ -181,10 +186,13 @@ struct BoardSurface: View {
                     .accessibilityHidden(true)
                 if let camera, let current {
                     BoardDots(camera: current)
-                    let scale = current.zoom / camera.zoom
+                    // The board at its own size, its origin at the viewport's, which it never resizes.
+                    let extent = BoardContent.extent(shown, zoom: camera.zoom)
                     BoardContent(canvas: shown, zoom: camera.zoom, selected: selected, dark: dark, stop: { stopping = $0 })
                         .equatable()
-                        .scaleEffect(scale, anchor: .topLeading)
+                        .fixedSize()
+                        .position(x: extent.width / 2, y: extent.height / 2)
+                        .scaleEffect(current.zoom / camera.zoom, anchor: .topLeading)
                         .offset(x: current.x, y: current.y)
                 }
                 if canvas.windows.isEmpty {
@@ -556,20 +564,18 @@ struct BoardContent: View, Equatable {
         ZStack(alignment: .topLeading) {
             ForEach(canvas.frames) { frame in
                 let rect = camera.toScreen(frame.cells.points)
+                let tint = frame.tint(dark: dark)
                 RoundedRectangle(cornerRadius: max(6, 16 * zoom), style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [frame.state.color.opacity(0.11), frame.state.color.opacity(0.04)], startPoint: .top,
-                            endPoint: .bottom)
-                    )
+                    .fill(tint.opacity(0.07))
                     .overlay {
                         RoundedRectangle(cornerRadius: max(6, 16 * zoom), style: .continuous)
-                            .strokeBorder(frame.state.color.opacity(0.5), lineWidth: 1.5)
+                            .strokeBorder(tint.opacity(0.85), lineWidth: 1.5)
                     }
                     .frame(width: rect.w, height: rect.h)
                     .offset(x: rect.x, y: rect.y)
                     .allowsHitTesting(false)
             }
+            BoardTree(frames: canvas.frames, zoom: zoom, dark: dark)
             BoardEdges(canvas: canvas, zoom: zoom, selected: selected)
             ForEach(canvas.windows) { window in
                 let rect = camera.toScreen(window.cells.points)
@@ -581,14 +587,45 @@ struct BoardContent: View, Equatable {
             ForEach(canvas.frames) { frame in
                 let anchor = camera.toScreen(CanvasLayout.labelAnchor(frame))
                 let pill = FrameLabel.size(frame.project, scale: scale, most: Double(frame.w) * Board.cellWidth * zoom)
-                FrameLabel(frame: frame, scale: scale)
+                FrameLabel(frame: frame, scale: scale, dark: dark)
                     .frame(width: pill.width, height: pill.height)
                     .offset(x: anchor.x, y: anchor.y - FrameLabel.lift * scale - pill.height)
                     .allowsHitTesting(false)
             }
         }
+        // As large as everything on it, so nothing is laid out narrower than it is drawn.
+        .frame(width: Self.extent(canvas, zoom: zoom).width, height: Self.extent(canvas, zoom: zoom).height, alignment: .topLeading)
         // A picture of the board: its size follows the zoom, not the text size.
         .environment(\.dynamicTypeSize, .large)
+    }
+
+    /// The room a board's content needs from its origin, at this zoom.
+    static func extent(_ canvas: Board, zoom: Double) -> CGSize {
+        guard let bounds = canvas.contentBounds else { return CGSize(width: 1, height: 1) }
+        return CGSize(width: max(1, bounds.maxX, bounds.w) * zoom, height: max(1, bounds.maxY, bounds.h) * zoom)
+    }
+}
+
+/// The board's tree: a line from each frame down to each frame under it, in
+/// the parent's color, beneath the windows and their launch lines.
+struct BoardTree: View {
+    let frames: [WireCanvasFrame]
+    let zoom: Double
+    let dark: Bool
+
+    var body: some View {
+        let byProject = Dictionary(frames.map { ($0.project, $0) }, uniquingKeysWith: { first, _ in first })
+        ZStack(alignment: .topLeading) {
+            ForEach(Board.treeLines(frames)) { line in
+                Path { path in
+                    path.addLines(line.points.map { CGPoint(x: $0.x * zoom, y: $0.y * zoom) })
+                }
+                .stroke(
+                    (byProject[line.parent]?.tint(dark: dark) ?? .secondary).opacity(0.5),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -643,10 +680,12 @@ extension CGPoint {
     init(_ point: CanvasPoint) { self.init(x: point.x, y: point.y) }
 }
 
-/// A frame's header: its state and project, readable at any zoom; dragging it moves the whole frame.
+/// A frame's header: its state as a dot and its project in the project's
+/// color, readable at any zoom; dragging it moves the whole frame.
 struct FrameLabel: View {
     let frame: WireCanvasFrame
     let scale: Double
+    let dark: Bool
 
     /// How far above its first windows it sits, at full size.
     static let lift = 8.0
@@ -662,6 +701,7 @@ struct FrameLabel: View {
     }
 
     var body: some View {
+        let tint = frame.tint(dark: dark)
         HStack(spacing: 8 * scale) {
             Circle()
                 .fill(frame.state.color)
@@ -677,9 +717,9 @@ struct FrameLabel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(
             Capsule().fill(Color(uiColor: .secondarySystemGroupedBackground))
-                .overlay(Capsule().fill(frame.state.color.opacity(0.16)))
+                .overlay(Capsule().fill(tint.opacity(0.16)))
         )
-        .overlay(Capsule().strokeBorder(frame.state.color.opacity(0.45), lineWidth: 1))
+        .overlay(Capsule().strokeBorder(tint.opacity(0.85), lineWidth: 1.25))
         .shadow(color: .black.opacity(0.18), radius: 6 * scale, y: 3 * scale)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
@@ -930,6 +970,7 @@ private struct Note: View {
 
 /// The whole board small, by frame state, with the part in view; a touch or drag there moves the view.
 struct BoardMinimap: View {
+    @Environment(\.colorScheme) private var scheme
     let canvas: Board
     let camera: CanvasCamera
     let viewport: CGSize
@@ -945,8 +986,9 @@ struct BoardMinimap: View {
             for frame in canvas.frames {
                 let rect = CGRect(map.toMap(frame.cells.points))
                 let shape = Path(roundedRect: rect, cornerRadius: 2)
-                context.fill(shape, with: .color(frame.state.color.opacity(0.3)))
-                context.stroke(shape, with: .color(frame.state.color.opacity(0.8)), lineWidth: 1)
+                let tint = frame.tint(dark: scheme == .dark)
+                context.fill(shape, with: .color(tint.opacity(0.3)))
+                context.stroke(shape, with: .color(tint.opacity(0.85)), lineWidth: 1)
             }
             for window in canvas.windows {
                 context.fill(Path(CGRect(map.toMap(window.cells.points))), with: .color(.primary.opacity(0.3)))

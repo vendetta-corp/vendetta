@@ -320,6 +320,20 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(coach.peek?.isEmpty ?? true)
         XCTAssertTrue(canvas.windows.contains { $0.topic == nil && $0.terminal })
         XCTAssertFalse(canvas.windows.contains { $0.topic == "t-docs" })
+        // A tree: the Master's project on top, centered over the others in one row 10 rows down, each its own color.
+        let top = try XCTUnwrap(canvas.frames.first)
+        let row = canvas.frames.dropFirst()
+        XCTAssertNil(top.parent)
+        XCTAssertTrue(row.allSatisfy { $0.parent == "muxscope-master" && $0.y == top.y + Int32(top.h) + 10 })
+        XCTAssertEqual(Set(canvas.frames.map(\.color)).count, canvas.frames.count)
+        XCTAssertEqual(Board.treeLines(canvas.frames).count, row.count)
+        let left = try XCTUnwrap(row.first), right = try XCTUnwrap(row.last)
+        XCTAssertEqual(Double(top.x) + Double(top.w) / 2, (Double(left.x) + Double(right.x) + Double(right.w)) / 2, accuracy: 1)
+        // In a frame, a window sits above the one it launched, centered over it.
+        let deploy = try XCTUnwrap(canvas.windows.first { $0.topic == "t-approval" })
+        let cart = try XCTUnwrap(canvas.windows.first { $0.topic == "t-thinking" })
+        XCTAssertEqual(cart.y, deploy.y + 24 + 3)
+        XCTAssertEqual(cart.x, deploy.x)
         let master = try XCTUnwrap(canvas.windows.first { $0.key == "conv-t-master" })
         // A drop shows at once, before the server answers, and its frame follows.
         let saved = model.moveWindows([WireCanvasMove(key: master.key, x: master.x, y: master.y - 40)])
