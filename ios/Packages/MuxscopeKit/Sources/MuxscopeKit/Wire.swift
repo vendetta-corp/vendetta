@@ -779,6 +779,18 @@ public struct WireCanvasMove: Codable, Equatable, Sendable {
 	}
 }
 
+/// A window's height on this client's board, in rows: in Chat view, its
+/// title bar and its whole latest exchange at 80 columns.
+public struct WireCanvasSize: Codable, Equatable, Sendable {
+	public let key: String
+	public let h: UInt32
+
+	public init(key: String, h: UInt32) {
+		self.key = key
+		self.h = h
+	}
+}
+
 /// Text in one style. A color is `"0"` to `"15"`, the client's terminal
 /// palette, or `"#rrggbb"`.
 public struct WireScreenRun: Codable, Equatable, Sendable {

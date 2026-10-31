@@ -439,6 +439,15 @@ export interface CanvasMove {
 }
 
 /**
+ * A window's height on this client's board, in rows: in Chat view, its
+ * title bar and its whole latest exchange at 80 columns.
+ */
+export interface CanvasSize {
+	key: string;
+	h: number;
+}
+
+/**
  * Text in one style. A color is `"0"` to `"15"`, the client's terminal
  * palette, or `"#rrggbb"`.
  */

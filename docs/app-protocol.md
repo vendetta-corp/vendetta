@@ -332,11 +332,20 @@ that tree, the Master's project on top (`docs/protocol.md`). A frame is its
 windows' bounds widened by 2 columns on each side, 3 rows above for its
 header, and 1 below; recompute it, and its lines, the same way while
 dragging.
-`canvas_move {moves:[{key,x,y}]}` saves where windows were dropped (moving a
-frame moves all its windows) and `canvas_tidy` lays every window out again;
-both reply `{}`, ignoring keys no longer on the board. Clients reread
-`canvas` after their own changes, on `topic` events, and every 10 seconds
-while it shows.
+`canvas {sizes?}` takes `sizes:[{key,h}]`, the heights in rows of the
+windows this client draws taller or shorter than 24, at most 500, each kept
+to 8–400. In Chat view a window is as tall as its title bar and its whole
+latest exchange, the owner's message and the agent's reply, at 80 columns:
+nothing in it is cut off, and the board makes room. Send the same `sizes`
+with `canvas_move`, and reread `canvas` when a height changes. No two windows
+of a project, and no two frames, ever overlap: a window dropped on another
+moves the least it can to clear it, as does a frame dropped on another.
+`canvas_move {moves:[{key,x,y}],sizes?}` saves where windows were dropped
+(moving a frame moves all its windows), `canvas_tidy` lays every window out
+again, and `canvas_color {project,color}` gives a project another of the 12
+colors; each replies `{}`, ignoring keys and projects no longer on the
+board. Clients reread `canvas` after their own changes, on `topic` events,
+and every 10 seconds while it shows.
 
 `screens {topics:[{topic,hash?}]}`, at most 24, replies
 `{screens:[{topic,hash?,cols?,rows?,lines?,unavailable?}]}`: each chat's
