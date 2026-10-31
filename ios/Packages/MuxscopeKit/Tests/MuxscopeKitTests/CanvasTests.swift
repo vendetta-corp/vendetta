@@ -131,6 +131,14 @@ final class CanvasTreeTests: XCTestCase {
         XCTAssertEqual(ProjectColor.hue(12), 45)
     }
 
+    func testEveryColorHasItsOwnName() {
+        XCTAssertEqual(ProjectColor.all.count, 12)
+        XCTAssertEqual(Set(ProjectColor.all.map(ProjectColor.name)).count, 12)
+        XCTAssertEqual(ProjectColor.name(0), "Amber")
+        XCTAssertEqual(ProjectColor.name(6), "Blue")
+        XCTAssertEqual(ProjectColor.name(11), "Orange")
+    }
+
     func testHSLBecomesTheExpectedRGB() {
         XCTAssertEqual(ProjectColor.hsl(0, 1, 0.5), TermColor(r: 255, g: 0, b: 0))
         XCTAssertEqual(ProjectColor.hsl(120, 1, 0.25), TermColor(r: 0, g: 128, b: 0))
