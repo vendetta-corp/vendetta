@@ -2906,6 +2906,68 @@ test("no swipe goes back or forward over the board, which pans instead, and othe
   await expect(page.locator("body")).toHaveCSS("overscroll-behavior-x", "auto");
 });
 
+/** Where the board is on screen: the offset of its origin. */
+const camera = (page: Page) =>
+  page.locator(".canvas__board").evaluate((board) => {
+    const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec((board as HTMLElement).style.transform)!;
+    return { x: Number(m[1]), y: Number(m[2]) };
+  });
+/** Waits for the board to have moved this far from where it was, to a pixel or so. */
+const movedBy = (page: Page, from: { x: number; y: number }, dx: number, dy: number) =>
+  expect
+    .poll(async () => {
+      const now = await camera(page);
+      return Math.max(Math.abs(now.x - from.x - dx), Math.abs(now.y - from.y - dy));
+    })
+    .toBeLessThanOrEqual(1.5);
+/** Drags a finger from a point by an offset in ten moves; held still for `still` milliseconds before it lifts, it lets go of no speed. */
+async function swipe(page: Page, from: { x: number; y: number }, dx: number, dy: number, still = 0) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+  for (let i = 1; i <= 10; i++) {
+    await page.waitForTimeout(16);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x + (dx * i) / 10, y: from.y + (dy * i) / 10 }] });
+  }
+  if (still) await page.waitForTimeout(still);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+}
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("a drag that starts in a window's chat or terminal pans the board, by mouse or finger, and a tap there still selects it", async ({ page }) => {
+    const moves = agentsSent(page, "canvas_move");
+    for (const mode of ["chat", "terminal"] as const) {
+      await open(page, "#/", { ...nearTop, canvasMode: JSON.stringify(mode) });
+      const window = canvasWindow(page, "Checkout copy");
+      // On the reply's text in its chat, or on its terminal's screen.
+      const inside = mode === "chat" ? window.locator(".glance .message--agent p").first() : window.getByLabel("Terminal screen");
+      if (mode === "chat") await sized(page);
+      await expect(inside).toBeVisible();
+      // The mouse drags the board, not the window, and selects no text on the way.
+      let before = await camera(page);
+      await dragBy(page, inside, 120, -60, { x: 0.5, y: 0.5 });
+      await movedBy(page, before, 120, -60);
+      expect(await page.evaluate(() => getSelection()?.toString() ?? "")).toBe("");
+      // So does a finger, the whole way: the window takes none of it.
+      before = await camera(page);
+      await swipe(page, middle((await inside.boundingBox())!), -150, 90, 150);
+      await movedBy(page, before, -150, 90);
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(window).not.toHaveClass(/is-selected/);
+      // A tap there still selects it and shows its big buttons.
+      await page.waitForTimeout(400);
+      const at = middle((await inside.boundingBox())!);
+      await page.touchscreen.tap(at.x, at.y);
+      await expect(window).toHaveClass(/is-selected/);
+      await expect(window.getByRole("button", { name: "Open chat" })).toBeVisible();
+      await expect(window.getByRole("button", { name: "Voice note" })).toBeVisible();
+    }
+    expect(moves).toHaveLength(0);
+  });
+});
+
 test("windows show their chats by default, as the chat shows them, and never read terminal screens", async ({ page }) => {
   const reads = agentsSent(page, "screens");
   await open(page);
