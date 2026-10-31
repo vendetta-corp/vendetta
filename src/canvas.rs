@@ -1,12 +1,14 @@
 //! The canvas: every live agent as a window on a board, in one frame per
-//! project, positions and sizes in terminal cells. The worker keeps where
-//! each window is, so the chooser and the web client draw the same board;
-//! it keeps nothing else of the agents.
+//! project, positions and sizes in terminal cells. The worker lays the board
+//! out as a tree, the Master's project on top and each window over those its
+//! agent launched, and keeps each project's color and how far the owner
+//! dragged windows from that layout, so the chooser and the clients draw the
+//! same board; it keeps nothing else of the agents.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::OpenOptionsExt,
@@ -14,35 +16,53 @@ use std::{
 };
 
 const FILE: &str = "canvas.json";
-/// The most windows kept, and the largest saved layout.
+/// The most windows and projects kept, and the largest saved layout.
 const LIMIT: usize = 500;
 const MAX_BYTES: u64 = 1024 * 1024;
 /// Positions stay within this many cells of the origin.
 const SPAN: i32 = 100_000;
 pub(crate) const WINDOW_W: i32 = 80;
 pub(crate) const WINDOW_H: i32 = 24;
-/// Windows to a row in a frame, and the room between them.
-const COLUMNS: usize = 3;
+/// The widest row of windows in a frame, in windows, and the room between them.
+const COLUMNS: i32 = 3;
 const GAP_X: i32 = 4;
-const GAP_Y: i32 = 2;
+const GAP_Y: i32 = 3;
 /// A frame's margin around its windows: the sides, its header, its foot.
 const SIDE: i32 = 2;
 const HEADER: i32 = 3;
 const FOOT: i32 = 1;
-/// The room kept between frames, and how wide a row of frames grows.
-const FRAME_GAP_X: i32 = 6;
-const FRAME_GAP_Y: i32 = 3;
-const ROW_WIDTH: i32 = 520;
+/// The room between frames side by side, and above the frames under one.
+const FRAME_GAP_X: i32 = 16;
+const FRAME_GAP_Y: i32 = 10;
+/// How wide a row of frames heading the tree grows when no Master heads it.
+const ROW_WIDTH: i32 = 800;
+/// The projects' colors, each the most unlike those before it.
+const COLORS: [u32; 12] = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Place {
-    x: i32,
-    y: i32,
-    /// When it was placed or last moved.
+/// How far the owner dragged a window, or a whole project's frame, from
+/// where the layout puts it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Offset {
+    dx: i32,
+    dy: i32,
+    /// When it was given or last changed.
     at_ms: i64,
 }
 
-type Layout = BTreeMap<String, Place>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Project {
+    color: u32,
+    #[serde(flatten)]
+    offset: Offset,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Saved {
+    #[serde(default)]
+    windows: BTreeMap<String, Offset>,
+    #[serde(default)]
+    projects: BTreeMap<String, Project>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Rect {
@@ -79,22 +99,6 @@ impl Rect {
             h: self.bottom().max(other.bottom()) - y,
         }
     }
-
-    fn grow(self, x: i32, y: i32) -> Self {
-        Self {
-            x: self.x - x,
-            y: self.y - y,
-            w: self.w + 2 * x,
-            h: self.h + 2 * y,
-        }
-    }
-
-    fn overlaps(self, other: Self) -> bool {
-        self.x < other.right()
-            && other.x < self.right()
-            && self.y < other.bottom()
-            && other.y < self.bottom()
-    }
 }
 
 /// The frame around these windows: their bounds with room for the header.
@@ -119,10 +123,172 @@ pub(crate) struct Member {
     pub parent: Option<String>,
 }
 
-/// Projects in the order frames are laid out: the Master's first, then by
-/// name; within a project, windows no other window of it launched first,
-/// then by title.
-fn ordered<'a>(members: &'a [Member], master: &str) -> Vec<(&'a str, Vec<&'a Member>)> {
+/// Part of the board laid out: its size, and each window's place from its
+/// top-left corner.
+#[derive(Debug, Default)]
+struct Block {
+    w: i32,
+    h: i32,
+    windows: Vec<(String, i32, i32)>,
+}
+
+impl Block {
+    /// Puts `other` in at `x`, `y`.
+    fn take(&mut self, other: Block, x: i32, y: i32) {
+        self.windows.extend(
+            other
+                .windows
+                .into_iter()
+                .map(|(key, left, top)| (key, x + left, y + top)),
+        );
+    }
+}
+
+/// Blocks side by side `gap_x` apart, in rows at most `most` wide and
+/// `gap_y` apart, each row centered when `centered`.
+fn rows(blocks: Vec<Block>, most: i32, (gap_x, gap_y): (i32, i32), centered: bool) -> Block {
+    let mut lines: Vec<(i32, Vec<Block>)> = Vec::new();
+    for block in blocks {
+        match lines.last_mut() {
+            Some((width, line)) if *width + gap_x + block.w <= most => {
+                *width += gap_x + block.w;
+                line.push(block);
+            }
+            _ => lines.push((block.w, vec![block])),
+        }
+    }
+    let w = lines
+        .iter()
+        .map(|(width, _)| *width)
+        .max()
+        .unwrap_or_default();
+    let mut out = Block {
+        w,
+        ..Block::default()
+    };
+    for (index, (width, line)) in lines.into_iter().enumerate() {
+        if index > 0 {
+            out.h += gap_y;
+        }
+        let (mut x, y) = (if centered { (w - width) / 2 } else { 0 }, out.h);
+        let height = line.iter().map(|block| block.h).max().unwrap_or_default();
+        for block in line {
+            let next = x + block.w + gap_x;
+            out.take(block, x, y);
+            x = next;
+        }
+        out.h += height;
+    }
+    out
+}
+
+/// How wide a row of windows in a frame grows.
+const ROW: i32 = COLUMNS * WINDOW_W + (COLUMNS - 1) * GAP_X;
+
+/// A window over the branches of the windows its agent launched in its
+/// project, centered over them.
+fn branch(key: &str, children: &HashMap<&str, Vec<&str>>, placed: &mut HashSet<String>) -> Block {
+    placed.insert(key.to_owned());
+    let mut below = Vec::new();
+    for child in children.get(key).into_iter().flatten() {
+        if !placed.contains(*child) {
+            below.push(branch(child, children, placed));
+        }
+    }
+    let below = rows(below, ROW, (GAP_X, GAP_Y), true);
+    let w = WINDOW_W.max(below.w);
+    let mut block = Block {
+        w,
+        h: WINDOW_H,
+        windows: vec![(key.to_owned(), (w - WINDOW_W) / 2, 0)],
+    };
+    if !below.windows.is_empty() {
+        block.h += GAP_Y + below.h;
+        let x = (w - below.w) / 2;
+        block.take(below, x, WINDOW_H + GAP_Y);
+    }
+    block
+}
+
+/// A project's windows, in order: each over those its agent launched there,
+/// and these branches side by side, three windows wide to a row.
+fn contents(windows: &[&Member]) -> Block {
+    let keys: HashSet<&str> = windows.iter().map(|member| member.key.as_str()).collect();
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for member in windows {
+        if let Some(parent) = within(member, &keys) {
+            children
+                .entry(parent)
+                .or_default()
+                .push(member.key.as_str());
+        }
+    }
+    let mut placed = HashSet::new();
+    let mut branches = Vec::new();
+    // Those no window of the project launched, then any a loop of launches left out.
+    let roots = windows
+        .iter()
+        .filter(|member| within(member, &keys).is_none());
+    for member in roots.chain(windows) {
+        if !placed.contains(&member.key) {
+            branches.push(branch(&member.key, &children, &mut placed));
+        }
+    }
+    rows(branches, ROW, (GAP_X, GAP_Y), false)
+}
+
+/// The window of these that launched this one, if any.
+fn within<'a>(member: &'a Member, keys: &HashSet<&str>) -> Option<&'a str> {
+    member
+        .parent
+        .as_deref()
+        .filter(|parent| keys.contains(parent) && *parent != member.key)
+}
+
+/// A project's frame over the frames of the projects under it, which sit
+/// side by side and centered under it.
+fn subtree<'a>(
+    project: &'a str,
+    children: &HashMap<&'a str, Vec<&'a str>>,
+    contents: &mut HashMap<&'a str, Block>,
+) -> Block {
+    let inner = contents.remove(project).unwrap_or_default();
+    let (width, height) = (inner.w + 2 * SIDE, inner.h + HEADER + FOOT);
+    let mut below = Vec::new();
+    for child in children.get(project).into_iter().flatten() {
+        below.push(subtree(child, children, contents));
+    }
+    let below = rows(below, i32::MAX, (FRAME_GAP_X, FRAME_GAP_Y), true);
+    let w = width.max(below.w);
+    let mut block = Block {
+        w,
+        h: height,
+        ..Block::default()
+    };
+    block.take(inner, (w - width) / 2 + SIDE, HEADER);
+    if !below.windows.is_empty() {
+        block.h += FRAME_GAP_Y + below.h;
+        let x = (w - below.w) / 2;
+        block.take(below, x, height + FRAME_GAP_Y);
+    }
+    block
+}
+
+/// The board laid out as a tree.
+#[derive(Debug, Default)]
+struct Tree {
+    /// Each live window's place.
+    places: HashMap<String, (i32, i32)>,
+    /// The project of the frame above each project's.
+    parents: HashMap<String, String>,
+    /// The projects, the Master's first, then by name.
+    order: Vec<String>,
+}
+
+/// The Master's project on top, if it has a window, and each other project
+/// under the project of the live agent that launched one of its windows from
+/// elsewhere (its first such by title), or else under the Master's.
+fn tree(members: &[Member], master: &str) -> Tree {
     let mut projects: BTreeMap<(bool, String, &str), Vec<&Member>> = BTreeMap::new();
     for member in members {
         projects
@@ -134,263 +300,208 @@ fn ordered<'a>(members: &'a [Member], master: &str) -> Vec<(&'a str, Vec<&'a Mem
             .or_default()
             .push(member);
     }
-    projects
+    let mut projects: Vec<(&str, Vec<&Member>)> = projects
         .into_iter()
         .map(|((_, _, project), mut windows)| {
-            let keys: Vec<String> = windows.iter().map(|member| member.key.clone()).collect();
-            windows.sort_by_cached_key(|member| {
-                (
-                    member
-                        .parent
-                        .as_ref()
-                        .is_some_and(|parent| keys.contains(parent)),
-                    member.title.to_lowercase(),
-                    member.key.clone(),
-                )
-            });
+            windows.sort_by_cached_key(|member| (member.title.to_lowercase(), member.key.clone()));
             (project, windows)
+        })
+        .collect();
+    let project_of: HashMap<&str, &str> = members
+        .iter()
+        .map(|member| (member.key.as_str(), member.project.as_str()))
+        .collect();
+    let head = projects
+        .first()
+        .map(|(project, _)| *project)
+        .filter(|project| !master.is_empty() && *project == master);
+    let mut parents: HashMap<&str, &str> = HashMap::new();
+    for (project, windows) in &projects {
+        if Some(*project) == head {
+            continue;
+        }
+        let launchers = windows
+            .iter()
+            .filter_map(|member| project_of.get(member.parent.as_deref()?).copied())
+            .filter(|launcher| launcher != project);
+        let mut above = None;
+        for launcher in launchers {
+            // Never under a project that is itself under this one.
+            let mut at = Some(launcher);
+            while let Some(current) = at
+                && current != *project
+            {
+                at = parents.get(current).copied();
+            }
+            if at.is_none() {
+                above = Some(launcher);
+                break;
+            }
+        }
+        if let Some(above) = above.or(head) {
+            parents.insert(*project, above);
+        }
+    }
+    let names: Vec<&str> = projects.iter().map(|(project, _)| *project).collect();
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for project in &names {
+        if let Some(above) = parents.get(project) {
+            children.entry(*above).or_default().push(*project);
+        }
+    }
+    let mut blocks: HashMap<&str, Block> = projects
+        .drain(..)
+        .map(|(project, windows)| (project, contents(&windows)))
+        .collect();
+    let heads: Vec<Block> = names
+        .iter()
+        .filter(|project| !parents.contains_key(*project))
+        .map(|project| subtree(project, &children, &mut blocks))
+        .collect();
+    let board = rows(heads, ROW_WIDTH, (FRAME_GAP_X, FRAME_GAP_Y), false);
+    Tree {
+        places: board
+            .windows
+            .into_iter()
+            .map(|(key, x, y)| (key, (x, y)))
+            .collect(),
+        parents: parents
+            .into_iter()
+            .map(|(project, above)| (project.to_owned(), above.to_owned()))
+            .collect(),
+        order: names.into_iter().map(str::to_owned).collect(),
+    }
+}
+
+/// Where each live window shows: its place in the tree, moved by its
+/// project's offset and its own.
+fn shown(saved: &Saved, members: &[Member], tree: &Tree) -> HashMap<String, (i32, i32)> {
+    members
+        .iter()
+        .filter_map(|member| {
+            let (x, y) = *tree.places.get(&member.key)?;
+            let project = saved
+                .projects
+                .get(&member.project)
+                .map(|project| project.offset)
+                .unwrap_or_default();
+            let own = saved.windows.get(&member.key).copied().unwrap_or_default();
+            Some((
+                member.key.clone(),
+                (x + project.dx + own.dx, y + project.dy + own.dy),
+            ))
         })
         .collect()
 }
 
-/// Every window in a fresh arrangement: one frame per project, three
-/// windows to a row, frames packed left to right in rows of `ROW_WIDTH`.
-fn tidied(members: &[Member], master: &str, now_ms: i64) -> Layout {
-    let mut layout = Layout::new();
-    let (mut x, mut y, mut row) = (0, 0, 0);
-    for (_, windows) in ordered(members, master) {
-        let columns = windows.len().clamp(1, COLUMNS);
-        let rows = windows.len().div_ceil(columns);
-        let (columns, rows) = (columns as i32, rows as i32);
-        let width = columns * WINDOW_W + (columns - 1) * GAP_X + 2 * SIDE;
-        let height = rows * WINDOW_H + (rows - 1) * GAP_Y + HEADER + FOOT;
-        if x > 0 && x + width > ROW_WIDTH {
-            (x, y, row) = (0, y + row + FRAME_GAP_Y, 0);
-        }
-        for (index, member) in windows.iter().enumerate() {
-            let (column, line) = (index as i32 % columns, index as i32 / columns);
-            layout.insert(
-                member.key.clone(),
-                Place {
-                    x: x + SIDE + column * (WINDOW_W + GAP_X),
-                    y: y + HEADER + line * (WINDOW_H + GAP_Y),
-                    at_ms: now_ms,
-                },
-            );
-        }
-        x += width + FRAME_GAP_X;
-        row = row.max(height);
-    }
-    layout
-}
-
-/// Places every live window that has no place yet and reports whether the
-/// layout changed. A window keeps the place it had under its process key;
-/// a new one takes the first free place in its project's frame.
-fn arrange(layout: &mut Layout, members: &[Member], master: &str, now_ms: i64) -> bool {
+/// A window keeps its offset once its provider names its conversation.
+fn rename(saved: &mut Saved, members: &[Member]) -> bool {
     let mut changed = false;
     for member in members {
-        if !layout.contains_key(&member.key)
-            && let Some(place) = layout.remove(&member.process_key)
+        if member.process_key != member.key
+            && !saved.windows.contains_key(&member.key)
+            && let Some(offset) = saved.windows.remove(&member.process_key)
         {
-            layout.insert(member.key.clone(), place);
-            changed = true;
-        }
-    }
-    for (project, windows) in ordered(members, master) {
-        for member in windows {
-            if layout.contains_key(&member.key) {
-                continue;
-            }
-            let own = windows_of(layout, members, project);
-            let frames: Vec<Rect> = frames_of(layout, members, project)
-                .into_iter()
-                .map(|(_, frame)| frame)
-                .collect();
-            let (x, y) = free_place(&own, &frames).unwrap_or_else(|| {
-                // No room: a new row under its windows, moving what is below down.
-                let x = own.iter().map(|rect| rect.x).min().unwrap_or_default();
-                let y = own
-                    .iter()
-                    .map(|rect| rect.bottom())
-                    .max()
-                    .unwrap_or_default()
-                    + GAP_Y;
-                let bounds = own.iter().copied().fold(Rect::window(x, y), Rect::union);
-                let band = Rect {
-                    x: bounds.x - SIDE - FRAME_GAP_X,
-                    y: y - GAP_Y,
-                    w: bounds.w + 2 * (SIDE + FRAME_GAP_X),
-                    h: GAP_Y + WINDOW_H + FOOT + FRAME_GAP_Y,
-                };
-                make_room(layout, members, project, band, now_ms);
-                (x, y)
-            });
-            layout.insert(
-                member.key.clone(),
-                Place {
-                    x,
-                    y,
-                    at_ms: now_ms,
-                },
-            );
+            saved.windows.insert(member.key.clone(), offset);
             changed = true;
         }
     }
     changed
 }
 
-/// The placed windows of a project.
-fn windows_of(layout: &Layout, members: &[Member], project: &str) -> Vec<Rect> {
-    members
-        .iter()
-        .filter(|member| member.project == project)
-        .filter_map(|member| layout.get(&member.key))
-        .map(|place| Rect::window(place.x, place.y))
-        .collect()
-}
-
-/// Every other project's frame.
-fn frames_of<'a>(layout: &Layout, members: &'a [Member], except: &str) -> Vec<(&'a str, Rect)> {
-    let mut projects: Vec<&str> = members
-        .iter()
-        .map(|member| member.project.as_str())
-        .filter(|project| *project != except)
-        .collect();
-    projects.sort_unstable();
-    projects.dedup();
-    projects
-        .into_iter()
-        .filter_map(|project| Some((project, frame(windows_of(layout, members, project))?)))
-        .collect()
-}
-
-/// Moves down every frame that starts in `band` until it clears it, and the
-/// frames those then reach, keeping each frame's own arrangement.
-fn make_room(layout: &mut Layout, members: &[Member], project: &str, band: Rect, now_ms: i64) {
-    let mut bands = vec![band];
-    for _ in 0..1000 {
-        let Some(band) = bands.pop() else {
-            return;
-        };
-        for (other, rect) in frames_of(layout, members, project) {
-            let shift = band.bottom() - rect.y;
-            if rect.y < band.y || shift <= 0 || !rect.overlaps(band) {
-                continue;
-            }
-            for member in members.iter().filter(|member| member.project == other) {
-                if let Some(place) = layout.get_mut(&member.key) {
-                    place.y += shift;
-                    place.at_ms = now_ms;
-                }
-            }
-            bands.push(Rect {
-                x: rect.x - FRAME_GAP_X,
-                y: rect.y + shift,
-                w: rect.w + 2 * FRAME_GAP_X,
-                h: rect.h + FRAME_GAP_Y,
-            });
-        }
-    }
-}
-
-/// Where a project's next window goes: the first place in its frame's grid,
-/// three to a row from its top-left window, that overlaps none of its windows
-/// and keeps its frame clear of the others; none when every one is blocked.
-/// A project's first window starts a frame right of the last row of frames,
-/// or in a new row below them all once that row is `ROW_WIDTH` wide.
-fn free_place(own: &[Rect], frames: &[Rect]) -> Option<(i32, i32)> {
-    let below = frames.iter().map(|frame| frame.bottom()).max();
-    if own.is_empty() {
-        let Some(top) = frames.iter().map(|frame| frame.y).max() else {
-            return Some((SIDE, HEADER));
-        };
-        let left = frames.iter().map(|frame| frame.x).min().unwrap_or_default();
-        let right = frames
-            .iter()
-            .filter(|frame| frame.bottom() > top)
-            .map(|frame| frame.right())
-            .max()
-            .unwrap_or(left - FRAME_GAP_X);
-        let candidate = Rect::window(right + FRAME_GAP_X + SIDE, top + HEADER);
-        let grown = frame([candidate])
-            .expect("a window has a frame")
-            .grow(FRAME_GAP_X, FRAME_GAP_Y);
-        if candidate.right() + SIDE - left <= ROW_WIDTH
-            && frames.iter().all(|other| !grown.overlaps(*other))
-        {
-            return Some((candidate.x, candidate.y));
-        }
-        return Some((
-            left + SIDE,
-            below.unwrap_or_default() + FRAME_GAP_Y + HEADER,
-        ));
-    }
-    let x = own.iter().map(|rect| rect.x).min().unwrap_or_default();
-    let y = own.iter().map(|rect| rect.y).min().unwrap_or_default();
-    let bounds = own.iter().copied().reduce(Rect::union);
-    let rows = own.iter().map(|rect| rect.bottom()).max().unwrap_or(y) - y;
-    let rows = rows / (WINDOW_H + GAP_Y) + 2;
-    for slot in 0..COLUMNS * rows as usize {
-        let (column, line) = ((slot % COLUMNS) as i32, (slot / COLUMNS) as i32);
-        let candidate = Rect::window(
-            x + column * (WINDOW_W + GAP_X),
-            y + line * (WINDOW_H + GAP_Y),
-        );
-        if own
-            .iter()
-            .any(|rect| rect.grow(GAP_X / 2, GAP_Y / 2).overlaps(candidate))
-        {
+/// Gives each live project without one a color, kept from then on: the
+/// first that no other live project has, or else the least used.
+fn color(saved: &mut Saved, projects: &[String], now_ms: i64) -> bool {
+    let mut changed = false;
+    for project in projects {
+        if saved.projects.contains_key(project) {
             continue;
         }
-        let grown = frame([bounds.map_or(candidate, |bounds| bounds.union(candidate))])
-            .expect("a window has a frame")
-            .grow(FRAME_GAP_X, FRAME_GAP_Y);
-        if frames.iter().all(|other| !grown.overlaps(*other)) {
-            return Some((candidate.x, candidate.y));
-        }
+        let used: Vec<u32> = projects
+            .iter()
+            .filter_map(|other| saved.projects.get(other))
+            .map(|other| other.color)
+            .collect();
+        let color = COLORS
+            .into_iter()
+            .min_by_key(|color| used.iter().filter(|used| *used == color).count())
+            .unwrap_or_default();
+        saved.projects.insert(
+            project.clone(),
+            Project {
+                color,
+                offset: Offset {
+                    at_ms: now_ms,
+                    ..Offset::default()
+                },
+            },
+        );
+        changed = true;
     }
-    None
+    changed
 }
 
-/// Keeps at most `LIMIT` places: those of windows not on the canvas go
-/// first, the oldest first.
-fn prune(layout: &mut Layout, members: &[Member]) -> bool {
-    let excess = layout.len().saturating_sub(LIMIT);
+/// Keeps at most `LIMIT` entries: those not on the canvas go first, the
+/// oldest first.
+fn keep<T>(
+    entries: &mut BTreeMap<String, T>,
+    live: impl Fn(&str) -> bool,
+    at_ms: impl Fn(&T) -> i64,
+) -> bool {
+    let excess = entries.len().saturating_sub(LIMIT);
     if excess == 0 {
         return false;
     }
-    let mut gone: Vec<(i64, String)> = layout
+    let mut gone: Vec<(i64, String)> = entries
         .iter()
-        .filter(|(key, _)| !members.iter().any(|member| &&member.key == key))
-        .map(|(key, place)| (place.at_ms, key.clone()))
+        .filter(|(key, _)| !live(key))
+        .map(|(key, entry)| (at_ms(entry), key.clone()))
         .collect();
     gone.sort();
     for (_, key) in gone.into_iter().take(excess) {
-        layout.remove(&key);
+        entries.remove(&key);
     }
     true
 }
 
+fn prune(saved: &mut Saved, members: &[Member]) -> bool {
+    let windows = keep(
+        &mut saved.windows,
+        |key| members.iter().any(|member| member.key == key),
+        |offset| offset.at_ms,
+    );
+    let projects = keep(
+        &mut saved.projects,
+        |project| members.iter().any(|member| member.project == project),
+        |project| project.offset.at_ms,
+    );
+    windows || projects
+}
+
 /// The canvas of these live agents, as `overview` describes them with their
 /// `key` and `parent`: each window with its place and size, and each
-/// project's frame with its most urgent state.
+/// project's frame with its most urgent state, its color, and the project
+/// above it.
 pub(crate) fn build(
     mut agents: Vec<Value>,
     members: &[Member],
     master: &str,
     now_ms: i64,
 ) -> Result<Value> {
-    let layout = update(|layout| {
-        let arranged = arrange(layout, members, master, now_ms);
-        prune(layout, members) || arranged
+    let tree = tree(members, master);
+    let saved = update(|saved| {
+        let renamed = rename(saved, members);
+        let colored = color(saved, &tree.order, now_ms);
+        let pruned = prune(saved, members);
+        renamed || colored || pruned
     })?;
-    let mut frames: BTreeMap<String, (Vec<Rect>, u8)> = BTreeMap::new();
+    let places = shown(&saved, members, &tree);
+    let mut frames: HashMap<String, (Vec<Rect>, u8)> = HashMap::new();
     for agent in &mut agents {
         let key = agent["key"].as_str().unwrap_or_default();
-        let place = layout.get(key).copied().context("Unplaced canvas window")?;
-        agent["x"] = json!(place.x);
-        agent["y"] = json!(place.y);
+        let (x, y) = places.get(key).copied().context("Unplaced canvas window")?;
+        agent["x"] = json!(x);
+        agent["y"] = json!(y);
         agent["w"] = json!(WINDOW_W);
         agent["h"] = json!(WINDOW_H);
         let urgency = match agent["state"].as_str().unwrap_or_default() {
@@ -402,34 +513,77 @@ pub(crate) fn build(
         let entry = frames
             .entry(agent["project"].as_str().unwrap_or_default().to_owned())
             .or_default();
-        entry.0.push(Rect::window(place.x, place.y));
+        entry.0.push(Rect::window(x, y));
         entry.1 = entry.1.max(urgency);
     }
-    let order: Vec<&str> = ordered(members, master)
-        .into_iter()
-        .map(|(project, _)| project)
-        .collect();
-    let mut frames: Vec<(String, (Vec<Rect>, u8))> = frames.into_iter().collect();
-    frames.sort_by_key(|(project, _)| {
-        order
-            .iter()
-            .position(|known| known == project)
-            .unwrap_or(usize::MAX)
-    });
-    let frames: Vec<Value> = frames
-        .into_iter()
-        .filter_map(|(project, (windows, urgency))| {
+    let frames: Vec<Value> = tree
+        .order
+        .iter()
+        .filter_map(|project| {
+            let (windows, urgency) = frames.remove(project)?;
             let rect = frame(windows)?;
             let state = ["unknown", "ready", "running", "attention"][usize::from(urgency)];
-            Some(json!({"project": project, "state": state,
-                "x": rect.x, "y": rect.y, "w": rect.w, "h": rect.h}))
+            let color = saved.projects.get(project).map_or(0, |saved| saved.color);
+            let mut value = json!({"project": project, "state": state, "color": color,
+                "x": rect.x, "y": rect.y, "w": rect.w, "h": rect.h});
+            if let Some(parent) = tree.parents.get(project) {
+                value["parent"] = json!(parent);
+            }
+            Some(value)
         })
         .collect();
     Ok(json!({"as_of_ms": now_ms, "windows": agents, "frames": frames}))
 }
 
+/// Keeps where the owner dropped live windows as offsets from the layout:
+/// a project's, when every one of its windows moved by the same amount,
+/// otherwise each window's own. Others are ignored.
+fn apply(saved: &mut Saved, moves: &[Move], members: &[Member], tree: &Tree, now_ms: i64) -> bool {
+    let mut changed = rename(saved, members);
+    changed |= color(saved, &tree.order, now_ms);
+    let shown = shown(saved, members, tree);
+    let deltas: HashMap<&str, (i32, i32)> = moves
+        .iter()
+        .filter_map(|moved| {
+            let (x, y) = shown.get(&moved.key)?;
+            Some((moved.key.as_str(), (moved.x - x, moved.y - y)))
+        })
+        .filter(|(_, delta)| *delta != (0, 0))
+        .collect();
+    for project in &tree.order {
+        let windows: Vec<&Member> = members
+            .iter()
+            .filter(|member| &member.project == project)
+            .collect();
+        let moved: Vec<(&str, (i32, i32))> = windows
+            .iter()
+            .filter_map(|member| Some((member.key.as_str(), *deltas.get(member.key.as_str())?)))
+            .collect();
+        let Some((_, first)) = moved.first().copied() else {
+            continue;
+        };
+        if moved.len() == windows.len()
+            && moved.iter().all(|(_, delta)| *delta == first)
+            && let Some(entry) = saved.projects.get_mut(project)
+        {
+            entry.offset.dx += first.0;
+            entry.offset.dy += first.1;
+            entry.offset.at_ms = now_ms;
+        } else {
+            for (key, (dx, dy)) in moved {
+                let offset = saved.windows.entry(key.to_owned()).or_default();
+                offset.dx += dx;
+                offset.dy += dy;
+                offset.at_ms = now_ms;
+            }
+        }
+        changed = true;
+    }
+    changed
+}
+
 /// Saves where the owner dropped live windows; others are ignored.
-pub(crate) fn r#move(moves: &[Move], members: &[Member], now_ms: i64) -> Result<()> {
+pub(crate) fn r#move(moves: &[Move], members: &[Member], master: &str, now_ms: i64) -> Result<()> {
     ensure!(moves.len() <= LIMIT, "Too many windows moved at once");
     for moved in moves {
         ensure!(
@@ -437,30 +591,29 @@ pub(crate) fn r#move(moves: &[Move], members: &[Member], now_ms: i64) -> Result<
             "A canvas window must stay within {SPAN} cells of the origin"
         );
     }
-    update(|layout| {
-        let mut changed = false;
-        for moved in moves {
-            if members.iter().any(|member| member.key == moved.key) {
-                layout.insert(
-                    moved.key.clone(),
-                    Place {
-                        x: moved.x,
-                        y: moved.y,
-                        at_ms: now_ms,
-                    },
-                );
-                changed = true;
-            }
-        }
-        changed
-    })?;
+    let tree = tree(members, master);
+    update(|saved| apply(saved, moves, members, &tree, now_ms))?;
     Ok(())
 }
 
-/// Lays every live window out again; places of others stay.
-pub(crate) fn tidy(members: &[Member], master: &str, now_ms: i64) -> Result<()> {
-    update(|layout| {
-        layout.extend(tidied(members, master, now_ms));
+/// Drops the live windows' and projects' offsets, so the board is its tree again.
+fn clear(saved: &mut Saved, members: &[Member], now_ms: i64) {
+    rename(saved, members);
+    for member in members {
+        saved.windows.remove(&member.key);
+        if let Some(project) = saved.projects.get_mut(&member.project) {
+            project.offset = Offset {
+                at_ms: now_ms,
+                ..Offset::default()
+            };
+        }
+    }
+}
+
+/// Lays every live window out again; offsets of others stay.
+pub(crate) fn tidy(members: &[Member], now_ms: i64) -> Result<()> {
+    update(|saved| {
+        clear(saved, members, now_ms);
         true
     })?;
     Ok(())
@@ -474,24 +627,24 @@ pub(crate) struct Move {
     pub y: i32,
 }
 
-/// Reads the layout under its lock, lets `change` edit it, and saves it when
-/// `change` says it changed.
-fn update(change: impl FnOnce(&mut Layout) -> bool) -> Result<Layout> {
+/// Reads the saved offsets and colors under their lock, lets `change` edit
+/// them, and saves them when `change` says they changed.
+fn update(change: impl FnOnce(&mut Saved) -> bool) -> Result<Saved> {
     update_in(&muxscope_protocol::state_directory(), change)
 }
 
-fn update_in(dir: &Path, change: impl FnOnce(&mut Layout) -> bool) -> Result<Layout> {
+fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Saved> {
     muxscope_protocol::private_state_directory(dir)?;
     let lock = muxscope_protocol::open_state_file(dir, "canvas.lock", true)?;
     lock.lock()?;
-    let mut layout = read(dir)?;
-    if change(&mut layout) {
-        write(dir, &layout)?;
+    let mut saved = read(dir)?;
+    if change(&mut saved) {
+        write(dir, &saved)?;
     }
-    Ok(layout)
+    Ok(saved)
 }
 
-fn read(dir: &Path) -> Result<Layout> {
+fn read(dir: &Path) -> Result<Saved> {
     let file = match muxscope_protocol::open_state_file(dir, FILE, false) {
         Ok(file) => file,
         Err(error)
@@ -499,7 +652,7 @@ fn read(dir: &Path) -> Result<Layout> {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            return Ok(Layout::new());
+            return Ok(Saved::default());
         }
         Err(error) => return Err(error),
     };
@@ -512,8 +665,8 @@ fn read(dir: &Path) -> Result<Layout> {
     serde_json::from_slice(&raw).context("Invalid saved canvas")
 }
 
-fn write(dir: &Path, layout: &Layout) -> Result<()> {
-    let raw = serde_json::to_vec(layout)?;
+fn write(dir: &Path, saved: &Saved) -> Result<()> {
+    let raw = serde_json::to_vec(saved)?;
     let temporary = dir.join(format!(
         "{}.canvas.tmp",
         muxscope_protocol::process::uuid()?
@@ -551,18 +704,33 @@ mod tests {
         }
     }
 
-    fn rects(layout: &Layout, members: &[Member], project: &str) -> Vec<Rect> {
-        members
-            .iter()
-            .filter(|member| member.project == project)
-            .map(|member| {
-                let place = layout[&member.key];
-                Rect::window(place.x, place.y)
-            })
-            .collect()
+    fn launched(key: &str, project: &str, by: &str) -> Member {
+        Member {
+            parent: Some(by.into()),
+            ..member(key, project)
+        }
     }
 
-    fn assert_apart(layout: &Layout, members: &[Member]) {
+    fn rect(places: &HashMap<String, (i32, i32)>, key: &str) -> Rect {
+        let (x, y) = places[key];
+        Rect::window(x, y)
+    }
+
+    fn frame_of(places: &HashMap<String, (i32, i32)>, members: &[Member], project: &str) -> Rect {
+        frame(
+            members
+                .iter()
+                .filter(|member| member.project == project)
+                .map(|member| rect(places, &member.key)),
+        )
+        .unwrap()
+    }
+
+    fn overlaps(a: Rect, b: Rect) -> bool {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    }
+
+    fn assert_apart(places: &HashMap<String, (i32, i32)>, members: &[Member]) {
         let mut projects: Vec<&str> = members
             .iter()
             .map(|member| member.project.as_str())
@@ -571,18 +739,17 @@ mod tests {
         projects.dedup();
         let frames: Vec<Rect> = projects
             .iter()
-            .map(|project| frame(rects(layout, members, project)).unwrap())
+            .map(|project| frame_of(places, members, project))
             .collect();
         for (index, first) in frames.iter().enumerate() {
             for second in &frames[index + 1..] {
-                assert!(!first.overlaps(*second), "{first:?} overlaps {second:?}");
+                assert!(!overlaps(*first, *second), "{first:?} overlaps {second:?}");
             }
         }
         for (index, first) in members.iter().enumerate() {
             for second in &members[index + 1..] {
-                let (a, b) = (layout[&first.key], layout[&second.key]);
                 assert!(
-                    !Rect::window(a.x, a.y).overlaps(Rect::window(b.x, b.y)),
+                    !overlaps(rect(places, &first.key), rect(places, &second.key)),
                     "{} overlaps {}",
                     first.key,
                     second.key
@@ -592,190 +759,342 @@ mod tests {
     }
 
     #[test]
-    fn new_windows_fill_their_projects_frame_three_to_a_row() {
-        let mut members = vec![member("a1", "alpha")];
-        let mut layout = Layout::new();
-        assert!(arrange(&mut layout, &members, "", 1));
+    fn a_lone_window_sits_in_its_frame_at_the_origin() {
+        let members = [member("a1", "alpha")];
+        let tree = tree(&members, "");
+        assert_eq!(tree.places["a1"], (SIDE, HEADER));
         assert_eq!(
-            layout["a1"],
-            Place {
-                x: SIDE,
-                y: HEADER,
-                at_ms: 1
+            frame_of(&tree.places, &members, "alpha"),
+            Rect {
+                x: 0,
+                y: 0,
+                w: WINDOW_W + 2 * SIDE,
+                h: WINDOW_H + HEADER + FOOT
             }
         );
-        for key in ["a2", "a3", "a4"] {
-            members.push(member(key, "alpha"));
-        }
-        assert!(arrange(&mut layout, &members, "", 2));
-        let step_x = WINDOW_W + GAP_X;
-        assert_eq!((layout["a2"].x, layout["a2"].y), (SIDE + step_x, HEADER));
-        assert_eq!(
-            (layout["a3"].x, layout["a3"].y),
-            (SIDE + 2 * step_x, HEADER)
-        );
-        assert_eq!(
-            (layout["a4"].x, layout["a4"].y),
-            (SIDE, HEADER + WINDOW_H + GAP_Y)
-        );
-        assert!(
-            !arrange(&mut layout, &members, "", 3),
-            "placed windows stay"
-        );
-        assert_apart(&layout, &members);
+        assert!(tree.parents.is_empty());
     }
 
     #[test]
-    fn a_new_project_starts_a_frame_right_of_the_top_row_then_below() {
-        let mut members = vec![member("a1", "alpha"), member("b1", "beta")];
-        let mut layout = Layout::new();
-        arrange(&mut layout, &members, "", 1);
-        let alpha = frame(rects(&layout, &members, "alpha")).unwrap();
-        let beta = frame(rects(&layout, &members, "beta")).unwrap();
-        assert_eq!(beta.x, alpha.right() + FRAME_GAP_X);
+    fn the_master_heads_the_tree_with_the_projects_side_by_side_under_it() {
+        let members = vec![
+            member("b1", "beta"),
+            member("m", "master"),
+            member("a1", "alpha"),
+            member("a2", "alpha"),
+        ];
+        let tree = tree(&members, "master");
+        assert_eq!(tree.order, ["master", "alpha", "beta"]);
+        assert_eq!(tree.parents["alpha"], "master");
+        assert_eq!(tree.parents["beta"], "master");
+        assert!(!tree.parents.contains_key("master"));
+        let (master, alpha, beta) = (
+            frame_of(&tree.places, &members, "master"),
+            frame_of(&tree.places, &members, "alpha"),
+            frame_of(&tree.places, &members, "beta"),
+        );
+        assert_eq!(alpha.y, master.bottom() + FRAME_GAP_Y);
         assert_eq!(beta.y, alpha.y);
-        for (index, project) in ["gamma", "delta", "epsilon", "zeta", "eta"]
-            .iter()
-            .enumerate()
-        {
-            members.push(member(&format!("{project}{index}"), project));
-        }
-        arrange(&mut layout, &members, "", 2);
-        assert_apart(&layout, &members);
-        let lowest = members
-            .iter()
-            .map(|member| layout[&member.key].y)
-            .max()
-            .unwrap();
-        assert!(lowest > HEADER, "a full row wraps below");
-        // A frame that grows keeps clear of its neighbours.
-        for index in 0..5 {
-            members.push(member(&format!("a{}", index + 2), "alpha"));
-        }
-        arrange(&mut layout, &members, "", 3);
-        assert_apart(&layout, &members);
+        assert_eq!(beta.x, alpha.right() + FRAME_GAP_X);
+        // Centered over the frames under it.
+        let middle = |rect: Rect| rect.x + rect.w / 2;
+        assert!((middle(master) - (alpha.x + beta.right()) / 2).abs() <= 1);
+        assert_eq!(alpha.x.min(master.x), 0);
+        assert_apart(&tree.places, &members);
     }
 
     #[test]
-    fn a_dragged_window_keeps_its_place_and_new_ones_avoid_it() {
-        let mut members = vec![member("a1", "alpha"), member("a2", "alpha")];
-        let mut layout = Layout::new();
-        arrange(&mut layout, &members, "", 1);
-        // The owner dropped a2 where the next slot would have been.
-        let next = (SIDE + 2 * (WINDOW_W + GAP_X), HEADER);
-        layout.insert(
-            "a2".into(),
-            Place {
-                x: next.0,
-                y: next.1,
-                at_ms: 2,
-            },
+    fn a_project_sits_under_the_one_whose_agent_launched_it() {
+        let members = vec![
+            member("m", "master"),
+            launched("lead", "work", "m"),
+            launched("helper", "tools", "lead"),
+            member("other", "apps"),
+        ];
+        let tree = tree(&members, "master");
+        assert_eq!(tree.parents["work"], "master");
+        assert_eq!(tree.parents["tools"], "work");
+        assert_eq!(tree.parents["apps"], "master");
+        let (work, tools) = (
+            frame_of(&tree.places, &members, "work"),
+            frame_of(&tree.places, &members, "tools"),
         );
-        members.push(member("a3", "alpha"));
-        arrange(&mut layout, &members, "", 3);
-        assert_eq!((layout["a2"].x, layout["a2"].y), next);
+        assert_eq!(tools.y, work.bottom() + FRAME_GAP_Y);
+        assert_apart(&tree.places, &members);
+    }
+
+    #[test]
+    fn projects_that_launched_each_other_still_hang_from_the_master() {
+        let members = vec![
+            member("m", "master"),
+            launched("a", "alpha", "b"),
+            launched("b", "beta", "a"),
+        ];
+        let tree = tree(&members, "master");
+        assert_eq!(tree.parents["alpha"], "beta");
+        assert_eq!(tree.parents["beta"], "master");
+        assert_eq!(tree.places.len(), 3);
+        assert_apart(&tree.places, &members);
+    }
+
+    #[test]
+    fn a_window_sits_over_those_its_agent_launched_and_rows_wrap_at_three() {
+        let mut members = vec![member("lead", "work")];
+        for key in ["c1", "c2"] {
+            members.push(launched(key, "work", "lead"));
+        }
+        members.push(launched("grandchild", "work", "c1"));
+        for key in ["r1", "r2", "r3"] {
+            members.push(member(key, "work"));
+        }
+        let tree = tree(&members, "");
+        let places = &tree.places;
+        let (lead, c1, c2, grandchild) = (
+            rect(places, "lead"),
+            rect(places, "c1"),
+            rect(places, "c2"),
+            rect(places, "grandchild"),
+        );
+        assert_eq!(c1.y, lead.bottom() + GAP_Y);
+        assert_eq!((c2.y, c2.x), (c1.y, c1.right() + GAP_X));
+        assert_eq!(grandchild.y, c1.bottom() + GAP_Y);
+        assert_eq!(grandchild.x, c1.x);
+        // Centered over what it launched.
+        assert_eq!(lead.x + WINDOW_W / 2, (c1.x + c2.right()) / 2);
+        // The lead's branch is two windows wide: one more root fits beside
+        // it, and the rest wrap below.
+        let (r1, r2, r3) = (rect(places, "r1"), rect(places, "r2"), rect(places, "r3"));
+        assert_eq!((r1.y, r1.x), (lead.y, c2.right() + GAP_X));
+        assert_eq!(r2.y, grandchild.bottom() + GAP_Y);
+        assert_eq!((r3.y, r3.x), (r2.y, r2.right() + GAP_X));
+        assert_apart(places, &members);
+    }
+
+    #[test]
+    fn a_loop_of_launches_loses_no_window() {
+        let members = vec![
+            launched("a", "work", "b"),
+            launched("b", "work", "a"),
+            launched("c", "work", "c"),
+        ];
+        let tree = tree(&members, "");
+        assert_eq!(tree.places.len(), 3);
+        assert_apart(&tree.places, &members);
+    }
+
+    #[test]
+    fn projects_keep_distinct_colors_and_reuse_the_least_used() {
+        let mut saved = Saved::default();
+        let names: Vec<String> = (0..14).map(|index| format!("p{index:02}")).collect();
+        assert!(color(&mut saved, &names[..3], 1));
+        let colors = |saved: &Saved, names: &[String]| -> Vec<u32> {
+            names
+                .iter()
+                .map(|name| saved.projects[name].color)
+                .collect()
+        };
+        assert_eq!(colors(&saved, &names[..3]), [0, 6, 3]);
+        assert!(!color(&mut saved, &names[..3], 2), "colors stay");
+        // A project that comes back keeps its color; a new one takes the next free.
+        assert!(color(&mut saved, &[names[1].clone(), names[3].clone()], 3));
+        assert_eq!(saved.projects[&names[1]].color, 6);
+        assert_eq!(saved.projects[&names[3]].color, 0);
+        let mut saved = Saved::default();
+        color(&mut saved, &names, 4);
+        let all = colors(&saved, &names);
+        assert_eq!(&all[..12], COLORS);
+        assert_eq!(&all[12..], [0, 6]);
+    }
+
+    #[test]
+    fn a_frame_moved_whole_takes_its_later_windows_along_and_tidy_clears_it() {
+        let mut members = vec![
+            member("m", "master"),
+            member("a1", "alpha"),
+            member("a2", "alpha"),
+        ];
+        let mut saved = Saved::default();
+        let tree0 = tree(&members, "master");
+        let before = shown(&saved, &members, &tree0);
+        let moves: Vec<Move> = ["a1", "a2"]
+            .iter()
+            .map(|key| Move {
+                key: (*key).into(),
+                x: before[*key].0 + 30,
+                y: before[*key].1 - 5,
+            })
+            .collect();
+        assert!(apply(&mut saved, &moves, &members, &tree0, 7));
+        assert!(saved.windows.is_empty());
         assert_eq!(
-            (layout["a3"].x, layout["a3"].y),
-            (SIDE + WINDOW_W + GAP_X, HEADER)
+            (
+                saved.projects["alpha"].offset.dx,
+                saved.projects["alpha"].offset.dy
+            ),
+            (30, -5)
         );
-        assert_apart(&layout, &members);
+        let after = shown(&saved, &members, &tree0);
+        assert_eq!(after["a1"], (before["a1"].0 + 30, before["a1"].1 - 5));
+        assert_eq!(after["m"], before["m"]);
+        // A window that joins later shares the frame's offset.
+        members.push(member("a3", "alpha"));
+        let tree1 = tree(&members, "master");
+        let joined = shown(&saved, &members, &tree1);
+        assert_eq!(
+            joined["a3"],
+            (tree1.places["a3"].0 + 30, tree1.places["a3"].1 - 5)
+        );
+        clear(&mut saved, &members, 8);
+        assert_eq!(shown(&saved, &members, &tree1)["a3"], tree1.places["a3"]);
     }
 
     #[test]
-    fn a_window_keeps_its_place_once_its_conversation_is_named() {
-        let mut layout = Layout::new();
-        layout.insert(
+    fn a_window_moved_alone_lands_where_it_was_dropped() {
+        let members = vec![member("a1", "alpha"), member("a2", "alpha")];
+        let mut saved = Saved::default();
+        let tree = tree(&members, "");
+        let drop = Move {
+            key: "a2".into(),
+            x: 500,
+            y: 90,
+        };
+        assert!(apply(
+            &mut saved,
+            &[
+                drop,
+                Move {
+                    key: "gone".into(),
+                    x: 1,
+                    y: 1
+                }
+            ],
+            &members,
+            &tree,
+            3
+        ));
+        let places = shown(&saved, &members, &tree);
+        assert_eq!(places["a2"], (500, 90));
+        assert_eq!(places["a1"], tree.places["a1"]);
+        assert!(!saved.windows.contains_key("gone"));
+        assert!(!saved.windows.contains_key("a1"));
+        // Dropping it where it already is changes nothing.
+        let still = Move {
+            key: "a2".into(),
+            x: 500,
+            y: 90,
+        };
+        let colored = saved.clone();
+        assert!(!apply(&mut saved, &[still], &members, &tree, 4));
+        assert_eq!(saved, colored);
+    }
+
+    #[test]
+    fn a_window_keeps_its_offset_once_its_conversation_is_named() {
+        let mut saved = Saved::default();
+        saved.windows.insert(
             "process-a1".into(),
-            Place {
-                x: 400,
-                y: 90,
+            Offset {
+                dx: 40,
+                dy: 9,
                 at_ms: 1,
             },
         );
         let members = vec![member("a1", "alpha")];
-        assert!(arrange(&mut layout, &members, "", 2));
+        assert!(rename(&mut saved, &members));
         assert_eq!(
-            layout["a1"],
-            Place {
-                x: 400,
-                y: 90,
+            saved.windows["a1"],
+            Offset {
+                dx: 40,
+                dy: 9,
                 at_ms: 1
             }
         );
-        assert!(!layout.contains_key("process-a1"));
+        assert!(!saved.windows.contains_key("process-a1"));
     }
 
     #[test]
-    fn tidy_puts_the_master_first_and_launchers_before_what_they_launched() {
-        let mut child = member("child", "work");
-        child.title = "aaa".into();
-        child.parent = Some("lead".into());
-        let mut lead = member("lead", "work");
-        lead.title = "zzz".into();
-        let members = vec![member("x", "apps"), child, lead, member("m", "master")];
-        let layout = tidied(&members, "master", 5);
-        assert_eq!(
-            layout["m"],
-            Place {
-                x: SIDE,
-                y: HEADER,
-                at_ms: 5
-            }
-        );
-        let order: Vec<&str> = ordered(&members, "master")
-            .into_iter()
-            .map(|(project, _)| project)
-            .collect();
-        assert_eq!(order, ["master", "apps", "work"]);
-        assert!(layout["lead"].x < layout["child"].x);
-        assert_apart(&layout, &members);
-    }
-
-    #[test]
-    fn the_layout_keeps_the_newest_places_and_those_on_the_canvas() {
-        let mut layout = Layout::new();
+    fn the_saved_state_keeps_the_newest_entries_and_those_on_the_canvas() {
+        let mut saved = Saved::default();
         for index in 0..LIMIT + 3 {
-            layout.insert(
+            let at_ms = index as i64;
+            saved.windows.insert(
                 format!("k{index}"),
-                Place {
-                    x: 0,
-                    y: 0,
-                    at_ms: index as i64,
+                Offset {
+                    dx: 0,
+                    dy: 0,
+                    at_ms,
+                },
+            );
+            saved.projects.insert(
+                format!("p{index}"),
+                Project {
+                    color: 0,
+                    offset: Offset {
+                        at_ms,
+                        ..Offset::default()
+                    },
                 },
             );
         }
-        let members = vec![member("k0", "alpha")];
-        assert!(prune(&mut layout, &members));
-        assert_eq!(layout.len(), LIMIT);
-        assert!(layout.contains_key("k0"));
-        assert!(!layout.contains_key("k1") && !layout.contains_key("k3"));
-        assert!(layout.contains_key("k4"));
+        let members = vec![member("k0", "p0")];
+        assert!(prune(&mut saved, &members));
+        assert_eq!((saved.windows.len(), saved.projects.len()), (LIMIT, LIMIT));
+        assert!(saved.windows.contains_key("k0") && saved.projects.contains_key("p0"));
+        assert!(!saved.windows.contains_key("k1") && !saved.windows.contains_key("k3"));
+        assert!(!saved.projects.contains_key("p3") && saved.projects.contains_key("p4"));
     }
 
     #[test]
-    fn the_saved_layout_is_private_and_survives_a_reread() {
+    fn the_saved_state_is_private_and_survives_a_reread() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
-        update_in(&state, |layout| {
-            layout.insert(
+        update_in(&state, |saved| {
+            saved.windows.insert(
                 "a".into(),
-                Place {
-                    x: 1,
-                    y: 2,
+                Offset {
+                    dx: 1,
+                    dy: 2,
                     at_ms: 3,
+                },
+            );
+            saved.projects.insert(
+                "p".into(),
+                Project {
+                    color: 9,
+                    offset: Offset {
+                        dx: 4,
+                        dy: 5,
+                        at_ms: 6,
+                    },
                 },
             );
             true
         })
         .unwrap();
-        let layout = update_in(&state, |_| false).unwrap();
+        let saved = update_in(&state, |_| false).unwrap();
         assert_eq!(
-            layout["a"],
-            Place {
-                x: 1,
-                y: 2,
+            saved.windows["a"],
+            Offset {
+                dx: 1,
+                dy: 2,
                 at_ms: 3
             }
+        );
+        assert_eq!(
+            saved.projects["p"],
+            Project {
+                color: 9,
+                offset: Offset {
+                    dx: 4,
+                    dy: 5,
+                    at_ms: 6
+                }
+            }
+        );
+        let raw: Value = serde_json::from_slice(&fs::read(state.join(FILE)).unwrap()).unwrap();
+        assert_eq!(
+            raw["projects"]["p"],
+            json!({"color": 9, "dx": 4, "dy": 5, "at_ms": 6})
         );
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(state.join(FILE)).unwrap().permissions().mode();
