@@ -12,6 +12,7 @@ export type CanvasFrame = Wire.CanvasFrame;
 export type FrameState = Wire.FrameState;
 export type CanvasMove = Wire.CanvasMove;
 export type CanvasSize = Wire.CanvasSize;
+export type CanvasNote = Wire.CanvasNote;
 
 /** Board pixels per terminal cell: a cell is twice as tall as it is wide. */
 export const CELL_W = 8;
@@ -91,7 +92,15 @@ function parseFrame(value: unknown): CanvasFrame | undefined {
   };
 }
 
-/** The `canvas` reply; windows and frames that cannot be placed are left out. */
+function parseNote(value: unknown): CanvasNote | undefined {
+  const v = obj(value);
+  const [key, id] = [str(v.key), str(v.id)];
+  const [x, y, w, h] = [num(v.x), num(v.y), num(v.w), num(v.h)];
+  if (!key || !id || v.kind !== "schedule" || x === undefined || y === undefined || !w || !h || w < 0 || h < 0) return undefined;
+  return { key, kind: "schedule", id, title: str(v.title) || id, detail: str(v.detail) ?? "", project: str(v.project) ?? "", x, y, w, h };
+}
+
+/** The `canvas` reply; windows, frames, and notes that cannot be placed are left out. */
 export function parseCanvas(value: unknown): Canvas | undefined {
   const v = obj(value);
   if (!Array.isArray(v.windows) || !Array.isArray(v.frames)) return undefined;
@@ -99,7 +108,13 @@ export function parseCanvas(value: unknown): Canvas | undefined {
     as_of_ms: num(v.as_of_ms) ?? 0,
     windows: v.windows.flatMap((w) => parseWindow(w) ?? []),
     frames: v.frames.flatMap((f) => parseFrame(f) ?? []),
+    notes: arr(v.notes).flatMap((n) => parseNote(n) ?? []),
   };
+}
+
+/** What can be dragged on the board: its windows and its notes. */
+export function movable(canvas: Canvas): (CanvasWindow | CanvasNote)[] {
+  return [...canvas.windows, ...(canvas.notes ?? [])];
 }
 
 // MARK: Frames
@@ -143,11 +158,12 @@ export function bounds(rects: Rect[]): Rect | undefined {
 }
 
 /**
- * A project's frame around its windows, as the server draws it: 2 columns
- * each side, 3 rows above, 1 below; its color and place in the tree as `like`'s.
+ * A project's frame around its windows and notes, as the server draws it: 2
+ * columns each side, 3 rows above, 1 below; its color and place in the tree
+ * as `like`'s.
  */
-export function frameAround(project: string, windows: CanvasWindow[], like?: Pick<CanvasFrame, "color" | "parent">): CanvasFrame | undefined {
-  const box = bounds(windows);
+export function frameAround(project: string, windows: CanvasWindow[], like?: Pick<CanvasFrame, "color" | "parent">, notes: Rect[] = []): CanvasFrame | undefined {
+  const box = bounds([...windows, ...notes]);
   if (!box) return undefined;
   return {
     project,
@@ -169,25 +185,34 @@ export function frameAround(project: string, windows: CanvasWindow[], like?: Pic
 export function withMoves(canvas: Canvas, moves: ReadonlyMap<string, Point>): Canvas {
   if (!moves.size) return canvas;
   const moved = new Set<string>();
-  const windows = canvas.windows.map((w) => {
-    const to = moves.get(w.key);
-    if (!to || (to.x === w.x && to.y === w.y)) return w;
-    moved.add(w.project);
-    return { ...w, x: to.x, y: to.y };
-  });
+  const place = <T extends CanvasWindow | CanvasNote>(item: T): T => {
+    const to = moves.get(item.key);
+    if (!to || (to.x === item.x && to.y === item.y)) return item;
+    moved.add(item.project);
+    return { ...item, x: to.x, y: to.y };
+  };
+  const windows = canvas.windows.map(place);
+  const notes = canvas.notes?.map(place);
   if (!moved.size) return canvas;
-  const frames = canvas.frames.map((f) => (moved.has(f.project) ? (frameAround(f.project, windows.filter((w) => w.project === f.project), f) ?? f) : f));
+  const around = (project: string, like?: CanvasFrame) =>
+    frameAround(
+      project,
+      windows.filter((w) => w.project === project),
+      like,
+      (notes ?? []).filter((n) => n.project === project),
+    );
+  const frames = canvas.frames.map((f) => (moved.has(f.project) ? (around(f.project, f) ?? f) : f));
   for (const project of moved) {
     if (frames.some((f) => f.project === project)) continue;
-    const frame = frameAround(project, windows.filter((w) => w.project === project));
+    const frame = around(project);
     if (frame) frames.push(frame);
   }
-  return { ...canvas, windows, frames };
+  return { ...canvas, windows, frames, ...(notes && { notes }) };
 }
 
-/** Where these windows are, as `canvas_move` takes it. */
-export function positions(windows: CanvasWindow[]): CanvasMove[] {
-  return windows.map((w) => ({ key: w.key, x: w.x, y: w.y }));
+/** Where these windows and notes are, as `canvas_move` takes it. */
+export function positions(items: { key: string; x: number; y: number }[]): CanvasMove[] {
+  return items.map((w) => ({ key: w.key, x: w.x, y: w.y }));
 }
 
 /** Board pixels from cells. */
@@ -197,7 +222,7 @@ export function pixels(rect: Rect): Rect {
 
 /** Everything on the board, in board pixels. */
 export function contentBounds(canvas: Canvas): Rect | undefined {
-  const box = bounds([...canvas.frames, ...canvas.windows]);
+  const box = bounds([...canvas.frames, ...movable(canvas)]);
   return box && pixels(box);
 }
 
@@ -498,9 +523,9 @@ export interface Edge {
   child: string;
 }
 
-/** A line from each window to every window it launched that is on the board. */
-export function edges(windows: CanvasWindow[]): Edge[] {
-  const keys = new Set(windows.map((w) => w.key));
+/** A line from each window, or note, to every window it started that is on the board. */
+export function edges(windows: CanvasWindow[], notes: CanvasNote[] = []): Edge[] {
+  const keys = new Set([...windows, ...notes].map((w) => w.key));
   return windows.filter((w) => w.parent && w.parent !== w.key && keys.has(w.parent)).map((w) => ({ parent: w.parent!, child: w.key }));
 }
 
@@ -548,7 +573,7 @@ export const NO_MOVES: Moves = { done: [], undone: [] };
 const KEPT = 100;
 
 /** The change from where windows were to where these windows are now; nothing if none moved. */
-export function change(before: CanvasMove[], now: CanvasWindow[]): Change | undefined {
+export function change(before: CanvasMove[], now: { key: string; x: number; y: number }[]): Change | undefined {
   const was = new Map(before.map((m) => [m.key, m]));
   const moved = now.filter((w) => {
     const old = was.get(w.key);

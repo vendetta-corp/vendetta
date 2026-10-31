@@ -4,6 +4,7 @@ import {
   CELL_W,
   type Canvas,
   type CanvasFrame,
+  type CanvasNote,
   type CanvasWindow,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -29,6 +30,7 @@ import {
   glance,
   hslHex,
   mapScale,
+  movable,
   parseCanvas,
   pixels,
   pollOrder,
@@ -132,6 +134,39 @@ describe("frames", () => {
     expect(canvas?.frames[1]).not.toHaveProperty("parent");
     expect(canvas?.frames.slice(2).map((f) => f.color)).toEqual([1, 0]);
     expect(parseCanvas({ windows: [] })).toBeUndefined();
+  });
+});
+
+describe("notes", () => {
+  const note = (key: string, project: string, x: number, y: number): CanvasNote => ({ key, kind: "schedule", id: key.split(":")[1], title: key.split(":")[1], detail: "Check the cluster.", project, x, y, w: 80, h: 6 });
+
+  test("reads a schedule's note, leaving out those it cannot place or does not know", () => {
+    const canvas = parseCanvas({
+      windows: [],
+      frames: [],
+      notes: [
+        { key: "note:daily:p", kind: "schedule", id: "daily", title: "daily", detail: "Check the cluster.", project: "p", x: 2, y: 3, w: 80, h: 6 },
+        { key: "note:x:p", kind: "reminder", id: "x", project: "p", x: 0, y: 0, w: 80, h: 6 },
+        { key: "note:y:p", kind: "schedule", id: "y", project: "p", x: "no", y: 0, w: 80, h: 6 },
+        { key: "note:z:p", kind: "schedule", project: "p", x: 0, y: 0, w: 80, h: 6 },
+      ],
+    });
+    expect(canvas?.notes).toEqual([{ key: "note:daily:p", kind: "schedule", id: "daily", title: "daily", detail: "Check the cluster.", project: "p", x: 2, y: 3, w: 80, h: 6 }]);
+    expect(parseCanvas({ windows: [], frames: [] })?.notes).toEqual([]);
+  });
+
+  test("a note is in its frame, joined to the windows it started, and moves like a window", () => {
+    const started = win("a", "p", 2, 12, { parent: "note:daily:p" });
+    const schedule = note("note:daily:p", "p", 2, 3);
+    expect(frameAround("p", [started], { color: 1 }, [schedule])).toMatchObject({ x: 0, y: 0, w: 84, h: 12 + 24 + 1 });
+    expect(edges([started], [schedule])).toEqual([{ parent: "note:daily:p", child: "a" }]);
+    expect(edges([started])).toEqual([]);
+    const canvas: Canvas = { as_of_ms: 1, windows: [started], notes: [schedule], frames: [frameAround("p", [started], { color: 1 }, [schedule])!] };
+    expect(movable(canvas).map((item) => item.key)).toEqual(["a", "note:daily:p"]);
+    const moved = withMoves(canvas, new Map([["note:daily:p", { x: 2, y: -20 }]]));
+    expect(moved.notes?.[0]).toMatchObject({ x: 2, y: -20 });
+    expect(moved.windows[0]).toBe(started);
+    expect(moved.frames[0]).toMatchObject({ y: -23, h: 36 + 23 + 1 });
   });
 });
 

@@ -3,7 +3,7 @@
 // a tree under the Master's, lines from each agent to those it launched, and
 // the overview's lists beside it. The owner pans, zooms, drags windows and
 // frames (saved on the server), and prompts the selected window.
-import { Check, History, Maximize, MessageSquareText, Mic, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
+import { CalendarClock, Check, Clock, History, Maximize, MessageSquareText, Mic, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CELL_H,
@@ -11,6 +11,7 @@ import {
   type Canvas,
   type CanvasFrame,
   type CanvasMode,
+  type CanvasNote,
   type CanvasWindow,
   type MapScale,
   type Moves,
@@ -34,6 +35,7 @@ import {
   fromMap,
   glance,
   mapScale,
+  movable,
   pixels,
   pollOrder,
   positions,
@@ -306,7 +308,7 @@ function Board({ canvas }: { canvas: Canvas }) {
   const shown = useMemo(() => {
     if (!drag || (!drag.dx && !drag.dy)) return canvas;
     const keys = new Set(drag.keys);
-    return withMoves(canvas, new Map(canvas.windows.filter((w) => keys.has(w.key)).map((w) => [w.key, { x: w.x + drag.dx, y: w.y + drag.dy }])));
+    return withMoves(canvas, new Map(movable(canvas).filter((w) => keys.has(w.key)).map((w) => [w.key, { x: w.x + drag.dx, y: w.y + drag.dy }])));
   }, [canvas, drag]);
 
   // An ended window offers Resume from history, so history is read once one shows.
@@ -342,12 +344,12 @@ function Board({ canvas }: { canvas: Canvas }) {
     void store.moveWindows(step.send);
   }, []);
   const tidy = async () => {
-    const before = positions(latest.current.canvas.windows);
+    const before = positions(movable(latest.current.canvas));
     setTidying(true);
     const done = await store.tidyCanvas();
     setTidying(false);
     const now = store.canvas;
-    const moved = done && now && change(before, now.windows);
+    const moved = done && now && change(before, movable(now));
     if (moved) setMoves((m) => record(m, moved));
     if (done) fitAll();
   };
@@ -361,9 +363,14 @@ function Board({ canvas }: { canvas: Canvas }) {
     [select],
   );
   const menuOpened = useCallback(() => setMenu(undefined), []);
-  /** Drags windows by their title bar, or a frame by its header: whole cells, saved on the drop; a title bar held still opens its window's menu. */
+  /**
+   * Drags windows by their title bar, a frame by its header, or a note:
+   * whole cells, saved on the drop. A press let go where it was selects its
+   * window, or does `click`; held still, it opens the window's menu, or does
+   * `held`.
+   */
   const grab = useCallback(
-    (event: React.PointerEvent, keys: string[], selecting?: string, held?: (at: Point) => void) => {
+    (event: React.PointerEvent, keys: string[], { selecting, held, click }: { selecting?: string; held?: (at: Point) => void; click?: () => void } = {}) => {
       if (event.button !== 0 || !within(event) || (event.target as HTMLElement).closest("button")) return;
       event.stopPropagation();
       const zoom = latest.current.view?.zoom ?? 1;
@@ -376,18 +383,19 @@ function Board({ canvas }: { canvas: Canvas }) {
         },
         end: (dx, dy, moved) => {
           setDrag(undefined);
+          if (!moved) click?.();
           if (selecting) select(selecting);
           const d = cellDelta(dx, dy, zoom);
           if (!moved || (!d.x && !d.y)) return;
           const set = new Set(keys);
-          commit(positions(latest.current.canvas.windows.filter((w) => set.has(w.key))), d.x, d.y);
+          commit(positions(movable(latest.current.canvas).filter((w) => set.has(w.key))), d.x, d.y);
         },
         hold: menuFor ? (at) => openMenu(menuFor, at) : held,
       });
     },
     [commit, openMenu, select],
   );
-  const grabWindow = useCallback((event: React.PointerEvent, key: string) => grab(event, [key], key), [grab]);
+  const grabWindow = useCallback((event: React.PointerEvent, key: string) => grab(event, [key], { selecting: key }), [grab]);
   /** A frame's colors, chosen from its header: a right-click or a held press opens them. */
   const [colors, setColors] = useState<{ project: string; at: Point }>();
   const openColors = useCallback((project: string, at: Point) => setColors({ project, at }), []);
@@ -396,11 +404,20 @@ function Board({ canvas }: { canvas: Canvas }) {
     (event: React.PointerEvent, project: string) =>
       grab(
         event,
-        latest.current.canvas.windows.filter((w) => w.project === project).map((w) => w.key),
-        undefined,
-        (at) => openColors(project, at),
+        movable(latest.current.canvas)
+          .filter((w) => w.project === project)
+          .map((w) => w.key),
+        { held: (at) => openColors(project, at) },
       ),
     [grab, openColors],
+  );
+  /** A schedule's note: a click opens the schedule, a right-click or a held press offers to, and a drag moves it. */
+  const [noteMenu, setNoteMenu] = useState<{ id: string; at: Point }>();
+  const openNoteMenu = useCallback((id: string, at: Point) => setNoteMenu({ id, at }), []);
+  const closeNoteMenu = useCallback(() => setNoteMenu(undefined), []);
+  const grabNote = useCallback(
+    (event: React.PointerEvent, note: CanvasNote) => grab(event, [note.key], { click: () => openSchedule(note.id), held: (at) => openNoteMenu(note.id, at) }),
+    [grab, openNoteMenu],
   );
   const open = useCallback((w: CanvasWindow) => {
     if (w.topic) store.show({ kind: "topic", topic: w.topic });
@@ -510,7 +527,8 @@ function Board({ canvas }: { canvas: Canvas }) {
       <div className="canvas__board" ref={board} style={view ? ({ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`, "--px": 1 / view.zoom } as React.CSSProperties) : { visibility: "hidden" }}>
         <Frames frames={shown.frames} dark={dark} />
         <Tree frames={shown.frames} dark={dark} />
-        <Edges windows={shown.windows} selected={selected} />
+        <Edges windows={shown.windows} notes={shown.notes} selected={selected} />
+        <Notes notes={shown.notes} frames={shown.frames} dark={dark} onGrab={grabNote} onMenu={openNoteMenu} />
         {shown.windows.map((w) => (
           <WindowView
             key={w.key}
@@ -546,6 +564,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       )}
       <UsageMeter topic={selectedWindow?.topic ?? masterTopic} />
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+      {noteMenu && <Menu items={[{ label: "Open schedule", icon: <CalendarClock size={15} />, onSelect: () => openSchedule(noteMenu.id) }]} at={noteMenu.at} onClose={closeNoteMenu} />}
       {colors && <ColorMenu project={colors.project} color={canvas.frames.find((f) => f.project === colors.project)?.color} at={colors.at} dark={dark} onClose={closeColors} />}
     </div>
   );
@@ -627,9 +646,9 @@ const Labels = memo(function Labels({
   );
 });
 
-const Edges = memo(function Edges({ windows, selected }: { windows: CanvasWindow[]; selected?: string }) {
-  const byKey = new Map(windows.map((w) => [w.key, w]));
-  const lines = edges(windows);
+const Edges = memo(function Edges({ windows, notes, selected }: { windows: CanvasWindow[]; notes?: CanvasNote[]; selected?: string }) {
+  const byKey = new Map<string, Rect>([...windows, ...(notes ?? [])].map((w) => [w.key, w]));
+  const lines = edges(windows, notes);
   if (!lines.length) return null;
   return (
     <svg className="canvas__lines canvas__edges" aria-hidden>
@@ -645,6 +664,64 @@ const Edges = memo(function Edges({ windows, selected }: { windows: CanvasWindow
         );
       })}
     </svg>
+  );
+});
+
+/** Opens a schedule in its own screen; back from it, the board is as it was. */
+const openSchedule = (id: string) => store.show({ kind: "schedule", id });
+
+/** What started agents besides the owner and other agents: each schedule's note, in its frame's color, above the agents it started. */
+const Notes = memo(function Notes({
+  notes,
+  frames,
+  dark,
+  onGrab,
+  onMenu,
+}: {
+  notes?: CanvasNote[];
+  frames: CanvasFrame[];
+  dark: boolean;
+  onGrab: (event: React.PointerEvent, note: CanvasNote) => void;
+  onMenu: (id: string, at: Point) => void;
+}) {
+  if (!notes?.length) return null;
+  const colors = new Map(frames.map((f) => [f.project, f.color]));
+  return (
+    <>
+      {notes.map((note) => {
+        const r = pixels(note);
+        return (
+          <div
+            key={note.key}
+            className="canvas-note"
+            data-note={note.key}
+            data-handle
+            role="button"
+            tabIndex={0}
+            aria-label={`Schedule ${note.title}: ${note.detail}`}
+            title={`Started by the schedule ${note.title}. Click to open it; drag to move it.`}
+            style={{ left: r.x, top: r.y, width: r.w, height: r.h, "--project": projectColor(colors.get(note.project) ?? 0, dark) } as React.CSSProperties}
+            onPointerDown={(event) => onGrab(event, note)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                openSchedule(note.id);
+              }
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              onMenu(note.id, { x: event.clientX, y: event.clientY });
+            }}
+          >
+            <Clock className="canvas-note__icon" aria-hidden />
+            <span className="canvas-note__text">
+              <span className="canvas-note__title">{note.title}</span>
+              <span className="canvas-note__detail">{note.detail}</span>
+            </span>
+          </div>
+        );
+      })}
+    </>
   );
 });
 
@@ -1084,7 +1161,7 @@ function Minimap({ canvas, view, size, dark, onCentre }: { canvas: Canvas; view:
         {canvas.frames.map((f) => (
           <rect key={f.project} className="canvas-map__frame" data-project={f.project} rx={2} style={projectStyle(f.color, dark)} {...box(pixels(f))} />
         ))}
-        {canvas.windows.map((w) => (
+        {movable(canvas).map((w) => (
           <rect key={w.key} className="canvas-map__window" {...box(pixels(w))} />
         ))}
         <rect className="canvas-map__view" rx={2} {...box(shown)} />
