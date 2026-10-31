@@ -503,6 +503,8 @@ def canvas(agents, chat):
     assert (placed['w'], placed['h'], placed['terminal']) == (80, 24, False), placed
     assert (frame['x'], frame['y'], frame['w'], frame['h']) == (
         placed['x'] - 2, placed['y'] - 3, 84, 28), (frame, placed)
+    # Its project's own color; a lone project heads the tree.
+    assert frame['color'] in range(12) and 'parent' not in frame, frame
     assert 'pane' not in placed and 'id' not in placed, placed
     moved = agents('canvas_move', {'moves': [{'key': placed['key'], 'x': placed['x'] + 100,
                                               'y': placed['y'] - 7}]})
