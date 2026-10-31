@@ -96,6 +96,7 @@ actions! {
     Prompt: "Send the selected agent a message" => ["i"],
     Actions: "The selected window's actions menu; right-click opens it too" => ["a", "Menu", "Shift+F10"],
     Interrupt: "Interrupt the selected agent's running turn" => [],
+    ProjectColor: "Choose the selected window's project color; right-click a frame's header too" => ["c"],
 }
 
 use Action::*;
@@ -104,8 +105,23 @@ use Action::*;
 /// action, never with one another or with the tree actions the overview also
 /// takes, and never reserve hint letters.
 const BOARD: &[Action] = &[
-    PanLeft, PanDown, PanUp, PanRight, ZoomIn, ZoomOut, ZoomFit, MoveWindow, MoveFrame, Tidy, Undo,
-    Redo, Panel, Prompt, Actions, Interrupt,
+    PanLeft,
+    PanDown,
+    PanUp,
+    PanRight,
+    ZoomIn,
+    ZoomOut,
+    ZoomFit,
+    MoveWindow,
+    MoveFrame,
+    Tidy,
+    Undo,
+    Redo,
+    Panel,
+    Prompt,
+    Actions,
+    Interrupt,
+    ProjectColor,
 ];
 
 /// The tree's actions the overview takes too.
@@ -809,6 +825,34 @@ mod tests {
         for taken in ["x", "R", "i"] {
             assert!(
                 toml::from_str::<Keys>(&format!("actions = ['{taken}']")).is_err(),
+                "{taken}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_project_color_key_reuses_the_trees_view_key_on_the_board_only() {
+        let keys = Keys::default();
+        let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::empty());
+        // c cycles the tree's view and colors the board's project.
+        assert_eq!(keys.action(c), Some(Action::CycleView));
+        assert_eq!(keys.board_action(c), Some(Action::ProjectColor));
+        assert_eq!(keys.label(Action::ProjectColor), "c");
+        assert!(
+            keys.sections()
+                .into_iter()
+                .any(|(title, rows)| title == "Overview" && rows.iter().any(|(key, _)| key == "c"))
+        );
+        let keys: Keys = toml::from_str("project_color = ['F3']").unwrap();
+        assert_eq!(
+            keys.board_action(KeyEvent::new(KeyCode::F(3), KeyModifiers::empty())),
+            Some(Action::ProjectColor)
+        );
+        assert_eq!(keys.board_action(c), None);
+        // It never takes a key the overview already acts on.
+        for taken in ["a", "m", "x", "Enter"] {
+            assert!(
+                toml::from_str::<Keys>(&format!("project_color = ['{taken}']")).is_err(),
                 "{taken}"
             );
         }

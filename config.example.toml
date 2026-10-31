@@ -460,3 +460,4 @@ panel = ["o"] # side panel: needs you, coming up, today, recently ended
 prompt = ["i"] # message the selected agent
 actions = ["a", "Menu", "Shift+F10"] # the selected window's actions menu; right-click a window for it too
 interrupt = [] # end the selected agent's running turn; also in its actions menu
+project_color = ["c"] # the selected window's project color; right-click a frame's header for it too

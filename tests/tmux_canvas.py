@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """The overview's canvas on an owned tmux server: fixture agents' frames in a
 tree under the Master, windows with their live terminals, a keyboard move the
-owned worker saves, undo, the compact list, and a window's actions menu from
-its key and a right-click."""
+owned worker saves, undo, the compact list, a window's actions menu from its
+key and a right-click, and a project's color picker from its key and a
+right-click on its frame's header."""
 import contextlib
 import fcntl
 import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import socket as sockets
 import struct
@@ -370,6 +372,61 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         wait_for(lambda: tmux('display-message', '-p', '-c', client_name, '#{pane_id}') == beta,
                  "the menu's Open did not open the window's pane")
         print('PASS a right-click opens a window\'s menu; Interrupt and Open reach its exact agent')
+
+        def colors():
+            """Each project's color on the worker's board."""
+            return {frame['project']: frame['color'] for frame in worker_call('canvas')['frames']}
+
+        def picker_open(project):
+            return f'Color of {project}' in screen()
+
+        # c opens the selected window's project color picker. Esc changes
+        # nothing; Enter applies the color the arrows chose, through the worker.
+        open_chooser()
+        key('w')
+        wait_for(lambda: all(word in screen() for word in ('● alpha', '● beta', 'Needs you')),
+                 'the overview did not reopen')
+        before = colors()
+        key('c')
+        wait_for(lambda: picker_open('alpha'), 'c did not open the color picker')
+        key('Right')
+        key('Down')
+        key('Escape')
+        wait_for(lambda: not picker_open('alpha'), 'Esc did not close the color picker')
+        assert 'Needs you' in screen(), 'Esc in the picker left the overview'
+        time.sleep(0.5)
+        assert colors() == before, (before, colors())
+        key('c')
+        wait_for(lambda: picker_open('alpha'), 'c did not reopen the color picker')
+        key('Right')
+        key('Enter')
+        wanted = (before['alpha'] + 1) % 12
+        wait_for(lambda: colors().get('alpha') == wanted, 'Enter did not give the project its new color')
+        wait_for(lambda: not picker_open('alpha'), 'Enter did not close the color picker')
+        assert {project: color for project, color in colors().items() if project != 'alpha'} \
+            == {project: color for project, color in before.items() if project != 'alpha'}, colors()
+        print('PASS c opens the project color picker, Esc changes nothing, and Enter applies a color')
+
+        # A right-click on a frame's header opens its picker, and a click on
+        # a swatch applies that color.
+        right_click('● beta')
+        wait_for(lambda: picker_open('beta'), "a right-click on beta's header did not open its color picker")
+        lines = screen().split('\n')
+        top = next(row for row, line in enumerate(lines) if 'Color of beta' in line)
+        left = lines[top].rfind('╭', 0, lines[top].find('Color of beta'))
+        right = lines[top].find('╮', left)
+        row = next(row for row in range(top + 1, len(lines)) if '█' in lines[row][left:right])
+        swatches = [match.start() + left
+                    for match in re.finditer('[█●]+', lines[row][left:right])]
+        assert len(swatches) == 6, lines[row]
+        current = colors()['beta']
+        target = next(color for color in range(6) if color != current)
+        sequence = f'\x1b[<0;{swatches[target] + 2};{row + 1}'
+        tmux('send-keys', '-t', chooser, '-l', sequence + 'M')
+        tmux('send-keys', '-t', chooser, '-l', sequence + 'm')
+        wait_for(lambda: colors().get('beta') == target, 'a click on a swatch did not apply its color')
+        wait_for(lambda: not picker_open('beta'), 'a click on a swatch did not close the color picker')
+        print("PASS a right-click on a frame's header opens its color picker, and a click applies a color")
     finally:
         stack.close()
         # Detach the owned client before terminating only this unique test server.
