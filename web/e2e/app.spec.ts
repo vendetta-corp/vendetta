@@ -2888,6 +2888,7 @@ test("no swipe goes back or forward over the board, which pans instead, and othe
     await expect(target).toHaveCSS("overscroll-behavior-y", "none");
   }
   // A sideways wheel or trackpad swipe is never the browser's, over the board or its toolbar; an upward one over the toolbar is.
+  await expect(page.getByRole("toolbar", { name: "Canvas" })).toBeVisible();
   const prevented = await page.evaluate(() =>
     [
       [".canvas__viewport", 80, 0],
@@ -3179,6 +3180,87 @@ test("a window shows its whole exchange: a long reply is never cut, its window g
   await expect.poll(() => reads.length).toBeGreaterThan(count);
   expect(reads.at(-1)!.sizes).toBeUndefined();
   await expect.poll(async () => Math.round((await checkout.boundingBox())!.height - (await photos.boundingBox())!.height)).toBe(0);
+});
+
+/** One frame of the page as drawn: when, whether the board shows and its loader, where the board is, and where its windows are and how tall. */
+type BoardFrame = { t: number; board: boolean; shows: boolean; loading: boolean; camera: string; windows: string };
+/** Logs every frame the page draws from its start, read with `boardFrames`. */
+const logBoardFrames = (page: Page) =>
+  page.addInitScript(() => {
+    const frames: BoardFrame[] = [];
+    Object.assign(window, { boardFrames: frames });
+    const frame = (t: number) => {
+      const board = document.querySelector<HTMLElement>(".canvas__board");
+      frames.push({
+        t,
+        board: !!board,
+        shows: !!board && getComputedStyle(board).visibility === "visible",
+        loading: !!document.querySelector('.canvas [role="status"][aria-label="Reading the canvas"]'),
+        camera: board?.style.transform ?? "",
+        windows: [...document.querySelectorAll<HTMLElement>("[data-window]")].map((w) => `${w.dataset.window} ${w.style.left} ${w.style.top} ${w.style.height}`).join(" | "),
+      });
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+const boardFrames = (page: Page): Promise<BoardFrame[]> => page.evaluate(() => (window as unknown as { boardFrames: BoardFrame[] }).boardFrames);
+
+test("the board shows once it is laid out with its chats' heights, fitted to them, and never resizes as it appears", async ({ page }) => {
+  const reads = agentsSent(page, "canvas");
+  await logBoardFrames(page);
+  await open(page);
+  await sized(page);
+  await page.waitForTimeout(1200);
+  const frames = await boardFrames(page);
+  const first = frames.findIndex((f) => f.shows);
+  expect(first).toBeGreaterThan(0);
+  const shown = frames[first];
+  // Until then a quiet loader shows, while the first read comes back without the chats' heights
+  // and the board, hidden, is laid out again with them.
+  const before = frames.slice(0, first);
+  expect(before.some((f) => f.loading)).toBe(true);
+  expect(before.some((f) => f.board && f.windows.includes("k-t4") && f.windows !== shown.windows)).toBe(true);
+  expect(reads[0].sizes).toBeUndefined();
+  expect(reads.at(-1)!.sizes).toContainEqual({ key: "k-t4", h: expect.any(Number) });
+  // From its first frame on, nothing moves or resizes, and the loader is gone.
+  for (const f of frames.slice(first)) expect(f).toMatchObject({ shows: true, loading: false, camera: shown.camera, windows: shown.windows });
+  // Fitted to the board as laid out: every frame in view, the tall window's too.
+  const viewport = (await page.locator(".canvas__viewport").boundingBox())!;
+  const boxes = await page.locator(".canvas-frame").evaluateAll((all) => all.map((f) => f.getBoundingClientRect().toJSON()));
+  for (const box of boxes) {
+    expect(box.x).toBeGreaterThanOrEqual(viewport.x - 1);
+    expect(box.y).toBeGreaterThanOrEqual(viewport.y - 1);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.x + viewport.width + 1);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.y + viewport.height + 1);
+  }
+  // Nothing hides it again: switching what windows show lays it out anew where it is.
+  const count = frames.length;
+  await page.getByRole("radio", { name: "Terminal", exact: true }).click();
+  await expect.poll(() => reads.at(-1)?.sizes).toBeUndefined();
+  await page.getByRole("radio", { name: "Chat", exact: true }).click();
+  await sized(page);
+  await page.waitForTimeout(600);
+  for (const f of (await boardFrames(page)).slice(count)) expect(f).toMatchObject({ shows: true, loading: false });
+});
+
+test("a slow board still shows three seconds after its first read, laid out as it is, and is laid out again in view", async ({ page }) => {
+  await logBoardFrames(page);
+  // Every read takes four seconds, so the one with the chats' heights comes after the wait.
+  await open(page, "#/", {}, { "agents.canvas": 4000 });
+  const window = canvasWindow(page, "Checkout copy");
+  await expect(page.locator(".canvas__state[role=status]")).toBeVisible();
+  await expect(window).toBeVisible({ timeout: 15_000 });
+  expect(await page.locator('[data-window="k-t4"]').evaluate((el) => parseFloat((el as HTMLElement).style.height))).toBe(24 * 16);
+  await expect(page.locator(".canvas__state")).toHaveCount(0);
+  const frames = await boardFrames(page);
+  const read = frames.find((f) => f.board)!;
+  const shown = frames.find((f) => f.shows)!;
+  expect(shown.t - read.t).toBeGreaterThan(2700);
+  expect(shown.t - read.t).toBeLessThan(4000);
+  // Then that read lays it out with them, and it stays shown.
+  await sized(page);
+  await expect(window).toBeVisible();
+  for (const f of (await boardFrames(page)).slice(frames.indexOf(shown))) expect(f.shows).toBe(true);
 });
 
 test("the toolbar switches every window between its chat and its terminal, and this browser keeps the choice", async ({ page }) => {

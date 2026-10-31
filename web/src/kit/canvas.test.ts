@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   CELL_H,
   CELL_W,
+  LAYOUT_WAIT_MS,
   type Canvas,
   type CanvasFrame,
   type CanvasNote,
@@ -18,6 +19,7 @@ import {
   canvasMode,
   cellDelta,
   chatRows,
+  chatWindows,
   change,
   dotSpacing,
   edgeRoute,
@@ -28,6 +30,7 @@ import {
   fromMap,
   glance,
   hslHex,
+  laidOut,
   mapScale,
   movable,
   parseCanvas,
@@ -332,6 +335,37 @@ describe("the chat view", () => {
     expect(boardArgs(new Map([["a", 30]]), false)).toEqual({ sizes: [{ key: "a", h: 30 }] });
     expect(boardArgs(new Map(), true)).toEqual({ exited: true });
     expect(boardArgs(new Map([["a", 30]]), true)).toEqual({ sizes: [{ key: "a", h: 30 }], exited: true });
+  });
+
+  test("the windows that measure their chats are those with chats here, in Chat view only", () => {
+    const windows = [win("a", "p", 0, 0), win("b", "p", 0, 30, { topic: undefined }), win("c", "p", 0, 60), win("d", "p", 0, 90, { exited: true })];
+    const here = (topic: string) => topic !== "t-c";
+    expect(chatWindows(windows, "chat", here)).toEqual(["a", "d"]);
+    expect(chatWindows(windows, "terminal", here)).toEqual([]);
+  });
+
+  test("a board just opened is laid out once every chat measured, the rows went with a read, and that read is in", () => {
+    const measured = new Map([
+      ["a", 40],
+      ["b", 24],
+    ]);
+    const sent = new Map([["a", 40]]);
+    // Nothing read yet.
+    expect(laidOut(["a", "b"], measured, sent, undefined)).toBe(false);
+    // The first read, before any rows were measured.
+    expect(laidOut(["a", "b"], measured, sent, new Map())).toBe(false);
+    // Read with these rows: it shows, a 24-row window sending nothing.
+    expect(laidOut(["a", "b"], measured, sent, new Map([["a", 40]]))).toBe(true);
+    // A chat that has not measured yet, such as a window the read just brought.
+    expect(laidOut(["a", "b", "c"], measured, sent, new Map([["a", 40]]))).toBe(false);
+    // Rows measured but not sent yet.
+    expect(laidOut(["a", "b"], new Map([...measured, ["a", 52]]), sent, new Map([["a", 40]]))).toBe(false);
+    // Sent, the read with them still out.
+    expect(laidOut(["a", "b"], new Map([["a", 52]]), new Map([["a", 52]]), new Map([["a", 40]]))).toBe(false);
+    // Terminal view: nothing to measure, so the first read is it, unless rows from Chat view are still to be dropped.
+    expect(laidOut([], new Map(), new Map(), new Map())).toBe(true);
+    expect(laidOut([], new Map(), new Map([["a", 40]]), new Map([["a", 40]]))).toBe(false);
+    expect(LAYOUT_WAIT_MS).toBe(3000);
   });
 
   test("photos sent one after another show as one album, as in the chat", () => {

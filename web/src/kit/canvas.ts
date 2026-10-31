@@ -344,6 +344,24 @@ export function sameSizes(a: ReadonlyMap<string, number>, b: ReadonlyMap<string,
   return left.length === right.length && left.every((size) => b.get(size.key) === size.h);
 }
 
+/** The windows that show their chats, each measuring the rows it needs: in Chat view, those whose agents have a chat here. */
+export function chatWindows(windows: readonly CanvasWindow[], mode: CanvasMode, hasChat: (topic: string) => boolean): string[] {
+  return mode === "chat" ? windows.filter((w) => w.topic && hasChat(w.topic)).map((w) => w.key) : [];
+}
+
+/** The longest a board just opened stays hidden waiting to be laid out, once its first read is in. */
+export const LAYOUT_WAIT_MS = 3000;
+
+/**
+ * Whether a board just opened is laid out for good, so it shows without
+ * resizing: every window showing its chat (`chats`) has measured its rows,
+ * the rows measured are those sent, and the board in hand was read with them
+ * (`read`, nothing before its first read).
+ */
+export function laidOut(chats: readonly string[], measured: ReadonlyMap<string, number>, sent: ReadonlyMap<string, number>, read: ReadonlyMap<string, number> | undefined): boolean {
+  return !!read && chats.every((key) => measured.has(key)) && sameSizes(measured, sent) && sameSizes(sent, read);
+}
+
 /** What a window shows of its chat. */
 export interface Glance {
   /** The owner's newest message. */
