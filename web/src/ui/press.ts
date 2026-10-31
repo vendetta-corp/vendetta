@@ -4,9 +4,9 @@ import { HOLD_MS, type PressState, afterMove, afterTime, slop } from "../kit/pre
 
 export interface PressHandlers {
   /** The press has wandered: it is a drag, this far from where it started. */
-  move?: (dx: number, dy: number) => void;
-  /** Let go, after `moved` or not; never after a hold. */
-  end?: (dx: number, dy: number, moved: boolean) => void;
+  move?: (dx: number, dy: number, event: PointerEvent) => void;
+  /** Let go, or taken by the browser (`pointercancel`), after `moved` or not; never after a hold. */
+  end?: (dx: number, dy: number, moved: boolean, event: PointerEvent) => void;
   /** Held still for half a second, at the point it went down. */
   hold?: (at: Point) => void;
 }
@@ -34,7 +34,7 @@ export function press(event: React.PointerEvent, { move, end, hold }: PressHandl
     state = afterMove(state, dx, dy, tolerance);
     if (state !== "moving") return;
     clearTimeout(timer);
-    move?.(dx, dy);
+    move?.(dx, dy, e);
   };
   const onUp = (e: PointerEvent) => {
     if (e.pointerId !== id) return;
@@ -43,7 +43,7 @@ export function press(event: React.PointerEvent, { move, end, hold }: PressHandl
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", onUp);
     if (state === "held") swallowClicks();
-    else end?.(e.clientX - start.x, e.clientY - start.y, state === "moving");
+    else end?.(e.clientX - start.x, e.clientY - start.y, state === "moving", e);
   };
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);

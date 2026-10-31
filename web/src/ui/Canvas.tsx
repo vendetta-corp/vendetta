@@ -50,6 +50,7 @@ import {
   withMoves,
   zoomAt,
 } from "../kit/canvas";
+import { type Glide, MIN_SPEED, type Sample, glide, glideOffset, glideSpeed, keep, velocity } from "../kit/inertia";
 import { type Message, type Topic, inFlight, stateLabel } from "../kit/models";
 import { belowButton, menuKey } from "../kit/press";
 import { PALETTES, type Screen, type TermPalette, fontFor, runStyle } from "../kit/screen";
@@ -277,7 +278,7 @@ function Board({ canvas }: { canvas: Canvas }) {
 
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** Moves the view; while it keeps moving the board is one layer, and drawn sharp again once it stops. */
-  const setView = useCallback((next: View | ((view: View) => View), keep = true) => {
+  const moveView = useCallback((next: View | ((view: View) => View), keep = true) => {
     setViewState((current) => {
       const value = typeof next === "function" ? (current ? next(current) : current) : next;
       if (keep && value) {
@@ -291,6 +292,70 @@ function Board({ canvas }: { canvas: Canvas }) {
       return value;
     });
   }, []);
+
+  // A finger's flick glides on, slowing as on iOS, until it ends or anything else moves the view.
+  const gliding = useRef<{ frame: number; glide: Glide; start: number }>(undefined);
+  /** Stops the glide, if one is going; whether it was still visibly moving, so the press that stopped it only caught it. */
+  const stopGlide = useCallback(() => {
+    const current = gliding.current;
+    if (!current) return false;
+    cancelAnimationFrame(current.frame);
+    gliding.current = undefined;
+    return glideSpeed(current.glide, performance.now() - current.start) >= MIN_SPEED;
+  }, []);
+  const startGlide = useCallback(
+    (at: Point) => {
+      const g = glide(at);
+      if (!g || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const start = performance.now();
+      let gone: Point = { x: 0, y: 0 };
+      const step = (now: number) => {
+        const d = glideOffset(g, now - start);
+        const by = { x: d.x - gone.x, y: d.y - gone.y };
+        gone = d;
+        if (by.x || by.y) moveView((v) => ({ ...v, x: v.x + by.x, y: v.y + by.y }));
+        gliding.current = now - start < g.duration ? { frame: requestAnimationFrame(step), glide: g, start } : undefined;
+      };
+      gliding.current = { frame: requestAnimationFrame(step), glide: g, start };
+    },
+    [moveView],
+  );
+  /** Moves the view as the owner asks, which stops a glide. */
+  const setView = useCallback(
+    (next: View | ((view: View) => View), keep = true) => {
+      stopGlide();
+      moveView(next, keep);
+    },
+    [stopGlide, moveView],
+  );
+  /** Whether the press going down caught a glide, which is all it does unless it pans or is held. */
+  const caught = useRef(false);
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    let before = false;
+    const down = (event: PointerEvent) => {
+      before = caught.current;
+      // The toolbar, the minimap, and the prompt act as ever; only the board's own presses just catch it.
+      caught.current = stopGlide() && !(event.target as Element).closest(".canvas__overlay");
+    };
+    // Its click presses nothing, and a double click it begins or ends opens nothing; the keyboard's clicks are the owner's.
+    const swallow = (event: MouseEvent) => {
+      if (event.detail && (caught.current || (event.type === "dblclick" && before))) {
+        event.stopPropagation();
+        event.preventDefault();
+      }
+    };
+    el.addEventListener("pointerdown", down, true);
+    el.addEventListener("click", swallow, true);
+    el.addEventListener("dblclick", swallow, true);
+    return () => {
+      el.removeEventListener("pointerdown", down, true);
+      el.removeEventListener("click", swallow, true);
+      el.removeEventListener("dblclick", swallow, true);
+      stopGlide();
+    };
+  }, [stopGlide]);
 
   const fitAll = useCallback(
     (keep = true) => {
@@ -374,6 +439,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       if (event.button !== 0 || !within(event) || (event.target as HTMLElement).closest("button")) return;
       event.stopPropagation();
       const zoom = latest.current.view?.zoom ?? 1;
+      const stopped = caught.current;
       // Held still on a window's title bar, the press opens its menu instead of moving it.
       const menuFor = selecting && menuButton(event.currentTarget) ? selecting : undefined;
       press(event, {
@@ -383,6 +449,7 @@ function Board({ canvas }: { canvas: Canvas }) {
         },
         end: (dx, dy, moved) => {
           setDrag(undefined);
+          if (!moved && stopped) return;
           if (!moved) click?.();
           if (selecting) select(selecting);
           const d = cellDelta(dx, dy, zoom);
@@ -424,7 +491,8 @@ function Board({ canvas }: { canvas: Canvas }) {
   }, []);
 
   /**
-   * Pans by dragging the board, a frame, or a window's screen; a click there
+   * Pans by dragging the board, a frame, or a window's screen, its chat or its
+   * terminal; a finger's or a pen's pan glides on once let go. A click there
    * selects that window or none, and a press held on a window opens its menu.
    */
   const onPointerDown = (event: React.PointerEvent) => {
@@ -433,13 +501,26 @@ function Board({ canvas }: { canvas: Canvas }) {
     // A window's big buttons are its body to a press: it pans, or held opens the menu; their clicks still act.
     if (target.closest(".canvas__overlay, [data-handle], button:not([data-quick]), a, textarea, input")) return;
     const key = target.closest<HTMLElement>("[data-window]")?.dataset.window;
-    const from = view;
     // Where on the board it was pressed, so a tall window's big buttons show there.
     const top = viewport.current?.getBoundingClientRect().top ?? 0;
-    const at = (event.clientY - top - from.y) / from.zoom;
+    const at = (event.clientY - top - view.y) / view.zoom;
+    const stopped = caught.current;
+    // A mouse's pan stops where it is let go; a trackpad's wheel brings its own glide.
+    const glides = event.pointerType !== "mouse";
+    let samples: Sample[] = [{ t: event.timeStamp, x: 0, y: 0 }];
+    let gone: Point = { x: 0, y: 0 };
     press(event, {
-      move: (dx, dy) => setView({ ...from, x: from.x + dx, y: from.y + dy }),
-      end: (_dx, _dy, moved) => !moved && select(key, at),
+      move: (dx, dy, e) => {
+        const by = { x: dx - gone.x, y: dy - gone.y };
+        gone = { x: dx, y: dy };
+        setView((v) => ({ ...v, x: v.x + by.x, y: v.y + by.y }));
+        if (glides) samples = keep(samples, { t: e.timeStamp, x: dx, y: dy });
+      },
+      end: (dx, dy, moved, e) => {
+        if (moved) {
+          if (glides && e.type === "pointerup") startGlide(velocity(keep(samples, { t: e.timeStamp, x: dx, y: dy })));
+        } else if (!stopped) select(key, at);
+      },
       hold: key && menuButton(target) ? (at) => openMenu(key, at) : undefined,
     });
   };
@@ -450,6 +531,7 @@ function Board({ canvas }: { canvas: Canvas }) {
     const el = viewport.current;
     if (!el) return;
     const wheel = (event: WheelEvent) => {
+      stopGlide();
       if ((event.target as HTMLElement).closest(".canvas__overlay")) {
         if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) event.preventDefault();
         return;
@@ -465,7 +547,7 @@ function Board({ canvas }: { canvas: Canvas }) {
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
-  }, [setView]);
+  }, [setView, stopGlide]);
 
   // Undo and redo the owner's moves; the menu key or Shift+F10 opens the selected window's menu; Escape lets go of it.
   useEffect(() => {

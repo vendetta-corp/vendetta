@@ -2920,6 +2920,24 @@ const movedBy = (page: Page, from: { x: number; y: number }, dx: number, dy: num
       return Math.max(Math.abs(now.x - from.x - dx), Math.abs(now.y - from.y - dy));
     })
     .toBeLessThanOrEqual(1.5);
+/** The board's offset every frame for `ms` milliseconds, timed in the page. */
+const track = (page: Page, ms: number) =>
+  page.evaluate(
+    (ms) =>
+      new Promise<{ t: number; x: number; y: number }[]>((resolve) => {
+        const board = document.querySelector<HTMLElement>(".canvas__board")!;
+        const path: { t: number; x: number; y: number }[] = [];
+        const start = performance.now();
+        const frame = (now: number) => {
+          const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(board.style.transform)!;
+          path.push({ t: now - start, x: Number(m[1]), y: Number(m[2]) });
+          if (now - start < ms) requestAnimationFrame(frame);
+          else resolve(path);
+        };
+        requestAnimationFrame(frame);
+      }),
+    ms,
+  );
 /** Drags a finger from a point by an offset in ten moves; held still for `still` milliseconds before it lifts, it lets go of no speed. */
 async function swipe(page: Page, from: { x: number; y: number }, dx: number, dy: number, still = 0) {
   const cdp = await page.context().newCDPSession(page);
@@ -2965,6 +2983,91 @@ test.describe("on a touch screen", () => {
       await expect(window.getByRole("button", { name: "Voice note" })).toBeVisible();
     }
     expect(moves).toHaveLength(0);
+  });
+
+  test("a flick glides on, slowing down, until a press or the wheel stops it; the press that stops it selects nothing", async ({ page }) => {
+    await open(page, "#/", nearTop);
+    await sized(page);
+    const window = canvasWindow(page, "Checkout copy");
+    const body = window.locator(".canvas-window__body");
+    // Flicked up from the window's chat, the board goes on after the finger lifts, ever slower, then stops.
+    const x = middle((await body.boundingBox())!).x;
+    let before = await camera(page);
+    await swipe(page, { x, y: 750 }, 0, -300);
+    const path = await track(page, 2600);
+    const at = (t: number) => path.find((p) => p.t >= t) ?? path.at(-1)!;
+    const speed = (from: number, to: number) => (at(from).y - at(to).y) / (at(to).t - at(from).t);
+    expect(path[0].y).toBeLessThanOrEqual(before.y - 298.5);
+    expect(speed(0, 100)).toBeGreaterThan(0.2);
+    expect(speed(300, 400)).toBeLessThan(speed(0, 100));
+    expect(speed(600, 700)).toBeLessThan(speed(300, 400));
+    expect(path.at(-1)!.y).toBeLessThan(path[0].y - 100);
+    expect(path.at(-1)!.x).toBe(before.x);
+    const ended = await camera(page);
+    await page.waitForTimeout(200);
+    expect(await camera(page)).toEqual(ended);
+
+    // Flicked again, a tap on the window stops it there, and only stops it.
+    await open(page, "#/", nearTop);
+    await sized(page);
+    before = await camera(page);
+    await swipe(page, { x, y: 750 }, 0, -300);
+    await page.waitForTimeout(80);
+    const box = (await body.boundingBox())!;
+    const tap = { x, y: (Math.max(box.y, 0) + Math.min(box.y + box.height, 1000)) / 2 };
+    await page.touchscreen.tap(tap.x, tap.y);
+    const stopped = await camera(page);
+    expect(stopped.y).toBeLessThan(before.y - 300);
+    await page.waitForTimeout(300);
+    expect(await camera(page)).toEqual(stopped);
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-window]")?.dataset.window, tap)).toBe("k-t4");
+    await expect(window).not.toHaveClass(/is-selected/);
+    await expect(window.getByRole("button", { name: "Open chat" })).toHaveCount(0);
+    // Once still, a tap selects as ever.
+    await page.touchscreen.tap(tap.x, tap.y);
+    await expect(window).toHaveClass(/is-selected/);
+    await expect(window.getByRole("button", { name: "Open chat" })).toBeVisible();
+
+    // While it glides, the wheel takes over.
+    await open(page, "#/", nearTop);
+    await sized(page);
+    before = await camera(page);
+    await swipe(page, { x, y: 750 }, 0, -300);
+    await page.mouse.move(x, 300);
+    await page.mouse.wheel(0, 20);
+    await page.waitForTimeout(100);
+    const wheeled = await camera(page);
+    await page.waitForTimeout(300);
+    expect(await camera(page)).toEqual(wheeled);
+    expect(wheeled.y).toBeLessThan(before.y - 300);
+    // And the toolbar's buttons act at once, stopping it too. (Chrome itself drops the click of a tap
+    // that ends a finger's flick, wherever it lands, so the mouse presses this one.)
+    const zoom = await zoomText(page).textContent();
+    await swipe(page, { x, y: 750 }, 0, -300);
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect(zoomText(page)).not.toHaveText(zoom!);
+    const zoomed = await camera(page);
+    await page.waitForTimeout(300);
+    expect(await camera(page)).toEqual(zoomed);
+  });
+
+  test("a mouse's drag stops where it is let go, and with reduced motion so does a flick", async ({ page }) => {
+    await open(page, "#/", nearTop);
+    await sized(page);
+    const x = middle((await canvasWindow(page, "Checkout copy").locator(".canvas-window__body").boundingBox())!).x;
+    let before = await camera(page);
+    await page.mouse.move(x, 300);
+    await page.mouse.down();
+    await page.mouse.move(x, 560, { steps: 4 });
+    await page.mouse.up();
+    await movedBy(page, before, 0, 260);
+    await page.waitForTimeout(300);
+    await movedBy(page, before, 0, 260);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    before = await camera(page);
+    await swipe(page, { x, y: 750 }, 0, -300);
+    await page.waitForTimeout(400);
+    await movedBy(page, before, 0, -300);
   });
 });
 
