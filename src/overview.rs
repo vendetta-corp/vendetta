@@ -128,7 +128,7 @@ pub(crate) fn build(
 }
 
 /// A live agent as the overview shows it; a waiting `input` is a question.
-fn agent(entry: &Value) -> Value {
+pub(crate) fn agent(entry: &Value) -> Value {
     let state = match entry["state"].as_str().unwrap_or_default() {
         "running" => "running",
         "idle" => "idle",

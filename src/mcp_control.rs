@@ -112,6 +112,12 @@ pub struct Control {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CanvasMoves {
+    moves: Vec<crate::canvas::Move>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Id {
     id: String,
 }
@@ -1256,10 +1262,10 @@ impl Control {
     /// Gives each live overview agent with an exact transcript its newest
     /// messages as `peek`, oldest first, each one plain paragraph. A transcript
     /// that cannot be read leaves the agent without one.
-    fn peek(&mut self, overview: &mut Value) {
+    fn peek<'a>(&mut self, lists: impl IntoIterator<Item = &'a mut Value>) {
         let mut peeks = HashMap::new();
-        for key in ["attention", "running", "ready"] {
-            let Some(agents) = overview[key].as_array_mut() else {
+        for list in lists {
+            let Some(agents) = list.as_array_mut() else {
                 continue;
             };
             for agent in agents {
@@ -1302,6 +1308,74 @@ impl Control {
         }
         // Only agents still listed keep a cached peek.
         self.peeks = peeks;
+    }
+
+    /// The conversation of the agent calling, as the nearest agent among
+    /// the caller's ancestors: the agent whose MCP server or shell asks.
+    fn launcher(&mut self) -> Option<String> {
+        let caller = self.peer.unwrap_or_else(std::process::id);
+        let listing = self.call("list_agents", json!({})).ok()?;
+        crate::alerts::caller(
+            caller,
+            &codex::processes(),
+            listing["agents"].as_array()?,
+            codex::process_start,
+        )
+    }
+
+    /// The canvas's windows: every live agent as `overview` describes it,
+    /// with its `key` and the `parent` that launched it, and the layout's
+    /// view of each; and the Master's project.
+    fn canvas_windows(&mut self) -> Result<(Value, Vec<crate::canvas::Member>, String)> {
+        let listing = self.call("list_agents", json!({}))?;
+        let master = crate::personal_hub::load_config()
+            .map(|config| config.master.project)
+            .unwrap_or_default();
+        let entries = listing["agents"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        // A conversation names its window once its provider reports it.
+        let key = |entry: &Value| {
+            if text(&entry["session_id"]).is_empty() {
+                text(&entry["process_key"])
+            } else {
+                text(&entry["conversation_key"])
+            }
+        };
+        let windows_by_conversation: HashMap<String, String> = entries
+            .iter()
+            .map(|entry| (text(&entry["conversation_key"]), key(entry)))
+            .collect();
+        let mut windows = Vec::new();
+        let mut members = Vec::new();
+        for entry in entries {
+            let mut window = crate::overview::agent(entry);
+            if !master.is_empty() && window["project"] == master.as_str() {
+                window["title"] = json!("Master");
+            }
+            let key = key(entry);
+            let parent = muxscope_protocol::process_identity(&text(&entry["process_key"]))
+                .and_then(|(_, _, pid, start)| {
+                    crate::launch::launched_by(&text(&entry["server_key"]), pid, start)
+                })
+                .and_then(|launcher| windows_by_conversation.get(&launcher).cloned())
+                .filter(|parent| *parent != key);
+            window["key"] = json!(key);
+            if let Some(parent) = &parent {
+                window["parent"] = json!(parent);
+            }
+            members.push(crate::canvas::Member {
+                key,
+                process_key: text(&entry["process_key"]),
+                project: text(&window["project"]),
+                title: text(&window["title"]),
+                parent,
+            });
+            windows.push(window);
+        }
+        Ok((Value::Array(windows), members, master))
     }
 
     /// Use the real project session name, never cwd or title inference.
@@ -1699,8 +1773,61 @@ impl Control {
                     tasks,
                     now,
                 );
-                self.peek(&mut overview);
+                let lists = overview
+                    .as_object_mut()
+                    .into_iter()
+                    .flat_map(|fields| fields.iter_mut())
+                    .filter(|(key, _)| matches!(key.as_str(), "attention" | "running" | "ready"))
+                    .map(|(_, list)| list);
+                self.peek(lists);
                 Ok(overview)
+            }
+            // The board the desktop clients draw: every live agent as a
+            // window in its project's frame, where the owner left it.
+            "canvas" => {
+                self.require_owner(name)?;
+                empty(&arguments)?;
+                let (mut windows, members, master) = self.canvas_windows()?;
+                self.peek([&mut windows]);
+                let Value::Array(windows) = windows else {
+                    unreachable!("canvas windows are a list");
+                };
+                crate::canvas::build(
+                    windows,
+                    &members,
+                    &master,
+                    chrono::Utc::now().timestamp_millis(),
+                )
+            }
+            "canvas_move" => {
+                self.require_owner(name)?;
+                let args: CanvasMoves = serde_json::from_value(arguments)?;
+                let (_, members, _) = self.canvas_windows()?;
+                crate::canvas::r#move(
+                    &args.moves,
+                    &members,
+                    chrono::Utc::now().timestamp_millis(),
+                )?;
+                Ok(json!({}))
+            }
+            "canvas_tidy" => {
+                self.require_owner(name)?;
+                empty(&arguments)?;
+                let (_, members, master) = self.canvas_windows()?;
+                crate::canvas::tidy(&members, &master, chrono::Utc::now().timestamp_millis())?;
+                Ok(json!({}))
+            }
+            // Untrusted terminal output, for clients that draw it themselves.
+            "screen" => {
+                self.require_owner(name)?;
+                let args: Id = serde_json::from_value(arguments)?;
+                let (pane, _) = self.resolve(&args.id)?;
+                let pane = pane.context(InputBlockReason::NoTerminal)?;
+                let screen = self.host.screen(&pane)?;
+                self.resolve(&args.id)?;
+                let mut value = crate::screen::runs(&screen);
+                value["id"] = json!(args.id);
+                Ok(value)
             }
             // The owner's view: every schedule, including personal hub
             // reminders, whether the worker runs, and the newest runs.
@@ -2285,6 +2412,7 @@ impl Control {
                 let destination = LaunchDestination::New {
                     name: &args.project,
                 };
+                let launcher = self.launcher();
                 let receipt = if let Some(profile) = &args.session_profile {
                     self.host
                         .launch_profile(provider, &args.cwd, destination, profile, &named)?
@@ -2292,6 +2420,10 @@ impl Control {
                     self.host
                         .launch_agent(provider, &args.cwd, destination, &named)?
                 };
+                // The canvas's line to its launcher is not worth failing a launch.
+                if let Some(launcher) = launcher {
+                    let _ = crate::launch::record_launcher(&*self.host, &receipt, &launcher);
+                }
                 let target = receipt.target;
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
                 let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
