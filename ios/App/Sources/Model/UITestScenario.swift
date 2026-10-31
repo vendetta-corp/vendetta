@@ -128,6 +128,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let id = next()
             let topic = frame["topic"]
             let client = frame["client_id"]
+            if let chat = topic.string, let text = frame["text"].string, !text.isEmpty { Self.prompts[chat] = text }
             push(["type": "sent", "client_id": client, "id": .string(id)])
             var message: [String: JSON] = [
                 "id": .string(id), "topic": topic, "from": "owner", "ts": now(), "client_id": client,
@@ -380,6 +381,35 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 Self.interrupted.insert(topic)
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
+            case "overview":
+                value = overview()
+            case "canvas":
+                value = canvas()
+            case "canvas_move":
+                // As the worker: saves where live windows were dropped, in whole cells.
+                guard let moves = frame["args"]["moves"].array, !moves.isEmpty,
+                    moves.allSatisfy({ $0["key"].string != nil && $0["x"].number != nil && $0["y"].number != nil })
+                else {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "canvas_move needs moves, each with a key and whole-cell x and y"])
+                    return
+                }
+                let live = Set(canvasWindows().compactMap { $0["key"].string })
+                for move in moves where live.contains(move["key"].string ?? "") {
+                    Self.placed[move["key"].string ?? ""] = (move["x"].int ?? 0, move["y"].int ?? 0)
+                }
+                Self.canvasMoves += 1
+                value = [:]
+            case "canvas_tidy":
+                tidy(canvasWindows())
+                value = [:]
+            case "screens":
+                guard let list = frame["args"]["topics"].array, list.count <= 24 else {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "screens takes at most 24 topics"])
+                    return
+                }
+                value = screens(list)
             case "rename":
                 // As the server: the chat's new title follows the answer as its topic event.
                 let topic = frame["args"]["topic"].string ?? ""
@@ -882,5 +912,433 @@ final class MockPlanner: @unchecked Sendable {
             return ["type": "schedule_result", "request": frame["request"], "action": .string(action),
                     "ok": .bool(error == nil), "value": value, "message": error.map(JSON.string) ?? .null, "uncertain": false]
         }
+    }
+}
+
+// MARK: The canvas, its screens, and the overview, as the worker prepares them
+
+extension MockSocket {
+    /// Where windows are, by key, as the worker keeps them.
+    nonisolated(unsafe) static var placed: [String: (x: Int, y: Int)] = [:]
+    /// How many `canvas_move` requests arrived, for tests.
+    nonisolated(unsafe) static var canvasMoves = 0
+    /// The newest prompt sent to each chat, which its screen shows.
+    nonisolated(unsafe) static var prompts: [String: String] = [:]
+    static let screensSince = Date()
+    static let providers = [
+        "t-master": "claude", "t-running": "claude", "t-question": "omp", "t-starting": "omp", "t-approval": "omp",
+        "t-thinking": "codex", "t-coach": "claude",
+    ]
+    /// Which window launched which, by key.
+    static let parents = [
+        "conv-t-running": "conv-t-master", "conv-t-approval": "conv-t-master", "conv-t-coach": "conv-t-master",
+        "conv-t-thinking": "conv-t-approval", "proc-b1-48211-7731": "conv-t-running",
+    ]
+    /// Running outside tmux: no screen, so its window shows what it last said.
+    static let outsideTmux: Set<String> = ["t-coach"]
+    static let projects = ["g-mux": "muxscope", "g-shop": "shop", "g-master": "muxscope-master", "g-coach": "peak-coach"]
+    static let masterProject = "muxscope-master"
+    static let window = (w: 80, h: 24)
+    static let gap = (x: 4, y: 2)
+    static let frameGap = (x: 6, y: 3)
+    static let rowWidth = 360
+
+    /// What each chat last asked and was told, oldest first.
+    static func peek(_ topic: String, now: Double) -> [JSON] {
+        func said(_ owner: Bool, _ text: String, _ minutes: Double, response: Bool = false) -> JSON {
+            ["owner": .bool(owner), "response": .bool(response), "text": .string(text), "ts_ms": .number(now - minutes * 60_000)]
+        }
+        switch topic {
+        case "t-coach":
+            return [
+                said(true, "Bench press: 60 kg × 8, 8, 7", 7),
+                said(false, "Logged 3 sets. The last one slowed down, so rest the full 90 seconds before set 4.", 6),
+            ]
+        case "t-running":
+            return [
+                said(true, prompts[topic] ?? "Run the suite and fix flakes", 8),
+                said(false, "I'll reproduce the flake first by running the scheduler tests in a loop.", 7, response: true),
+            ]
+        case "t-question": return [said(false, "Which storage backend should the cache use?", 5)]
+        case "t-approval": return [said(false, "Agent needs approval: git push origin main.", 4)]
+        case "t-thinking":
+            return [said(true, prompts[topic] ?? "Some cart totals are a cent off. Find out why.", 4),
+                    said(false, "Checking how the totals are rounded.", 3, response: true)]
+        case "t-master": return [said(false, "Good morning. Two agents need you.", 9)]
+        default: return []
+        }
+    }
+
+    /// Every live agent, from the chats the snapshot lists, and one process without a chat yet.
+    func canvasWindows() -> [JSON] {
+        let now = (Date().timeIntervalSince1970 * 1000).rounded()
+        let topics = (snapshot()["topics"].array ?? []).filter { $0["state"] != "exited" }
+        var windows: [JSON] = topics.map { topic in
+            let id = topic["id"].string ?? ""
+            let master = topic["master"] == true
+            let key = "conv-\(id)"
+            var window: [String: JSON] = [
+                "key": .string(key), "title": master ? "Master" : topic["title"],
+                "provider": .string(Self.providers[id] ?? "claude"),
+                "project": .string(Self.projects[topic["group"].string ?? ""] ?? ""), "state": topic["state"],
+                "detail": .string(topic["state"] == "question" ? "Which storage backend should the cache use?" : ""),
+                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string(key),
+                "terminal": .bool(!Self.outsideTmux.contains(id)),
+            ]
+            let peek = Self.peek(id, now: now)
+            if !peek.isEmpty { window["peek"] = .array(peek) }
+            if let parent = Self.parents[key] { window["parent"] = .string(parent) }
+            return .object(window)
+        }
+        // A process before its provider names a conversation: no chat, so no screen to read.
+        windows.append([
+            "key": "proc-b1-48211-7731", "title": "aider", "provider": "aider", "project": "dot", "state": "running",
+            "detail": "", "updated_ms": .number(now - 240_000), "conversation_key": "", "terminal": true,
+            "parent": .string(Self.parents["proc-b1-48211-7731"] ?? ""),
+        ])
+        return windows
+    }
+
+    /// A frame around a project's windows, as the server draws it.
+    func frame(_ project: String, _ windows: [JSON]) -> JSON {
+        let states = windows.map { $0["state"].string ?? "" }
+        let urgency = states.map { ["question", "approval"].contains($0) ? 0 : ["running", "starting"].contains($0) ? 1 : $0 == "idle" ? 2 : 3 }
+        let left = windows.map { $0["x"].int ?? 0 }.min() ?? 0
+        let top = windows.map { $0["y"].int ?? 0 }.min() ?? 0
+        let right = windows.map { ($0["x"].int ?? 0) + ($0["w"].int ?? 0) }.max() ?? 0
+        let bottom = windows.map { ($0["y"].int ?? 0) + ($0["h"].int ?? 0) }.max() ?? 0
+        return [
+            "project": .string(project), "state": .string(["attention", "running", "ready", "unknown"][urgency.min() ?? 3]),
+            "x": .number(Double(left - 2)), "y": .number(Double(top - 3)),
+            "w": .number(Double(right - left + 4)), "h": .number(Double(bottom - top + 4)),
+        ]
+    }
+
+    /// Projects in the tidy order: the Master's first, then by name.
+    func projectOrder(_ windows: [JSON]) -> [String] {
+        Set(windows.compactMap { $0["project"].string }).sorted { a, b in
+            a == Self.masterProject || (b != Self.masterProject && a < b)
+        }
+    }
+
+    /// Lays every window out again: three to a row in each frame, frames packed in rows up to 360 columns wide.
+    func tidy(_ windows: [JSON]) {
+        Self.placed = [:]
+        var (x, y, rowHeight) = (0, 0, 0)
+        for project in projectOrder(windows) {
+            let members = windows.filter { $0["project"].string == project }
+            let cols = min(3, members.count)
+            let rows = (members.count + 2) / 3
+            let width = cols * Self.window.w + (cols - 1) * Self.gap.x + 4
+            let height = rows * Self.window.h + (rows - 1) * Self.gap.y + 4
+            if x > 0 && x + width > Self.rowWidth {
+                x = 0
+                y += rowHeight + Self.frameGap.y
+                rowHeight = 0
+            }
+            for (i, member) in members.enumerated() {
+                Self.placed[member["key"].string ?? ""] = (
+                    x + 2 + (i % 3) * (Self.window.w + Self.gap.x), y + 3 + (i / 3) * (Self.window.h + Self.gap.y)
+                )
+            }
+            x += width + Self.frameGap.x
+            rowHeight = max(rowHeight, height)
+        }
+    }
+
+    func at(_ window: JSON) -> JSON {
+        guard case .object(var object) = window, let place = Self.placed[window["key"].string ?? ""] else { return window }
+        object["x"] = .number(Double(place.x))
+        object["y"] = .number(Double(place.y))
+        object["w"] = .number(Double(Self.window.w))
+        object["h"] = .number(Double(Self.window.h))
+        return .object(object)
+    }
+
+    /// A new window takes the first free place in its project's frame, or starts a frame beside or below the others.
+    func placeNew(_ windows: [JSON]) {
+        for window in windows where Self.placed[window["key"].string ?? ""] == nil {
+            let shown = windows.filter { Self.placed[$0["key"].string ?? ""] != nil }.map(at)
+            let own = shown.filter { $0["project"] == window["project"] }
+            func overlaps(_ x: Int, _ y: Int) -> Bool {
+                shown.contains { o in
+                    let (ox, oy) = (o["x"].int ?? 0, o["y"].int ?? 0)
+                    return x < ox + Self.window.w + Self.gap.x && ox < x + Self.window.w + Self.gap.x
+                        && y < oy + Self.window.h + Self.gap.y && oy < y + Self.window.h + Self.gap.y
+                }
+            }
+            if !own.isEmpty {
+                let left = own.map { $0["x"].int ?? 0 }.min() ?? 0
+                let top = own.map { $0["y"].int ?? 0 }.min() ?? 0
+                var i = 0
+                while overlaps(left + (i % 3) * (Self.window.w + Self.gap.x), top + (i / 3) * (Self.window.h + Self.gap.y)) { i += 1 }
+                Self.placed[window["key"].string ?? ""] = (
+                    left + (i % 3) * (Self.window.w + Self.gap.x), top + (i / 3) * (Self.window.h + Self.gap.y)
+                )
+                continue
+            }
+            let frames = projectOrder(shown).map { project in frame(project, shown.filter { $0["project"].string == project }) }
+            guard !frames.isEmpty else {
+                Self.placed[window["key"].string ?? ""] = (2, 3)
+                continue
+            }
+            let left = frames.map { $0["x"].int ?? 0 }.min() ?? 0
+            let bottom = frames.map { ($0["y"].int ?? 0) + ($0["h"].int ?? 0) }.max() ?? 0
+            Self.placed[window["key"].string ?? ""] = (left + 2, bottom + Self.frameGap.y + 3)
+        }
+    }
+
+    func canvas() -> JSON {
+        let windows = canvasWindows()
+        if Self.placed.isEmpty { tidy(windows) } else { placeNew(windows) }
+        let shown = windows.map(at)
+        return [
+            "as_of_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()), "windows": .array(shown),
+            "frames": .array(projectOrder(shown).map { project in frame(project, shown.filter { $0["project"].string == project }) }),
+        ]
+    }
+
+    // MARK: Screens
+
+    static func run(_ t: String, _ style: [String: JSON] = [:]) -> JSON {
+        var value = style
+        value["t"] = .string(t)
+        return .object(value)
+    }
+
+    static func wrap(_ text: String, _ width: Int) -> [String] {
+        var lines: [String] = []
+        var line = ""
+        for word in text.split(separator: " ") {
+            if !line.isEmpty && line.count + 1 + word.count > width {
+                lines.append(line)
+                line = String(word)
+            } else {
+                line = line.isEmpty ? String(word) : line + " " + word
+            }
+        }
+        lines.append(line)
+        return lines
+    }
+
+    static let spinner = ["·", "✢", "✳", "✶", "✻", "✽"]
+    static let steps = [
+        ("Read", "ios/Packages/MuxscopeKit/Sources/MuxscopeKit/Canvas.swift"), ("Edit", "ios/App/Sources/Views/CanvasViews.swift"),
+        ("Bash", "swift test --package-path ios/Packages/MuxscopeKit"), ("Grep", "ChatActions in ios/App"),
+        ("Read", "docs/app-protocol.md"), ("Edit", "ios/App/Sources/Model/AppModel.swift"),
+    ]
+
+    static func reply(_ topic: String) -> String {
+        switch topic {
+        case "t-master": "Good morning. Two agents need you: Refactor asks which cache backend to use, and Deploy waits for approval to push."
+        case "t-running": "It fails about one run in five: the retry helper races the lease timer. Fixing that now."
+        case "t-question": "The cache needs a backend before I can wire the reads through it."
+        case "t-approval": "The release is tagged and the changelog is updated. Pushing it needs your approval."
+        case "t-thinking": "Totals are summed from rounded line prices, so a cart can drift by a cent."
+        default: "Ready when you are."
+        }
+    }
+
+    static func claudeScreen(_ topic: String, _ state: String, cols: Int, tick: Int) -> [[JSON]] {
+        let claude: JSON = "#d77757"
+        var lines: [[JSON]] = []
+        let prompt = prompts[topic] ?? (topic == "t-master" ? "What needs me this morning?" : "Run the suite and fix flakes")
+        lines.append([run("> ", ["fg": "8", "b": true]), run(String(prompt.prefix(cols - 4)), ["fg": "8"])])
+        lines.append([])
+        for (i, text) in wrap(reply(topic), cols - 4).prefix(4).enumerated() { lines.append([run(i > 0 ? "  " : "⏺ "), run(text)]) }
+        lines.append([])
+        lines.append([run("⏺ ", ["fg": "2"]), run("Bash", ["b": true]), run("(swift test)")])
+        lines.append([run("  ⎿  ", ["d": true]), run("122 passed", ["fg": "2"]), run(", 0 failed", ["d": true])])
+        lines.append([])
+        lines.append([run("⏺ ", ["fg": "2"]), run("Update", ["b": true]), run("(Sources/Scheduler/Retry.swift)")])
+        lines.append([run("  ⎿  Updated Sources/Scheduler/Retry.swift with 2 additions and 1 removal", ["d": true])])
+        let pad = { (text: String) in text.padding(toLength: max(text.count, cols - 12), withPad: " ", startingAt: 0) }
+        lines.append([run("      41 ", ["d": true]), run(pad("-  lease.arm(after: attempt.start)"), ["bg": "#5a1f27"])])
+        lines.append([run("      41 ", ["d": true]), run(pad("+  await attempt.settled()"), ["bg": "#1d4a2c"])])
+        lines.append([run("      42 ", ["d": true]), run(pad("+  lease.arm(after: attempt.end)"), ["bg": "#1d4a2c"])])
+        if state == "running" {
+            let done = tick / 4
+            for i in max(0, done - 3)..<done {
+                let (name, arg) = steps[i % steps.count]
+                lines.append([])
+                lines.append([run("⏺ ", ["fg": "2"]), run(name, ["b": true]), run("(\(arg))")])
+            }
+        }
+        lines.append([])
+        if state == "running" || state == "starting" {
+            lines.append([
+                run("\(spinner[tick % spinner.count]) ", ["fg": claude]),
+                run(state == "starting" ? "Starting… " : "Pondering… ", ["fg": claude, "b": true]),
+                run("(\(tick)s · ↑ \(String(format: "%.1f", 1.2 + Double(tick) / 10))k tokens · esc to interrupt)", ["d": true]),
+            ])
+            lines.append([])
+        }
+        let inner = cols - 2
+        lines.append([run("╭" + String(repeating: "─", count: inner) + "╮", ["fg": "8"])])
+        lines.append([run("│ ", ["fg": "8"]), run(">", ["b": true]), run(String(repeating: " ", count: inner - 2)), run("│", ["fg": "8"])])
+        lines.append([run("╰" + String(repeating: "─", count: inner) + "╯", ["fg": "8"])])
+        lines.append([run("  ⏵⏵ accept edits on", ["fg": "13"]), run(" (shift+tab to cycle)", ["d": true])])
+        return lines
+    }
+
+    static func codexScreen(_ topic: String, _ state: String, cols: Int, tick: Int) -> [[JSON]] {
+        var lines: [[JSON]] = []
+        let prompt = prompts[topic] ?? "Some cart totals are a cent off. Find out why."
+        lines.append([run("› ", ["fg": "6", "b": true]), run(String(prompt.prefix(cols - 4)), ["b": true])])
+        lines.append([])
+        for (i, text) in wrap(reply(topic), cols - 4).prefix(3).enumerated() { lines.append([run(i > 0 ? "  " : "• ", ["d": true]), run(text)]) }
+        lines.append([])
+        lines.append([run("• ", ["fg": "2"]), run("Ran", ["b": true]), run(" rg -n 'round' src/cart")])
+        lines.append([run("  └ ", ["d": true]), run("3 files changed, "), run("41 insertions(+)", ["fg": "2"]), run(", "), run("12 deletions(-)", ["fg": "1"])])
+        lines.append([])
+        if state == "running" {
+            lines.append([run(["◦", "•"][tick % 2] + " "), run("Working", ["b": true]), run(" (\(tick)s • esc to interrupt)", ["d": true])])
+            lines.append([])
+        }
+        lines.append([run("› ", ["b": true]), run("Ask Codex to do anything", ["d": true])])
+        lines.append([])
+        lines.append([run("  gpt-5.5-codex high · 68% context left · ~/projects/shop", ["d": true])])
+        return lines
+    }
+
+    static func ompScreen(_ topic: String, _ title: String, _ state: String, cols: Int, tick: Int) -> [[JSON]] {
+        var lines: [[JSON]] = []
+        lines.append([run(" omp ", ["fg": "5", "v": true, "b": true]), run(" \(title) · Sonnet 5", ["fg": "5"])])
+        lines.append([])
+        lines.append([run("you ", ["fg": "4", "b": true]), run(String((prompts[topic] ?? "Wire the cache into the reads").prefix(cols - 6)))])
+        lines.append([])
+        for text in wrap(reply(topic), cols - 2).prefix(4) { lines.append([run(text)]) }
+        lines.append([])
+        switch state {
+        case "approval":
+            lines.append([run(" ⚠ Approval required ", ["fg": "3", "b": true])])
+            lines.append([run("   bash: ", ["d": true]), run("git push origin main", ["fg": "#e8a87c"])])
+            lines.append([])
+            lines.append([run("   "), run(" Allow once ", ["v": true]), run("  Always  ", ["d": true]), run("  Deny  ", ["fg": "1"])])
+        case "question":
+            lines.append([run("  Question 1 of 1", ["fg": "6", "b": true])])
+            lines.append([run("  Which storage backend should the cache use?", ["b": true])])
+            lines.append([run("  › 1. SQLite ", ["fg": "6", "b": true]), run("(recommended)", ["fg": "6", "i": true])])
+            lines.append([run("    2. In-memory")])
+            lines.append([run("  Press enter to confirm or esc to cancel", ["d": true])])
+        case "starting":
+            lines.append([run("\(spinner[tick % spinner.count]) Restoring the conversation…", ["fg": "5", "i": true])])
+        default: break
+        }
+        lines.append([])
+        lines.append([run(String(repeating: "─", count: cols), ["d": true])])
+        lines.append([run("❯ ", ["fg": "5", "b": true])])
+        let status = " \(state) "
+        lines.append([
+            run(status, ["v": true, "fg": state == "approval" ? "3" : "8"]),
+            run(" ctx 18% · $1.23 ".leftPadded(to: cols - status.count), ["d": true]),
+        ])
+        return lines
+    }
+
+    /// The screen a chat's terminal shows now: running agents tick each second and add a step every few.
+    func screen(_ topic: JSON) -> (cols: Int, rows: Int, lines: [[JSON]]) {
+        let id = topic["id"].string ?? ""
+        let state = topic["state"].string ?? "unknown"
+        let master = topic["master"] == true
+        let cols = master ? 100 : id == "t-running" ? 132 : 80
+        let rows = id == "t-running" ? 40 : master ? 30 : 24
+        let tick = Int(Date().timeIntervalSince(Self.screensSince))
+        var lines: [[JSON]]
+        switch Self.providers[id] {
+        case "codex": lines = Self.codexScreen(id, state, cols: cols, tick: tick)
+        case "omp": lines = Self.ompScreen(id, topic["title"].string ?? "", state, cols: cols, tick: tick)
+        default: lines = Self.claudeScreen(id, state, cols: cols, tick: tick)
+        }
+        lines = Array(lines.suffix(rows))
+        while lines.count < rows { lines.insert([], at: 0) }
+        return (cols, rows, lines)
+    }
+
+    /// `screens`: each chat's screen, without lines while its hash is unchanged.
+    func screens(_ list: [JSON]) -> JSON {
+        let topics = snapshot()["topics"].array ?? []
+        return ["screens": .array(list.map { entry -> JSON in
+            let id = entry["topic"]
+            guard let topic = topics.first(where: { $0["id"] == id }), topic["state"] != "exited" else {
+                return ["topic": id, "unavailable": "not_live"]
+            }
+            if Self.outsideTmux.contains(id.string ?? "") { return ["topic": id, "unavailable": "no_terminal"] }
+            let screen = screen(topic)
+            let lines = JSON.array(screen.lines.map { .array($0) })
+            let hash = String(SHA256Hex.of(Data(lines.serialized().utf8)).prefix(16))
+            if entry["hash"].string == hash { return ["topic": id, "hash": .string(hash)] }
+            return [
+                "topic": id, "hash": .string(hash), "cols": .number(Double(screen.cols)), "rows": .number(Double(screen.rows)),
+                "lines": lines,
+            ]
+        })]
+    }
+
+    // MARK: The overview
+
+    func overview() -> JSON {
+        let now = (Date().timeIntervalSince1970 * 1000).rounded()
+        let topics = (snapshot()["topics"].array ?? []).filter { $0["state"] != "exited" }
+        func agent(_ topic: JSON) -> JSON {
+            let id = topic["id"].string ?? ""
+            var value: [String: JSON] = [
+                "id": .string("h-\(id)"), "title": topic["master"] == true ? "Master" : topic["title"],
+                "provider": .string(Self.providers[id] ?? "claude"),
+                "project": .string(Self.projects[topic["group"].string ?? ""] ?? ""), "state": topic["state"],
+                "detail": .string(topic["state"] == "question" ? "Which storage backend should the cache use?" : ""),
+                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string("conv-\(id)"),
+            ]
+            let peek = Self.peek(id, now: now)
+            if !peek.isEmpty { value["peek"] = .array(peek) }
+            return .object(value)
+        }
+        let attention = topics.filter { ["question", "approval"].contains($0["state"].string ?? "") }.map(agent)
+        let running = topics.filter { ["running", "starting"].contains($0["state"].string ?? "") }.map(agent)
+        let ready = topics.filter { $0["state"] == "idle" }.map(agent)
+        let ended: [JSON] = [
+            ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
+             "detail": "", "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-coach"],
+            ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited", "detail": "",
+             "updated_ms": .number(now - 5 * 3_600_000), "topic": "t-docs", "conversation_key": "conv-docs"],
+        ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }
+        var projects: [JSON] = []
+        for name in Set(topics.compactMap { Self.projects[$0["group"].string ?? ""] }).sorted() {
+            let members = topics.filter { Self.projects[$0["group"].string ?? ""] == name }.map { $0["state"].string ?? "" }
+            projects.append([
+                "name": .string(name),
+                "attention": .number(Double(members.filter { $0 == "question" || $0 == "approval" }.count)),
+                "running": .number(Double(members.filter { $0 == "running" || $0 == "starting" }.count)),
+                "ready": .number(Double(members.filter { $0 == "idle" }.count)),
+            ])
+        }
+        return [
+            "as_of_ms": .number(now), "attention": .array(attention), "running": .array(running), "ready": .array(ready),
+            "ended": .array(ended), "projects": .array(projects),
+            "schedules": [
+                "available": true, "worker_running": true, "paused": 0,
+                "next": [["id": "daily-health", "provider": "claude", "project": "dot", "prompt": "Daily cluster health check",
+                          "reminder": false, "next_ms": .number(now + 3 * 3_600_000)]],
+                "problems": [["id": "weekly-report", "provider": "omp", "project": "muxscope",
+                              "prompt": "Summarize last week's commits", "reminder": false, "problem": "recovery",
+                              "at_ms": .number(now - 90_000_000)]],
+            ],
+            "tasks": [
+                "available": true, "timezone": "Europe/Athens", "pending": 1,
+                "items": [
+                    ["id": "task-passport", "title": "Renew passport", "due_ms": .number(now - 2 * 86_400_000), "all_day": false,
+                     "deadline": true, "overdue": true],
+                    ["id": "task-standup", "title": "Write standup notes", "project": "muxscope", "due_ms": .number(now + 3_600_000),
+                     "all_day": false, "deadline": false, "overdue": false],
+                ],
+            ],
+        ]
+    }
+}
+
+extension String {
+    /// Spaces before it up to `width`.
+    fileprivate func leftPadded(to width: Int) -> String {
+        count >= width ? self : String(repeating: " ", count: width - count) + self
     }
 }

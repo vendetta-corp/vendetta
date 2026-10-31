@@ -1,0 +1,1180 @@
+import MuxscopeKit
+import SwiftUI
+import UIKit
+
+/// The overview: every live agent's terminal as a window on a board, one
+/// frame per project, lines from each agent to those it launched, and the
+/// overview's lists a tap away. The owner pans, zooms, drags windows and
+/// frames (saved on the server for every app), and prompts the selected window.
+struct CanvasScreen: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    /// The lists, over the board on a phone.
+    @State private var lists = false
+    /// The lists beside the board where there is room.
+    @AppStorage("canvasPanel") private var panel = true
+
+    /// Changes whenever an agent appears, leaves, or changes state.
+    private var agentStates: String {
+        model.state.topics.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.state.rawValue)" }.joined(separator: ",")
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            board
+            if sizeClass == .regular && panel {
+                Divider()
+                OverviewLists().frame(width: 360)
+            }
+        }
+        .navigationTitle("Overview")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Haptics.select()
+                    if sizeClass == .regular { panel.toggle() } else { lists = true }
+                } label: {
+                    Image(systemName: "list.bullet.rectangle.portrait")
+                }
+                .accessibilityLabel("Lists")
+                .accessibilityHint("What needs you, what comes up, today's tasks, and what ended")
+                .accessibilityIdentifier("canvas-lists")
+            }
+        }
+        .sheet(isPresented: $lists) {
+            NavigationStack {
+                OverviewLists()
+                    .navigationTitle("Overview")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { lists = false } }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        // A chat, task, or schedule opened from the lists shows at once.
+        .onChange(of: model.path) { lists = false }
+        // Reread when agents change, and every 10 seconds while the board shows;
+        // the lists' clock-driven parts each minute.
+        .task(id: "\(model.link == .online)|\(agentStates)") {
+            guard model.link == .online else { return }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+            await model.refreshCanvas()
+            await model.refreshOverview()
+        }
+        .task(id: scenePhase == .active && model.link == .online) {
+            guard scenePhase == .active, model.link == .online else { return }
+            var ticks = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { return }
+                ticks += 1
+                await model.refreshCanvas()
+                if ticks % 6 == 0 { await model.refreshOverview() }
+            }
+        }
+    }
+
+    @ViewBuilder private var board: some View {
+        if let canvas = model.shownCanvas {
+            BoardSurface(canvas: canvas)
+        } else if let error = model.canvasError {
+            ContentUnavailableView("Canvas Unavailable", systemImage: "square.grid.2x2", description: Text(error))
+        } else {
+            ProgressView("Reading the canvas")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+// MARK: The board
+
+extension WireFrameState {
+    /// Frames by what their agents need: red asks, amber works, green is ready, grey is unknown.
+    var color: Color {
+        switch self {
+        case .attention: .red
+        case .running: Color(red: 0.96, green: 0.64, blue: 0.12)
+        case .ready: .green
+        case .unknown: .gray
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .attention: "Needs you"
+        case .running: "Working"
+        case .ready: "Ready"
+        case .unknown: "Unknown"
+        }
+    }
+}
+
+/// Windows being dragged, and by how many cells.
+private struct WindowDrag: Equatable {
+    var keys: [String]
+    var delta: CanvasCell
+}
+
+/// What a gesture started on, and what it moves from.
+private enum GestureStart {
+    case pan(CanvasCamera)
+    case windows([String], select: String?)
+    case pinch(CanvasCamera, at: CanvasPoint)
+}
+
+/// The board itself: dots, frames, lines, windows, and the controls over them.
+struct BoardSurface: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
+    let canvas: Board
+    /// The camera the board is drawn for; `live` moves it while a gesture
+    /// runs, and the board is drawn again, sharp, once it ends.
+    @State private var camera: CanvasCamera?
+    @State private var live: CanvasCamera?
+    /// Until the owner moves the board, it keeps everything in view.
+    @State private var fitting = true
+    @State private var size = CGSize.zero
+    @State private var selected: String?
+    @State private var drag: WindowDrag?
+    @State private var start: GestureStart?
+    @State private var history = CanvasHistory()
+    @State private var confirmTidy = false
+    @State private var tidying = false
+    @State private var stopping: Topic?
+
+    /// Room the toolbar keeps at the bottom when the board fits.
+    static let toolbarRoom = 64.0
+
+    /// The board as drawn: windows being dragged where they are now.
+    private var shown: Board {
+        guard let drag, drag.delta != CanvasCell(x: 0, y: 0) else { return canvas }
+        let keys = Set(drag.keys)
+        return canvas.moving(
+            Dictionary(
+                uniqueKeysWithValues: canvas.windows.filter { keys.contains($0.key) }.map {
+                    ($0.key, CanvasCell(x: Int($0.x) + drag.delta.x, y: Int($0.y) + drag.delta.y))
+                }))
+    }
+
+    private var current: CanvasCamera? { live ?? camera }
+
+    private var selectedWindow: WireCanvasWindow? {
+        selected.flatMap { key in shown.windows.first { $0.key == key } }
+    }
+
+    var body: some View {
+        let shown = shown
+        let dark = scheme == .dark
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                BoardTouches(handler: handler(shown))
+                    .accessibilityHidden(true)
+                if let camera, let current {
+                    BoardDots(camera: current)
+                    let scale = current.zoom / camera.zoom
+                    BoardContent(canvas: shown, zoom: camera.zoom, selected: selected, dark: dark, stop: { stopping = $0 })
+                        .equatable()
+                        .scaleEffect(scale, anchor: .topLeading)
+                        .offset(x: current.x, y: current.y)
+                }
+                if canvas.windows.isEmpty {
+                    ContentUnavailableView(
+                        "No Agents Running", systemImage: "square.grid.2x2",
+                        description: Text("Start one with New Agent; each shows here in its project's frame.")
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .clipped()
+            .onAppear { resize(geo.size) }
+            .onChange(of: geo.size) { _, size in resize(size) }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .overlay(alignment: .bottom) {
+            if let current {
+                toolbar(current).padding(.bottom, 10)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let current, !canvas.windows.isEmpty {
+                BoardMinimap(canvas: shown, camera: current, viewport: size, onMove: { centre($0, ended: $1) })
+                    .padding(10)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let window = selectedWindow {
+                CanvasPrompt(window: window, close: { selected = nil }, stop: { stopping = $0 })
+                    .id(window.key)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: selected)
+        .onChange(of: canvas.contentBounds) { if fitting { fitAll() } }
+        .onChange(of: canvas.windows.map(\.key)) { _, keys in
+            if let selected, !keys.contains(selected) { self.selected = nil }
+        }
+        // The screens of the windows in view, about once a second.
+        .task(id: scenePhase == .active) {
+            guard scenePhase == .active else { return }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            while !Task.isCancelled {
+                if let camera = live ?? camera, let board = model.shownCanvas, size.width > 0 {
+                    let topics = Board.pollOrder(
+                        board.windows, camera: camera, viewport: CanvasSize(w: size.width, h: size.height), selected: selected)
+                    await model.readScreens(topics)
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+        .confirmationDialog("Tidy the board?", isPresented: $confirmTidy, titleVisibility: .visible) {
+            Button("Tidy") { tidy() }
+        } message: {
+            Text("Lays every window out again in its project's frame, for every app. Undo puts them back.")
+        }
+        .confirmationDialog(
+            "Stop \(stopping.map { model.state.displayName($0.id) } ?? "")?",
+            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
+        ) {
+            if let topic = stopping {
+                Button("Stop Agent", role: .destructive) { Task { await model.stop(topic: topic.id) } }
+            }
+        } message: {
+            Text("The agent process exits; its conversation is kept and can be resumed from History.")
+        }
+    }
+
+    // MARK: The camera
+
+    /// Keeps everything in view while the board fits, except when the prompt
+    /// box or the keyboard only makes it shorter, which would move what the owner is using.
+    private func resize(_ next: CGSize) {
+        let wider = next.width != size.width
+        size = next
+        if camera == nil || (fitting && (wider || selected == nil)) { fitAll() }
+    }
+
+    /// Shows every window, above the toolbar.
+    private func fitAll() {
+        guard size.width > 0, size.height > Self.toolbarRoom else { return }
+        let room = CanvasSize(w: size.width, h: size.height - Self.toolbarRoom)
+        let board = model.shownCanvas ?? canvas
+        camera = board.contentBounds.map { CanvasCamera.fit($0, viewport: room, padding: 16) }
+            ?? CanvasCamera.centre(on: CanvasPoint(x: 0, y: 0), viewport: room, zoom: 1)
+        live = nil
+    }
+
+    private func zoom(by factor: Double) {
+        guard let current else { return }
+        Haptics.select()
+        fitting = false
+        camera = current.zoomed(at: CanvasPoint(x: size.width / 2, y: size.height / 2), to: current.zoom * factor)
+        live = nil
+    }
+
+    private func zoom(to zoom: Double) {
+        guard let current else { return }
+        Haptics.select()
+        fitting = false
+        camera = current.zoomed(at: CanvasPoint(x: size.width / 2, y: size.height / 2), to: zoom)
+        live = nil
+    }
+
+    /// Puts a board point in the middle, from the minimap; drawn sharp once the finger lifts.
+    private func centre(_ point: CanvasPoint, ended: Bool) {
+        guard let current else { return }
+        fitting = false
+        let next = CanvasCamera.centre(on: point, viewport: CanvasSize(w: size.width, h: size.height), zoom: current.zoom)
+        if ended {
+            camera = next
+            live = nil
+        } else {
+            live = next
+        }
+    }
+
+    private func settle() {
+        if let live { camera = live }
+        live = nil
+    }
+
+    // MARK: Touches
+
+    /// Header rectangles on screen, where touches find them.
+    private func labels(_ board: Board, camera: CanvasCamera) -> [(project: String, rect: CanvasRect)] {
+        let scale = CanvasLayout.labelScale(zoom: camera.zoom)
+        return board.frames.map { frame in
+            let pill = FrameLabel.size(frame.project, scale: scale, most: Double(frame.w) * Board.cellWidth * camera.zoom)
+            let anchor = camera.toScreen(CanvasLayout.labelAnchor(frame))
+            return (frame.project, CanvasRect(x: anchor.x, y: anchor.y - FrameLabel.lift * scale - pill.height, w: pill.width, h: pill.height))
+        }
+    }
+
+    private func hit(_ point: CGPoint, _ board: Board) -> CanvasHit {
+        guard let current else { return .board }
+        return CanvasLayout.hit(
+            CanvasPoint(x: point.x, y: point.y), canvas: board, camera: current, labels: labels(board, camera: current))
+    }
+
+    private func handler(_ board: Board) -> BoardTouches.Handler {
+        BoardTouches.Handler(
+            panBegan: { point in
+                guard let current else { return }
+                if case .pinch = start { return }
+                switch hit(point, board) {
+                case .bar(let key), .menu(let key):
+                    start = .windows([key], select: key)
+                case .label(let project):
+                    start = .windows(board.windows.filter { $0.project == project }.map(\.key), select: nil)
+                case .body, .board:
+                    start = .pan(current)
+                }
+            },
+            panMoved: { dx, dy in
+                switch start {
+                case .pan(let from):
+                    fitting = false
+                    live = from.panned(dx: dx, dy: dy)
+                case .windows(let keys, _):
+                    let delta = Board.cellDelta(dx: dx, dy: dy, zoom: current?.zoom ?? 1)
+                    if drag?.delta != delta { drag = WindowDrag(keys: keys, delta: delta) }
+                default: break
+                }
+            },
+            panEnded: { dx, dy, cancelled in
+                if case .pinch = start { return }
+                switch start {
+                case .pan:
+                    settle()
+                case .windows(let keys, let select):
+                    let delta = Board.cellDelta(dx: dx, dy: dy, zoom: current?.zoom ?? 1)
+                    drag = nil
+                    if let select { selected = select }
+                    if !cancelled, delta != CanvasCell(x: 0, y: 0) {
+                        // The owner arranges the board now: it no longer jumps to fit.
+                        fitting = false
+                        let change = CanvasChange.moving(canvas.windows(Set(keys)), by: delta)
+                        history.record(change)
+                        Haptics.select()
+                        model.moveWindows(change.after)
+                    }
+                default: break
+                }
+                start = nil
+            },
+            pinchBegan: { point in
+                guard let current else { return }
+                start = .pinch(current, at: CanvasPoint(x: point.x, y: point.y))
+            },
+            pinchMoved: { scale, point in
+                guard case .pinch(let from, let at) = start else { return }
+                fitting = false
+                live = from.zoomed(at: at, to: from.zoom * scale).panned(dx: point.x - at.x, dy: point.y - at.y)
+            },
+            pinchEnded: {
+                settle()
+                start = nil
+            },
+            tapped: { point in
+                switch hit(point, board) {
+                case .bar(let key), .body(let key), .menu(let key):
+                    if selected != key { Haptics.select() }
+                    selected = key
+                case .board:
+                    selected = nil
+                case .label: break
+                }
+            },
+            doubleTapped: { point in
+                switch hit(point, board) {
+                case .bar(let key), .body(let key), .menu(let key):
+                    if let topic = board.windows.first(where: { $0.key == key })?.topic { model.push(.topic(topic)) }
+                case .label(let project):
+                    if !project.isEmpty { model.push(.project(project)) }
+                case .board: break
+                }
+            })
+    }
+
+    // MARK: Changes
+
+    private var liveKeys: Set<String> { Set((model.shownCanvas ?? canvas).windows.map(\.key)) }
+
+    private func undo() {
+        guard let moves = history.undo(live: liveKeys) else { return }
+        Haptics.select()
+        model.moveWindows(moves)
+    }
+
+    private func redo() {
+        guard let moves = history.redo(live: liveKeys) else { return }
+        Haptics.select()
+        model.moveWindows(moves)
+    }
+
+    private func tidy() {
+        let before = canvas.windows.map(\.move)
+        tidying = true
+        Task {
+            let done = await model.tidyCanvas()
+            tidying = false
+            guard done else { return }
+            if let now = model.canvas, let change = CanvasChange.between(before, now.windows) { history.record(change) }
+            fitting = true
+            fitAll()
+        }
+    }
+
+    // MARK: Controls
+
+    private func toolbar(_ camera: CanvasCamera) -> some View {
+        HStack(spacing: 0) {
+            tool("arrow.uturn.backward", "Undo Move", id: "canvas-undo", action: undo).disabled(!history.canUndo)
+            tool("arrow.uturn.forward", "Redo Move", id: "canvas-redo", action: redo).disabled(!history.canRedo)
+            rule
+            if tidying {
+                ProgressView().frame(width: 40, height: 40).accessibilityLabel("Tidying")
+            } else {
+                tool("wand.and.stars", "Tidy", id: "canvas-tidy") { confirmTidy = true }.disabled(canvas.windows.isEmpty)
+            }
+            tool("arrow.up.left.and.arrow.down.right", "Fit All", id: "canvas-fit") {
+                Haptics.select()
+                fitting = true
+                fitAll()
+            }
+            rule
+            tool("minus", "Zoom Out", id: "canvas-zoom-out") { zoom(by: 1 / CanvasCamera.zoomStep) }
+            Button { zoom(to: 1) } label: {
+                Text("\(Int((camera.zoom * 100).rounded()))%")
+                    .font(.footnote.weight(.medium).monospacedDigit())
+                    .frame(minWidth: 46, minHeight: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Zoom \(Int((camera.zoom * 100).rounded())) percent")
+            .accessibilityHint("Zooms to 100 percent")
+            .accessibilityIdentifier("canvas-zoom")
+            tool("plus", "Zoom In", id: "canvas-zoom-in") { zoom(by: CanvasCamera.zoomStep) }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private var rule: some View {
+        Rectangle().fill(Color(uiColor: .separator)).frame(width: 1, height: 22).padding(.horizontal, 3)
+    }
+
+    private func tool(_ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+}
+
+// MARK: Drawing
+
+/// The board's dots, a cell multiple apart that never crowds, moving with it.
+struct BoardDots: View {
+    let camera: CanvasCamera
+
+    var body: some View {
+        SwiftUI.Canvas { context, size in
+            let spacing = CanvasCamera.dotSpacing(camera.zoom)
+            let x0 = camera.x.truncatingRemainder(dividingBy: spacing) - spacing
+            let y0 = camera.y.truncatingRemainder(dividingBy: spacing) - spacing
+            var dots = Path()
+            var y = y0
+            while y < size.height + spacing {
+                var x = x0
+                while x < size.width + spacing {
+                    dots.addEllipse(in: CGRect(x: x - 0.9, y: y - 0.9, width: 1.8, height: 1.8))
+                    x += spacing
+                }
+                y += spacing
+            }
+            context.fill(dots, with: .color(.primary.opacity(0.16)))
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Everything on the board, drawn for one zoom with the board's origin at
+/// its top left; the camera's position and a gesture's zoom move it whole.
+struct BoardContent: View, Equatable {
+    let canvas: Board
+    let zoom: Double
+    let selected: String?
+    let dark: Bool
+    var stop: (Topic) -> Void
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.canvas == b.canvas && a.zoom == b.zoom && a.selected == b.selected && a.dark == b.dark
+    }
+
+    var body: some View {
+        let camera = CanvasCamera(x: 0, y: 0, zoom: zoom)
+        let scale = CanvasLayout.labelScale(zoom: zoom)
+        ZStack(alignment: .topLeading) {
+            ForEach(canvas.frames) { frame in
+                let rect = camera.toScreen(frame.cells.points)
+                RoundedRectangle(cornerRadius: max(6, 16 * zoom), style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [frame.state.color.opacity(0.11), frame.state.color.opacity(0.04)], startPoint: .top,
+                            endPoint: .bottom)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: max(6, 16 * zoom), style: .continuous)
+                            .strokeBorder(frame.state.color.opacity(0.5), lineWidth: 1.5)
+                    }
+                    .frame(width: rect.w, height: rect.h)
+                    .offset(x: rect.x, y: rect.y)
+                    .allowsHitTesting(false)
+            }
+            BoardEdges(canvas: canvas, zoom: zoom, selected: selected)
+            ForEach(canvas.windows) { window in
+                let rect = camera.toScreen(window.cells.points)
+                CanvasWindowView(window: window, rect: rect, zoom: zoom, selected: window.key == selected, dark: dark, stop: stop)
+                    .equatable()
+                    .frame(width: rect.w, height: rect.h)
+                    .offset(x: rect.x, y: rect.y)
+            }
+            ForEach(canvas.frames) { frame in
+                let anchor = camera.toScreen(CanvasLayout.labelAnchor(frame))
+                let pill = FrameLabel.size(frame.project, scale: scale, most: Double(frame.w) * Board.cellWidth * zoom)
+                FrameLabel(frame: frame, scale: scale)
+                    .frame(width: pill.width, height: pill.height)
+                    .offset(x: anchor.x, y: anchor.y - FrameLabel.lift * scale - pill.height)
+                    .allowsHitTesting(false)
+            }
+        }
+        // A picture of the board: its size follows the zoom, not the text size.
+        .environment(\.dynamicTypeSize, .large)
+    }
+}
+
+/// A line from each agent to every agent it launched, lit for the selected window.
+struct BoardEdges: View {
+    let canvas: Board
+    let zoom: Double
+    let selected: String?
+
+    var body: some View {
+        let camera = CanvasCamera(x: 0, y: 0, zoom: zoom)
+        let windows = Dictionary(canvas.windows.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let routes = Board.edges(canvas.windows).compactMap { edge -> (lit: Bool, route: EdgeRoute)? in
+            guard let parent = windows[edge.parent], let child = windows[edge.child] else { return nil }
+            let route = EdgeRoute(
+                parent: camera.toScreen(parent.cells.points), child: camera.toScreen(child.cells.points), bend: 48 * zoom)
+            return (edge.parent == selected || edge.child == selected, route)
+        }
+        let dot = max(2, 4 * zoom)
+        ZStack(alignment: .topLeading) {
+            curves(routes.filter { !$0.lit }.map(\.route))
+                .stroke(Color.primary.opacity(0.38), style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+            ends(routes.filter { !$0.lit }.map(\.route), radius: dot).fill(Color.primary.opacity(0.38))
+            curves(routes.filter(\.lit).map(\.route))
+                .stroke(Color.app, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            ends(routes.filter(\.lit).map(\.route), radius: dot).fill(Color.app)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func curves(_ routes: [EdgeRoute]) -> Path {
+        var path = Path()
+        for route in routes {
+            path.move(to: CGPoint(route.from))
+            path.addCurve(to: CGPoint(route.to), control1: CGPoint(route.control1), control2: CGPoint(route.control2))
+        }
+        return path
+    }
+
+    private func ends(_ routes: [EdgeRoute], radius: Double) -> Path {
+        var path = Path()
+        for route in routes {
+            for point in [route.from, route.to] {
+                path.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+            }
+        }
+        return path
+    }
+}
+
+extension CGPoint {
+    init(_ point: CanvasPoint) { self.init(x: point.x, y: point.y) }
+}
+
+/// A frame's header: its state and project, readable at any zoom; dragging it moves the whole frame.
+struct FrameLabel: View {
+    let frame: WireCanvasFrame
+    let scale: Double
+
+    /// How far above its first windows it sits, at full size.
+    static let lift = 8.0
+    static let fontSize = 16.0
+
+    /// Its size on screen, measured the way it is drawn so touches find it,
+    /// and never wider than `most`, its frame.
+    static func size(_ project: String, scale: Double, most: Double) -> CGSize {
+        let font = UIFont.systemFont(ofSize: fontSize * scale, weight: .semibold)
+        let text = ((project.isEmpty ? "No project" : project) as NSString).size(withAttributes: [.font: font])
+        let width = ceil(text.width) + (12 + 10 + 8 + 15) * scale
+        return CGSize(width: min(width, max(most, 48 * scale)), height: ceil(font.lineHeight) + 12 * scale)
+    }
+
+    var body: some View {
+        HStack(spacing: 8 * scale) {
+            Circle()
+                .fill(frame.state.color)
+                .frame(width: 10 * scale, height: 10 * scale)
+                .background(Circle().fill(frame.state.color.opacity(0.25)).padding(-3 * scale))
+            Text(frame.project.isEmpty ? "No project" : frame.project)
+                .font(.system(size: Self.fontSize * scale, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.leading, 12 * scale)
+        .padding(.trailing, 10 * scale)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(
+            Capsule().fill(Color(uiColor: .secondarySystemGroupedBackground))
+                .overlay(Capsule().fill(frame.state.color.opacity(0.16)))
+        )
+        .overlay(Capsule().strokeBorder(frame.state.color.opacity(0.45), lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 6 * scale, y: 3 * scale)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(frame.project.isEmpty ? "No project" : frame.project): \(frame.state.label)")
+    }
+}
+
+// MARK: Windows
+
+/// An agent's window: its title bar with the chat's avatar, state, and
+/// actions, over its live terminal screen or, without one, what it last said.
+struct CanvasWindowView: View, Equatable {
+    @Environment(AppModel.self) private var model
+    let window: WireCanvasWindow
+    let rect: CanvasRect
+    let zoom: Double
+    let selected: Bool
+    let dark: Bool
+    var stop: (Topic) -> Void
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.window == b.window && a.rect == b.rect && a.zoom == b.zoom && a.selected == b.selected && a.dark == b.dark
+    }
+
+    /// The screen's inset in the window, at full size.
+    static let inset = 8.0
+
+    var body: some View {
+        let topic = window.topic.flatMap { model.state.topics[$0] }
+        let state = topic.map { $0.state == .exited ? AgentState(window.state) : model.shownState($0) } ?? AgentState(window.state)
+        let title = topic?.master == true ? "Master" : window.title
+        let bar = CanvasLayout.bar(windowHeight: rect.h, zoom: zoom)
+        let palette = dark ? TermPalette.dark : TermPalette.light
+        let corner = min(10, max(3, 10 * zoom))
+        VStack(spacing: 0) {
+            titleBar(title: title, state: state, bar: bar, topic: topic)
+            Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5)
+            content(bar: bar)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(palette.bg))
+        }
+        // Touches reach the board beneath, which knows what they are on; only the menu takes its own.
+        .allowsHitTesting(false)
+        .overlay(alignment: .topTrailing) { menu(topic: topic, title: title, bar: bar) }
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(selected ? Color.app : Color(uiColor: .separator), lineWidth: selected ? 2 : 0.5)
+        }
+        .background {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(Color(palette.bg))
+                .shadow(color: .black.opacity(dark ? 0.5 : 0.14), radius: max(2, 8 * zoom), y: max(1, 3 * zoom))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(title), \(state.label)")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityAction(named: "Open Chat") {
+            if let topic = window.topic { model.push(.topic(topic)) }
+        }
+        .accessibilityIdentifier("canvas-window-\(window.key)")
+    }
+
+    private func titleBar(title: String, state: AgentState, bar: Double, topic: Topic?) -> some View {
+        let busy = window.topic.map { model.stopping.contains($0) || model.interrupting.contains($0) } ?? false
+        return HStack(spacing: bar * 0.28) {
+            AgentAvatar(
+                name: title, state: state, symbol: topic?.master == true ? "crown.fill" : nil,
+                colors: topic?.master == true ? Theme.master : nil, picture: topic?.picture, size: bar * 0.68
+            )
+            .frame(width: bar * 0.68, height: bar * 0.68)
+            Text(title)
+                .font(.system(size: bar * 0.44, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(.primary)
+            if busy {
+                Spinner(color: .secondary, lineWidth: max(1, bar * 0.06))
+                    .frame(width: bar * 0.4, height: bar * 0.4)
+            }
+            Spacer(minLength: 0)
+            if rect.w > bar * 9 {
+                Text(window.provider.lowercased())
+                    .font(.system(size: bar * 0.36, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            // Room for the menu over the bar's end.
+            Color.clear.frame(width: topic == nil ? bar * 0.3 : bar, height: bar)
+        }
+        .padding(.leading, bar * 0.24)
+        .frame(height: bar)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+    }
+
+    /// The chat's own actions, as its row in the chat list has them, with Interrupt first.
+    @ViewBuilder
+    private func menu(topic: Topic?, title: String, bar: Double) -> some View {
+        let glyph = Image(systemName: "ellipsis")
+            .font(.system(size: bar * 0.42, weight: .bold))
+            .foregroundStyle(.secondary)
+            .frame(width: bar, height: bar)
+            .contentShape(Rectangle())
+        if let topic {
+            glyph
+                .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, menu: true))
+                .accessibilityLabel("Actions for \(title)")
+                .accessibilityIdentifier("canvas-menu-\(window.key)")
+        }
+    }
+
+    @ViewBuilder
+    private func content(bar: Double) -> some View {
+        if window.terminal, let topic = window.topic {
+            TerminalBody(
+                slot: model.screens.slot(topic), window: window, zoom: zoom, width: rect.w, height: rect.h - bar - 0.5,
+                dark: dark)
+        } else {
+            PeekBody(
+                peek: window.peek ?? [], zoom: zoom,
+                note: window.terminal ? "No chat yet · latest messages" : "Outside tmux · latest messages",
+                empty: window.terminal
+                    ? "This agent has no chat yet, so its screen can't be read." : "Outside tmux, with nothing said yet.")
+        }
+    }
+}
+
+/// A chat's live screen, or what it last said while there is none.
+struct TerminalBody: View {
+    let slot: ScreenSlot
+    let window: WireCanvasWindow
+    let zoom: Double
+    let width: Double
+    /// The room under the title bar.
+    let height: Double
+    let dark: Bool
+
+    /// A monospace character's width per point of size.
+    static let advance: Double = {
+        let font = UIFont.monospacedSystemFont(ofSize: 100, weight: .regular)
+        let width = ("0000000000" as NSString).size(withAttributes: [.font: font]).width / 1000
+        return width > 0.3 && width < 1 ? width : 0.6
+    }()
+
+    var body: some View {
+        if let screen = slot.screen, screen.lines != nil {
+            let inset = CanvasWindowView.inset * zoom
+            let size = RunStyle.fontSize(cols: screen.columns, width: width - 2 * inset, advance: Self.advance)
+            let line = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
+            let palette = dark ? TermPalette.dark : TermPalette.light
+            // The bottom rows that fit, each a line of styled text: what a terminal shows last.
+            let rows = slot.rows(dark: dark).suffix(max(0, Int((height - inset * 0.75) / line)))
+            VStack(alignment: .leading, spacing: 0) {
+                let cell = size * Self.advance
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    Text(row.text)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(height: line, alignment: .leading)
+                        .background(alignment: .leading) {
+                            if !row.fills.isEmpty {
+                                ZStack(alignment: .leading) {
+                                    ForEach(Array(row.fills.enumerated()), id: \.offset) { _, fill in
+                                        fill.color
+                                            .frame(width: Double(fill.width) * cell, height: line)
+                                            .offset(x: Double(fill.column) * cell)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+            .font(.system(size: size, design: .monospaced))
+            .foregroundStyle(Color(palette.fg))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.horizontal, inset)
+            .padding(.bottom, inset * 0.75)
+            .clipped()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Terminal screen")
+        } else if slot.screen?.unavailable != nil {
+            PeekBody(
+                peek: window.peek ?? [], zoom: zoom, note: "No terminal screen · latest messages",
+                empty: "No terminal screen.")
+        } else {
+            Note(text: "Reading the terminal…", zoom: zoom)
+        }
+    }
+}
+
+/// What an agent last said and was asked: the owner's prompts in their bubble, text between steps muted.
+struct PeekBody: View {
+    let peek: [WireOverviewMessage]
+    let zoom: Double
+    let note: String
+    let empty: String
+
+    var body: some View {
+        if peek.isEmpty {
+            Note(text: empty, zoom: zoom)
+        } else {
+            let size = 14 * zoom
+            VStack(alignment: .leading, spacing: 8 * zoom) {
+                Text(note.uppercased())
+                    .font(.system(size: 11 * zoom, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(Array(peek.enumerated()), id: \.offset) { _, message in
+                    if message.owner {
+                        Text(message.text)
+                            .font(.system(size: size))
+                            .lineLimit(3)
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 10 * zoom)
+                            .padding(.vertical, 5 * zoom)
+                            .background(Color.app, in: RoundedRectangle(cornerRadius: 12 * zoom, style: .continuous))
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    } else {
+                        Text(message.text)
+                            .font(.system(size: size))
+                            .italic(message.response)
+                            .lineLimit(5)
+                            .foregroundStyle(message.response ? Color.secondary : Color.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .padding(14 * zoom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .clipped()
+        }
+    }
+}
+
+private struct Note: View {
+    let text: String
+    let zoom: Double
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13 * zoom))
+            .foregroundStyle(.secondary)
+            .padding(12 * zoom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+// MARK: The minimap
+
+/// The whole board small, by frame state, with the part in view; a touch or drag there moves the view.
+struct BoardMinimap: View {
+    let canvas: Board
+    let camera: CanvasCamera
+    let viewport: CGSize
+    /// A board point to centre on, and whether the finger lifted.
+    var onMove: (CanvasPoint, Bool) -> Void
+
+    static let size = CGSize(width: 132, height: 84)
+
+    var body: some View {
+        let view = camera.visible(CanvasSize(w: viewport.width, h: viewport.height))
+        let map = MapScale(fitting: canvas.contentBounds ?? view, in: CanvasSize(w: Self.size.width, h: Self.size.height), margin: 8)
+        SwiftUI.Canvas { context, _ in
+            for frame in canvas.frames {
+                let rect = CGRect(map.toMap(frame.cells.points))
+                let shape = Path(roundedRect: rect, cornerRadius: 2)
+                context.fill(shape, with: .color(frame.state.color.opacity(0.3)))
+                context.stroke(shape, with: .color(frame.state.color.opacity(0.8)), lineWidth: 1)
+            }
+            for window in canvas.windows {
+                context.fill(Path(CGRect(map.toMap(window.cells.points))), with: .color(.primary.opacity(0.3)))
+            }
+            let shown = Path(roundedRect: CGRect(map.toMap(view)), cornerRadius: 2)
+            context.fill(shown, with: .color(Color.app.opacity(0.12)))
+            context.stroke(shown, with: .color(Color.app), lineWidth: 1.5)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in onMove(map.toBoard(CanvasPoint(x: value.location.x, y: value.location.y)), false) }
+                .onEnded { value in onMove(map.toBoard(CanvasPoint(x: value.location.x, y: value.location.y)), true) }
+        )
+        .accessibilityElement()
+        .accessibilityLabel("Minimap")
+        .accessibilityHint("Touch or drag to move the view")
+        .accessibilityIdentifier("canvas-minimap")
+    }
+}
+
+extension CGRect {
+    init(_ rect: CanvasRect) { self.init(x: rect.x, y: rect.y, width: rect.w, height: rect.h) }
+}
+
+// MARK: The prompt
+
+/// The selected window's prompt box, docked under the board: it sends the way
+/// the chat does, and shows how its last message from here went.
+struct CanvasPrompt: View {
+    @Environment(AppModel.self) private var model
+    let window: WireCanvasWindow
+    var close: () -> Void
+    var stop: (Topic) -> Void
+    @State private var queueMode = false
+    @State private var opened = Int64(Date().timeIntervalSince1970 * 1000)
+
+    var body: some View {
+        let topic = window.topic.flatMap { model.state.topics[$0] }
+        let title = topic?.master == true ? "Master" : window.title
+        let state = topic.map(model.shownState) ?? AgentState(window.state)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                AgentAvatar(
+                    name: title, state: state, symbol: topic?.master == true ? "crown.fill" : nil,
+                    colors: topic?.master == true ? Theme.master : nil, picture: topic?.picture, size: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text([state.label, window.project].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1)
+                        if let sent = lastSent(window.topic) {
+                            Text("·")
+                            DeliveryMark(message: sent).imageScale(.small)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 4)
+                if let topic {
+                    Button {
+                        model.push(.topic(topic.id))
+                    } label: {
+                        Text("Open").font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 32)
+                            .background(Color.app.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.app)
+                    .accessibilityLabel("Open Chat")
+                    .accessibilityIdentifier("canvas-open-chat")
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
+                        .foregroundStyle(Color.app)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                        .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, menu: true))
+                        .accessibilityLabel("Actions for \(title)")
+                        .accessibilityIdentifier("canvas-prompt-actions")
+                }
+                Button(action: close) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Deselect")
+                .accessibilityIdentifier("canvas-deselect")
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+            if let topic, topic.state != .exited {
+                Composer(topic: topic.id, replyTo: .constant(nil), queueMode: $queueMode, showsModes: topic.state == .running)
+            } else {
+                Text(window.topic == nil ? "This agent has no chat yet, so it can't take a prompt from here." : "This agent has exited.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
+            }
+        }
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("canvas-prompt")
+    }
+
+    /// The newest message the owner sent to this chat since the box opened.
+    private func lastSent(_ topic: String?) -> Message? {
+        guard let topic, let messages = model.state.messages[topic] else { return nil }
+        for message in messages.reversed() {
+            if message.ts < opened { return nil }
+            if message.from == .owner && message.clientId != nil { return message }
+        }
+        return nil
+    }
+}
+
+// MARK: Touches
+
+/// The board's touches, read by UIKit recognizers beneath everything drawn
+/// on it: one finger pans the board, or drags a window by its title bar or a
+/// frame by its header; two pinch; a tap selects and a double tap opens.
+struct BoardTouches: UIViewRepresentable {
+    struct Handler {
+        var panBegan: (CGPoint) -> Void
+        /// The finger's travel since it began.
+        var panMoved: (Double, Double) -> Void
+        /// The travel, and whether the pan was cancelled (as by a pinch).
+        var panEnded: (Double, Double, Bool) -> Void
+        var pinchBegan: (CGPoint) -> Void
+        var pinchMoved: (Double, CGPoint) -> Void
+        var pinchEnded: () -> Void
+        var tapped: (CGPoint) -> Void
+        /// A second tap soon after the first, near it.
+        var doubleTapped: (CGPoint) -> Void
+    }
+
+    var handler: Handler
+
+    func makeUIView(context: Context) -> TouchView {
+        TouchView(handler: handler)
+    }
+
+    func updateUIView(_ view: TouchView, context: Context) {
+        view.handler = handler
+    }
+
+    final class TouchView: UIView, UIGestureRecognizerDelegate {
+        var handler: Handler
+        private let pan = UIPanGestureRecognizer()
+        private let pinch = UIPinchGestureRecognizer()
+        private let tap = UITapGestureRecognizer()
+        /// The last tap, which a second one soon after and near it makes a double tap.
+        private var lastTap: (at: CGPoint, time: TimeInterval)?
+        static let doubleTapTime: TimeInterval = 0.4
+        /// Where the latest touch went down: what a pan starts on.
+        private var down: CGPoint?
+
+        init(handler: Handler) {
+            self.handler = handler
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            isMultipleTouchEnabled = true
+            pan.maximumNumberOfTouches = 1
+            pan.addTarget(self, action: #selector(panned))
+            pinch.addTarget(self, action: #selector(pinched))
+            // A tap selects at once; a second one soon after opens what it selected.
+            tap.addTarget(self, action: #selector(tapped))
+            for recognizer in [pan, pinch, tap] as [UIGestureRecognizer] {
+                recognizer.delegate = self
+                addGestureRecognizer(recognizer)
+            }
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if let touch = touches.first, event?.allTouches?.count ?? 1 == 1 { down = touch.location(in: self) }
+            super.touchesBegan(touches, with: event)
+        }
+
+        @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+            let travel = recognizer.translation(in: self)
+            switch recognizer.state {
+            case .began:
+                let at = recognizer.location(in: self)
+                handler.panBegan(down ?? CGPoint(x: at.x - travel.x, y: at.y - travel.y))
+                handler.panMoved(travel.x, travel.y)
+            case .changed:
+                handler.panMoved(travel.x, travel.y)
+            case .ended:
+                handler.panEnded(travel.x, travel.y, false)
+            case .cancelled, .failed:
+                handler.panEnded(travel.x, travel.y, true)
+            default: break
+            }
+        }
+
+        @objc private func pinched(_ recognizer: UIPinchGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                // A pinch takes over from a one-finger pan or drag, which ends where it is.
+                if pan.state == .began || pan.state == .changed {
+                    pan.isEnabled = false
+                    pan.isEnabled = true
+                }
+                handler.pinchBegan(recognizer.location(in: self))
+            case .changed:
+                handler.pinchMoved(recognizer.scale, recognizer.location(in: self))
+            case .ended, .cancelled, .failed:
+                handler.pinchEnded()
+            default: break
+            }
+        }
+
+        @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended else { return }
+            let at = recognizer.location(in: self)
+            let now = ProcessInfo.processInfo.systemUptime
+            if let last = lastTap, now - last.time < Self.doubleTapTime, hypot(at.x - last.at.x, at.y - last.at.y) < 30 {
+                lastTap = nil
+                handler.doubleTapped(at)
+            } else {
+                lastTap = (at, now)
+                handler.tapped(at)
+            }
+        }
+
+        override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            // Never a pan while two fingers pinch.
+            if recognizer === pan, pinch.state == .began || pinch.state == .changed { return false }
+            return super.gestureRecognizerShouldBegin(recognizer)
+        }
+
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            // Taps and the pinch never wait on one another; the pan gives way to the pinch above.
+            true
+        }
+    }
+}
