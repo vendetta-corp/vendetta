@@ -629,6 +629,11 @@ pub enum FrameState {
 pub struct CanvasFrame {
     pub project: String,
     pub state: FrameState,
+    /// The project's own color, 0 to 11: hue `45 + 30 × color` degrees.
+    pub color: u32,
+    /// The project of the frame above it in the board's tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub x: i32,
     pub y: i32,
     pub w: u32,

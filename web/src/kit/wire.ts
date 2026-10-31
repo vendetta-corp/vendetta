@@ -412,6 +412,10 @@ export type FrameState = "attention" | "running" | "ready" | "unknown";
 export interface CanvasFrame {
 	project: string;
 	state: FrameState;
+	/** The project's own color, 0 to 11: hue `45 + 30 × color` degrees. */
+	color: number;
+	/** The project of the frame above it in the board's tree. */
+	parent?: string;
 	x: number;
 	y: number;
 	w: number;
