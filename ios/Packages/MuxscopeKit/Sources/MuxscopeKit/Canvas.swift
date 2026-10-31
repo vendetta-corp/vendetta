@@ -404,6 +404,92 @@ public struct CanvasCamera: Equatable, Sendable {
     }
 }
 
+// MARK: Gliding
+
+/// The board's glide once a pan lets go moving: it keeps the finger's
+/// velocity and slows as a scroll view does, each direction on its own, and
+/// stops before the board's content leaves the view. All in viewport points,
+/// as the camera moves, so it goes as far on screen at any zoom.
+public struct CanvasGlide: Equatable, Sendable {
+    /// The velocity it starts at, in viewport points per second.
+    public let velocity: CanvasPoint
+    /// How long it lasts, in seconds.
+    public let duration: Double
+    /// How far it goes in all.
+    public let distance: CanvasPoint
+
+    /// A scroll view's normal deceleration: the speed kept each millisecond.
+    public static let rate = 0.998
+    /// Slower than this, in points per second, a direction stops.
+    public static let leastSpeed = 20.0
+    /// How much of the view the content keeps filling, across and down, as a glide carries it toward an edge.
+    public static let kept = 0.5
+
+    /// The glide for a pan let go at `velocity` (viewport points per second)
+    /// with `camera` showing `content` (board points) in `viewport`; none
+    /// when it would not move.
+    public init?(velocity: CanvasPoint, camera: CanvasCamera, content: CanvasRect?, viewport: CanvasSize) {
+        let room = content.map { Self.room(for: camera, content: $0, viewport: viewport) }
+        let x = Self.axis(velocity.x, room: room.map { velocity.x > 0 ? $0.right : $0.left })
+        let y = Self.axis(velocity.y, room: room.map { velocity.y > 0 ? $0.down : $0.up })
+        guard x.speed != 0 || y.speed != 0 else { return nil }
+        self.velocity = CanvasPoint(x: x.speed, y: y.speed)
+        duration = max(x.duration, y.duration)
+        distance = CanvasPoint(x: Self.travel(x.speed, at: x.duration), y: Self.travel(y.speed, at: y.duration))
+    }
+
+    /// The speed lost each second, as an exponent: a scroll view's 0.998 a millisecond.
+    static let decay = -log(rate) * 1000
+
+    /// How far it has gone `t` seconds after letting go.
+    public func travel(at t: Double) -> CanvasPoint {
+        let t = max(0, t)
+        return CanvasPoint(
+            x: Self.travel(velocity.x, at: min(t, Self.duration(velocity.x))),
+            y: Self.travel(velocity.y, at: min(t, Self.duration(velocity.y))))
+    }
+
+    /// Distance after `t` seconds from speed `v`, slowing exponentially.
+    private static func travel(_ v: Double, at t: Double) -> Double {
+        v / decay * (1 - exp(-decay * t))
+    }
+
+    /// Seconds until speed `v` slows to the least.
+    private static func duration(_ v: Double) -> Double {
+        abs(v) > leastSpeed ? log(abs(v) / leastSpeed) / decay : 0
+    }
+
+    /// One direction's starting speed and length, slowed from the start to
+    /// stop smoothly at the edge of `room` when it would otherwise go past it.
+    private static func axis(_ v: Double, room: Double?) -> (speed: Double, duration: Double) {
+        guard abs(v) > leastSpeed else { return (0, 0) }
+        // As far as it goes before slowing to the least speed.
+        var speed = abs(v)
+        if let room {
+            let most = max(0, room) * decay + leastSpeed
+            speed = min(speed, most)
+        }
+        guard speed > leastSpeed + 1e-9 else { return (0, 0) }
+        let signed = v < 0 ? -speed : speed
+        return (signed, duration(signed))
+    }
+
+    /// How far the camera may move each way before the content (board
+    /// points) fills less than `kept` of the view across or down, or, when it
+    /// is smaller than that, before any of it leaves the view. Never less than
+    /// nothing: content already past that moves no farther out.
+    static func room(for camera: CanvasCamera, content: CanvasRect, viewport: CanvasSize) -> (
+        left: Double, right: Double, up: Double, down: Double
+    ) {
+        let shown = camera.toScreen(content)
+        let across = min(shown.w, viewport.w * kept)
+        let down = min(shown.h, viewport.h * kept)
+        return (
+            left: max(0, shown.maxX - across), right: max(0, viewport.w - across - shown.x),
+            up: max(0, shown.maxY - down), down: max(0, viewport.h - down - shown.y))
+    }
+}
+
 // MARK: The tree of frames
 
 /// The line from a frame to one under it in the board's tree, in the

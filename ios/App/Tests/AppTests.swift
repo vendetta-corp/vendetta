@@ -515,7 +515,7 @@ final class AppModelTests: XCTestCase {
 
     func testAPressAWindowsMenuWaitsOnNeverKeepsTheBoardFromPanningOrPinching() throws {
         let handler = BoardTouches.Handler(
-            panBegan: { _ in }, panMoved: { _, _ in }, panEnded: { _, _, _ in }, pinchBegan: { _ in },
+            touched: { false }, panBegan: { _ in }, panMoved: { _, _ in }, panEnded: { _, _, _ in }, pinchBegan: { _ in },
             pinchMoved: { _, _ in }, pinchEnded: {}, tapped: { _ in }, doubleTapped: { _ in }, twoFingerTapped: { _ in },
             menu: { _ in nil })
         let view = BoardTouches.TouchView(handler: handler)
