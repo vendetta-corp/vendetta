@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextLine, dollars, fill, limitLabel, modelProvider, parseAgentInfo, percentOf, planName, providerName, recordedAgo, resetsIn, tokens, whole } from "./usage";
+import { contextLine, dollars, fill, limitLabel, modelProvider, parseAgentInfo, percentOf, planName, providerName, recordedAgo, resetsIn, shortLimit, tokens, whole } from "./usage";
 
 const minute = 60_000;
 
@@ -75,6 +75,13 @@ describe("usage formatting", () => {
     expect(providerName("acme")).toBe("Acme");
     expect(limitLabel({ name: "Weekly", scope: "Opus", usedPercent: 61 })).toBe("Weekly · Opus");
     expect(limitLabel({ name: "5-hour", usedPercent: 5 })).toBe("5-hour");
+    // The canvas's meter names them by their window.
+    expect(shortLimit({ name: "5-hour", usedPercent: 5, windowMinutes: 300 })).toBe("5h");
+    expect(shortLimit({ name: "Weekly", usedPercent: 61, windowMinutes: 10_080 })).toBe("wk");
+    expect(shortLimit({ name: "Daily", usedPercent: 1, windowMinutes: 1440 })).toBe("day");
+    expect(shortLimit({ name: "Burst", usedPercent: 1, windowMinutes: 15 })).toBe("15m");
+    expect(shortLimit({ name: "Monthly", usedPercent: 1, windowMinutes: 43_200 })).toBe("30d");
+    expect(shortLimit({ name: "Credits", usedPercent: 1 })).toBe("Credits");
     expect(dollars(1.23)).toBe("$1.23");
     expect(dollars(1234.5)).toBe("$1,234.50");
     expect(dollars(0.001)).toBe("<$0.01");
