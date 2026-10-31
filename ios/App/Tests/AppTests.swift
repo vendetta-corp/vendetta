@@ -398,6 +398,9 @@ final class AppModelTests: XCTestCase {
         let idle = ChatAction.uiMenu(for: master, title: "Master", interrupt: true, pinned: true, interrupting: false) { _ in }
         XCTAssertEqual(titles(idle), [["Interrupt"], ["Send Voice Note", "Unpin", "Check Status", "View Terminal", "Change Picture…", "Stop Agent"]])
         XCTAssertTrue(try XCTUnwrap(action(idle, "Interrupt")).attributes.contains(.disabled))
+        // The board's long-press menu opens the chat first, since a double tap there zooms.
+        let board = ChatAction.uiMenu(for: running, title: "Fix flaky tests", interrupt: true, pinned: false, interrupting: false, open: true) { _ in }
+        XCTAssertEqual(titles(board).first, ["Open Chat", "Interrupt"])
     }
 
     func testHistoryPersistsAcrossLaunches() async {

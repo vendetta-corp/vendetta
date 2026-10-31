@@ -304,6 +304,30 @@ public struct CanvasCamera: Equatable, Sendable {
         return CanvasRect(x: corner.x, y: corner.y, w: viewport.w / zoom, h: viewport.h / zoom)
     }
 
+    /// This camera's zoom times `factor`, clamped, with the board point `kept`
+    /// at the viewport point `at`: as a double tap zooms where the finger is.
+    public func zoomed(by factor: Double, keeping kept: CanvasPoint, at point: CanvasPoint) -> CanvasCamera {
+        let next = Self.clamp(zoom * factor)
+        return CanvasCamera(x: point.x - kept.x * next, y: point.y - kept.y * next, zoom: next)
+    }
+
+    /// Whether it is as close as the board goes.
+    public var atMostZoom: Bool { zoom >= Self.maxZoom - 1e-9 }
+
+    /// The camera `progress` (0 to 1) of the way from one to another, as an
+    /// animation shows it: the zoom changes evenly in scale, and the board
+    /// point under `anchor` goes straight from where it was to where it
+    /// lands, so a zoom about a point keeps that point still.
+    public static func between(_ from: CanvasCamera, _ to: CanvasCamera, anchor: CanvasPoint, progress: Double) -> CanvasCamera {
+        let t = min(1, max(0, progress))
+        if t >= 1 { return to }
+        let zoom = from.zoom * pow(to.zoom / from.zoom, t)
+        let start = from.toBoard(anchor)
+        let end = to.toBoard(anchor)
+        let kept = CanvasPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+        return CanvasCamera(x: anchor.x - kept.x * zoom, y: anchor.y - kept.y * zoom, zoom: zoom)
+    }
+
     /// How far apart the board's dots are on screen: a cell multiple that never gets too dense.
     public static func dotSpacing(_ zoom: Double) -> Double {
         var spacing = Board.cellWidth * 3 * zoom

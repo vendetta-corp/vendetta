@@ -195,6 +195,9 @@ final class ChatMenuTests: XCTestCase {
         XCTAssertFalse(ChatAction.enabled(.interrupt, topic: running, interrupting: true))
         // The chat list has no Interrupt.
         XCTAssertEqual(ChatAction.menu(for: running, interrupt: false, pinned: true).first?.first, .voiceNote)
+        // A window's long-press menu opens its chat first, where a double tap now zooms.
+        XCTAssertEqual(ChatAction.menu(for: running, interrupt: true, pinned: false, open: true).first, [.open, .interrupt])
+        XCTAssertTrue(ChatAction.enabled(.open, topic: running, interrupting: true))
     }
 
     func testAnIdleWindowCannotBeInterruptedAndTheMasterIsNeverRenamedOrDeleted() {
@@ -269,6 +272,36 @@ final class CanvasCameraTests: XCTestCase {
         XCTAssertEqual(CanvasCamera.dotSpacing(1), 24)
         XCTAssertGreaterThanOrEqual(CanvasCamera.dotSpacing(0.1), 14)
         XCTAssertLessThan(CanvasCamera.dotSpacing(0.1), 28)
+    }
+
+    func testADoubleTapZoomsInTwiceAroundTheFingerUpToTheMost() {
+        let camera = CanvasCamera(x: 40, y: -10, zoom: 0.3)
+        let at = CanvasPoint(x: 120, y: 300)
+        let under = camera.toBoard(at)
+        let closer = camera.zoomed(by: 2, keeping: under, at: at)
+        XCTAssertEqual(closer.zoom, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(closer.toBoard(at).x, under.x, accuracy: 1e-9)
+        XCTAssertEqual(closer.toBoard(at).y, under.y, accuracy: 1e-9)
+        XCTAssertFalse(closer.atMostZoom)
+        XCTAssertTrue(CanvasCamera(x: 0, y: 0, zoom: 1.5).zoomed(by: 2, keeping: under, at: at).atMostZoom)
+        XCTAssertEqual(CanvasCamera(x: 0, y: 0, zoom: 0.1).zoomed(by: 0.5, keeping: under, at: at).zoom, CanvasCamera.minZoom)
+    }
+
+    func testAnAnimatedZoomKeepsItsAnchorStillAndLandsExactly() {
+        let from = CanvasCamera(x: 10, y: 20, zoom: 0.2)
+        let at = CanvasPoint(x: 200, y: 400)
+        let to = from.zoomed(by: 2, keeping: from.toBoard(at), at: at)
+        XCTAssertEqual(CanvasCamera.between(from, to, anchor: at, progress: 0), from)
+        XCTAssertEqual(CanvasCamera.between(from, to, anchor: at, progress: 1), to)
+        let halfway = CanvasCamera.between(from, to, anchor: at, progress: 0.5)
+        // Even in scale: halfway from 0.2 to 0.4 is √2 × 0.2.
+        XCTAssertEqual(halfway.zoom, 0.2 * 2.0.squareRoot(), accuracy: 1e-9)
+        XCTAssertEqual(halfway.toBoard(at).x, from.toBoard(at).x, accuracy: 1e-9)
+        XCTAssertEqual(halfway.toBoard(at).y, from.toBoard(at).y, accuracy: 1e-9)
+        // Moving and zooming, the anchor's board point goes straight between its ends.
+        let elsewhere = CanvasCamera(x: -500, y: 90, zoom: 0.8)
+        let mid = CanvasCamera.between(from, elsewhere, anchor: at, progress: 0.5)
+        XCTAssertEqual(mid.toBoard(at).x, (from.toBoard(at).x + elsewhere.toBoard(at).x) / 2, accuracy: 1e-9)
     }
 
     func testTheMinimapMapsTouchesBackToTheBoard() {
