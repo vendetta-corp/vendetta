@@ -510,6 +510,9 @@ struct App {
     preview_pane: Option<TerminalRef>,
     preview_time: Instant,
     tree_area: Rect,
+    /// Wakes the event loop when background work, such as the overview's, has
+    /// something new to draw.
+    wake: Option<mpsc::SyncSender<()>>,
 }
 
 /// The agents a row stands for: those in its panes, then those outside tmux.
@@ -716,6 +719,7 @@ impl App {
             preview_pane: None,
             preview_time: Instant::now() - Duration::from_secs(10),
             tree_area: Rect::default(),
+            wake: None,
         }
     }
 
@@ -1072,26 +1076,35 @@ impl App {
         }
     }
 
-    /// The pane of the overview's selected live agent while it peeks at it,
-    /// when that agent is still in it.
-    fn overview_pane(&self) -> Option<TerminalRef> {
-        let (pane, pid) = self.overview.as_ref()?.peek_target()?;
+    /// The pane that shows `pid` as pane `id`, while that agent is still in it.
+    fn agent_pane(&self, id: &str, pid: u32) -> Option<&Pane> {
         self.panes
             .iter()
-            .find(|candidate| candidate.id == pane && candidate.agents.iter().any(|a| a.pid == pid))
-            .map(Pane::location)
+            .find(|candidate| candidate.id == id && candidate.agents.iter().any(|a| a.pid == pid))
     }
 
-    /// Types into the overview's selected agent's terminal beside the list,
-    /// pinned to its process as the tree's preview does.
+    /// The overview's windows on screen, by pane, with where to capture them.
+    fn overview_panes(&self) -> Vec<(String, TerminalRef)> {
+        self.overview
+            .as_ref()
+            .map(crate::overview_ui::Screen::on_screen)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(id, pid)| Some((id.clone(), self.agent_pane(&id, pid)?.location())))
+            .collect()
+    }
+
+    /// Types into the overview's selected window's terminal, pinned to its
+    /// process as the tree's preview does.
     fn overview_type(&mut self) {
-        let Some(pane) = self.overview_pane().and_then(|location| {
-            self.panes
-                .iter()
-                .find(|pane| pane.location() == location)
-                .cloned()
-        }) else {
-            self.error = "Select a live agent whose terminal shows beside the list.".into();
+        let Some(pane) = self
+            .overview
+            .as_ref()
+            .and_then(crate::overview_ui::Screen::typing_target)
+            .and_then(|(id, pid)| self.agent_pane(&id, pid))
+            .cloned()
+        else {
+            self.error = "Select a window whose agent runs in a tmux pane.".into();
             return;
         };
         match muxscope_tmux::input::Target::new(&pane) {
@@ -1191,7 +1204,7 @@ impl App {
     }
 
     /// Opens what an overview entry names: an agent's pane, an ended
-    /// conversation in the history, a schedule, a task, or a project.
+    /// conversation in the history, a schedule, or a task.
     fn open_overview(
         &mut self,
         entry: crate::overview_ui::Entry,
@@ -1271,22 +1284,6 @@ impl App {
                 self.open_tasks(&tmux.socket, false);
                 if let Some(screen) = &mut self.tasks_screen {
                     screen.select_task(&id);
-                }
-                None
-            }
-            Entry::Project(name) => {
-                self.overview = None;
-                self.focus = Focus::Tree;
-                match self
-                    .rows
-                    .iter()
-                    .position(|row| row.kind == Kind::Session && row.label == name)
-                {
-                    Some(row) => {
-                        self.selected = row;
-                        self.keep_visible();
-                    }
-                    None => self.error = format!("{name} is hidden by the current filters."),
                 }
                 None
             }
@@ -2693,12 +2690,6 @@ impl App {
         }
         // Beneath the schedules and tasks it opens, which return to it.
         if let Some(screen) = &self.overview {
-            // Only the selected agent's own capture, never a stale one.
-            let pane = self.overview_pane();
-            let live = self
-                .preview
-                .as_ref()
-                .filter(|_| pane.is_some() && self.preview_pane == pane);
             let status = if !self.error.is_empty() {
                 Some((self.error.as_str(), true))
             } else if !self.notice.is_empty() {
@@ -2706,17 +2697,16 @@ impl App {
             } else {
                 None
             };
-            let typing = self.interaction.is_some();
             screen.draw(
                 frame,
                 &self.config.keys,
                 &self.icons,
-                live.map(|preview| (preview, &mut self.preview_scroll, typing)),
+                self.interaction.is_some(),
                 status,
+                self.config.compact.active(area.width, area.height),
             );
             // Typing needs the terminal on screen, as in the tree's preview.
-            let terminal = screen.terminal_area();
-            self.preview_area = terminal;
+            self.preview_area = screen.terminal_area();
             // Its agents' close and stop confirm over it.
             match &self.mode {
                 Mode::Kill { deletion } => {
@@ -3964,6 +3954,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
     let hub_config = config.clone();
     let mut hub_receiver = None;
     let mut app = App::new(config);
+    app.wake = Some(wake_sender.clone());
     app.hide_exited = load_hide_exited();
     // Personal tasks come from the worker, reread when it reports a change. The
     // worker serves the Master's tmux server, so other servers never read them.
@@ -4050,7 +4041,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
         });
     }
     if overview {
-        app.overview = Some(crate::overview_ui::Screen::new(&tmux.socket, true));
+        app.overview = Some(crate::overview_ui::Screen::new(
+            &tmux.socket,
+            true,
+            app.wake.clone(),
+        ));
     }
     let mut terminal = ratatui::init();
     let mut native = false;
@@ -4180,21 +4175,30 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 && app.preview_visible(size.width, size.height)
                 && app.selected_pane().is_some()
                 && !matches!(app.mode, Mode::Help);
-            // Beneath its own screens, the overview peeks at its selected agent.
-            let overview_pane = if app.schedule_manager.is_none()
-                && app.tasks_screen.is_none()
-                && !matches!(app.mode, Mode::Help)
-            {
-                app.overview_pane()
-            } else {
-                None
-            };
-            let capturing = preview_visible || overview_pane.is_some();
-            let target = if preview_visible {
-                app.selected_pane().map(Pane::location)
-            } else {
-                overview_pane
-            };
+            // The overview's windows show their terminals, captured on its
+            // own thread: at the preview's frame rate at full size, slower
+            // as blocks, and not at all beneath the screens it opens.
+            if let Some(screen) = &app.overview {
+                let wanted = if app.schedule_manager.is_none() && app.tasks_screen.is_none() {
+                    app.overview_panes()
+                } else {
+                    Vec::new()
+                };
+                let interval = if screen.zoom() >= 1.0 {
+                    preview_interval
+                } else {
+                    preview_interval.max(Duration::from_millis(250))
+                };
+                // Each capture is a tmux command: at most about a hundred a second.
+                let interval = interval.max(
+                    Duration::from_millis(10) * u32::try_from(wanted.len()).unwrap_or(u32::MAX),
+                );
+                screen.want(wanted, interval);
+            }
+            let capturing = preview_visible;
+            let target = preview_visible
+                .then(|| app.selected_pane().map(Pane::location))
+                .flatten();
             if let Some(pane) = target
                 && (Some(&pane) != app.preview_pane.as_ref()
                     || app.preview_time.elapsed() >= preview_interval)
@@ -4302,25 +4306,16 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             {
                 if let Event::Mouse(mouse) = event {
                     screen.mouse(mouse);
+                } else if let Event::Paste(text) = &event {
+                    screen.paste(text);
                 } else if let Event::Key(key) = event
                     && key.kind != KeyEventKind::Release
                 {
-                    let action = app.config.keys.action(key);
-                    if action == Some(Action::Abort) {
+                    if app.config.keys.board_action(key) == Some(Action::Abort) {
                         return Ok(None);
                     }
                     app.error.clear();
                     app.notice.clear();
-                    if action == Some(Action::PreviewEnter) {
-                        app.overview_type();
-                        continue;
-                    }
-                    if let Some(action @ (Action::Close | Action::Stop | Action::Schedule)) = action
-                        && let Some(entry) = screen.selected_entry()
-                    {
-                        app.overview_action(action, entry, &tmux.socket);
-                        continue;
-                    }
                     match screen.key(key, &app.config.keys) {
                         crate::overview_ui::Outcome::Stay => {}
                         crate::overview_ui::Outcome::Close if screen.standalone => return Ok(None),
@@ -4330,6 +4325,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                                 return Ok(Some(target));
                             }
                         }
+                        crate::overview_ui::Outcome::Act(action, entry) => {
+                            app.overview_action(action, entry, &tmux.socket)
+                        }
+                        crate::overview_ui::Outcome::Type => app.overview_type(),
                     }
                 }
                 continue;
@@ -4963,7 +4962,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                     return Ok(None);
                 }
                 Some(Action::Overview) => {
-                    app.overview = Some(crate::overview_ui::Screen::new(&tmux.socket, false));
+                    app.overview = Some(crate::overview_ui::Screen::new(
+                        &tmux.socket,
+                        false,
+                        app.wake.clone(),
+                    ));
                 }
                 Some(Action::Confirm) => {
                     if let Some(target) = app.open_selected(&tmux) {

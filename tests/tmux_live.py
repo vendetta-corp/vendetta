@@ -420,7 +420,9 @@ for count in range(900):
         drain()
         wire.clear()
         raw(b"\x1bw")
-        wait_for(lambda: b"Overview" in wire and b"Coming up" in wire, "installed Alt+w overview popup failed")
+        # The board's frames, or the panel or the note that no agents run.
+        wait_for(lambda: b"Overview" in wire and any(mark in wire for mark in (
+            "●".encode(), b"Coming up", b"No agents are running")), "installed Alt+w overview popup failed")
         overview = ["pgrep", "-f", "--", f"--client {re.escape(client_name)} --overview"]
         assert subprocess.run(overview, capture_output=True).returncode == 0, "no overview chooser runs"
         raw(b"\x1b")
