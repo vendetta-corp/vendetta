@@ -535,6 +535,16 @@ def stop_agent(agents, client, seen, chat, pid):
              and chat in (f.get('message', {}).get('topic'), *(m.get('topic') for m in f.get('messages', [])))]
     assert not added, f'the stop added chat messages: {added}'
     print('PASS stop ends the exact agent and its chat turns exited without a message')
+    # The canvas shows it as ended only when asked for ended agents.
+    def ended(exited):
+        reply = agents('canvas', {'exited': exited})
+        assert reply['ok'], reply
+        return [w for w in reply['value']['windows'] if w.get('topic') == chat]
+    shown = wait_for(lambda: ended(True) or None, 'the canvas did not show the ended agent')
+    assert len(shown) == 1 and shown[0]['exited'] and shown[0]['state'] == 'exited', shown
+    assert not shown[0]['terminal'], shown
+    assert ended(False) == [], 'an ended agent that started nothing showed without being asked for'
+    print('PASS the canvas shows an ended agent when asked for ended ones')
 
 
 def free_port():

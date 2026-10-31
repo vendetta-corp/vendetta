@@ -36,6 +36,8 @@ const FRAME_GAP_X: i32 = 16;
 const FRAME_GAP_Y: i32 = 10;
 /// How wide a row of frames heading the tree grows when no Master heads it.
 const ROW_WIDTH: i32 = 800;
+/// A note's height, in rows.
+const NOTE_H: i32 = 6;
 /// The heights a client may draw a window at, in rows.
 const MIN_H: i32 = 8;
 const MAX_H: i32 = 400;
@@ -147,6 +149,8 @@ pub(crate) struct Member {
     pub project: String,
     pub title: String,
     pub parent: Option<String>,
+    /// A note for what started windows, not an agent's window.
+    pub note: bool,
 }
 
 /// Part of the board laid out: its size, and each window's place from its
@@ -339,6 +343,11 @@ impl Tree {
 /// under the project of the live agent that launched one of its windows from
 /// elsewhere (its first such by title), or else under the Master's.
 fn tree(members: &[Member], master: &str, heights: &Heights) -> Tree {
+    let mut heights = heights.clone();
+    for member in members.iter().filter(|member| member.note) {
+        heights.insert(member.key.clone(), NOTE_H);
+    }
+    let heights = &heights;
     let mut projects: BTreeMap<(bool, String, &str), Vec<&Member>> = BTreeMap::new();
     for member in members {
         projects
@@ -650,6 +659,7 @@ fn prune(saved: &mut Saved, members: &[Member]) -> bool {
 /// above it.
 pub(crate) fn build(
     mut agents: Vec<Value>,
+    mut notes: Vec<Value>,
     members: &[Member],
     master: &str,
     heights: &Heights,
@@ -684,6 +694,20 @@ pub(crate) fn build(
         entry.0.push(rect);
         entry.1 = entry.1.max(urgency);
     }
+    for note in &mut notes {
+        let key = note["key"].as_str().unwrap_or_default();
+        let place = places.get(key).copied().context("Unplaced canvas note")?;
+        let rect = tree.rect(key, place);
+        note["x"] = json!(rect.x);
+        note["y"] = json!(rect.y);
+        note["w"] = json!(rect.w);
+        note["h"] = json!(rect.h);
+        frames
+            .entry(note["project"].as_str().unwrap_or_default().to_owned())
+            .or_default()
+            .0
+            .push(rect);
+    }
     let frames: Vec<Value> = tree
         .order
         .iter()
@@ -700,7 +724,7 @@ pub(crate) fn build(
             Some(value)
         })
         .collect();
-    Ok(json!({"as_of_ms": now_ms, "windows": agents, "frames": frames}))
+    Ok(json!({"as_of_ms": now_ms, "windows": agents, "frames": frames, "notes": notes}))
 }
 
 /// Keeps where the owner dropped live windows as offsets from the layout:
@@ -929,6 +953,7 @@ mod tests {
             project: project.into(),
             title: key.into(),
             parent: None,
+            note: false,
         }
     }
 
@@ -1522,6 +1547,42 @@ mod tests {
         assert!(
             !color(&mut saved, &["alpha".to_owned()], 4),
             "a chosen color stays"
+        );
+    }
+
+    #[test]
+    fn a_schedule_note_sits_above_the_windows_it_started() {
+        let note = Member {
+            note: true,
+            ..member("schedule:daily:work", "work")
+        };
+        let members = vec![
+            member("m", "master"),
+            note,
+            launched("seo", "work", "schedule:daily:work"),
+            launched("audit", "work", "schedule:daily:work"),
+            launched("helper", "work", "seo"),
+        ];
+        let tree = tree(&members, "master", &Heights::new());
+        let place = |key: &str| tree.rect(key, tree.places[key]);
+        let (note, seo, audit, helper) = (
+            place("schedule:daily:work"),
+            place("seo"),
+            place("audit"),
+            place("helper"),
+        );
+        assert_eq!(note.h, NOTE_H);
+        assert_eq!(seo.y, note.bottom() + GAP_Y);
+        assert_eq!(audit.y, seo.y);
+        assert_eq!(helper.y, seo.bottom() + GAP_Y);
+        assert_eq!(
+            note.x + WINDOW_W / 2,
+            (audit.x.min(seo.x) + audit.right().max(seo.right())) / 2
+        );
+        assert_clear(
+            &shown(&Saved::default(), &members, &tree).places,
+            &members,
+            &tree,
         );
     }
 
