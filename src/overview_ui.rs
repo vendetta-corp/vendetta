@@ -1,30 +1,39 @@
-//! The overview dashboard in the chooser: the worker's `overview`, reread
-//! when agents, history, or tasks change, with each entry opening where it
-//! lives. The app and web client render the same snapshot.
+//! The overview: every live agent's terminal on the worker's canvas, with
+//! what needs the owner, what comes up, and what recently ended in a panel
+//! beside it, or alone on a compact terminal. Both are reread when agents,
+//! history, tasks, or the canvas change; the app and web client render the
+//! same snapshots.
 use crate::{
+    canvas_ui::{self, Board, Canvas, Move},
     codex::State,
     dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
     icons::{Icon, IconSet},
     keys::{Action, Keys},
-    preview::{Preview, Scroll},
+    preview::Preview,
 };
 use chrono::{DateTime, Datelike, Local, Utc};
-use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use muxscope_protocol::Provider;
+use muxscope_tmux::TerminalRef;
 use ratatui::{
     prelude::*,
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 use serde_json::{Value, json};
 use std::{
-    path::Path,
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
+
+/// The side panel shows by default from this terminal width.
+const PANEL_FROM: u16 = 160;
 
 /// What an entry opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,29 +47,121 @@ pub(crate) enum Entry {
     },
     Schedule(String),
     Task(String),
-    Project(String),
 }
 
 pub(crate) enum Outcome {
     Stay,
     Close,
     Open(Entry),
+    /// The tree's stop, close, or schedule for this entry.
+    Act(Action, Entry),
+    /// Type into the selected window's terminal.
+    Type,
+}
+
+/// The board and the overview, each as read or why not.
+struct Read {
+    canvas: Result<Value, String>,
+    overview: Result<Value, String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    Board,
+    List,
+}
+
+/// The worker, which the overview's changes go through.
+#[derive(Clone)]
+enum Worker {
+    Socket(PathBuf),
+    /// Records calls instead, answering `list_agents` with its agents.
+    #[cfg(test)]
+    Log(Arc<Mutex<Vec<(String, Value)>>>, Value),
+}
+
+impl Worker {
+    fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        match self {
+            Self::Socket(socket) => crate::server::shared(socket)
+                .and_then(|server| server.call(method, params))
+                .map_err(|error| format!("{error:#}")),
+            #[cfg(test)]
+            Self::Log(log, agents) => {
+                log.lock().unwrap().push((method.to_owned(), params));
+                Ok(match method {
+                    "list_agents" => agents.clone(),
+                    "send_message" => json!({"submitted": true}),
+                    _ => json!({}),
+                })
+            }
+        }
+    }
+}
+
+/// A message for one agent, written in a box on the board.
+struct Prompt {
+    process_key: String,
+    pid: u32,
+    title: String,
+    text: String,
+    /// Sent and waiting for the worker; nothing more is typed or sent.
+    sending: Option<mpsc::Receiver<Result<String, (String, bool)>>>,
+}
+
+/// The panes to capture, by pane ID, and how often.
+type Wanted = (Vec<(String, TerminalRef)>, Duration);
+
+/// A save's moves, and whether the worker took them.
+type Saved = (Vec<Move>, Result<(), String>);
+
+/// The board's live terminals: which panes to capture and how often, and
+/// each one's newest capture.
+struct Captures {
+    wanted: Arc<Mutex<Wanted>>,
+    shots: Arc<Mutex<HashMap<String, Result<Preview, String>>>>,
+}
+
+/// Where the last drawing put the board and the list.
+#[derive(Clone, Copy, Debug, Default)]
+struct Shown {
+    compact: bool,
+    board: Rect,
+    list: Rect,
 }
 
 pub(crate) struct Screen {
-    results: mpsc::Receiver<Result<Value, String>>,
+    results: mpsc::Receiver<Read>,
+    refresh: mpsc::SyncSender<()>,
     stop: Arc<AtomicBool>,
+    worker: Worker,
     overview: Option<Value>,
     error: Option<String>,
+    canvas: Canvas,
+    canvas_error: Option<String>,
+    read: bool,
+    /// The list's selected entry.
     selected: usize,
+    focus: Focus,
+    /// The owner showed or hid the panel; otherwise it follows the width.
+    panel: Option<bool>,
+    prompt: Option<Prompt>,
+    /// Asking whether to tidy the board.
+    tidy: bool,
+    help: bool,
+    saving: Vec<mpsc::Receiver<Saved>>,
+    /// The overview's own latest outcome, an error when `true`.
+    status: Option<(String, bool)>,
     /// Opened on its own, as by Alt+w: leaving it closes the chooser.
     pub(crate) standalone: bool,
-    /// The columns as last drawn, for the mouse.
-    drawn: std::cell::RefCell<Vec<Drawn>>,
-    /// Whether the last drawing had room to peek at the selected agent.
-    peeking: std::cell::Cell<bool>,
-    /// Where the selected agent's terminal was last drawn, for typing into it.
-    terminal: std::cell::Cell<Rect>,
+    captures: Captures,
+    /// The list's columns as last drawn, for the mouse.
+    drawn: RefCell<Vec<Column>>,
+    shown: Cell<Shown>,
+    /// Where the selected window's terminal was last drawn at full size.
+    terminal: Cell<Rect>,
+    /// The panes of the windows last drawn with a terminal.
+    panes: RefCell<Vec<(String, u32)>>,
 }
 
 impl Drop for Screen {
@@ -69,66 +170,78 @@ impl Drop for Screen {
     }
 }
 
-/// The sections in the order they are drawn and selected: agents on the left,
-/// what is planned and the projects on the right.
-const LEFT: [&str; 4] = ["attention", "running", "ready", "ended"];
-
 impl Screen {
-    pub(crate) fn new(socket: &Path, standalone: bool) -> Self {
+    pub(crate) fn new(socket: &Path, standalone: bool, wake: Option<mpsc::SyncSender<()>>) -> Self {
         let (sender, results) = mpsc::sync_channel(1);
-        let stop = Arc::new(AtomicBool::new(false));
-        let (socket, stopping) = (socket.to_owned(), stop.clone());
+        let (refresh, requests) = mpsc::sync_channel(1);
+        let screen = Self::with(
+            results,
+            refresh,
+            Worker::Socket(socket.to_owned()),
+            standalone,
+        );
+        let (socket, stopping, waking) = (socket.to_owned(), screen.stop.clone(), wake.clone());
         let _ = std::thread::Builder::new()
             .name("overview".into())
-            .spawn(move || watch(&socket, &sender, &stopping));
-        Self {
-            results,
-            stop,
-            overview: None,
-            error: None,
-            selected: 0,
-            standalone,
-            drawn: Default::default(),
-            peeking: Default::default(),
-            terminal: Default::default(),
-        }
+            .spawn(move || watch(&socket, &sender, &requests, &stopping, waking.as_ref()));
+        let (wanted, shots, stopping) = (
+            screen.captures.wanted.clone(),
+            screen.captures.shots.clone(),
+            screen.stop.clone(),
+        );
+        let _ = std::thread::Builder::new()
+            .name("overview-capture".into())
+            .spawn(move || capture(&wanted, &shots, &stopping, wake.as_ref()));
+        screen
     }
 
-    /// A click selects the entry under it; the wheel moves the selection.
-    pub(crate) fn mouse(&mut self, mouse: MouseEvent) {
-        let count = self.entries().len();
-        match mouse.kind {
-            MouseEventKind::ScrollDown if count > 0 => {
-                self.selected = (self.selected + 1).min(count - 1)
-            }
-            MouseEventKind::ScrollUp => self.selected = self.selected.saturating_sub(1),
-            MouseEventKind::Down(MouseButton::Left) => {
-                let position = Position::new(mouse.column, mouse.row);
-                let drawn = self.drawn.borrow();
-                let entry = drawn
-                    .iter()
-                    .filter(|column| column.area.contains(position))
-                    .find_map(|column| {
-                        // Below the top border, counting the lines scrolled away.
-                        let line =
-                            column.scroll + usize::from(mouse.row.checked_sub(column.area.y + 1)?);
-                        column
-                            .places
-                            .iter()
-                            .find(|place| (place.line..place.line + place.lines).contains(&line))
-                            .map(|place| place.entry)
-                    });
-                if let Some(entry) = entry {
-                    self.selected = entry;
-                }
-            }
-            _ => {}
+    fn with(
+        results: mpsc::Receiver<Read>,
+        refresh: mpsc::SyncSender<()>,
+        worker: Worker,
+        standalone: bool,
+    ) -> Self {
+        Self {
+            results,
+            refresh,
+            stop: Arc::new(AtomicBool::new(false)),
+            worker,
+            overview: None,
+            error: None,
+            canvas: Canvas::new(),
+            canvas_error: None,
+            read: false,
+            selected: 0,
+            focus: Focus::Board,
+            panel: None,
+            prompt: None,
+            tidy: false,
+            help: false,
+            saving: Vec::new(),
+            status: None,
+            standalone,
+            captures: Captures {
+                wanted: Arc::new(Mutex::new((Vec::new(), Duration::from_millis(100)))),
+                shots: Arc::new(Mutex::new(HashMap::new())),
+            },
+            drawn: Default::default(),
+            shown: Default::default(),
+            terminal: Default::default(),
+            panes: Default::default(),
         }
     }
 
     pub(crate) fn poll(&mut self) {
-        while let Ok(result) = self.results.try_recv() {
-            match result {
+        while let Ok(read) = self.results.try_recv() {
+            self.read = true;
+            match read.canvas.and_then(|value| Board::parse(&value)) {
+                Ok(board) => {
+                    self.canvas.update(board);
+                    self.canvas_error = None;
+                }
+                Err(error) => self.canvas_error = Some(error),
+            }
+            match read.overview {
                 Ok(overview) => {
                     // Keep the same entry selected as the lists change.
                     let current = self.entries().get(self.selected).cloned();
@@ -143,56 +256,118 @@ impl Screen {
                 Err(error) => self.error = Some(error),
             }
         }
+        let mut saved = false;
+        let mut failures = Vec::new();
+        self.saving.retain(|receiver| match receiver.try_recv() {
+            Ok((_, Ok(()))) => {
+                saved = true;
+                false
+            }
+            Ok((moves, Err(error))) => {
+                failures.push((moves, error));
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => true,
+            Err(mpsc::TryRecvError::Disconnected) => false,
+        });
+        for (moves, error) in failures {
+            self.canvas.failed(&moves);
+            self.status = Some((format!("Not saved, and not tried again: {error}"), true));
+        }
+        if saved {
+            // The worker has it: read the board it keeps now.
+            let _ = self.refresh.try_send(());
+        }
+        let sent = self
+            .prompt
+            .as_ref()
+            .and_then(|prompt| prompt.sending.as_ref())
+            .and_then(|receiver| receiver.try_recv().ok());
+        match sent {
+            Some(Ok(notice)) => {
+                self.prompt = None;
+                self.status = Some((notice, false));
+            }
+            // A refusal keeps the message to send again; an uncertain send
+            // closes it, so nothing is sent twice by accident.
+            Some(Err((error, keep))) => {
+                if keep {
+                    if let Some(prompt) = &mut self.prompt {
+                        prompt.sending = None;
+                    }
+                } else {
+                    self.prompt = None;
+                }
+                self.status = Some((error, true));
+            }
+            None => {}
+        }
     }
 
-    /// The selected entry's agent, when it is a live one: the live sections
-    /// come first.
-    fn selected_agent(&self) -> Option<&Value> {
-        let overview = self.overview.as_ref()?;
-        ["attention", "running", "ready"]
-            .iter()
-            .flat_map(|key| list(&overview[*key]))
-            .nth(self.selected)
+    /// Asks for these panes' terminals every `interval`; the rest stop.
+    pub(crate) fn want(&self, panes: Vec<(String, TerminalRef)>, interval: Duration) {
+        if let Ok(mut wanted) = self.captures.wanted.lock() {
+            *wanted = (panes, interval);
+        }
     }
 
-    /// The pane and process of the selected live agent while its peek is
-    /// drawn, for the chooser to capture.
-    pub(crate) fn peek_target(&self) -> Option<(String, u32)> {
-        let agent = self.selected_agent().filter(|_| self.peeking.get())?;
-        let pane = text(&agent["pane"]);
-        (!pane.is_empty()).then(|| {
-            (
-                pane.to_owned(),
-                agent["pid"].as_u64().unwrap_or_default() as u32,
-            )
-        })
+    /// The panes and processes of the windows last drawn with a terminal.
+    pub(crate) fn on_screen(&self) -> Vec<(String, u32)> {
+        self.panes.borrow().clone()
     }
 
-    /// The selected entry, for the chooser's own actions on it.
-    pub(crate) fn selected_entry(&self) -> Option<Entry> {
-        self.entries().get(self.selected).cloned()
+    pub(crate) fn zoom(&self) -> f64 {
+        self.canvas.zoom()
     }
 
-    /// Where the selected agent's live terminal was last drawn; empty when it
-    /// was not.
+    /// Where the selected window's terminal was last drawn at full size;
+    /// empty when it was not.
     pub(crate) fn terminal_area(&self) -> Rect {
         self.terminal.get()
     }
 
-    /// Every selectable entry, in drawing order.
-    fn entries(&self) -> Vec<Entry> {
+    /// The selected window's pane and process, to type into.
+    pub(crate) fn typing_target(&self) -> Option<(String, u32)> {
+        let window = self.canvas.selected()?;
+        (!window.pane.is_empty()).then(|| (window.pane.clone(), window.pid))
+    }
+
+    fn compact(&self) -> bool {
+        self.shown.get().compact
+    }
+
+    /// The list has the keyboard: alone, or the panel's focus.
+    fn listing(&self) -> bool {
+        let shown = self.shown.get();
+        shown.compact || (self.focus == Focus::List && !shown.list.is_empty())
+    }
+
+    /// The live sections the list shows: on a compact terminal, every agent
+    /// too, since no board shows them.
+    fn live_sections(&self) -> &'static [&'static str] {
+        if self.compact() {
+            &["attention", "running", "ready"]
+        } else {
+            &["attention"]
+        }
+    }
+
+    /// Every list entry with its live agent, in drawing order: live agents,
+    /// schedules, tasks, then ended conversations.
+    fn listed(&self) -> Vec<(Entry, Option<&Value>)> {
         let Some(overview) = &self.overview else {
             return Vec::new();
         };
-        let mut entries = Vec::new();
-        for key in LEFT {
-            for agent in list(&overview[key]) {
-                entries.push(Entry::Agent {
-                    pid: agent["pid"].as_u64().unwrap_or_default() as u32,
-                    provider: text(&agent["provider"]).to_owned(),
-                    pane: text(&agent["pane"]).to_owned(),
-                    exited: key == "ended",
-                });
+        let agent = |agent: &Value, exited| Entry::Agent {
+            pid: agent["pid"].as_u64().unwrap_or_default() as u32,
+            provider: text(&agent["provider"]).to_owned(),
+            pane: text(&agent["pane"]).to_owned(),
+            exited,
+        };
+        let mut listed = Vec::new();
+        for key in self.live_sections() {
+            for value in list(&overview[*key]) {
+                listed.push((agent(value, false), Some(value)));
             }
         }
         let schedules = &overview["schedules"];
@@ -200,29 +375,36 @@ impl Screen {
             .iter()
             .chain(list(&schedules["problems"]))
         {
-            entries.push(Entry::Schedule(text(&schedule["id"]).to_owned()));
+            listed.push((Entry::Schedule(text(&schedule["id"]).to_owned()), None));
         }
         for task in list(&overview["tasks"]["items"]) {
-            entries.push(Entry::Task(text(&task["id"]).to_owned()));
+            listed.push((Entry::Task(text(&task["id"]).to_owned()), None));
         }
-        for project in list(&overview["projects"]) {
-            entries.push(Entry::Project(text(&project["name"]).to_owned()));
+        for value in list(&overview["ended"]) {
+            listed.push((agent(value, true), None));
         }
-        entries
+        listed
     }
 
-    /// Each entry's section, in drawing order: the agent groups, schedules,
-    /// tasks, then projects.
+    fn entries(&self) -> Vec<Entry> {
+        self.listed().into_iter().map(|(entry, _)| entry).collect()
+    }
+
+    /// Each entry's section, in drawing order.
     fn sections(&self) -> Vec<usize> {
         let Some(overview) = &self.overview else {
             return Vec::new();
         };
         let schedules = &overview["schedules"];
-        let sizes = LEFT.iter().map(|key| list(&overview[*key]).len()).chain([
-            list(&schedules["next"]).len() + list(&schedules["problems"]).len(),
-            list(&overview["tasks"]["items"]).len(),
-            list(&overview["projects"]).len(),
-        ]);
+        let sizes = self
+            .live_sections()
+            .iter()
+            .map(|key| list(&overview[*key]).len())
+            .chain([
+                list(&schedules["next"]).len() + list(&schedules["problems"]).len(),
+                list(&overview["tasks"]["items"]).len(),
+                list(&overview["ended"]).len(),
+            ]);
         sizes
             .enumerate()
             .flat_map(|(section, size)| std::iter::repeat_n(section, size))
@@ -251,9 +433,197 @@ impl Screen {
         self.selected = starts[next];
     }
 
+    /// The entry the owner acts on: the board's selected window, or the
+    /// list's selection.
+    fn target(&self) -> Option<Entry> {
+        if self.listing() {
+            return self.entries().get(self.selected).cloned();
+        }
+        self.canvas.selected().map(|window| Entry::Agent {
+            pid: window.pid,
+            provider: window.provider.clone(),
+            pane: window.pane.clone(),
+            exited: false,
+        })
+    }
+
+    /// The selected live agent's process, pid, and title, for a message.
+    fn recipient(&self) -> Option<(String, u32, String)> {
+        if self.listing() {
+            let (_, agent) = self.listed().into_iter().nth(self.selected)?;
+            let agent = agent?;
+            let title = match text(&agent["title"]) {
+                "" => dialog::provider_name(
+                    Provider::parse(text(&agent["provider"])).unwrap_or(Provider::Codex),
+                ),
+                title => title,
+            };
+            return Some((
+                text(&agent["process_key"]).to_owned(),
+                agent["pid"].as_u64().unwrap_or_default() as u32,
+                title.to_owned(),
+            ));
+        }
+        let window = self.canvas.selected()?;
+        Some((
+            window.process_key.clone(),
+            window.pid,
+            window.name().to_owned(),
+        ))
+    }
+
+    /// The board follows the list to the selected live agent's window.
+    fn follow_list(&mut self) {
+        let process = self
+            .listed()
+            .into_iter()
+            .nth(self.selected)
+            .and_then(|(_, agent)| agent)
+            .map(|agent| text(&agent["process_key"]).to_owned());
+        if let Some(process) = process.filter(|process| !process.is_empty()) {
+            self.canvas.select_process(&process);
+        }
+    }
+
+    fn save(&mut self, method: &'static str, params: Value, moves: Vec<Move>) {
+        let (sender, receiver) = mpsc::channel();
+        let worker = self.worker.clone();
+        std::thread::spawn(move || {
+            let result = worker.call(method, params).map(|_| ());
+            let _ = sender.send((moves, result));
+        });
+        self.saving.push(receiver);
+    }
+
+    fn save_moves(&mut self, moves: Vec<Move>) {
+        let params = json!({"moves": moves
+            .iter()
+            .map(|change| json!({"key": change.key, "x": change.x, "y": change.y}))
+            .collect::<Vec<_>>()});
+        self.save("canvas_move", params, moves);
+    }
+
+    /// Sends the written message the guarded way: the worker revalidates the
+    /// exact agent and refuses approvals, questions, and unknown states.
+    fn send(&mut self) {
+        let worker = self.worker.clone();
+        let Some(prompt) = &mut self.prompt else {
+            return;
+        };
+        let text = prompt.text.trim().to_owned();
+        if text.is_empty() || prompt.sending.is_some() {
+            return;
+        }
+        let (process, pid, title) = (prompt.process_key.clone(), prompt.pid, prompt.title.clone());
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(deliver(&worker, &process, pid, &title, &text));
+        });
+        prompt.sending = Some(receiver);
+    }
+
+    pub(crate) fn paste(&mut self, pasted: &str) {
+        if let Some(prompt) = self.prompt.as_mut().filter(|p| p.sending.is_none()) {
+            prompt.text.push_str(&dialog::pasted_line(pasted));
+        }
+    }
+
     pub(crate) fn key(&mut self, key: KeyEvent, keys: &Keys) -> Outcome {
+        self.status = None;
+        let action = keys.board_action(key);
+        if self.help {
+            if matches!(action, Some(Action::Cancel | Action::Help | Action::Quit)) {
+                self.help = false;
+            }
+            return Outcome::Stay;
+        }
+        if self.tidy {
+            match action {
+                Some(Action::Confirm) => {
+                    self.tidy = false;
+                    self.canvas.before_tidy();
+                    self.save("canvas_tidy", json!({}), Vec::new());
+                }
+                Some(Action::Cancel | Action::Quit) => self.tidy = false,
+                _ => {}
+            }
+            return Outcome::Stay;
+        }
+        if self.prompt.is_some() {
+            self.prompt_key(key, action);
+            return Outcome::Stay;
+        }
+        if self.canvas.moving().is_some() {
+            self.move_key(action);
+            return Outcome::Stay;
+        }
+        match action {
+            Some(Action::Cancel | Action::Quit | Action::Overview) => return Outcome::Close,
+            Some(Action::Help) => self.help = true,
+            Some(Action::Panel) if !self.compact() => {
+                let shown = !self.shown.get().list.is_empty();
+                self.panel = Some(!shown);
+                if shown {
+                    self.focus = Focus::Board;
+                }
+            }
+            Some(Action::FocusHistory) if !self.compact() && !self.shown.get().list.is_empty() => {
+                self.focus = match self.focus {
+                    Focus::Board => Focus::List,
+                    Focus::List => Focus::Board,
+                };
+            }
+            Some(Action::Prompt) => match self.recipient() {
+                Some((process_key, pid, title)) => {
+                    self.prompt = Some(Prompt {
+                        process_key,
+                        pid,
+                        title,
+                        text: String::new(),
+                        sending: None,
+                    })
+                }
+                None => self.status = Some(("Select a live agent to message.".into(), true)),
+            },
+            Some(action @ (Action::Stop | Action::Close | Action::Schedule)) => {
+                if let Some(entry) = self.target() {
+                    return Outcome::Act(action, entry);
+                }
+            }
+            Some(Action::PreviewEnter) => {
+                if self.listing() {
+                    self.follow_list();
+                }
+                if self.compact() || self.typing_target().is_none() {
+                    self.status = Some((
+                        "Select a window on the board whose agent runs in a tmux pane.".into(),
+                        true,
+                    ));
+                    return Outcome::Stay;
+                }
+                self.focus = Focus::Board;
+                // Typing needs the terminal at full size.
+                if self.canvas.zoom() < 1.0 {
+                    self.canvas.full_size();
+                } else {
+                    self.canvas.reveal();
+                }
+                return Outcome::Type;
+            }
+            Some(Action::Confirm) => {
+                if let Some(entry) = self.target() {
+                    return Outcome::Open(entry);
+                }
+            }
+            _ if self.listing() => self.list_key(action),
+            _ => self.board_key(action),
+        }
+        Outcome::Stay
+    }
+
+    fn list_key(&mut self, action: Option<Action>) {
         let count = self.entries().len();
-        match keys.action(key) {
+        match action {
             Some(Action::Down) if count > 0 => self.selected = (self.selected + 1) % count,
             Some(Action::Up) if count > 0 => self.selected = (self.selected + count - 1) % count,
             Some(Action::NextProject) => self.jump(false),
@@ -264,80 +634,377 @@ impl Screen {
                 self.selected = (self.selected + 10).min(count.saturating_sub(1))
             }
             Some(Action::PageUp) => self.selected = self.selected.saturating_sub(10),
-            Some(Action::Confirm) => {
-                if let Some(entry) = self.entries().get(self.selected) {
-                    return Outcome::Open(entry.clone());
-                }
-            }
-            Some(Action::Cancel | Action::Quit | Action::Overview) => return Outcome::Close,
-            _ => {}
+            _ => return,
         }
-        Outcome::Stay
+        self.follow_list();
     }
 
-    /// Draws the overview; `live` is the selected agent's captured terminal
-    /// and whether the owner types into it, and `status` the chooser's latest
-    /// outcome, an error when `true`.
+    fn board_key(&mut self, action: Option<Action>) {
+        let board = self.shown.get().board;
+        let page = i32::from(board.height.saturating_sub(4).max(1));
+        let canvas = &mut self.canvas;
+        match action {
+            Some(Action::Down) => canvas.step(0, 1),
+            Some(Action::Up) => canvas.step(0, -1),
+            Some(Action::Collapse) => canvas.step(-1, 0),
+            Some(Action::Expand) => canvas.step(1, 0),
+            Some(Action::NextProject) => canvas.next_frame(false),
+            Some(Action::PreviousProject) => canvas.next_frame(true),
+            Some(Action::PanLeft) => canvas.pan(-8, 0),
+            Some(Action::PanRight) => canvas.pan(8, 0),
+            Some(Action::PanUp) => canvas.pan(0, -4),
+            Some(Action::PanDown) => canvas.pan(0, 4),
+            Some(Action::PageDown) => canvas.pan(0, page),
+            Some(Action::PageUp) => canvas.pan(0, -page),
+            Some(Action::ZoomIn) => canvas.zoom_step(true),
+            Some(Action::ZoomOut) => canvas.zoom_step(false),
+            Some(Action::ZoomFit) => canvas.toggle_fit(),
+            Some(action @ (Action::MoveWindow | Action::MoveFrame)) => {
+                if !canvas.start_move(action == Action::MoveFrame) {
+                    self.status = Some(("Select a window to move.".into(), true));
+                }
+            }
+            Some(Action::Tidy) if !canvas.windows().is_empty() => self.tidy = true,
+            Some(Action::Undo) => match canvas.undo() {
+                Some(moves) => self.save_moves(moves),
+                None => self.status = Some(("Nothing to undo.".into(), false)),
+            },
+            Some(Action::Redo) => match canvas.redo() {
+                Some(moves) => self.save_moves(moves),
+                None => self.status = Some(("Nothing to redo.".into(), false)),
+            },
+            _ => {}
+        }
+    }
+
+    /// Arrows move the windows a step, the pan keys five; Enter drops them
+    /// and Esc puts them back.
+    fn move_key(&mut self, action: Option<Action>) {
+        let (fine, coarse) = (self.canvas.nudge_step(false), self.canvas.nudge_step(true));
+        let shift = match action {
+            Some(Action::Down) => (0, fine.1),
+            Some(Action::Up) => (0, -fine.1),
+            Some(Action::Collapse) => (-fine.0, 0),
+            Some(Action::Expand) => (fine.0, 0),
+            Some(Action::PanDown) => (0, coarse.1),
+            Some(Action::PanUp) => (0, -coarse.1),
+            Some(Action::PanLeft) => (-coarse.0, 0),
+            Some(Action::PanRight) => (coarse.0, 0),
+            Some(Action::ZoomIn) => return self.canvas.zoom_step(true),
+            Some(Action::ZoomOut) => return self.canvas.zoom_step(false),
+            Some(Action::Confirm) => {
+                if let Some(moves) = self.canvas.drop_move() {
+                    self.save_moves(moves);
+                }
+                return;
+            }
+            Some(Action::Cancel) => return self.canvas.cancel_move(),
+            _ => return,
+        };
+        self.canvas.nudge(shift.0, shift.1);
+    }
+
+    /// Plain characters type themselves; the configured keys send, clear,
+    /// and cancel.
+    fn prompt_key(&mut self, key: KeyEvent, action: Option<Action>) {
+        let Some(prompt) = &mut self.prompt else {
+            return;
+        };
+        if prompt.sending.is_some() {
+            return;
+        }
+        if let KeyCode::Char(character) = key.code
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            prompt.text.push(character);
+            return;
+        }
+        match action {
+            Some(Action::Cancel) => self.prompt = None,
+            Some(Action::Confirm) => self.send(),
+            Some(Action::Backspace) => {
+                prompt.text.pop();
+            }
+            Some(Action::ClearInput) => prompt.text.clear(),
+            _ => {}
+        }
+    }
+
+    /// On the board, as the board takes it; in the list, a click selects
+    /// the entry under it and the wheel moves the selection.
+    pub(crate) fn mouse(&mut self, mouse: MouseEvent) {
+        if self.help || self.tidy || self.prompt.is_some() {
+            return;
+        }
+        let shown = self.shown.get();
+        let position = Position::new(mouse.column, mouse.row);
+        let on_board = !shown.compact
+            && (shown.board.contains(position)
+                || (self.canvas.dragging()
+                    && matches!(mouse.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_))));
+        if on_board {
+            if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                self.focus = Focus::Board;
+            }
+            if let Some(moves) = self.canvas.mouse(mouse) {
+                self.save_moves(moves);
+            }
+            return;
+        }
+        if !shown.compact && !shown.list.contains(position) {
+            return;
+        }
+        let count = self.entries().len();
+        match mouse.kind {
+            MouseEventKind::ScrollDown if count > 0 => {
+                self.selected = (self.selected + 1).min(count - 1)
+            }
+            MouseEventKind::ScrollUp => self.selected = self.selected.saturating_sub(1),
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.focus = Focus::List;
+                let entry = self
+                    .drawn
+                    .borrow()
+                    .iter()
+                    .filter(|column| column.area.contains(position))
+                    .find_map(|column| {
+                        // Below the top border, counting the lines scrolled away.
+                        let line =
+                            column.scroll + usize::from(mouse.row.checked_sub(column.area.y + 1)?);
+                        column
+                            .places
+                            .iter()
+                            .find(|place| (place.line..place.line + place.lines).contains(&line))
+                            .map(|place| place.entry)
+                    });
+                if let Some(entry) = entry {
+                    self.selected = entry;
+                }
+            }
+            _ => return,
+        }
+        self.follow_list();
+    }
+
+    /// Draws the overview; `typing` says the owner types into the selected
+    /// window, and `status` is the chooser's latest outcome, an error when
+    /// `true`.
     pub(crate) fn draw(
         &self,
         frame: &mut Frame,
         keys: &Keys,
         icons: &IconSet,
-        live: Option<(&Preview, &mut Scroll, bool)>,
+        typing: bool,
         status: Option<(&str, bool)>,
+        compact: bool,
     ) {
         let area = frame.area();
         let inner = dialog::modal(frame, "Overview", area.width, area.height);
         let regions = Layout::vertical([
-            Constraint::Length(2),
+            Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
         .split(inner);
+        let body = regions[1];
+        let panel = !compact && self.panel.unwrap_or(area.width >= PANEL_FROM);
+        let (board, list) = if compact {
+            (Rect::default(), body)
+        } else if panel {
+            let width = (body.width * 3 / 10).clamp(40, 60).min(body.width / 2);
+            let split = Layout::horizontal([Constraint::Min(1), Constraint::Length(width)])
+                .spacing(1)
+                .split(body);
+            (split[0], split[1])
+        } else {
+            (body, Rect::default())
+        };
+        self.shown.set(Shown {
+            compact,
+            board,
+            list,
+        });
+        let listing = self.listing();
+        let now = Utc::now();
+        // What needs the owner and what runs, then the board's zoom.
+        let mut top = self
+            .overview
+            .as_ref()
+            .map(|overview| summary(overview, icons, now))
+            .unwrap_or_default();
+        if !compact && !self.canvas.windows().is_empty() {
+            top.spans.push(Span::styled(
+                format!("{:.0}%", self.canvas.zoom() * 100.0),
+                Style::default().fg(MUTED),
+            ));
+        }
+        frame.render_widget(Paragraph::new(top), regions[0]);
+        self.terminal.set(Rect::default());
+        self.panes.borrow_mut().clear();
+        if !board.is_empty() {
+            self.draw_board(frame, board, icons, typing, !listing);
+        }
+        if list.is_empty() {
+            self.drawn.borrow_mut().clear();
+        } else {
+            self.draw_list(frame, list, icons, now, listing);
+        }
+        if let Some(prompt) = &self.prompt {
+            draw_prompt(
+                frame,
+                keys,
+                if board.is_empty() { list } else { board },
+                prompt,
+            );
+        }
+        // A message replaces the hints, never mixes with them.
+        let footer = regions[2];
+        let message = status
+            .map(|(text, bad)| (text.to_owned(), bad))
+            .or_else(|| self.status.clone())
+            .or_else(|| {
+                self.error
+                    .as_ref()
+                    .filter(|_| self.overview.is_some())
+                    .map(|error| (format!("Not current: {error}"), true))
+            });
+        match message {
+            Some((text, bad)) => {
+                let tone = if bad {
+                    dialog::Tone::Bad
+                } else {
+                    dialog::Tone::Info
+                };
+                frame.render_widget(dialog::status(&text, tone), footer);
+            }
+            None => frame.render_widget(
+                Paragraph::new(dialog::action_hints(keys, &self.hints(typing, listing))),
+                footer,
+            ),
+        }
+        if self.tidy {
+            dialog::confirm(
+                frame,
+                keys,
+                "Tidy the board",
+                &format!(
+                    "Every window is laid out again: one frame per project, the Master's first, three windows to a row. {} puts them back.",
+                    keys.label(Action::Undo)
+                ),
+                0,
+            );
+        }
+        if self.help {
+            draw_help(frame, keys);
+        }
+    }
+
+    fn hints(&self, typing: bool, listing: bool) -> Vec<(Action, &'static str)> {
         let close = if self.standalone { "close" } else { "back" };
-        let typing = live.as_ref().is_some_and(|(_, _, typing)| *typing);
-        // An agent offers what its tree row does; an ended one, deletion.
+        if typing {
+            return vec![(Action::PreviewEnter, "return")];
+        }
+        if self.prompt.is_some() {
+            return vec![
+                (Action::Confirm, "send"),
+                (Action::ClearInput, "clear"),
+                (Action::Cancel, "cancel"),
+            ];
+        }
+        if let Some(frame) = self.canvas.moving() {
+            return vec![
+                (Action::Down, if frame { "move frame" } else { "move" }),
+                (Action::PanDown, "move more"),
+                (Action::Confirm, "drop"),
+                (Action::Cancel, "put back"),
+            ];
+        }
         let mut hints = vec![(Action::Confirm, "open")];
-        match self.selected_entry() {
-            _ if typing => hints = vec![(Action::PreviewEnter, "return")],
+        match self.target() {
+            Some(Entry::Agent { exited: true, .. }) => hints.push((Action::Close, "delete")),
             Some(Entry::Agent { exited: false, .. }) => {
-                if live.is_some() {
+                hints.push((Action::Prompt, "message"));
+                if !self.compact() {
                     hints.push((Action::PreviewEnter, "type"));
                 }
-                hints.extend([
-                    (Action::Stop, "stop"),
-                    (Action::Close, "close"),
-                    (Action::Schedule, "schedule"),
-                ]);
+                hints.extend([(Action::Stop, "stop"), (Action::Close, "close")]);
             }
-            Some(Entry::Agent { exited: true, .. }) => hints.push((Action::Close, "delete")),
             _ => {}
         }
-        if !typing {
+        if listing {
+            hints.extend([(Action::Down, "move"), (Action::NextProject, "section")]);
+            if !self.compact() {
+                hints.push((Action::FocusHistory, "board"));
+            }
+        } else {
             hints.extend([
-                (Action::Down, "move"),
-                (Action::NextProject, "section"),
-                (Action::Cancel, close),
+                (Action::MoveWindow, "move"),
+                (Action::ZoomFit, "fit"),
+                (Action::ZoomIn, "zoom"),
             ]);
+            if !self.shown.get().list.is_empty() {
+                hints.push((Action::FocusHistory, "panel"));
+            }
+            hints.push((Action::Panel, "side panel"));
         }
-        frame.render_widget(
-            Paragraph::new(dialog::action_hints(keys, &hints)),
-            regions[2],
-        );
-        let footer = Rect {
-            height: 1,
-            ..regions[2]
-        };
-        // A message replaces the hints, never mixes with them.
-        if let Some((text, bad)) = status {
-            let tone = if bad {
-                dialog::Tone::Bad
-            } else {
-                dialog::Tone::Info
+        hints.extend([(Action::Help, "keys"), (Action::Cancel, close)]);
+        hints
+    }
+
+    fn draw_board(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        icons: &IconSet,
+        typing: bool,
+        focused: bool,
+    ) {
+        if self.canvas.windows().is_empty() {
+            let (text, tone) = match &self.canvas_error {
+                Some(error) => (
+                    format!("The canvas is unavailable: {error}"),
+                    dialog::Tone::Bad,
+                ),
+                None if !self.read => ("Reading the canvas…".to_owned(), dialog::Tone::Info),
+                None => ("No agents are running.".to_owned(), dialog::Tone::Info),
             };
-            frame.render_widget(ratatui::widgets::Clear, footer);
-            frame.render_widget(dialog::status(text, tone), footer);
+            frame.render_widget(dialog::status(&text, tone), area);
+            return;
         }
+        let shots = self
+            .captures
+            .shots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let ctx = canvas_ui::Ctx {
+            icons,
+            shots: &shots,
+            focused,
+            typing,
+        };
+        let drawn = self.canvas.draw(frame.buffer_mut(), area, &ctx);
+        self.terminal.set(drawn.terminal);
+        *self.panes.borrow_mut() = drawn.panes;
+        if let Some(error) = &self.canvas_error {
+            let line = Rect { height: 1, ..area };
+            frame.render_widget(Clear, line);
+            frame.render_widget(
+                dialog::status(&format!("Not current: {error}"), dialog::Tone::Bad),
+                line,
+            );
+        }
+    }
+
+    fn draw_list(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        icons: &IconSet,
+        now: DateTime<Utc>,
+        focused: bool,
+    ) {
         let Some(overview) = &self.overview else {
             let (text, tone) = match &self.error {
                 Some(error) => (
@@ -346,115 +1013,160 @@ impl Screen {
                 ),
                 None => ("Reading the overview…".to_owned(), dialog::Tone::Info),
             };
-            frame.render_widget(dialog::status(&text, tone), regions[1]);
+            frame.render_widget(dialog::status(&text, tone), area);
             return;
         };
-        let now = Utc::now();
-        frame.render_widget(Paragraph::new(summary(overview, icons, now)), regions[0]);
-        let body = regions[1];
-        let columns = if body.width >= 110 {
-            Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
-                .spacing(1)
-                .split(body)
-                .to_vec()
-        } else {
-            vec![body]
-        };
+        let width = usize::from(area.width.saturating_sub(4));
+        let (mut lines, mut places) = (Vec::new(), Vec::new());
         let mut index = 0;
-        let width = |rect: Rect| usize::from(rect.width.saturating_sub(4));
-        let (mut left, mut left_places) = (Vec::new(), Vec::new());
-        // Without room beside the list, the selected agent's row says more.
-        let expand = (columns.len() == 1).then_some(self.selected);
-        agent_sections(
-            overview,
-            icons,
-            width(columns[0]),
-            now,
-            expand,
-            &mut index,
-            &mut left,
-            &mut left_places,
-        );
-        // Beside the agents, the selected one's terminal or newest messages
-        // above the plans.
-        let selected = self.selected_agent().filter(|_| columns.len() == 2);
-        self.peeking.set(selected.is_some());
-        self.terminal.set(Rect::default());
-        let mut plans = *columns.last().unwrap();
-        if let Some(agent) = selected {
-            let split = Layout::vertical([Constraint::Percentage(60), Constraint::Min(6)])
-                .split(columns[1]);
-            if let Some(area) = peek(frame, split[0], agent, live) {
-                self.terminal.set(area);
+        // The selected agent's row says more on a compact terminal.
+        let expand = self.compact().then_some(self.selected);
+        let agents = |keys: &[&str],
+                      index: &mut usize,
+                      lines: &mut Vec<Line<'static>>,
+                      places: &mut Vec<Place>| {
+            for key in keys {
+                let (title, nothing) = match *key {
+                    "attention" => ("Needs you", "Nothing needs you"),
+                    "running" => ("Working", "No agent is working"),
+                    "ready" => ("Ready", "No agent is waiting for a prompt"),
+                    _ => ("Recently ended", "No conversation ended in the last day"),
+                };
+                agent_section(
+                    overview,
+                    key,
+                    (title, nothing),
+                    icons,
+                    width,
+                    now,
+                    expand,
+                    index,
+                    lines,
+                    places,
+                );
             }
-            plans = split[1];
-        }
-        let (mut right, mut right_places) = (Vec::new(), Vec::new());
-        let right_width = width(plans);
+        };
+        agents(self.live_sections(), &mut index, &mut lines, &mut places);
         plan_sections(
             overview,
             icons,
-            right_width,
+            width,
             now,
             &mut index,
-            &mut right,
-            &mut right_places,
+            &mut lines,
+            &mut places,
         );
-        let mut drawn = Vec::new();
-        if columns.len() == 1 {
-            left.push(Line::default());
-            let offset = left.len();
-            left.extend(right);
-            left_places.extend(right_places.into_iter().map(|place| Place {
-                line: place.line + offset,
-                ..place
-            }));
-            drawn.push(column(frame, columns[0], left, left_places, self.selected));
-        } else {
-            drawn.push(column(frame, columns[0], left, left_places, self.selected));
-            drawn.push(column(frame, plans, right, right_places, self.selected));
-        }
-        *self.drawn.borrow_mut() = drawn;
-        if let Some(error) = self.error.as_ref().filter(|_| status.is_none()) {
-            frame.render_widget(ratatui::widgets::Clear, footer);
-            frame.render_widget(
-                dialog::status(&format!("Not current: {error}"), dialog::Tone::Bad),
-                footer,
-            );
-        }
+        agents(&["ended"], &mut index, &mut lines, &mut places);
+        let selected = focused.then_some(self.selected);
+        *self.drawn.borrow_mut() = vec![column(frame, area, lines, places, selected)];
     }
 }
 
-/// Rereads the overview at once, then on each change event, at most once a
-/// second, and every 15 seconds for the clock-driven parts.
-fn watch(socket: &Path, sender: &mpsc::SyncSender<Result<Value, String>>, stop: &AtomicBool) {
+/// Sends `text` to the live agent running as `process`: refused before
+/// anything reaches it, `true` keeping the message, or uncertain.
+fn deliver(
+    worker: &Worker,
+    process: &str,
+    pid: u32,
+    title: &str,
+    text: &str,
+) -> Result<String, (String, bool)> {
+    let listed = worker
+        .call("list_agents", json!({}))
+        .map_err(|error| (format!("Nothing was sent: {error}"), true))?;
+    let id = list(&listed["agents"])
+        .iter()
+        .find(|agent| agent["process_key"] == process && agent["pid"] == pid)
+        .and_then(|agent| agent["id"].as_str())
+        .ok_or_else(|| (format!("{title} is gone; nothing was sent."), true))?
+        .to_owned();
+    match worker.call("send_message", json!({"id": id, "text": text})) {
+        Ok(reply) if reply["submitted"] == true => Ok(format!("Sent to {title}.")),
+        Ok(reply) => {
+            let reason = serde_json::from_value::<muxscope_protocol::InputBlockReason>(
+                reply["reason"].clone(),
+            )
+            .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
+            Err((format!("Not sent: {}", reason.message()), true))
+        }
+        Err(error) => Err((
+            format!(
+                "The worker did not confirm the message, so it may have arrived; it was not sent again: {error}"
+            ),
+            false,
+        )),
+    }
+}
+
+/// Rereads the board and the overview at once, then on each change event,
+/// at most once a second, at once after the owner's own change, and every
+/// 10 seconds for the clock-driven parts.
+fn watch(
+    socket: &Path,
+    sender: &mpsc::SyncSender<Read>,
+    refresh: &mpsc::Receiver<()>,
+    stop: &AtomicBool,
+    wake: Option<&mpsc::SyncSender<()>>,
+) {
     use muxscope_protocol::Topic;
     let mut watcher: Option<crate::server::Server> = None;
     while !stop.load(Ordering::Acquire) {
         let started = Instant::now();
-        let result = (|| {
-            if watcher.as_ref().is_none_or(crate::server::Server::closed) {
-                watcher = Some(crate::server::watch(
-                    socket,
-                    &[Topic::Agents, Topic::History, Topic::Tasks, Topic::Resync],
-                )?);
+        let mut failure = None;
+        if watcher.as_ref().is_none_or(crate::server::Server::closed) {
+            match crate::server::watch(
+                socket,
+                &[
+                    Topic::Agents,
+                    Topic::History,
+                    Topic::Tasks,
+                    Topic::Canvas,
+                    Topic::Resync,
+                ],
+            ) {
+                Ok(connection) => watcher = Some(connection),
+                Err(error) => {
+                    watcher = None;
+                    failure = Some(format!("{error:#}"));
+                }
             }
-            watcher.as_ref().map_or_else(
-                || anyhow::bail!("No worker connection"),
-                |w| w.call("overview", json!({})),
-            )
-        })()
-        .map_err(|error| format!("{error:#}"));
-        let failed = result.is_err();
-        if failed {
+        }
+        let read = match (&watcher, failure) {
+            (Some(connection), None) => {
+                let call = |method| {
+                    connection
+                        .call(method, json!({}))
+                        .map_err(|error| format!("{error:#}"))
+                };
+                Read {
+                    canvas: call("canvas"),
+                    overview: call("overview"),
+                }
+            }
+            (_, failure) => {
+                let error = failure.unwrap_or_else(|| "No worker connection".into());
+                Read {
+                    canvas: Err(error.clone()),
+                    overview: Err(error),
+                }
+            }
+        };
+        let failed = read.canvas.is_err() || read.overview.is_err();
+        if watcher.as_ref().is_some_and(crate::server::Server::closed) {
             watcher = None;
         }
-        if sender.send(result).is_err() {
+        if sender.send(read).is_err() {
             return;
         }
-        let deadline = started + Duration::from_secs(if failed { 2 } else { 15 });
+        if let Some(wake) = wake {
+            let _ = wake.try_send(());
+        }
+        let deadline = started + Duration::from_secs(if failed { 2 } else { 10 });
         let mut changed = false;
         while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
+            if refresh.try_recv().is_ok() {
+                break;
+            }
             let Some(connection) = watcher.as_ref() else {
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
@@ -474,6 +1186,187 @@ fn watch(socket: &Path, sender: &mpsc::SyncSender<Result<Value, String>>, stop: 
     }
 }
 
+/// Captures the wanted panes' screens, all of them each round, a round per
+/// interval; each server is checked once a round to be the one the panes
+/// were listed on.
+fn capture(
+    wanted: &Mutex<Wanted>,
+    shots: &Mutex<HashMap<String, Result<Preview, String>>>,
+    stop: &AtomicBool,
+    wake: Option<&mpsc::SyncSender<()>>,
+) {
+    while !stop.load(Ordering::Acquire) {
+        let started = Instant::now();
+        let (panes, interval) = wanted
+            .lock()
+            .map(|wanted| wanted.clone())
+            .unwrap_or_default();
+        if panes.is_empty() {
+            if let Ok(mut shots) = shots.lock() {
+                shots.clear();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        let mut servers: HashMap<String, Result<muxscope_tmux::Tmux, String>> = HashMap::new();
+        let mut fresh = HashMap::new();
+        for (pane, location) in &panes {
+            let tmux = servers
+                .entry(location.server.clone())
+                .or_insert_with(|| location.tmux().map_err(|error| error.to_string()));
+            let shot = match tmux {
+                Ok(tmux) => crate::preview::capture(tmux, &location.target)
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error.clone()),
+            };
+            fresh.insert(pane.clone(), shot);
+        }
+        if let Ok(mut shots) = shots.lock() {
+            *shots = fresh;
+        }
+        if let Some(wake) = wake {
+            let _ = wake.try_send(());
+        }
+        let deadline = started + interval.max(Duration::from_millis(10));
+        while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(25)),
+            );
+        }
+    }
+}
+
+/// The message box at the bottom of `area`.
+fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &Prompt) {
+    if area.height < 3 {
+        return;
+    }
+    let rect = Rect {
+        y: area.bottom() - 3,
+        height: 3,
+        ..area
+    };
+    frame.render_widget(Clear, rect);
+    let sending = prompt.sending.is_some();
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(BLUE))
+        .title(Span::styled(
+            format!(
+                " Message {} ",
+                dialog::head(
+                    &dialog::one_line(&prompt.title),
+                    usize::from(rect.width.saturating_sub(14))
+                )
+            ),
+            Style::default().fg(BLUE).bold(),
+        ))
+        .title_bottom(
+            Line::from(Span::styled(
+                if sending {
+                    " Sending… ".to_owned()
+                } else {
+                    format!(
+                        " {} send · {} cancel ",
+                        keys.typing_label(Action::Confirm),
+                        keys.typing_label(Action::Cancel)
+                    )
+                },
+                Style::default().fg(MUTED),
+            ))
+            .right_aligned(),
+        )
+        .style(Style::default().bg(dialog::BG).fg(FG));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let room = usize::from(inner.width.saturating_sub(2));
+    let shown = dialog::tail(&prompt.text, room);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(shown.to_owned(), Style::default().fg(FG)),
+            Span::styled(if sending { "" } else { "█" }, Style::default().fg(BLUE)),
+        ])),
+        inner,
+    );
+}
+
+/// The overview's keys, from the configuration.
+fn draw_help(frame: &mut Frame, keys: &Keys) {
+    let mut rows: Vec<(String, &str)> = vec![
+        (
+            [Action::Up, Action::Down, Action::Collapse, Action::Expand]
+                .map(|action| keys.label(action))
+                .join(" "),
+            "Select the nearest window that way; move through the list",
+        ),
+        (
+            keys.label(Action::NextProject),
+            "Next frame, or list section",
+        ),
+        (
+            keys.label(Action::Confirm),
+            "Open the selected agent's pane, or the list's entry",
+        ),
+        (
+            keys.label(Action::PreviewEnter),
+            "Type into the selected window's terminal; again to return",
+        ),
+        (
+            keys.label(Action::Stop),
+            "Stop the selected agent; its conversation stays restorable",
+        ),
+        (
+            keys.label(Action::Close),
+            "Close its terminal; delete an ended conversation",
+        ),
+        (keys.label(Action::Schedule), "Schedule it"),
+        (
+            keys.label(Action::FocusHistory),
+            "Switch between the board and the side panel",
+        ),
+    ];
+    for (title, actions) in keys.sections() {
+        if title == "Overview" {
+            rows.extend(actions);
+        }
+    }
+    rows.extend([
+        (keys.label(Action::Help), "Keys / return"),
+        (keys.label(Action::Cancel), "Leave the overview"),
+    ]);
+    let width = rows
+        .iter()
+        .map(|(key, _)| dialog::width(key))
+        .max()
+        .unwrap_or_default();
+    let mut lines: Vec<Line> = rows
+        .into_iter()
+        .map(|(key, description)| {
+            Line::from(vec![
+                Span::styled(format!("{key:>width$}  "), Style::default().fg(BLUE).bold()),
+                Span::styled(description.to_owned(), Style::default().fg(FG)),
+            ])
+        })
+        .collect();
+    lines.push(Line::default());
+    lines.push(Line::styled(
+        "Mouse: click selects; drag a title to move its window, a frame's header to move the frame, or the board to pan; the wheel pans, with Ctrl it zooms; click the minimap to look there.",
+        Style::default().fg(MUTED),
+    ));
+    let screen = frame.area();
+    let inner = dialog::modal(
+        frame,
+        "Overview keys",
+        dialog::width_for(screen.width, 110),
+        (lines.len() as u16 + 5).min(screen.height),
+    );
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
 fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
@@ -482,7 +1375,7 @@ fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-fn state(name: &str) -> Option<State> {
+pub(crate) fn state(name: &str) -> Option<State> {
     Some(match name {
         "running" => State::Running,
         "question" => State::Input,
@@ -493,7 +1386,7 @@ fn state(name: &str) -> Option<State> {
     })
 }
 
-fn color(state: Option<State>) -> Color {
+pub(crate) fn color(state: Option<State>) -> Color {
     match state {
         Some(State::Running) => GREEN,
         Some(State::Input) => YELLOW,
@@ -543,7 +1436,7 @@ fn when(ms: i64, now: DateTime<Utc>) -> String {
     format!("{day}{}{soon}", local.format("%H:%M"))
 }
 
-fn summary(overview: &Value, icons: &IconSet, now: DateTime<Utc>) -> Vec<Line<'static>> {
+fn summary(overview: &Value, icons: &IconSet, now: DateTime<Utc>) -> Line<'static> {
     let count = |key: &str| list(&overview[key]).len();
     let mut spans = Vec::new();
     for (key, state, label) in [
@@ -594,8 +1487,9 @@ fn summary(overview: &Value, icons: &IconSet, now: DateTime<Utc>) -> Vec<Line<'s
             ),
             style,
         ));
+        spans.push(Span::raw("   "));
     }
-    vec![Line::from(spans)]
+    Line::from(spans)
 }
 
 /// A row's project, at most a third of it so the title keeps its room.
@@ -642,83 +1536,6 @@ fn entry(
     Line::from(spans)
 }
 
-/// The selected agent's live terminal, cropped to its cursor's rows and
-/// highlighted while the owner types into it, or else its newest messages:
-/// the owner's after ›, text between steps muted. Returns where a terminal
-/// was drawn.
-fn peek(
-    frame: &mut Frame,
-    area: Rect,
-    agent: &Value,
-    live: Option<(&Preview, &mut Scroll, bool)>,
-) -> Option<Rect> {
-    let title = match text(&agent["title"]) {
-        "" => dialog::provider_name(
-            Provider::parse(text(&agent["provider"])).unwrap_or(Provider::Codex),
-        ),
-        title => title,
-    };
-    let typing = live.as_ref().is_some_and(|(_, _, typing)| *typing);
-    let title = if typing {
-        format!("{} · typing", dialog::one_line(title))
-    } else {
-        dialog::one_line(title).into_owned()
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if typing { GREEN } else { SURFACE }))
-        .title(Span::styled(
-            format!(
-                " {} ",
-                dialog::head(&title, usize::from(area.width.saturating_sub(4)))
-            ),
-            Style::default().fg(if typing { GREEN } else { FG }),
-        ))
-        .padding(ratatui::widgets::Padding::horizontal(1));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if let Some((preview, scroll, _)) = live {
-        let viewport = preview.viewport(scroll, inner);
-        frame.render_widget(
-            tui_term::widget::PseudoTerminal::new(&viewport).style(crate::preview::style()),
-            inner,
-        );
-        return Some(inner);
-    }
-    let messages = list(&agent["peek"]);
-    if messages.is_empty() {
-        frame.render_widget(
-            Paragraph::new("Nothing to show: no terminal here and no transcript to read.")
-                .style(Style::default().fg(MUTED))
-                .wrap(ratatui::widgets::Wrap { trim: true }),
-            inner,
-        );
-        return None;
-    }
-    let mut lines = Vec::new();
-    for message in messages {
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
-        let body = text(&message["text"]).to_owned();
-        lines.push(if message["owner"] == true {
-            Line::styled(format!("› {body}"), Style::default().fg(BLUE))
-        } else if message["response"] == true {
-            Line::styled(body, Style::default().fg(MUTED))
-        } else {
-            Line::styled(body, Style::default().fg(FG))
-        });
-    }
-    // The newest at the bottom, scrolled into view.
-    let paragraph = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true });
-    let scroll = paragraph
-        .line_count(inner.width)
-        .saturating_sub(usize::from(inner.height));
-    frame.render_widget(paragraph.scroll((scroll as u16, 0)), inner);
-    None
-}
-
 /// Where an entry is drawn in its column: its first line and how many.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Place {
@@ -727,11 +1544,14 @@ struct Place {
     entry: usize,
 }
 
-/// The agent sections' lines, with each entry's place; the `expand` entry
-/// shows all its newest messages, the others their last.
+/// An agent section's lines under its title, or what it says when empty,
+/// with each entry's place; the `expand` entry shows all its newest
+/// messages, the others their last.
 #[allow(clippy::too_many_arguments)]
-fn agent_sections(
+fn agent_section(
     overview: &Value,
+    key: &str,
+    (title, nothing): (&str, &str),
     icons: &IconSet,
     width: usize,
     now: DateTime<Utc>,
@@ -740,98 +1560,87 @@ fn agent_sections(
     lines: &mut Vec<Line<'static>>,
     places: &mut Vec<Place>,
 ) {
-    for (key, title, nothing) in [
-        ("attention", "Needs you", "Nothing needs you"),
-        ("running", "Working", "No agent is working"),
-        ("ready", "Ready", "No agent is waiting for a prompt"),
-        (
-            "ended",
-            "Recently ended",
-            "No conversation ended in the last day",
-        ),
-    ] {
-        let agents = list(&overview[key]);
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
-        lines.push(heading(title, Some(agents.len())));
-        if agents.is_empty() {
-            lines.push(empty(nothing));
-        }
-        for agent in agents {
-            let start = lines.len();
-            let state = state(text(&agent["state"]));
-            let icon = match state {
-                Some(state) => icons.state(state),
-                None => "·",
-            };
-            let provider = Provider::parse(text(&agent["provider"]));
-            let (badge, badge_color) = icons.provider(provider);
-            let detail = vec![
-                Span::styled(
-                    format!("{} ", side(text(&agent["project"]), width)),
-                    Style::default().fg(MUTED),
+    let agents = list(&overview[key]);
+    if !lines.is_empty() {
+        lines.push(Line::default());
+    }
+    lines.push(heading(title, Some(agents.len())));
+    if agents.is_empty() {
+        lines.push(empty(nothing));
+    }
+    for agent in agents {
+        let start = lines.len();
+        let state = state(text(&agent["state"]));
+        let icon = match state {
+            Some(state) => icons.state(state),
+            None => "·",
+        };
+        let provider = Provider::parse(text(&agent["provider"]));
+        let (badge, badge_color) = icons.provider(provider);
+        let detail = vec![
+            Span::styled(
+                format!("{} ", side(text(&agent["project"]), width)),
+                Style::default().fg(MUTED),
+            ),
+            Span::styled(format!("{badge} "), badge_color),
+            Span::styled(
+                format!(
+                    "{:>3}",
+                    ago(agent["updated_ms"].as_i64().unwrap_or_default(), now)
                 ),
-                Span::styled(format!("{badge} "), badge_color),
-                Span::styled(
-                    format!(
-                        "{:>3}",
-                        ago(agent["updated_ms"].as_i64().unwrap_or_default(), now)
-                    ),
-                    Style::default().fg(MUTED),
+                Style::default().fg(MUTED),
+            ),
+        ];
+        let title = match text(&agent["title"]) {
+            "" => dialog::provider_name(provider.unwrap_or(Provider::Codex)),
+            title => title,
+        };
+        lines.push(entry(
+            Span::styled(format!("{icon} "), color(state)),
+            title,
+            detail,
+            width,
+        ));
+        let note = text(&agent["detail"]);
+        if matches!(key, "attention" | "running") && !note.is_empty() && note != title {
+            lines.push(Line::styled(
+                format!(
+                    "  {}",
+                    dialog::head(&dialog::one_line(note), width.saturating_sub(2))
                 ),
-            ];
-            let title = match text(&agent["title"]) {
-                "" => dialog::provider_name(provider.unwrap_or(Provider::Codex)),
-                title => title,
-            };
-            lines.push(entry(
-                Span::styled(format!("{icon} "), color(state)),
-                title,
-                detail,
-                width,
+                Style::default().fg(MUTED),
             ));
-            let note = text(&agent["detail"]);
-            if matches!(key, "attention" | "running") && !note.is_empty() && note != title {
-                lines.push(Line::styled(
-                    format!(
-                        "  {}",
-                        dialog::head(&dialog::one_line(note), width.saturating_sub(2))
-                    ),
-                    Style::default().fg(MUTED),
-                ));
-            }
-            // What it last said, or the prompt it works on.
-            let peek = list(&agent["peek"]);
-            let shown = if expand == Some(*index) {
-                peek
-            } else {
-                &peek[peek.len().saturating_sub(1)..]
-            };
-            for message in shown {
-                let mark = if message["owner"] == true { "› " } else { "" };
-                lines.push(Line::styled(
-                    format!(
-                        "  {mark}{}",
-                        dialog::head(
-                            &dialog::one_line(text(&message["text"])),
-                            width.saturating_sub(2 + mark.chars().count())
-                        )
-                    ),
-                    Style::default().fg(MUTED).italic(),
-                ));
-            }
-            places.push(Place {
-                line: start,
-                lines: lines.len() - start,
-                entry: *index,
-            });
-            *index += 1;
         }
+        // What it last said, or the prompt it works on.
+        let peek = list(&agent["peek"]);
+        let shown = if expand == Some(*index) {
+            peek
+        } else {
+            &peek[peek.len().saturating_sub(1)..]
+        };
+        for message in shown {
+            let mark = if message["owner"] == true { "› " } else { "" };
+            lines.push(Line::styled(
+                format!(
+                    "  {mark}{}",
+                    dialog::head(
+                        &dialog::one_line(text(&message["text"])),
+                        width.saturating_sub(2 + mark.chars().count())
+                    )
+                ),
+                Style::default().fg(MUTED).italic(),
+            ));
+        }
+        places.push(Place {
+            line: start,
+            lines: lines.len() - start,
+            entry: *index,
+        });
+        *index += 1;
     }
 }
 
-/// The schedule, task, and project sections' lines, one line per entry.
+/// The schedule and task sections' lines, one line per entry.
 fn plan_sections(
     overview: &Value,
     icons: &IconSet,
@@ -852,6 +1661,9 @@ fn plan_sections(
     let schedules = &overview["schedules"];
     let next = list(&schedules["next"]);
     let problems = list(&schedules["problems"]);
+    if !lines.is_empty() {
+        lines.push(Line::default());
+    }
     lines.push(heading("Coming up", None));
     if schedules["available"] != true {
         lines.push(empty("Schedules are unavailable"));
@@ -967,55 +1779,27 @@ fn plan_sections(
             width,
         ));
     }
-    let projects = list(&overview["projects"]);
-    lines.push(Line::default());
-    lines.push(heading("Projects", Some(projects.len())));
-    if projects.is_empty() {
-        lines.push(empty("No agents are running"));
-    }
-    for project in projects {
-        mark(lines, index);
-        let mut counts = Vec::new();
-        for (key, state) in [
-            ("attention", State::Input),
-            ("running", State::Running),
-            ("ready", State::Idle),
-        ] {
-            let count = project[key].as_u64().unwrap_or_default();
-            if count > 0 {
-                counts.push(Span::styled(
-                    format!(" {} {count}", icons.state(state)),
-                    color(Some(state)),
-                ));
-            }
-        }
-        lines.push(entry(
-            Span::raw("  "),
-            text(&project["name"]),
-            counts,
-            width,
-        ));
-    }
 }
 
 /// A drawn column: where its lines start, its scroll, and its entries.
-struct Drawn {
+struct Column {
     area: Rect,
     scroll: usize,
     places: Vec<Place>,
 }
 
-/// A bordered column, scrolled to keep the selected entry in view.
+/// A bordered column, scrolled to keep the selected entry in view and
+/// highlighting it when the list has the keyboard.
 fn column(
     frame: &mut Frame,
     area: Rect,
     mut lines: Vec<Line<'static>>,
     places: Vec<Place>,
-    selected: usize,
-) -> Drawn {
+    selected: Option<usize>,
+) -> Column {
     let selected = places
         .iter()
-        .find(|place| place.entry == selected)
+        .find(|place| Some(place.entry) == selected)
         .map(|place| place.line);
     if let Some(line) = selected.and_then(|line| lines.get_mut(line)) {
         *line = std::mem::take(line).style(Style::default().bg(SURFACE));
@@ -1032,7 +1816,7 @@ fn column(
         ),
         area,
     );
-    Drawn {
+    Column {
         area,
         scroll,
         places,
@@ -1046,8 +1830,8 @@ mod tests {
     fn overview() -> Value {
         json!({
             "as_of_ms": 0,
-            "attention": [{"pid":3,"provider":"codex","pane":"%3","state":"question","title":"Ask","project":"a","updated_ms":0,"detail":""}],
-            "running": [{"pid":4,"provider":"claude","pane":"%4","state":"running","title":"Work","project":"a","updated_ms":0,"detail":"Editing"}],
+            "attention": [{"pid":3,"provider":"codex","pane":"%3","state":"question","title":"Ask","project":"a","updated_ms":0,"detail":"","process_key":"p3"}],
+            "running": [{"pid":4,"provider":"claude","pane":"%4","state":"running","title":"Work","project":"a","updated_ms":0,"detail":"Editing","process_key":"p4"}],
             "ready": [],
             "ended": [{"pid":5,"provider":"omp","pane":"","state":"exited","title":"Old","project":"b","updated_ms":0,"detail":""}],
             "projects": [{"name":"a","attention":1,"running":1,"ready":0}],
@@ -1056,26 +1840,108 @@ mod tests {
         })
     }
 
-    #[test]
-    fn entries_follow_the_drawn_order_and_keep_their_place_across_updates() {
-        let (sender, results) = mpsc::sync_channel(2);
-        let mut screen = Screen {
-            results,
-            stop: Arc::new(AtomicBool::new(false)),
-            overview: None,
-            error: None,
-            selected: 0,
-            standalone: true,
-            drawn: Default::default(),
-            peeking: Default::default(),
-            terminal: Default::default(),
-        };
-        sender.send(Ok(overview())).unwrap();
+    fn board() -> Value {
+        json!({
+            "as_of_ms": 0,
+            "windows": [
+                {"key":"k3","title":"Ask","provider":"codex","project":"a","state":"question","updated_ms":0,"pane":"%3","pid":3,"process_key":"p3","conversation_key":"k3","x":0,"y":0,"w":80,"h":24},
+                {"key":"k4","parent":"k3","title":"Work","provider":"claude","project":"a","state":"running","updated_ms":0,"pane":"%4","pid":4,"process_key":"p4","conversation_key":"k4","x":84,"y":0,"w":80,"h":24},
+            ],
+            "frames": [{"project":"a","state":"attention","x":-2,"y":-3,"w":168,"h":28}],
+        })
+    }
+
+    type Log = Arc<Mutex<Vec<(String, Value)>>>;
+
+    /// A screen fed by hand, whose worker calls are only recorded.
+    fn screen() -> (Screen, mpsc::SyncSender<Read>, Log) {
+        let (sender, results) = mpsc::sync_channel(4);
+        let (refresh, _requests) = mpsc::sync_channel(1);
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let agents = json!({"agents":[{"id":"a1","process_key":"p3","pid":3},{"id":"a2","process_key":"p4","pid":4}]});
+        let mut screen = Screen::with(results, refresh, Worker::Log(log.clone(), agents), true);
+        sender
+            .send(Read {
+                canvas: Ok(board()),
+                overview: Ok(overview()),
+            })
+            .unwrap();
         screen.poll();
+        (screen, sender, log)
+    }
+
+    fn draw(screen: &Screen, width: u16, height: u16, compact: bool) -> String {
+        let icons = IconSet::detect(crate::config::Icons::Text);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| screen.draw(frame, &Keys::default(), &icons, false, None, compact))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|column| buffer[(column, row)].symbol().to_owned())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn press(screen: &mut Screen, code: KeyCode) -> Outcome {
+        screen.key(KeyEvent::from(code), &Keys::default())
+    }
+
+    fn wait(log: &Log, method: &str) -> Value {
+        for _ in 0..400 {
+            if let Some((_, params)) = log.lock().unwrap().iter().find(|(m, _)| m == method) {
+                return params.clone();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{method} was never called");
+    }
+
+    #[test]
+    fn a_wide_overview_shows_the_board_with_the_panel_beside_it() {
+        let (screen, _, _) = screen();
+        let wide = draw(&screen, 200, 50, false);
+        assert!(wide.contains("● a"), "{wide}");
+        assert!(wide.contains("Ask") && wide.contains("Work"));
+        // The panel: what needs the owner, comes up, is due, and ended.
+        for text in ["Needs you", "Coming up", "Today", "Recently ended", "Pay"] {
+            assert!(wide.contains(text), "{text}\n{wide}");
+        }
+        // Running agents are on the board, not in the panel.
+        assert!(!wide.contains("Working"), "{wide}");
+        // Narrower, the board has the screen to itself.
+        let narrow = draw(&screen, 140, 40, false);
+        assert!(
+            narrow.contains("● a") && !narrow.contains("Coming up"),
+            "{narrow}"
+        );
+    }
+
+    #[test]
+    fn a_compact_overview_is_the_list_of_everything() {
+        let (mut screen, sender, _) = screen();
+        let compact = draw(&screen, 80, 30, true);
+        for text in [
+            "Needs you",
+            "Working",
+            "Ready",
+            "Coming up",
+            "Recently ended",
+        ] {
+            assert!(compact.contains(text), "{text}\n{compact}");
+        }
+        assert!(!compact.contains("● a"), "{compact}");
         let entries = screen.entries();
-        assert_eq!(entries.len(), 6);
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[2], Entry::Schedule("daily".into()));
+        assert_eq!(entries[3], Entry::Task("t1".into()));
         assert_eq!(
-            entries[2],
+            entries[4],
             Entry::Agent {
                 pid: 5,
                 provider: "omp".into(),
@@ -1083,187 +1949,162 @@ mod tests {
                 exited: true
             }
         );
-        assert_eq!(entries[3], Entry::Schedule("daily".into()));
-        assert_eq!(entries[4], Entry::Task("t1".into()));
-        assert_eq!(entries[5], Entry::Project("a".into()));
-        screen.selected = 3;
-        // A new agent needing the owner moves the schedule down, not the selection.
+        // Tab goes to the next section's first entry, Shift+Tab back.
+        press(&mut screen, KeyCode::Tab);
+        assert_eq!(screen.entries()[screen.selected], entries[1]);
+        press(&mut screen, KeyCode::BackTab);
+        press(&mut screen, KeyCode::BackTab);
+        assert_eq!(screen.entries()[screen.selected], entries[4]);
+        // An ended conversation opens in the history, where Enter restores it.
+        assert!(
+            matches!(press(&mut screen, KeyCode::Enter), Outcome::Open(entry) if entry == entries[4])
+        );
+        // The selection keeps its entry as the lists change.
+        screen.selected = 2;
         let mut next = overview();
         next["attention"].as_array_mut().unwrap().push(
             json!({"pid":6,"provider":"codex","pane":"%6","state":"approval","title":"Approve","project":"a","updated_ms":0}),
         );
-        sender.send(Ok(next)).unwrap();
-        screen.poll();
-        assert_eq!(
-            screen.entries()[screen.selected],
-            Entry::Schedule("daily".into())
-        );
-        let keys = Keys::default();
-        let enter = KeyEvent::from(crossterm::event::KeyCode::Enter);
-        assert!(
-            matches!(screen.key(enter, &keys), Outcome::Open(Entry::Schedule(id)) if id == "daily")
-        );
-        // Tab goes to the next section's first entry, Shift+Tab back.
-        screen.selected = 0;
-        screen.key(KeyEvent::from(crossterm::event::KeyCode::Tab), &keys);
-        assert_eq!(
-            screen.entries()[screen.selected],
-            Entry::Agent {
-                pid: 4,
-                provider: "claude".into(),
-                pane: "%4".into(),
-                exited: false
-            }
-        );
-        screen.key(KeyEvent::from(crossterm::event::KeyCode::BackTab), &keys);
-        assert_eq!(screen.selected, 0);
-        screen.key(KeyEvent::from(crossterm::event::KeyCode::BackTab), &keys);
-        assert_eq!(
-            screen.entries()[screen.selected],
-            Entry::Project("a".into())
-        );
-        let escape = KeyEvent::from(crossterm::event::KeyCode::Esc);
-        assert!(matches!(screen.key(escape, &keys), Outcome::Close));
-    }
-
-    #[test]
-    fn a_click_selects_the_entry_under_it_and_the_wheel_moves() {
-        let (sender, results) = mpsc::sync_channel(1);
-        let mut screen = Screen {
-            results,
-            stop: Arc::new(AtomicBool::new(false)),
-            overview: None,
-            error: None,
-            selected: 0,
-            standalone: true,
-            drawn: Default::default(),
-            peeking: Default::default(),
-            terminal: Default::default(),
-        };
-        sender.send(Ok(overview())).unwrap();
-        screen.poll();
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
-        let icons = IconSet::detect(crate::config::Icons::Text);
-        terminal
-            .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None, None))
-            .unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        let (column, row) = (0..buffer.area.height)
-            .find_map(|row| {
-                let text: String = (0..buffer.area.width)
-                    .map(|column| buffer[(column, row)].symbol().to_owned())
-                    .collect();
-                text.find(" Pay ").map(|at| (at as u16 + 1, row))
+        sender
+            .send(Read {
+                canvas: Ok(board()),
+                overview: Ok(next),
             })
             .unwrap();
-        let mouse = |kind| MouseEvent {
-            kind,
-            column,
-            row,
-            modifiers: crossterm::event::KeyModifiers::empty(),
-        };
-        screen.mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
-        assert_eq!(screen.entries()[screen.selected], Entry::Task("t1".into()));
-        screen.mouse(mouse(MouseEventKind::ScrollUp));
+        screen.poll();
         assert_eq!(
             screen.entries()[screen.selected],
             Entry::Schedule("daily".into())
         );
+        assert!(matches!(press(&mut screen, KeyCode::Esc), Outcome::Close));
     }
 
     #[test]
-    fn the_selected_agent_shows_its_newest_messages_without_a_terminal() {
-        let (sender, results) = mpsc::sync_channel(1);
-        let screen = Screen {
-            results,
-            stop: Arc::new(AtomicBool::new(false)),
-            overview: None,
-            error: None,
-            selected: 0,
-            standalone: true,
-            drawn: Default::default(),
-            peeking: Default::default(),
-            terminal: Default::default(),
-        };
-        let mut overview = overview();
-        overview["attention"][0]["peek"] = json!([
-            {"owner":true,"response":false,"text":"Why is it empty?","ts_ms":0},
-            {"owner":false,"response":true,"text":"Reading the handler.","ts_ms":0},
-            {"owner":false,"response":false,"text":"It skipped the check. Trim spaces too?","ts_ms":0},
-        ]);
-        sender.send(Ok(overview)).unwrap();
-        let mut screen = screen;
-        screen.poll();
-        let icons = IconSet::detect(crate::config::Icons::Text);
-        let draw = |screen: &Screen, width| {
-            let mut terminal =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
-            terminal
-                .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None, None))
-                .unwrap();
-            let buffer = terminal.backend().buffer().clone();
-            (0..buffer.area.height)
-                .map(|row| {
-                    (0..buffer.area.width)
-                        .map(|column| buffer[(column, row)].symbol().to_owned())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let wide = draw(&screen, 140);
-        assert!(wide.contains("› Why is it empty?"), "{wide}");
-        assert!(wide.contains("Reading the handler."));
-        // Each live agent's row carries what it last said.
-        assert_eq!(wide.matches("It skipped the check.").count(), 2, "{wide}");
-        assert!(
-            screen
-                .peek_target()
-                .is_some_and(|(pane, pid)| pane == "%3" && pid == 3)
+    fn the_board_selects_moves_and_acts_on_its_windows() {
+        let (mut screen, _, log) = screen();
+        draw(&screen, 140, 40, false);
+        // The question is selected first; arrows walk the board.
+        assert_eq!(screen.canvas.selected().unwrap().key, "k3");
+        press(&mut screen, KeyCode::Right);
+        assert_eq!(screen.canvas.selected().unwrap().key, "k4");
+        assert!(matches!(
+            press(&mut screen, KeyCode::Char('S')),
+            Outcome::Act(Action::Stop, Entry::Agent { pid: 4, .. })
+        ));
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Outcome::Open(Entry::Agent {
+                pid: 4,
+                exited: false,
+                ..
+            })
+        ));
+        // Move mode: arrows move it, Enter drops it and saves the place.
+        press(&mut screen, KeyCode::Char('m'));
+        assert_eq!(screen.canvas.moving(), Some(false));
+        let step = screen.canvas.nudge_step(false);
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Right);
+        // A tree key means nothing while moving.
+        assert!(matches!(
+            press(&mut screen, KeyCode::Char('S')),
+            Outcome::Stay
+        ));
+        press(&mut screen, KeyCode::Enter);
+        assert_eq!(screen.canvas.moving(), None);
+        assert_eq!(
+            wait(&log, "canvas_move"),
+            json!({"moves":[{"key":"k4","x":84 + step.0,"y":step.1}]})
         );
-        // A narrow overview has no room beside the agents: the selected row
-        // shows the messages, the others their last.
-        let narrow = draw(&screen, 100);
-        assert_eq!(narrow.matches("It skipped the check.").count(), 1);
-        assert!(narrow.contains("› Why is it empty?"), "{narrow}");
-        assert!(screen.peek_target().is_none());
-        screen.selected = 1;
-        let narrow = draw(&screen, 100);
-        assert!(!narrow.contains("Why is it empty?"));
+        // Undo sends the old place back.
+        log.lock().unwrap().clear();
+        press(&mut screen, KeyCode::Char('u'));
+        assert_eq!(
+            wait(&log, "canvas_move"),
+            json!({"moves":[{"key":"k4","x":84,"y":0}]})
+        );
+        // Tidy asks first.
+        log.lock().unwrap().clear();
+        press(&mut screen, KeyCode::Char('T'));
+        assert!(draw(&screen, 140, 40, false).contains("Tidy the board"));
+        press(&mut screen, KeyCode::Esc);
+        assert!(!screen.tidy);
+        press(&mut screen, KeyCode::Char('T'));
+        press(&mut screen, KeyCode::Enter);
+        wait(&log, "canvas_tidy");
+        // Escape leaves the overview.
+        assert!(matches!(press(&mut screen, KeyCode::Esc), Outcome::Close));
+    }
+
+    #[test]
+    fn a_message_types_freely_and_goes_to_its_exact_agent() {
+        let (mut screen, _, log) = screen();
+        draw(&screen, 140, 40, false);
+        press(&mut screen, KeyCode::Char('i'));
+        for character in "Stop x".chars() {
+            assert!(matches!(
+                press(&mut screen, KeyCode::Char(character)),
+                Outcome::Stay
+            ));
+        }
+        assert!(draw(&screen, 140, 40, false).contains("Message Ask"));
+        assert_eq!(screen.prompt.as_ref().unwrap().text, "Stop x");
+        press(&mut screen, KeyCode::Enter);
+        assert_eq!(
+            wait(&log, "send_message"),
+            json!({"id":"a1","text":"Stop x"})
+        );
+        for _ in 0..400 {
+            screen.poll();
+            if screen.prompt.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(screen.prompt.is_none());
+        assert_eq!(screen.status, Some(("Sent to Ask.".into(), false)));
+    }
+
+    #[test]
+    fn the_panel_toggles_and_takes_the_keyboard() {
+        let (mut screen, _, _) = screen();
+        draw(&screen, 200, 50, false);
+        // g moves to the panel, whose selection the board follows.
+        press(&mut screen, KeyCode::Char('g'));
+        assert!(screen.listing());
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Outcome::Open(Entry::Agent { pid: 3, .. })
+        ));
+        press(&mut screen, KeyCode::Char('o'));
+        assert!(!draw(&screen, 200, 50, false).contains("Coming up"));
+        assert!(!screen.listing());
+        press(&mut screen, KeyCode::Char('o'));
+        assert!(draw(&screen, 200, 50, false).contains("Coming up"));
+        // The keys come from the configuration.
+        press(&mut screen, KeyCode::Char('?'));
+        let help = draw(&screen, 200, 50, false);
+        assert!(
+            help.contains("Overview keys") && help.contains("Lay every window out again"),
+            "{help}"
+        );
+        press(&mut screen, KeyCode::Esc);
+        assert!(!screen.help);
     }
 
     #[test]
     fn unavailable_tasks_say_why() {
-        let (sender, results) = mpsc::sync_channel(1);
-        let mut screen = Screen {
-            results,
-            stop: Arc::new(AtomicBool::new(false)),
-            overview: None,
-            error: None,
-            selected: 0,
-            standalone: true,
-            drawn: Default::default(),
-            peeking: Default::default(),
-            terminal: Default::default(),
-        };
+        let (mut screen, sender, _) = screen();
         let mut overview = overview();
         overview["tasks"] = crate::overview::no_tasks(Some("hub timed out".into()));
-        sender.send(Ok(overview)).unwrap();
-        screen.poll();
-        let icons = IconSet::detect(crate::config::Icons::Text);
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 50)).unwrap();
-        terminal
-            .draw(|frame| screen.draw(frame, &Keys::default(), &icons, None, None))
+        sender
+            .send(Read {
+                canvas: Ok(board()),
+                overview: Ok(overview),
+            })
             .unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
+        screen.poll();
+        let text = draw(&screen, 200, 50, false);
         assert!(
             text.contains("Personal tasks are unavailable: hub timed out"),
             "{text}"

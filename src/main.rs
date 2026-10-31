@@ -1,5 +1,6 @@
 mod alerts;
 mod canvas;
+mod canvas_ui;
 mod claude_bridge;
 mod claude_install;
 mod codex;
