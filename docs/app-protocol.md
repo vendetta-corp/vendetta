@@ -267,6 +267,16 @@ conversation. `ok: false` means nothing was stopped (no live agent, several,
 or a question or approval to resolve in the agent's terminal first), unless it
 is `uncertain`. Typing `/stop` keeps working as before.
 
+`interrupt {topic}` ends the agent's current turn, as Escape does in its
+terminal (`interrupt_agent`); the agent keeps running and waits for the next
+prompt. Claude, omp, and OpenCode take it natively, also outside tmux; other
+agents get Ctrl+C in their terminal. It is refused unless the agent is
+running, and while a question or approval is open. It replies `{}` once the
+agent took it; the chat's `topic` event then shows the agent ready. Nothing is
+added to the chat, and messages sent during the turn and the chat's queue go
+on as after any turn. `ok: false` means nothing was interrupted, unless it is
+`uncertain`.
+
 `avatar` sets a chat's picture, for any chat but the root: `{topic, emoji}`
 an emoji (1 to 32 bytes, no spaces), `{topic, image, mime}` an image (base64
 JPEG, PNG, or WebP of type `mime`, at most 512 KiB and 1024 pixels a side;
