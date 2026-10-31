@@ -1,22 +1,27 @@
 import Foundation
 
-/// The canvas, a board: every live agent as a window, one frame per project.
-/// The server lays it out in terminal cells; the app draws it, moves it while
-/// the owner drags, and keeps the owner's moves to undo.
+/// The canvas, a board: every live agent as a window, one frame per project,
+/// with the agents that ended before them and notes for the schedules that
+/// started them. The server lays it out in terminal cells; the app draws it,
+/// moves it while the owner drags, and keeps the owner's moves to undo.
 public struct Board: Equatable, Sendable {
     public var asOfMs: Int64
     public var windows: [WireCanvasWindow]
     public var frames: [WireCanvasFrame]
+    public var notes: [WireCanvasNote]
 
-    public init(asOfMs: Int64 = 0, windows: [WireCanvasWindow], frames: [WireCanvasFrame]) {
+    public init(asOfMs: Int64 = 0, windows: [WireCanvasWindow], frames: [WireCanvasFrame], notes: [WireCanvasNote] = []) {
         self.asOfMs = asOfMs
         self.windows = windows
         self.frames = frames
+        self.notes = notes
     }
 
     /// The `canvas` reply.
     public static func parse(_ value: JSON) -> Board? {
-        (try? value.decode(WireCanvas.self)).map { Board(asOfMs: $0.as_of_ms, windows: $0.windows, frames: $0.frames) }
+        (try? value.decode(WireCanvas.self)).map {
+            Board(asOfMs: $0.as_of_ms, windows: $0.windows, frames: $0.frames, notes: $0.notes ?? [])
+        }
     }
 
     /// Board points per terminal cell: a cell is twice as tall as it is wide.
@@ -47,13 +52,14 @@ public struct Board: Equatable, Sendable {
         return urgency[best]
     }
 
-    /// A project's frame around its windows, as the server draws it: 2
-    /// columns each side, 3 rows above, 1 below, in the project's color and
-    /// under its parent in the board's tree.
+    /// A project's frame around its windows and notes, as the server draws
+    /// it: 2 columns each side, 3 rows above, 1 below, in the project's color
+    /// and under its parent in the board's tree.
     public static func frame(
-        around project: String, _ windows: [WireCanvasWindow], color: UInt32 = 0, parent: String? = nil
+        around project: String, _ windows: [WireCanvasWindow], notes: [WireCanvasNote] = [], color: UInt32 = 0,
+        parent: String? = nil
     ) -> WireCanvasFrame? {
-        guard let box = CanvasRect.bounds(windows.map(\.cells)) else { return nil }
+        guard let box = CanvasRect.bounds(windows.map(\.cells) + notes.map(\.cells)) else { return nil }
         let pad = framePad
         return WireCanvasFrame(
             project: project, state: frameState(windows.map { AgentState($0.state) }), color: color, parent: parent,
@@ -61,40 +67,55 @@ public struct Board: Equatable, Sendable {
             w: UInt32(box.w) + UInt32(pad.left + pad.right), h: UInt32(box.h) + UInt32(pad.top + pad.bottom))
     }
 
-    /// The same frame drawn again around these windows, keeping its color and place in the tree.
-    public static func frame(_ frame: WireCanvasFrame, around windows: [WireCanvasWindow]) -> WireCanvasFrame? {
-        Self.frame(around: frame.project, windows, color: frame.color, parent: frame.parent)
+    /// The same frame drawn again around these windows and notes, keeping its color and place in the tree.
+    public static func frame(
+        _ frame: WireCanvasFrame, around windows: [WireCanvasWindow], notes: [WireCanvasNote] = []
+    ) -> WireCanvasFrame? {
+        Self.frame(around: frame.project, windows, notes: notes, color: frame.color, parent: frame.parent)
     }
 
-    /// The canvas with these windows moved, in cells: their frames are drawn
-    /// again around them, and every other frame stays as the server sent it.
+    /// The canvas with these windows and notes moved, in cells: their frames
+    /// are drawn again around them, and every other frame stays as the server sent it.
     public func moving(_ moves: [String: CanvasCell]) -> Board {
         guard !moves.isEmpty else { return self }
         var moved: [String] = []
-        let windows = self.windows.map { window -> WireCanvasWindow in
-            guard let to = moves[window.key], to.x != Int(window.x) || to.y != Int(window.y) else { return window }
-            if !moved.contains(window.project) { moved.append(window.project) }
-            return window.at(to)
+        func target(_ key: String, project: String, x: Int32, y: Int32) -> CanvasCell? {
+            guard let to = moves[key], to.x != Int(x) || to.y != Int(y) else { return nil }
+            if !moved.contains(project) { moved.append(project) }
+            return to
         }
+        let windows = self.windows.map { window in
+            target(window.key, project: window.project, x: window.x, y: window.y).map(window.at) ?? window
+        }
+        let notes = self.notes.map { note in target(note.key, project: note.project, x: note.x, y: note.y).map(note.at) ?? note }
         guard !moved.isEmpty else { return self }
-        var frames = self.frames.map { frame in
-            moved.contains(frame.project)
-                ? Self.frame(frame, around: windows.filter { $0.project == frame.project }) ?? frame : frame
+        func around(_ project: String, like frame: WireCanvasFrame?) -> WireCanvasFrame? {
+            let own = windows.filter { $0.project == project }, notes = notes.filter { $0.project == project }
+            return frame.map { Self.frame($0, around: own, notes: notes) } ?? Self.frame(around: project, own, notes: notes)
         }
+        var frames = self.frames.map { frame in moved.contains(frame.project) ? around(frame.project, like: frame) ?? frame : frame }
         for project in moved where !frames.contains(where: { $0.project == project }) {
-            if let frame = Self.frame(around: project, windows.filter { $0.project == project }) { frames.append(frame) }
+            if let frame = around(project, like: nil) { frames.append(frame) }
         }
-        return Board(asOfMs: asOfMs, windows: windows, frames: frames)
+        return Board(asOfMs: asOfMs, windows: windows, frames: frames, notes: notes)
     }
 
     /// Everything on the board, in board points.
     public var contentBounds: CanvasRect? {
-        CanvasRect.bounds(frames.map(\.cells) + windows.map(\.cells))?.points
+        CanvasRect.bounds(frames.map(\.cells) + windows.map(\.cells) + notes.map(\.cells))?.points
     }
 
-    /// The windows `keys` name, in board order.
-    public func windows(_ keys: Set<String>) -> [WireCanvasWindow] {
-        windows.filter { keys.contains($0.key) }
+    /// Where the windows and notes `keys` name are, in board order, as `canvas_move` takes it.
+    public func places(_ keys: Set<String>) -> [WireCanvasMove] {
+        places.filter { keys.contains($0.key) }
+    }
+
+    /// Where every window and note is.
+    public var places: [WireCanvasMove] { windows.map(\.move) + notes.map(\.move) }
+
+    /// Where a window or note is, in cells.
+    public func cells(_ key: String) -> CanvasRect? {
+        windows.first { $0.key == key }?.cells ?? notes.first { $0.key == key }?.cells
     }
 
     /// A drag of so many screen points, in whole cells at this zoom.
@@ -127,9 +148,9 @@ public struct Board: Equatable, Sendable {
 
     // MARK: Edges
 
-    /// A line from each window to every window it launched that is on the board.
-    public static func edges(_ windows: [WireCanvasWindow]) -> [CanvasEdge] {
-        let keys = Set(windows.map(\.key))
+    /// A line from each window, or note, to every window it started that is on the board.
+    public static func edges(_ windows: [WireCanvasWindow], notes: [WireCanvasNote] = []) -> [CanvasEdge] {
+        let keys = Set(windows.map(\.key) + notes.map(\.key))
         return windows.compactMap { window in
             guard let parent = window.parent, parent != window.key, keys.contains(parent) else { return nil }
             return CanvasEdge(parent: parent, child: window.key)
@@ -236,6 +257,21 @@ extension WireCanvasWindow: Identifiable {
         fields["x"] = .number(Double(cell.x))
         fields["y"] = .number(Double(cell.y))
         return (try? JSON.object(fields).decode(WireCanvasWindow.self)) ?? self
+    }
+}
+
+extension WireCanvasNote {
+    /// Its place and size in cells.
+    public var cells: CanvasRect { CanvasRect(x: Double(x), y: Double(y), w: Double(w), h: Double(h)) }
+    public var move: WireCanvasMove { WireCanvasMove(key: key, x: x, y: y) }
+
+    /// The same note at another place; every other field, whatever the wire carries, kept.
+    public func at(_ cell: CanvasCell) -> WireCanvasNote {
+        guard let data = try? JSONEncoder().encode(self), case .object(var fields)? = try? JSONDecoder().decode(JSON.self, from: data)
+        else { return self }
+        fields["x"] = .number(Double(cell.x))
+        fields["y"] = .number(Double(cell.y))
+        return (try? JSON.object(fields).decode(WireCanvasNote.self)) ?? self
     }
 }
 
@@ -521,22 +557,22 @@ public struct CanvasChange: Equatable, Sendable {
         self.after = after
     }
 
-    /// The change from where windows were to where these windows are now; nothing if none moved.
-    public static func between(_ before: [WireCanvasMove], _ now: [WireCanvasWindow]) -> CanvasChange? {
+    /// The change from where windows and notes were to where they are now; nothing if none moved.
+    public static func between(_ before: [WireCanvasMove], _ now: [WireCanvasMove]) -> CanvasChange? {
         let was = Dictionary(before.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        let moved = now.filter { window in
-            guard let old = was[window.key] else { return false }
-            return old.x != window.x || old.y != window.y
+        let moved = now.filter { place in
+            guard let old = was[place.key] else { return false }
+            return old.x != place.x || old.y != place.y
         }
         guard !moved.isEmpty else { return nil }
-        return CanvasChange(before: moved.compactMap { was[$0.key] }, after: moved.map(\.move))
+        return CanvasChange(before: moved.compactMap { was[$0.key] }, after: moved)
     }
 
-    /// These windows moved by whole cells.
-    public static func moving(_ windows: [WireCanvasWindow], by delta: CanvasCell) -> CanvasChange {
+    /// These windows and notes moved by whole cells.
+    public static func moving(_ places: [WireCanvasMove], by delta: CanvasCell) -> CanvasChange {
         CanvasChange(
-            before: windows.map(\.move),
-            after: windows.map { WireCanvasMove(key: $0.key, x: $0.x + Int32(delta.x), y: $0.y + Int32(delta.y)) })
+            before: places,
+            after: places.map { WireCanvasMove(key: $0.key, x: $0.x + Int32(delta.x), y: $0.y + Int32(delta.y)) })
     }
 }
 
@@ -622,7 +658,7 @@ public enum CanvasLayout {
     }
 
     /// What a touch is on, topmost first: a frame's header, then a window's
-    /// menu button or title bar or body (the last drawn on top), then the board.
+    /// menu button or title bar or body (the last drawn on top), then a note, then the board.
     public static func hit(
         _ point: CanvasPoint, canvas: Board, camera: CanvasCamera, labels: [(project: String, rect: CanvasRect)]
     ) -> CanvasHit {
@@ -634,6 +670,7 @@ public enum CanvasLayout {
             guard point.y <= rect.y + bar else { return .body(window.key) }
             return point.x >= rect.maxX - bar ? .menu(window.key) : .bar(window.key)
         }
+        for note in canvas.notes.reversed() where camera.toScreen(note.cells.points).contains(point) { return .note(note.key) }
         return .board
     }
 }
@@ -694,7 +731,7 @@ extension CanvasLayout {
     ) -> WireCanvasWindow? {
         switch hit(point, canvas: canvas, camera: camera, labels: labels) {
         case .bar(let key), .body(let key), .menu(let key): canvas.windows.first { $0.key == key }
-        case .label, .board: nil
+        case .label, .note, .board: nil
         }
     }
 }
@@ -708,5 +745,7 @@ public enum CanvasHit: Equatable, Sendable {
     case menu(String)
     /// The rest of a window: its screen.
     case body(String)
+    /// A note, by key: a tap opens its schedule, dragging it moves it.
+    case note(String)
     case board
 }

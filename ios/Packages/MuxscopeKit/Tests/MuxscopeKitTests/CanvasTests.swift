@@ -4,7 +4,7 @@ import XCTest
 
 func window(
     _ key: String, _ project: String, _ x: Int32, _ y: Int32, state: WireTopicState = .idle, topic: String? = "",
-    parent: String? = nil, terminal: Bool = true
+    parent: String? = nil, terminal: Bool = true, exited: Bool = false
 ) -> WireCanvasWindow {
     var fields: [String: JSON] = [
         "key": .string(key), "title": .string(key), "provider": "claude", "project": .string(project),
@@ -13,7 +13,15 @@ func window(
     ]
     if let topic = topic == "" ? "t-\(key)" : topic { fields["topic"] = .string(topic) }
     if let parent { fields["parent"] = .string(parent) }
+    if exited { fields["exited"] = true }
     return try! JSON.object(fields).decode(WireCanvasWindow.self)
+}
+
+/// A schedule's note, 80 columns by 6 rows.
+func note(_ id: String, _ project: String, _ x: Int32, _ y: Int32) -> WireCanvasNote {
+    WireCanvasNote(
+        key: "note:\(id):\(project)", kind: .schedule, id: id, title: id, detail: "Daily cluster health check",
+        project: project, x: x, y: y, w: 80, h: 6)
 }
 
 func board(_ windows: [WireCanvasWindow]) -> Board {
@@ -98,7 +106,45 @@ final class CanvasFrameTests: XCTestCase {
         XCTAssertEqual(canvas.frames[0].x, -2)
         XCTAssertEqual(canvas.frames[0].color, 7)
         XCTAssertEqual(canvas.frames[0].parent, "hub")
+        XCTAssertEqual(canvas.notes, [])
         XCTAssertNil(Board.parse(["windows": []]))
+    }
+
+    func testReadsScheduleNotes() throws {
+        let value: JSON = [
+            "as_of_ms": 5,
+            "windows": [[
+                "key": "k1", "title": "Health check", "provider": "claude", "project": "p", "state": "exited", "detail": "",
+                "updated_ms": 1, "conversation_key": "k1", "parent": "note:daily:p", "x": 0, "y": 12, "w": 80, "h": 24,
+                "terminal": false, "exited": true,
+            ]],
+            "frames": [["project": "p", "state": "unknown", "color": 0, "x": -2, "y": -3, "w": 84, "h": 40]],
+            "notes": [[
+                "key": "note:daily:p", "kind": "schedule", "id": "daily", "title": "daily", "detail": "Daily cluster health check",
+                "project": "p", "x": 0, "y": 0, "w": 80, "h": 6,
+            ]],
+        ]
+        let canvas = try XCTUnwrap(Board.parse(value))
+        XCTAssertEqual(canvas.windows[0].exited, true)
+        XCTAssertEqual(canvas.notes, [note("daily", "p", 0, 0)])
+        XCTAssertEqual(Board.edges(canvas.windows, notes: canvas.notes), [CanvasEdge(parent: "note:daily:p", child: "k1")])
+        // Everything on the board, notes too.
+        XCTAssertEqual(canvas.contentBounds?.y, -3 * Board.cellHeight)
+        XCTAssertEqual(canvas.places, [WireCanvasMove(key: "k1", x: 0, y: 12), WireCanvasMove(key: "note:daily:p", x: 0, y: 0)])
+        XCTAssertEqual(canvas.places(["note:daily:p"]), [WireCanvasMove(key: "note:daily:p", x: 0, y: 0)])
+    }
+
+    func testMovingANoteMovesItAndItsFrameHoldsIt() throws {
+        var canvas = board([window("a", "p", 2, 12)])
+        canvas.notes = [note("daily", "p", 2, 3)]
+        canvas.frames = [try XCTUnwrap(Board.frame(around: "p", canvas.windows, notes: canvas.notes, color: 4))]
+        XCTAssertEqual(canvas.frames[0].y, 0)
+        let moved = canvas.moving(["note:daily:p": CanvasCell(x: 2, y: -10)])
+        XCTAssertEqual(moved.notes.map(\.y), [-10])
+        XCTAssertEqual(moved.notes[0].detail, "Daily cluster health check")
+        XCTAssertEqual(moved.frames[0].y, -13)
+        XCTAssertEqual(moved.frames[0].color, 4)
+        XCTAssertEqual(moved.windows, canvas.windows)
     }
 
     func testMovesGoAsCanvasMoveTakesThem() {
@@ -431,6 +477,17 @@ final class CanvasEdgeTests: XCTestCase {
         XCTAssertEqual(Board.edges(windows), [CanvasEdge(parent: "m", child: "a")])
     }
 
+    func testFromAScheduleNoteToEachWindowItStarted() {
+        let windows = [
+            window("ended", "p", 0, 10, state: .exited, parent: "note:daily:p", exited: true),
+            window("live", "p", 0, 37, parent: "ended"), window("other", "p", 90, 10, parent: "note:gone:p"),
+        ]
+        XCTAssertEqual(
+            Board.edges(windows, notes: [note("daily", "p", 0, 0)]),
+            [CanvasEdge(parent: "note:daily:p", child: "ended"), CanvasEdge(parent: "ended", child: "live")])
+        XCTAssertEqual(Board(windows: windows, frames: [], notes: [note("daily", "p", 0, 0)]).cells("note:daily:p"), CanvasRect(x: 0, y: 0, w: 80, h: 6))
+    }
+
     func testCurvesFromTheParentsBottomMiddleToTheChildsTopMiddle() {
         let route = EdgeRoute(
             parent: CanvasRect(x: 0, y: 0, w: 80, h: 24).points, child: CanvasRect(x: 100, y: 40, w: 80, h: 24).points)
@@ -456,9 +513,9 @@ final class CanvasEdgeTests: XCTestCase {
 final class CanvasUndoTests: XCTestCase {
     func testRecordsWhatMovedUndoesAndRedoesItAndSkipsWindowsThatLeft() throws {
         let before = [WireCanvasMove(key: "a", x: 0, y: 0), WireCanvasMove(key: "b", x: 90, y: 0)]
-        let moved = try XCTUnwrap(CanvasChange.between(before, [window("a", "p", 0, 0), window("b", "p", 90, 30)]))
+        let moved = try XCTUnwrap(CanvasChange.between(before, [window("a", "p", 0, 0).move, window("b", "p", 90, 30).move]))
         XCTAssertEqual(moved, CanvasChange(before: [WireCanvasMove(key: "b", x: 90, y: 0)], after: [WireCanvasMove(key: "b", x: 90, y: 30)]))
-        XCTAssertNil(CanvasChange.between(before, [window("a", "p", 0, 0)]))
+        XCTAssertNil(CanvasChange.between(before, [window("a", "p", 0, 0).move]))
         var history = CanvasHistory()
         XCTAssertFalse(history.canUndo)
         history.record(moved)
@@ -474,9 +531,9 @@ final class CanvasUndoTests: XCTestCase {
     }
 
     func testADragMovesEachWindowByTheSameCells() {
-        let change = CanvasChange.moving([window("a", "p", 2, 3), window("b", "p", 86, 3)], by: CanvasCell(x: -1, y: 4))
-        XCTAssertEqual(change.after, [WireCanvasMove(key: "a", x: 1, y: 7), WireCanvasMove(key: "b", x: 85, y: 7)])
-        XCTAssertEqual(change.before, [WireCanvasMove(key: "a", x: 2, y: 3), WireCanvasMove(key: "b", x: 86, y: 3)])
+        let change = CanvasChange.moving([window("a", "p", 2, 3).move, note("daily", "p", 86, 3).move], by: CanvasCell(x: -1, y: 4))
+        XCTAssertEqual(change.after, [WireCanvasMove(key: "a", x: 1, y: 7), WireCanvasMove(key: "note:daily:p", x: 85, y: 7)])
+        XCTAssertEqual(change.before, [WireCanvasMove(key: "a", x: 2, y: 3), WireCanvasMove(key: "note:daily:p", x: 86, y: 3)])
     }
 
     func testKeepsTheLatestHundredChanges() {
@@ -575,5 +632,16 @@ final class CanvasLayoutTests: XCTestCase {
         let far = CanvasCamera(x: 0, y: 0, zoom: 0.2)
         XCTAssertEqual(CanvasLayout.hit(CanvasPoint(x: 10, y: 9.6 + 18), canvas: canvas, camera: far, labels: []), .bar("a"))
         XCTAssertEqual(CanvasLayout.hit(CanvasPoint(x: 10, y: 9.6 + 22), canvas: canvas, camera: far, labels: []), .body("a"))
+    }
+
+    func testANoteIsFoundWhereNoWindowIsAndIsNoWindowToPress() {
+        var canvas = board([window("a", "p", 2, 12)])
+        canvas.notes = [note("daily", "p", 2, 3)]
+        let camera = CanvasCamera(x: 0, y: 0, zoom: 1)
+        let point = CanvasPoint(x: 100, y: 80)
+        XCTAssertEqual(CanvasLayout.hit(point, canvas: canvas, camera: camera, labels: []), .note("note:daily:p"))
+        XCTAssertNil(CanvasLayout.window(at: point, canvas: canvas, camera: camera, labels: []))
+        XCTAssertEqual(CanvasLayout.hit(CanvasPoint(x: 100, y: 200), canvas: canvas, camera: camera, labels: []), .bar("a"))
+        XCTAssertEqual(CanvasLayout.hit(CanvasPoint(x: 100, y: 40), canvas: canvas, camera: camera, labels: []), .board)
     }
 }

@@ -396,7 +396,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                           "message": "canvas_move needs moves, each with a key and whole-cell x and y"])
                     return
                 }
-                let live = Set(canvasWindows().compactMap { $0["key"].string })
+                let windows = canvasWindows()
+                let live = Set((windows + Self.notes(windows)).compactMap { $0["key"].string })
                 Self.take(sizes: frame["args"]["sizes"])
                 for move in moves where live.contains(move["key"].string ?? "") {
                     Self.placed[move["key"].string ?? ""] = (move["x"].int ?? 0, move["y"].int ?? 0)
@@ -823,6 +824,11 @@ final class MockPlanner: @unchecked Sendable {
     ]
     private var history: [JSON] = []
 
+    /// A schedule's prompt, by id, as its note on the canvas shows it.
+    func prompt(_ id: String) -> String? {
+        lock.withLock { schedules.first { $0["schedule"]?["id"].string == id }?["schedule"]?["prompt"].string }
+    }
+
     private func hash(_ task: [String: JSON]) -> String { "h\(task["id"]?.string ?? "")-\(task["revision"]?.int ?? 0)" }
 
     func tasks() -> JSON {
@@ -971,11 +977,14 @@ extension MockSocket {
         "t-master": "claude", "t-running": "claude", "t-question": "omp", "t-starting": "omp", "t-approval": "omp",
         "t-thinking": "codex", "t-coach": "claude",
     ]
-    /// Which window launched which, by key.
+    /// Which window, or schedule's note, started which, by key.
     static let parents = [
         "conv-t-running": "conv-t-master", "conv-t-approval": "conv-t-master", "conv-t-coach": "conv-t-master",
         "conv-t-thinking": "conv-t-approval", "proc-b1-48211-7731": "conv-t-running",
+        "conv-t-question": "note:weekly-report:muxscope",
     ]
+    /// Notes are 80 columns by 6 rows.
+    static let noteRows = 6
     /// Running outside tmux: no screen, so its window shows what it last said.
     static let outsideTmux: Set<String> = ["t-coach"]
     static let projects = ["g-mux": "muxscope", "g-shop": "shop", "g-master": "muxscope-master", "g-coach": "peak-coach"]
@@ -1040,6 +1049,23 @@ extension MockSocket {
         return windows
     }
 
+    /// A note for each schedule that started a window on the board, in that
+    /// window's project; the window's parent is its key.
+    static func notes(_ windows: [JSON]) -> [JSON] {
+        var keys: [String] = []
+        for key in windows.compactMap({ $0["parent"].string }) where key.hasPrefix("note:") && !keys.contains(key) { keys.append(key) }
+        return keys.map { key in
+            let parts = key.split(separator: ":").map(String.init)
+            let id = parts.count > 1 ? parts[1] : "", project = parts.count > 2 ? parts[2] : ""
+            let prompt = MockPlanner.shared.prompt(id).map { String($0.split(separator: "\n").first ?? "") }
+            return [
+                "key": .string(key), "kind": "schedule", "id": .string(id), "title": .string(id),
+                "detail": .string(prompt ?? "This schedule was removed."), "project": .string(project),
+                "rows": .number(Double(noteRows)), "note": true,
+            ]
+        }
+    }
+
     /// The colors projects get, first come first served, as the worker gives them.
     static let colorOrder: [UInt32] = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11]
     /// Colors the owner chose, by project.
@@ -1092,7 +1118,7 @@ extension MockSocket {
         var height = 0
         func place(_ window: JSON, left: Int, top: Int) {
             let span = width(window)
-            let tall = Self.height(window["key"].string ?? "")
+            let tall = window["rows"].int ?? Self.height(window["key"].string ?? "")
             places[window["key"].string ?? ""] = (left + (span - Self.window.w) / 2, top)
             height = max(height, top + tall)
             let below = children(window["key"].string ?? "")
@@ -1116,7 +1142,9 @@ extension MockSocket {
     /// centered over the other projects in one row beneath it, 16 columns
     /// apart and 10 rows down; the owner's drags where they were dropped.
     func canvas() -> JSON {
-        let windows = canvasWindows()
+        let live = canvasWindows()
+        // A frame holds its notes too.
+        let windows = live + Self.notes(live)
         let projects = projectOrder(windows)
         let master = projects.first == Self.masterProject ? Self.masterProject : nil
         let trees = Dictionary(uniqueKeysWithValues: projects.map { project in
@@ -1144,12 +1172,19 @@ extension MockSocket {
             object["x"] = .number(Double(place.x))
             object["y"] = .number(Double(place.y))
             object["w"] = .number(Double(Self.window.w))
-            object["h"] = .number(Double(Self.height(key)))
+            object["h"] = .number(Double(window["rows"].int ?? Self.height(key)))
             return .object(object)
         }
         let cleared = clear(shown, projects: projects)
         return [
-            "as_of_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()), "windows": .array(cleared),
+            "as_of_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()),
+            "windows": .array(cleared.filter { $0["note"] != true }),
+            "notes": .array(cleared.filter { $0["note"] == true }.map { note in
+                guard case .object(var fields) = note else { return note }
+                fields["note"] = nil
+                fields["rows"] = nil
+                return .object(fields)
+            }),
             "frames": .array(projects.enumerated().map { index, project in
                 frame(
                     project, cleared.filter { $0["project"].string == project },

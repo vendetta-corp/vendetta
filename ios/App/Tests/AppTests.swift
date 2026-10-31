@@ -351,6 +351,41 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.toast)
     }
 
+    func testAScheduleNoteLeadsToTheAgentItStartedOpensItsScheduleAndMovesLikeAWindow() async throws {
+        defer { MockSocket.placed = [:] }
+        MockSocket.placed = [:]
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshCanvas()
+        let canvas = try XCTUnwrap(model.canvas)
+        let note = try XCTUnwrap(canvas.notes.first)
+        XCTAssertEqual(note.kind, .schedule)
+        XCTAssertEqual(note.id, "weekly-report")
+        XCTAssertEqual(note.title, "weekly-report")
+        XCTAssertEqual(note.detail, "Summarize last week's commits")
+        XCTAssertEqual([note.w, note.h], [80, 6])
+        // A line from it to the agent it started, in its frame, above it.
+        XCTAssertTrue(Board.edges(canvas.windows, notes: canvas.notes).contains(CanvasEdge(parent: note.key, child: "conv-t-question")))
+        let frame = try XCTUnwrap(canvas.frames.first { $0.project == "muxscope" })
+        XCTAssertTrue(frame.cells.contains(note.cells))
+        let refactor = try XCTUnwrap(canvas.windows.first { $0.key == "conv-t-question" })
+        XCTAssertGreaterThanOrEqual(refactor.y, note.y + 6 + 3)
+        // A touch on it is on the note, which opens its schedule.
+        let camera = CanvasCamera(x: 0, y: 0, zoom: 0.5)
+        let point = camera.toScreen(note.cells.points).mid
+        XCTAssertEqual(CanvasLayout.hit(point, canvas: canvas, camera: camera, labels: []), .note(note.key))
+        XCTAssertEqual(Route(path: "schedule/\(note.id)"), .schedule("weekly-report"))
+        // Dropped, it shows there at once with its frame around it, and is saved like a window.
+        let saved = model.moveWindows([WireCanvasMove(key: note.key, x: note.x, y: note.y - 5)])
+        XCTAssertEqual(model.shownCanvas?.notes.first?.y, note.y - 5)
+        XCTAssertEqual(model.shownCanvas?.frames.first { $0.project == "muxscope" }?.y, note.y - 8)
+        let ok = await saved.value
+        XCTAssertTrue(ok)
+        XCTAssertEqual(model.canvas?.notes.first?.y, note.y - 5)
+        XCTAssertEqual(model.shownCanvas, model.canvas)
+    }
+
     func testScreensKeepTheirLinesWhileUnchangedAndSayWhyWhenThereIsNone() async throws {
         let model = model()
         model.start()
