@@ -27,6 +27,7 @@ import {
   dotSpacing,
   edgeRoute,
   edges,
+  chatRows,
   fit,
   fromMap,
   glance,
@@ -219,6 +220,41 @@ function Board({ canvas }: { canvas: Canvas }) {
   useEffect(() => {
     store.canvasSelected = selected;
   }, [selected]);
+
+  // The rows each Chat view window needs, sent with every read once they settle; Terminal view windows are 24.
+  const rows = useRef(new Map(store.canvasSizes));
+  const rowsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const settleRows = useCallback(() => {
+    clearTimeout(rowsTimer.current);
+    rowsTimer.current = setTimeout(() => {
+      rowsTimer.current = undefined;
+      store.setCanvasSizes(new Map(rows.current));
+    }, 300);
+  }, []);
+  const reportRows = useCallback(
+    (key: string, count: number) => {
+      if (rows.current.get(key) === count) return;
+      rows.current.set(key, count);
+      settleRows();
+    },
+    [settleRows],
+  );
+  useEffect(() => {
+    const keep = new Set(mode === "chat" ? canvas.windows.filter((w) => w.topic && store.view.topics[w.topic]).map((w) => w.key) : []);
+    let changed = false;
+    for (const key of rows.current.keys()) if (!keep.has(key)) changed = rows.current.delete(key) || changed;
+    if (changed) settleRows();
+  }, [canvas, mode, settleRows]);
+  // Leaving the board sends what was still settling.
+  useEffect(
+    () => () => {
+      if (rowsTimer.current === undefined) return;
+      clearTimeout(rowsTimer.current);
+      rowsTimer.current = undefined;
+      store.setCanvasSizes(new Map(rows.current));
+    },
+    [],
+  );
   const [drag, setDrag] = useState<Drag>();
   const [moves, setMoves] = useState<Moves>(NO_MOVES);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -461,6 +497,7 @@ function Board({ canvas }: { canvas: Canvas }) {
             onOpen={open}
             onMenu={openMenu}
             onMenuOpened={menuOpened}
+            onRows={reportRows}
             onConfirm={setConfirm}
           />
         ))}
@@ -582,6 +619,8 @@ type WindowProps = {
   onOpen: (window: CanvasWindow) => void;
   onMenu: (key: string, at: Point) => void;
   onMenuOpened: () => void;
+  /** The rows its chat needs, in Chat view. */
+  onRows: (key: string, rows: number) => void;
   onConfirm: (confirmation: Confirmation) => void;
 };
 
@@ -603,8 +642,9 @@ function ChatWindow(props: WindowProps & { topic: Topic }) {
   return <WindowFrame {...props} actions={actions} />;
 }
 
-function WindowFrame({ window: w, selected, ring, palette, advance, mode, topic, actions, onGrab, onOpen, onMenu }: WindowProps & { topic?: Topic; actions?: ChatActions }) {
+function WindowFrame({ window: w, selected, ring, palette, advance, mode, topic, actions, onGrab, onOpen, onMenu, onRows }: WindowProps & { topic?: Topic; actions?: ChatActions }) {
   const busy = useApp((s) => !!w.topic && (s.stopping.has(w.topic) || s.interrupting.has(w.topic)));
+  const rows = useCallback((count: number) => onRows(w.key, count), [onRows, w.key]);
   const state = topic && topic.state !== "exited" ? topic.state : w.state;
   const r = pixels(w);
   const title = topic?.master ? "Master" : w.title;
@@ -642,7 +682,7 @@ function WindowFrame({ window: w, selected, ring, palette, advance, mode, topic,
         )}
       </div>
       <div className={cx("canvas-window__body", chat && "is-chat")}>
-        {chat ? <ChatGlance topic={topic!} /> : w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}
+        {chat ? <ChatGlance topic={topic!} onRows={rows} /> : w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}
       </div>
       {selected && actions && <BigButtons onOpen={() => onOpen(w)} onVoice={actions.record} />}
     </div>
@@ -655,46 +695,27 @@ const DOUBLE_CLICK_MS = 500;
 /** The selected window's two big buttons over its halves: its chat on the left, a voice note to it on the right. */
 function BigButtons({ onOpen, onVoice }: { onOpen: () => void; onVoice: () => void }) {
   const shown = useRef(performance.now());
+  // A press on them pans the board; the click that ends a pan is not theirs.
+  const down = useRef<Point>(undefined);
   const guarded = (action: () => void) => (event: React.MouseEvent) => {
     if (event.detail > 1 || event.timeStamp - shown.current < DOUBLE_CLICK_MS) return;
+    const from = down.current;
+    if (event.detail > 0 && (!from || Math.hypot(event.clientX - from.x, event.clientY - from.y) >= 4)) return;
     action();
+  };
+  const pressed = (event: React.PointerEvent) => {
+    down.current = { x: event.clientX, y: event.clientY };
   };
   return (
     <div className="canvas-big">
-      <button type="button" className="canvas-big__button" data-quick onClick={guarded(onOpen)}>
+      <button type="button" className="canvas-big__button" data-quick onPointerDown={pressed} onClick={guarded(onOpen)}>
         <MessageSquareText aria-hidden />
         <span>Open chat</span>
       </button>
-      <button type="button" className="canvas-big__button" data-quick onClick={guarded(onVoice)}>
+      <button type="button" className="canvas-big__button" data-quick onPointerDown={pressed} onClick={guarded(onVoice)}>
         <Mic aria-hidden />
         <span>Voice note</span>
       </button>
-    </div>
-  );
-}
-
-/** Content cut to the room it has, faded where it is cut: its start shows, or with `tail` its end. */
-function Clip({ tail = false, className, children }: { tail?: boolean; className?: string; children?: React.ReactNode }) {
-  const outer = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null);
-  const [cut, setCut] = useState(false);
-  useLayoutEffect(() => {
-    const box = outer.current;
-    const content = inner.current;
-    if (!box || !content) return;
-    // Layout sizes, which the board's zoom does not change.
-    const measure = () => setCut(content.offsetHeight > box.clientHeight + 1);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <div ref={outer} className={cx("clip", tail && "is-tail", cut && "is-cut", className)}>
-      <div ref={inner} className="clip__content">
-        {children}
-      </div>
     </div>
   );
 }
@@ -703,26 +724,32 @@ const NO_BLOBS: never[] = [];
 
 /**
  * A window's chat at a glance, drawn as its chat draws it: the owner's newest
- * message, the newest thing the agent showed after it (the end of a running
- * turn, the start of a finished reply), and what it is doing now. Nothing in
- * it can be pressed or scrolled; questions are answered in the chat.
+ * message, the newest thing the agent showed after it, and what it is doing
+ * now, all of it whole. It reports the rows it needs, and the board makes the
+ * window that tall. Nothing in it can be pressed or scrolled; questions are
+ * answered in the chat.
  */
-const ChatGlance = memo(function ChatGlance({ topic }: { topic: Topic }) {
+const ChatGlance = memo(function ChatGlance({ topic, onRows }: { topic: Topic; onRows: (rows: number) => void }) {
   const messages = useApp((s) => s.state.messages[topic.id]);
   const showThinking = useApp((s) => s.showThinking);
   const showCurrentTools = useApp((s) => s.showCurrentTools);
   const running = topic.state === "running";
   const { owner, agent, status } = useMemo(() => glance(messages ?? [], showThinking, running), [messages, showThinking, running]);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // Its height as laid out, which the board's zoom does not change.
+    const measure = () => onRows(chatRows(el.scrollHeight));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [onRows]);
   return (
-    <div className="glance" inert>
-      {owner && (
-        <Clip className="glance__owner">
-          <MessageRow message={owner} latest={false} running={false} firstInRun lastInRun gallery={NO_BLOBS} preview />
-        </Clip>
-      )}
-      <Clip className="glance__agent" tail={running}>
-        {agent && <MessageRow message={agent} latest running={running} firstInRun lastInRun gallery={NO_BLOBS} preview />}
-      </Clip>
+    <div className="glance" ref={ref} inert>
+      {owner && <MessageRow message={owner} latest={false} running={false} firstInRun lastInRun gallery={NO_BLOBS} preview />}
+      {agent && <MessageRow message={agent} latest running={running} firstInRun lastInRun gallery={NO_BLOBS} preview />}
       {running && <WorkingBar status={status} tools={showCurrentTools ? inFlight(topic) : undefined} />}
       {!owner && !agent && !running && <p className="canvas-window__note">{topic.state === "starting" ? stateLabel.starting : "No messages yet."}</p>}
     </div>

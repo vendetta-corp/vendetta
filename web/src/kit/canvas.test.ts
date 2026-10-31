@@ -14,6 +14,7 @@ import {
   bounds,
   canvasMode,
   cellDelta,
+  chatRows,
   change,
   dotSpacing,
   edgeRoute,
@@ -32,6 +33,8 @@ import {
   projectHue,
   record,
   redo,
+  sameSizes,
+  sizesToSend,
   toBoard,
   toScreen,
   treeLines,
@@ -255,6 +258,32 @@ describe("the chat view", () => {
     const alone = msg("agent", "I started on my own.");
     expect(glance([alone], true, false)).toEqual({ owner: undefined, agent: alone, status: undefined });
     expect(glance([], true, true)).toEqual({ owner: undefined, agent: undefined, status: undefined });
+  });
+
+  test("a window is as tall as its whole exchange in rows, under its title bar, from 8 to 400", () => {
+    expect(chatRows(16 * 22)).toBe(24);
+    expect(chatRows(16 * 22 + 1)).toBe(25);
+    expect(chatRows(1000)).toBe(2 + 63);
+    expect(chatRows(0)).toBe(8);
+    expect(chatRows(-5)).toBe(8);
+    expect(chatRows(16 * 1000)).toBe(400);
+  });
+
+  test("sends the heights that are not 24 rows, at most 500, and tells when they change", () => {
+    const rows = new Map([
+      ["a", 24],
+      ["b", 40],
+      ["c", 8],
+    ]);
+    expect(sizesToSend(rows)).toEqual([
+      { key: "b", h: 40 },
+      { key: "c", h: 8 },
+    ]);
+    expect(sizesToSend(new Map(Array.from({ length: 600 }, (_, i) => [`k${i}`, 30])))).toHaveLength(500);
+    expect(sameSizes(rows, new Map([["b", 40], ["c", 8]]))).toBe(true);
+    expect(sameSizes(rows, new Map([["b", 41], ["c", 8]]))).toBe(false);
+    expect(sameSizes(rows, new Map([["b", 40]]))).toBe(false);
+    expect(sameSizes(new Map(), new Map([["a", 24]]))).toBe(true);
   });
 
   test("photos sent one after another show as one album, as in the chat", () => {

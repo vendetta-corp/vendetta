@@ -2509,7 +2509,7 @@ test("draws each project's frame in its color with its agents' windows, live scr
 
 test("dragging a window by its title bar saves the move, and its frame grows", async ({ page }) => {
   const moves = agentsSent(page, "canvas_move");
-  await open(page);
+  await open(page, "#/", terminalView);
   const before = await frameBox(page, "acme-art.shop");
   await dragBy(page, canvasWindow(page, "Checkout copy").locator(".canvas-window__bar"), 0, 140);
   await expect.poll(() => moves.length).toBe(1);
@@ -2528,7 +2528,7 @@ test("dragging a window by its title bar saves the move, and its frame grows", a
 
 test("dragging a frame by its header moves all its windows together, and its line to the frame above follows", async ({ page }) => {
   const moves = agentsSent(page, "canvas_move");
-  await open(page);
+  await open(page, "#/", terminalView);
   const window = canvasWindow(page, "Release notes");
   const was = (await window.boundingBox())!;
   const line = page.locator('[data-tree="hub>muxscope"]');
@@ -2554,7 +2554,7 @@ test("dragging a frame by its header moves all its windows together, and its lin
 test("tidies the board, and undoes and redoes the owner's moves", async ({ page }) => {
   const moves = agentsSent(page, "canvas_move");
   const tidies = agentsSent(page, "canvas_tidy");
-  await open(page);
+  await open(page, "#/", terminalView);
   const ratio = async () => {
     const box = await frameBox(page, "acme-art.shop");
     return box.width / box.height;
@@ -2696,6 +2696,8 @@ test("double-clicking a window opens its chat, and a frame's header its project"
 /** The board with Checkout copy's window near the top left at half size, so a menu opened on it has room to show where it opened. */
 const nearTop = { canvasView: JSON.stringify({ x: 100, y: -178, zoom: 0.5 }) };
 const menuLayer = (page: Page) => page.locator(".menu-layer");
+/** Waits for Chat view windows to take their chats' heights, which the board reads back once and lays out again. */
+const sized = (page: Page) => expect.poll(() => page.locator('[data-window="k-t4"]').evaluate((el) => parseFloat((el as HTMLElement).style.height))).toBeGreaterThan(24 * 16);
 const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 /** A menu opened where the pointer was: pointer events come in whole pixels. */
 async function expectMenuAt(page: Page, at: { x: number; y: number }) {
@@ -2706,8 +2708,11 @@ async function expectMenuAt(page: Page, at: { x: number; y: number }) {
 
 test("right-clicking a window, its title bar or its screen, opens its actions menu at the pointer and selects it", async ({ page }) => {
   await open(page, "#/", nearTop);
+  await sized(page);
   const window = canvasWindow(page, "Checkout copy");
-  const at = middle((await window.locator(".canvas-window__body").boundingBox())!);
+  // Near the top of its screen: the window is as tall as its whole reply.
+  const top = (await window.locator(".canvas-window__body").boundingBox())!;
+  const at = { x: top.x + top.width / 2, y: top.y + 40 };
   await page.mouse.click(at.x, at.y, { button: "right" });
   await expect(page.getByRole("menu")).toBeVisible();
   await expectMenuAt(page, at);
@@ -2747,6 +2752,7 @@ test("right-clicking a window, its title bar or its screen, opens its actions me
 test("holding a press on a window opens its menu there, and the press neither drags, selects by click, nor opens the chat", async ({ page }) => {
   const moves = agentsSent(page, "canvas_move");
   await open(page, "#/", nearTop);
+  await sized(page);
   const window = canvasWindow(page, "Checkout copy");
   const was = (await window.boundingBox())!;
   // Held on the title bar, which otherwise drags the window.
@@ -2783,6 +2789,7 @@ test("holding a press on a window opens its menu there, and the press neither dr
 test("a press that moves before it is held still drags, and opens no menu", async ({ page }) => {
   const moves = agentsSent(page, "canvas_move");
   await open(page, "#/", nearTop);
+  await sized(page);
   const window = canvasWindow(page, "Checkout copy");
   const at = middle((await window.locator(".canvas-window__title").boundingBox())!);
   await page.mouse.move(at.x, at.y);
@@ -2810,6 +2817,7 @@ test("a press that moves before it is held still drags, and opens no menu", asyn
 
 test("the menu key and Shift+F10 open the selected window's menu below its ⋯ button", async ({ page }) => {
   await open(page, "#/", nearTop);
+  await sized(page);
   // With no window selected they open nothing.
   await page.keyboard.press("Shift+F10");
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -2895,23 +2903,20 @@ test("windows show their chats by default, as the chat shows them, and never rea
   await expect(page.getByRole("radio", { name: "Chat", exact: true })).toHaveAttribute("aria-checked", "true");
   // A running agent: the owner's newest message, the agent's newest thinking, and its working line with the call in flight.
   const parity = canvasWindow(page, "Web client parity");
-  await expect(parity.locator(".glance__owner .message--owner")).toContainText("Looks good. Keep going and show me the chat first.");
-  const now = parity.locator(".glance__agent");
-  await expect(now.locator(".message--thinking")).toContainText("The recorder already keeps the selected row");
-  await expect(now).toHaveClass(/is-tail/);
+  await expect(parity.locator(".glance .message--owner")).toContainText("Looks good. Keep going and show me the chat first.");
+  const now = parity.locator(".glance .message--agent");
+  await expect(now.locator(".thinking")).toContainText("The recorder already keeps the selected row");
   await expect(parity.locator(".glance .working__label")).toHaveText("Working");
   await expect(parity.locator(".glance .working__tool")).toContainText("Bash");
-  // A finished reply shows its start, faded where the window cuts it, under the owner's voice note.
+  // A finished reply under the owner's voice note.
   const checkout = canvasWindow(page, "Checkout copy");
-  await expect(checkout.locator(".glance__owner")).toContainText("Make the checkout copy shorter and friendlier.");
-  await expect(checkout.locator(".glance__owner .audio")).toHaveCount(1);
-  await expect(checkout.locator(".glance__agent")).toContainText("Copy audit");
-  await expect(checkout.locator(".glance__agent")).toHaveClass(/is-cut/);
-  await expect(checkout.locator(".glance__agent")).not.toHaveClass(/is-tail/);
+  await expect(checkout.locator(".glance .message--owner")).toContainText("Make the checkout copy shorter and friendlier.");
+  await expect(checkout.locator(".glance .message--owner .audio")).toHaveCount(1);
+  await expect(checkout.locator(".glance .message--agent")).toContainText("Copy audit");
   await expect(checkout.locator(".glance .working")).toHaveCount(0);
   // A question waits to be answered in the chat; nothing in a window can be pressed.
   const hud = canvasWindow(page, "Fix the HUD resize");
-  await expect(hud.locator(".glance__agent")).toContainText("Where should the HUD anchor?");
+  await expect(hud.locator(".glance .message--agent")).toContainText("Where should the HUD anchor?");
   await expect(hud.locator(".glance")).toHaveAttribute("inert", "");
   await expect(canvasWindow(page, "Resumed audit").locator(".glance")).toContainText("Starting…");
   // An agent without a chat shows what it can either way.
@@ -2924,7 +2929,53 @@ test("windows show their chats by default, as the chat shows them, and never rea
   await page.getByRole("switch", { name: "Show thinking" }).click();
   await page.goto("/#/");
   await expect(now).toContainText("Ported the ranking. Now wiring the composer.");
-  await expect(now.locator(".message--thinking")).toHaveCount(0);
+  await expect(parity.locator(".glance .message--thinking")).toHaveCount(0);
+});
+
+/** Whether two boxes on screen overlap. */
+const overlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+test("a window shows its whole exchange: a long reply is never cut, its window grows to hold it, and nothing overlaps", async ({ page }) => {
+  const reads = agentsSent(page, "canvas");
+  const moves = agentsSent(page, "canvas_move");
+  await open(page);
+  const checkout = canvasWindow(page, "Checkout copy");
+  const photos = canvasWindow(page, "Product photos");
+  // The 30-paragraph reply shows to its last line, inside its window, which grew past the others.
+  const last = checkout.locator(".glance .message--agent p", { hasText: "Paragraph 30:" });
+  await expect(last).toHaveCount(1);
+  await expect.poll(async () => (await checkout.boundingBox())!.height).toBeGreaterThan((await photos.boundingBox())!.height * 3);
+  const box = (await checkout.boundingBox())!;
+  const end = (await last.boundingBox())!;
+  expect(end.y + end.height).toBeLessThanOrEqual(box.y + box.height);
+  const glance = (await checkout.locator(".glance").boundingBox())!;
+  expect(glance.y + glance.height).toBeLessThanOrEqual(box.y + box.height + 1);
+  // Its height went with the read, in rows: its title bar and its whole exchange.
+  const rows = await checkout.locator(".glance").evaluate((el) => 2 + Math.ceil(el.scrollHeight / 16));
+  await expect.poll(() => reads.flatMap((args) => args.sizes ?? []).find((size: { key: string }) => size.key === "k-t4")?.h).toBe(rows);
+  expect(reads.at(-1)!.sizes.length).toBeLessThanOrEqual(500);
+  // A short exchange stays short, and the frames and the windows in a frame never overlap.
+  const frames = await page.locator(".canvas-frame").evaluateAll((all) => all.map((f) => f.getBoundingClientRect().toJSON()));
+  for (let i = 0; i < frames.length; i++) for (let j = i + 1; j < frames.length; j++) expect(overlap(frames[i], frames[j])).toBe(false);
+  const muxscope = await Promise.all(["Fix the HUD resize", "Release notes", "Web client parity", "Resumed audit"].map(async (title) => (await canvasWindow(page, title).boundingBox())!));
+  for (let i = 0; i < muxscope.length; i++) for (let j = i + 1; j < muxscope.length; j++) expect(overlap(muxscope[i], muxscope[j])).toBe(false);
+  // A move goes with the same heights.
+  await dragBy(page, photos.locator(".canvas-window__bar"), 0, 60);
+  await expect.poll(() => moves.length).toBe(1);
+  expect(moves[0].sizes).toContainEqual({ key: "k-t4", h: rows });
+  // Dropped onto its neighbour, a window moves the least it can to clear it.
+  const before = (await checkout.boundingBox())!;
+  const target = (await photos.boundingBox())!;
+  await dragBy(page, photos.locator(".canvas-window__bar"), before.x - target.x + 20, before.y - target.y + 20);
+  await expect.poll(() => moves.length).toBe(2);
+  await expect.poll(async () => overlap((await checkout.boundingBox())!, (await photos.boundingBox())!)).toBe(false);
+  // Terminal view windows are all the same height, and send none.
+  const count = reads.length;
+  await page.getByRole("radio", { name: "Terminal", exact: true }).click();
+  await expect.poll(() => reads.length).toBeGreaterThan(count);
+  expect(reads.at(-1)!.sizes).toBeUndefined();
+  await expect.poll(async () => Math.round((await checkout.boundingBox())!.height - (await photos.boundingBox())!.height)).toBe(0);
 });
 
 test("the toolbar switches every window between its chat and its terminal, and this browser keeps the choice", async ({ page }) => {
@@ -2957,6 +3008,7 @@ test("the toolbar switches every window between its chat and its terminal, and t
 
 test("a click on a window shows its two big buttons: its chat, back to the canvas as it was, and a voice note", async ({ page }) => {
   await open(page, "#/", nearTop);
+  await sized(page);
   const window = canvasWindow(page, "Checkout copy");
   const openChat = window.getByRole("button", { name: "Open chat" });
   const voice = window.getByRole("button", { name: "Voice note" });
@@ -3004,6 +3056,7 @@ test("a click on a window shows its two big buttons: its chat, back to the canva
 
 test("a double click opens the chat, and its second click never presses a big button", async ({ page }) => {
   await open(page, "#/", nearTop);
+  await sized(page);
   const window = canvasWindow(page, "Checkout copy");
   const body = (await window.locator(".canvas-window__body").boundingBox())!;
   // On the right half, where the first click puts the Voice note button.
