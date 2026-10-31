@@ -414,6 +414,49 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.endedChoices(docs).resume?.id, "h-6")
     }
 
+    func testShowingEveryEndedAgentIsSaidWithEachReadMoveAndTidy() async throws {
+        defer {
+            MockSocket.placed = [:]
+            UserDefaults.standard.removeObject(forKey: AppModel.canvasExitedKey)
+        }
+        MockSocket.placed = [:]
+        UserDefaults.standard.removeObject(forKey: AppModel.canvasExitedKey)
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        // Off at first: only the ended agents that started live ones.
+        XCTAssertFalse(model.canvasExited)
+        await model.refreshCanvas()
+        XCTAssertEqual(MockSocket.exitedSent["canvas"], false)
+        XCTAssertEqual(model.canvas?.windows.filter { $0.exited == true }.map(\.key), ["conv-docs"])
+        // On, every recent ended one, a project of its own among them, and kept on this device.
+        await model.setCanvasExited(true)
+        XCTAssertTrue(model.canvasExited)
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: AppModel.canvasExitedKey))
+        XCTAssertEqual(MockSocket.exitedSent["canvas"], true)
+        let canvas = try XCTUnwrap(model.canvas)
+        XCTAssertEqual(Set(canvas.windows.filter { $0.exited == true }.map(\.key)), ["conv-docs", "conv-coach", "conv-tesla"])
+        let tesla = try XCTUnwrap(canvas.windows.first { $0.key == "conv-tesla" })
+        XCTAssertEqual(tesla.project, "xdealer")
+        XCTAssertNil(tesla.topic)
+        XCTAssertFalse(tesla.peek?.isEmpty ?? true)
+        XCTAssertTrue(canvas.frames.contains { $0.project == "xdealer" && $0.state == .unknown })
+        // The same with a move, which an ended window takes too, and with a tidy.
+        let moved = await model.moveWindows([WireCanvasMove(key: tesla.key, x: tesla.x, y: tesla.y + 2)]).value
+        XCTAssertTrue(moved)
+        XCTAssertEqual(MockSocket.exitedSent["canvas_move"], true)
+        XCTAssertEqual(model.canvas?.windows.first { $0.key == tesla.key }?.y, tesla.y + 2)
+        let tidied = await model.tidyCanvas()
+        XCTAssertTrue(tidied)
+        XCTAssertEqual(MockSocket.exitedSent["canvas_tidy"], true)
+        // Off again, they leave.
+        await model.setCanvasExited(false)
+        XCTAssertEqual(MockSocket.exitedSent["canvas"], false)
+        XCTAssertFalse(model.canvas?.windows.contains { $0.key == "conv-tesla" } ?? true)
+        _ = await model.tidyCanvas()
+        XCTAssertEqual(MockSocket.exitedSent["canvas_tidy"], false)
+    }
+
     func testScreensKeepTheirLinesWhileUnchangedAndSayWhyWhenThereIsNone() async throws {
         let model = model()
         model.start()

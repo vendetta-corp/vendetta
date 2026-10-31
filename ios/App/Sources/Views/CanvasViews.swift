@@ -38,6 +38,19 @@ struct CanvasScreen: View {
         .background { NoBackSwipe().frame(width: 0, height: 0) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                // Every recent ended agent, or only those that started live ones.
+                Toggle(isOn: Binding(get: { model.canvasExited }, set: { on in
+                    Haptics.select()
+                    Task { await model.setCanvasExited(on) }
+                })) {
+                    Image(systemName: "clock.arrow.circlepath")
+                }
+                .toggleStyle(.button)
+                .accessibilityLabel("Show Ended Agents")
+                .accessibilityHint("Every recent ended agent, not only those that started one still running")
+                .accessibilityIdentifier("canvas-exited")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Haptics.select()
                     if roomy { panel.toggle() } else { lists = true }
