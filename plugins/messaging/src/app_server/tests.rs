@@ -1474,7 +1474,7 @@ fn the_canvas_and_its_screens_reach_the_app_without_terminal_handles() {
         .unwrap();
     assert_eq!(
         moved.1,
-        json!({"moves":[{"key":"conv-lead","x":-40,"y":12}],"sizes":[{"key":"conv-lead","h":40}]})
+        json!({"moves":[{"key":"conv-lead","x":-40,"y":12}],"sizes":[{"key":"conv-lead","h":40}],"exited":false})
     );
     assert!(calls.iter().any(|(method, _)| method == "canvas_tidy"));
 }

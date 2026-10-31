@@ -688,7 +688,8 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 	/// Its app chat, when it has one.
 	public let topic: String?
 	public let conversation_key: String
-	/// The `key` of the window whose agent launched this one.
+	/// The `key` of the window whose agent launched this one, or of the
+	/// note for the schedule that did.
 	public let parent: String?
 	public let x: Int32
 	public let y: Int32
@@ -697,9 +698,12 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 	/// It runs in a terminal whose screen `screens` sends; otherwise show
 	/// its `peek`.
 	public let terminal: Bool
+	/// An ended conversation: one that started a live window, or any, when
+	/// the client asked for them.
+	public let exited: Bool?
 	public let peek: [WireOverviewMessage]?
 
-	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, peek: [WireOverviewMessage]?) {
+	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, peek: [WireOverviewMessage]?) {
 		self.key = key
 		self.title = title
 		self.provider = provider
@@ -715,6 +719,7 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 		self.w = w
 		self.h = h
 		self.terminal = terminal
+		self.exited = exited
 		self.peek = peek
 	}
 }
@@ -753,17 +758,53 @@ public struct WireCanvasFrame: Codable, Equatable, Sendable {
 	}
 }
 
+public enum WireNoteKind: String, Codable, Equatable, Sendable {
+	case schedule
+}
+
+/// A note on the board for what started agents: a schedule. It sits in the
+/// frame of the agents it started, above them; their `parent` is its `key`.
+public struct WireCanvasNote: Codable, Equatable, Sendable {
+	public let key: String
+	public let kind: WireNoteKind
+	/// The schedule's id, which the schedule screens open.
+	public let id: String
+	public let title: String
+	public let detail: String
+	public let project: String
+	public let x: Int32
+	public let y: Int32
+	public let w: UInt32
+	public let h: UInt32
+
+	public init(key: String, kind: WireNoteKind, id: String, title: String, detail: String, project: String, x: Int32, y: Int32, w: UInt32, h: UInt32) {
+		self.key = key
+		self.kind = kind
+		self.id = id
+		self.title = title
+		self.detail = detail
+		self.project = project
+		self.x = x
+		self.y = y
+		self.w = w
+		self.h = h
+	}
+}
+
 /// The canvas: every live agent as a window on a board, in one frame per
 /// project. Positions and sizes are in terminal cells.
 public struct WireCanvas: Codable, Equatable, Sendable {
 	public let as_of_ms: Int64
 	public let windows: [WireCanvasWindow]
 	public let frames: [WireCanvasFrame]
+	/// What started windows besides the owner and other agents.
+	public let notes: [WireCanvasNote]?
 
-	public init(as_of_ms: Int64, windows: [WireCanvasWindow], frames: [WireCanvasFrame]) {
+	public init(as_of_ms: Int64, windows: [WireCanvasWindow], frames: [WireCanvasFrame], notes: [WireCanvasNote]?) {
 		self.as_of_ms = as_of_ms
 		self.windows = windows
 		self.frames = frames
+		self.notes = notes
 	}
 }
 

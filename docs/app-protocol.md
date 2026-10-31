@@ -332,15 +332,26 @@ that tree, the Master's project on top (`docs/protocol.md`). A frame is its
 windows' bounds widened by 2 columns on each side, 3 rows above for its
 header, and 1 below; recompute it, and its lines, the same way while
 dragging.
-`canvas {sizes?}` takes `sizes:[{key,h}]`, the heights in rows of the
+Windows also carry `exited`: an ended conversation, shown dimmed, with no
+screen. An ended agent that started a live window is always on the board,
+so its whole chain is; `canvas {exited:true}` adds every recent ended
+conversation. `notes:[{key,kind,id,title,detail,project,x,y,w,h}]` are what
+started agents besides the owner and other agents: `kind` `schedule`, `id`
+the schedule's, which opens it, `title` its id and `detail` its prompt's
+first line. A note sits in the frame of the agents it started, above them,
+and their `parent` is its `key`, so a line joins them; it can be dragged
+like a window.
+
+`canvas {sizes?,exited?}` takes `sizes:[{key,h}]`, the heights in rows of the
 windows this client draws taller or shorter than 24, at most 500, each kept
 to 8–400. In Chat view a window is as tall as its title bar and its whole
 latest exchange, the owner's message and the agent's reply, at 80 columns:
 nothing in it is cut off, and the board makes room. Send the same `sizes`
-with `canvas_move`, and reread `canvas` when a height changes. No two windows
+and `exited` with `canvas_move` (and `exited` with `canvas_tidy`), and reread
+`canvas` when a height changes. No two windows
 of a project, and no two frames, ever overlap: a window dropped on another
 moves the least it can to clear it, as does a frame dropped on another.
-`canvas_move {moves:[{key,x,y}],sizes?}` saves where windows were dropped
+`canvas_move {moves:[{key,x,y}],sizes?,exited?}` saves where windows were dropped
 (moving a frame moves all its windows), `canvas_tidy` lays every window out
 again, and `canvas_color {project,color}` gives a project another of the 12
 colors; each replies `{}`, ignoring keys and projects no longer on the

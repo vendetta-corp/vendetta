@@ -391,7 +391,10 @@ export interface CanvasWindow {
 	/** Its app chat, when it has one. */
 	topic?: string;
 	conversation_key: string;
-	/** The `key` of the window whose agent launched this one. */
+	/**
+	 * The `key` of the window whose agent launched this one, or of the
+	 * note for the schedule that did.
+	 */
 	parent?: string;
 	x: number;
 	y: number;
@@ -402,6 +405,11 @@ export interface CanvasWindow {
 	 * its `peek`.
 	 */
 	terminal: boolean;
+	/**
+	 * An ended conversation: one that started a live window, or any, when
+	 * the client asked for them.
+	 */
+	exited?: boolean;
 	peek?: OverviewMessage[];
 }
 
@@ -422,6 +430,26 @@ export interface CanvasFrame {
 	h: number;
 }
 
+export type NoteKind = "schedule";
+
+/**
+ * A note on the board for what started agents: a schedule. It sits in the
+ * frame of the agents it started, above them; their `parent` is its `key`.
+ */
+export interface CanvasNote {
+	key: string;
+	kind: NoteKind;
+	/** The schedule's id, which the schedule screens open. */
+	id: string;
+	title: string;
+	detail: string;
+	project: string;
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+
 /**
  * The canvas: every live agent as a window on a board, in one frame per
  * project. Positions and sizes are in terminal cells.
@@ -430,6 +458,8 @@ export interface Canvas {
 	as_of_ms: number;
 	windows: CanvasWindow[];
 	frames: CanvasFrame[];
+	/** What started windows besides the owner and other agents. */
+	notes?: CanvasNote[];
 }
 
 export interface CanvasMove {
