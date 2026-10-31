@@ -939,9 +939,8 @@ extension MockSocket {
     static let projects = ["g-mux": "muxscope", "g-shop": "shop", "g-master": "muxscope-master", "g-coach": "peak-coach"]
     static let masterProject = "muxscope-master"
     static let window = (w: 80, h: 24)
-    static let gap = (x: 4, y: 2)
-    static let frameGap = (x: 6, y: 3)
-    static let rowWidth = 360
+    static let gap = (x: 4, y: 3)
+    static let frameGap = (x: 16, y: 10)
 
     /// What each chat last asked and was told, oldest first.
     static func peek(_ topic: String, now: Double) -> [JSON] {
@@ -999,102 +998,117 @@ extension MockSocket {
         return windows
     }
 
-    /// A frame around a project's windows, as the server draws it.
-    func frame(_ project: String, _ windows: [JSON]) -> JSON {
+    /// The colors projects get, first come first served, as the worker gives them.
+    static let colorOrder: [UInt32] = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11]
+
+    /// A frame around a project's windows, as the server draws it, in its color and under its parent.
+    func frame(_ project: String, _ windows: [JSON], color: UInt32, parent: String?) -> JSON {
         let states = windows.map { $0["state"].string ?? "" }
         let urgency = states.map { ["question", "approval"].contains($0) ? 0 : ["running", "starting"].contains($0) ? 1 : $0 == "idle" ? 2 : 3 }
         let left = windows.map { $0["x"].int ?? 0 }.min() ?? 0
         let top = windows.map { $0["y"].int ?? 0 }.min() ?? 0
         let right = windows.map { ($0["x"].int ?? 0) + ($0["w"].int ?? 0) }.max() ?? 0
         let bottom = windows.map { ($0["y"].int ?? 0) + ($0["h"].int ?? 0) }.max() ?? 0
-        return [
+        var value: [String: JSON] = [
             "project": .string(project), "state": .string(["attention", "running", "ready", "unknown"][urgency.min() ?? 3]),
+            "color": .number(Double(color)),
             "x": .number(Double(left - 2)), "y": .number(Double(top - 3)),
             "w": .number(Double(right - left + 4)), "h": .number(Double(bottom - top + 4)),
         ]
+        if let parent { value["parent"] = .string(parent) }
+        return .object(value)
     }
 
-    /// Projects in the tidy order: the Master's first, then by name.
+    /// Projects in the tree's order: the Master's first, then by name.
     func projectOrder(_ windows: [JSON]) -> [String] {
         Set(windows.compactMap { $0["project"].string }).sorted { a, b in
             a == Self.masterProject || (b != Self.masterProject && a < b)
         }
     }
 
-    /// Lays every window out again: three to a row in each frame, frames packed in rows up to 360 columns wide.
+    /// Tidy forgets the owner's drags, so the board is its tree again.
     func tidy(_ windows: [JSON]) {
         Self.placed = [:]
-        var (x, y, rowHeight) = (0, 0, 0)
-        for project in projectOrder(windows) {
-            let members = windows.filter { $0["project"].string == project }
-            let cols = min(3, members.count)
-            let rows = (members.count + 2) / 3
-            let width = cols * Self.window.w + (cols - 1) * Self.gap.x + 4
-            let height = rows * Self.window.h + (rows - 1) * Self.gap.y + 4
-            if x > 0 && x + width > Self.rowWidth {
-                x = 0
-                y += rowHeight + Self.frameGap.y
-                rowHeight = 0
-            }
-            for (i, member) in members.enumerated() {
-                Self.placed[member["key"].string ?? ""] = (
-                    x + 2 + (i % 3) * (Self.window.w + Self.gap.x), y + 3 + (i / 3) * (Self.window.h + Self.gap.y)
-                )
-            }
-            x += width + Self.frameGap.x
-            rowHeight = max(rowHeight, height)
+    }
+
+    /// A project's windows as a tree, relative to its frame's content: each
+    /// window above those it launched there, centered over them, 4 columns and
+    /// 3 rows apart. Returns their places and the content's size.
+    func arrange(_ members: [JSON]) -> (places: [String: (x: Int, y: Int)], w: Int, h: Int) {
+        let keys = Set(members.compactMap { $0["key"].string })
+        let byTitle = { (a: JSON, b: JSON) in
+            (a["title"] == "Master" ? 0 : 1, a["title"].string ?? "") < (b["title"] == "Master" ? 0 : 1, b["title"].string ?? "")
         }
-    }
-
-    func at(_ window: JSON) -> JSON {
-        guard case .object(var object) = window, let place = Self.placed[window["key"].string ?? ""] else { return window }
-        object["x"] = .number(Double(place.x))
-        object["y"] = .number(Double(place.y))
-        object["w"] = .number(Double(Self.window.w))
-        object["h"] = .number(Double(Self.window.h))
-        return .object(object)
-    }
-
-    /// A new window takes the first free place in its project's frame, or starts a frame beside or below the others.
-    func placeNew(_ windows: [JSON]) {
-        for window in windows where Self.placed[window["key"].string ?? ""] == nil {
-            let shown = windows.filter { Self.placed[$0["key"].string ?? ""] != nil }.map(at)
-            let own = shown.filter { $0["project"] == window["project"] }
-            func overlaps(_ x: Int, _ y: Int) -> Bool {
-                shown.contains { o in
-                    let (ox, oy) = (o["x"].int ?? 0, o["y"].int ?? 0)
-                    return x < ox + Self.window.w + Self.gap.x && ox < x + Self.window.w + Self.gap.x
-                        && y < oy + Self.window.h + Self.gap.y && oy < y + Self.window.h + Self.gap.y
-                }
-            }
-            if !own.isEmpty {
-                let left = own.map { $0["x"].int ?? 0 }.min() ?? 0
-                let top = own.map { $0["y"].int ?? 0 }.min() ?? 0
-                var i = 0
-                while overlaps(left + (i % 3) * (Self.window.w + Self.gap.x), top + (i / 3) * (Self.window.h + Self.gap.y)) { i += 1 }
-                Self.placed[window["key"].string ?? ""] = (
-                    left + (i % 3) * (Self.window.w + Self.gap.x), top + (i / 3) * (Self.window.h + Self.gap.y)
-                )
-                continue
-            }
-            let frames = projectOrder(shown).map { project in frame(project, shown.filter { $0["project"].string == project }) }
-            guard !frames.isEmpty else {
-                Self.placed[window["key"].string ?? ""] = (2, 3)
-                continue
-            }
-            let left = frames.map { $0["x"].int ?? 0 }.min() ?? 0
-            let bottom = frames.map { ($0["y"].int ?? 0) + ($0["h"].int ?? 0) }.max() ?? 0
-            Self.placed[window["key"].string ?? ""] = (left + 2, bottom + Self.frameGap.y + 3)
+        func children(_ key: String) -> [JSON] { members.filter { $0["parent"].string == key }.sorted(by: byTitle) }
+        func width(_ window: JSON) -> Int {
+            let below = children(window["key"].string ?? "")
+            return max(Self.window.w, below.map(width).reduce(0, +) + Self.gap.x * max(0, below.count - 1))
         }
+        var places: [String: (x: Int, y: Int)] = [:]
+        var height = 0
+        func place(_ window: JSON, left: Int, top: Int) {
+            let span = width(window)
+            places[window["key"].string ?? ""] = (left + (span - Self.window.w) / 2, top)
+            height = max(height, top + Self.window.h)
+            let below = children(window["key"].string ?? "")
+            let row = below.map(width).reduce(0, +) + Self.gap.x * max(0, below.count - 1)
+            var x = left + (span - row) / 2
+            for child in below {
+                place(child, left: x, top: top + Self.window.h + Self.gap.y)
+                x += width(child) + Self.gap.x
+            }
+        }
+        let roots = members.filter { !keys.contains($0["parent"].string ?? "") }.sorted(by: byTitle)
+        var x = 0
+        for root in roots {
+            place(root, left: x, top: 0)
+            x += width(root) + Self.gap.x
+        }
+        return (places, max(0, x - Self.gap.x), height)
     }
 
+    /// The board as the worker lays it out: the Master's project on top,
+    /// centered over the other projects in one row beneath it, 16 columns
+    /// apart and 10 rows down; the owner's drags where they were dropped.
     func canvas() -> JSON {
         let windows = canvasWindows()
-        if Self.placed.isEmpty { tidy(windows) } else { placeNew(windows) }
-        let shown = windows.map(at)
+        let projects = projectOrder(windows)
+        let master = projects.first == Self.masterProject ? Self.masterProject : nil
+        let trees = Dictionary(uniqueKeysWithValues: projects.map { project in
+            (project, arrange(windows.filter { $0["project"].string == project }))
+        })
+        let row = projects.filter { $0 != master }
+        let rowWidth = row.map { trees[$0]!.w + 4 }.reduce(0, +) + Self.frameGap.x * max(0, row.count - 1)
+        let masterWidth = master.map { trees[$0]!.w + 4 } ?? 0
+        let middle = max(rowWidth, masterWidth) / 2
+        var origins: [String: (x: Int, y: Int)] = [:]
+        if let master { origins[master] = (middle - masterWidth / 2, 0) }
+        let rowTop = master.map { trees[$0]!.h + 4 + Self.frameGap.y } ?? 0
+        var x = middle - rowWidth / 2
+        for project in row {
+            origins[project] = (x, rowTop)
+            x += trees[project]!.w + 4 + Self.frameGap.x
+        }
+        let shown: [JSON] = windows.map { window in
+            guard case .object(var object) = window, let project = window["project"].string,
+                let origin = origins[project], let key = window["key"].string
+            else { return window }
+            let place = Self.placed[key] ?? trees[project].flatMap { tree in
+                tree.places[key].map { (origin.x + 2 + $0.x, origin.y + 3 + $0.y) }
+            } ?? (origin.x + 2, origin.y + 3)
+            object["x"] = .number(Double(place.x))
+            object["y"] = .number(Double(place.y))
+            object["w"] = .number(Double(Self.window.w))
+            object["h"] = .number(Double(Self.window.h))
+            return .object(object)
+        }
         return [
             "as_of_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()), "windows": .array(shown),
-            "frames": .array(projectOrder(shown).map { project in frame(project, shown.filter { $0["project"].string == project }) }),
+            "frames": .array(projects.enumerated().map { index, project in
+                frame(
+                    project, shown.filter { $0["project"].string == project },
+                    color: Self.colorOrder[index % Self.colorOrder.count], parent: project == master ? nil : master)
+            }),
         ]
     }
 
