@@ -936,7 +936,14 @@ mod tests {
                 .contains("cwd must be an existing absolute directory")
         );
         drop(guard);
-        assert!(ResumeGuard::at(dir.path(), "thread").is_ok());
+        // A child another test spawns holds a copy of the lock until it execs.
+        let reacquired = (0..200).any(|_| {
+            ResumeGuard::at(dir.path(), "thread").is_ok() || {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                false
+            }
+        });
+        assert!(reacquired);
     }
 
     #[test]
