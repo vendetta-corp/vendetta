@@ -2538,8 +2538,8 @@ test("dragging a frame by its header moves all its windows together, and its lin
   // Where each of its windows is, in cells, as the board draws them.
   const start: Record<string, [number, number]> = Object.fromEntries(
     await page
-      .locator('.canvas-window[data-window^="k-t"]')
-      .evaluateAll((all) => all.map((el) => [(el as HTMLElement).dataset.window!, [parseFloat((el as HTMLElement).style.left) / 8, parseFloat((el as HTMLElement).style.top) / 16]])),
+      .locator('.canvas-window[data-window^="k-t"], .canvas-note')
+      .evaluateAll((all) => all.map((el) => [(el as HTMLElement).dataset.window ?? (el as HTMLElement).dataset.note!, [parseFloat((el as HTMLElement).style.left) / 8, parseFloat((el as HTMLElement).style.top) / 16]])),
   );
   const line = page.locator('[data-tree="hub>muxscope"]');
   const lineWas = (await line.boundingBox())!;
@@ -2553,8 +2553,8 @@ test("dragging a frame by its header moves all its windows together, and its lin
   await page.mouse.up();
   await expect.poll(() => moves.length).toBe(1);
   const sent = moves[0].moves as { key: string; x: number; y: number }[];
-  // Its ended window moves with the rest.
-  expect(sent.map((m) => m.key).sort()).toEqual(["k-t1", "k-t2", "k-t3", "k-t6", "k-t8"]);
+  // Its ended window and its schedule's note move with the rest.
+  expect(sent.map((m) => m.key).sort()).toEqual(["k-t1", "k-t2", "k-t3", "k-t6", "k-t8", "note:daily-health-check:muxscope"]);
   const shift = sent[0].x - start[sent[0].key][0];
   expect(shift).toBeGreaterThan(20);
   for (const m of sent) expect([m.x - start[m.key][0], m.y]).toEqual([shift, start[m.key][1]]);
@@ -3168,7 +3168,7 @@ test("an ended agent that started a live one shows dimmed with its last exchange
   await ended.locator(".canvas-window__title").click({ button: "right" });
   await expect(page.getByRole("menuitem")).toHaveText(["Open chat", "Resume"]);
   await page.keyboard.press("Escape");
-  await ended.locator(".canvas-window__body").click();
+  // The right-click selected it, which shows its big buttons.
   await expect(ended).toHaveClass(/is-selected/);
   await expect(ended.locator(".canvas-big__button")).toHaveText(["Open chat", "Resume"]);
   await page.waitForTimeout(600);
@@ -3221,6 +3221,46 @@ test("a toolbar toggle shows every recent ended agent too, kept for this browser
   await expect(coach).toHaveCount(0);
   await expect(canvasWindow(page, "Health check")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("muxscope.canvasExited"))).toBe("false");
+});
+
+test("a schedule that started agents shows as a note above them, joined to them, that drags and opens the schedule", async ({ page }) => {
+  const moves = agentsSent(page, "canvas_move");
+  await open(page);
+  await sized(page);
+  const note = page.locator('[data-note="note:daily-health-check:muxscope"]');
+  await expect(note.locator(".canvas-note__title")).toHaveText("daily-health-check");
+  await expect(note.locator(".canvas-note__detail")).toHaveText("Check the cluster and report anything unusual.");
+  // In its frame's color, above the ended agent it started, with a line to it.
+  const colorOf = (target: ReturnType<Page["locator"]>) => target.evaluate((el) => getComputedStyle(el).getPropertyValue("--project").trim());
+  expect(await colorOf(note)).toBe(await colorOf(page.locator('.canvas-frame[data-project="muxscope"]')));
+  const ended = canvasWindow(page, "Health check");
+  expect((await note.boundingBox())!.y).toBeLessThan((await ended.boundingBox())!.y);
+  await expect(page.locator('[data-edge="note:daily-health-check:muxscope>k-t8"]')).toHaveCount(1);
+  // A right-click or a held press offers its schedule.
+  await note.click({ button: "right" });
+  await expect(page.getByRole("menuitem")).toHaveText(["Open schedule"]);
+  await page.keyboard.press("Escape");
+  const at = middle((await note.boundingBox())!);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await expect(page.getByRole("menuitem", { name: "Open schedule" })).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/#\/$/);
+  // It drags like a window.
+  await dragBy(page, note, 0, -30);
+  await expect.poll(() => moves.length).toBe(1);
+  expect(moves[0].moves.map((m: { key: string }) => m.key)).toEqual(["note:daily-health-check:muxscope"]);
+  // A click opens the schedule; back from it, the board is as it was.
+  await page.waitForTimeout(600);
+  const camera = await page.locator(".canvas__board").getAttribute("style");
+  await note.click();
+  await expect(page).toHaveURL(/#\/schedule\/daily-health-check$/);
+  await expect(page.getByRole("main").getByText("Check the cluster and report anything unusual.").first()).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(note).toBeVisible();
+  expect(await page.locator(".canvas__board").getAttribute("style")).toBe(camera);
 });
 
 test("shows the plan's limits for Master, then for the selected agent, and opens its usage", async ({ page }) => {

@@ -639,7 +639,19 @@ const MASTER_PROJECT = "hub";
 /** A live agent without an app chat yet: a process before its provider names a conversation. */
 const chatless: J[] = [{ key: "proc-b1-48211-7731", title: "aider", provider: "aider", project: "dot", state: "running", detail: "", updated_ms: now - 4 * minute, conversation_key: "", terminal: true }];
 /** Which window launched which, by key. */
-const parents: Record<string, string> = { "k-t1": "k-master", "k-t4": "k-master", "k-t7": "k-master", "k-t6": "k-t1", "proc-b1-48211-7731": "k-t1", "k-t3": "k-t8" };
+const parents: Record<string, string> = { "k-t1": "k-master", "k-t4": "k-master", "k-t7": "k-master", "k-t6": "k-t1", "proc-b1-48211-7731": "k-t1", "k-t3": "k-t8", "k-t8": "note:daily-health-check:muxscope" };
+/** Notes are 80 columns by 6 rows. */
+const NOTE_H = 6;
+
+/** A note for each schedule that started a window on the board, in that window's project; its windows' parent is its key. */
+function scheduleNotes(windows: J[]): J[] {
+  const keys = new Set<string>(windows.map((w) => w.parent).filter((key) => typeof key === "string" && key.startsWith("note:")));
+  return [...keys].map((key) => {
+    const [, id, project] = key.split(":");
+    const record = schedules.find((r) => r.schedule.id === id);
+    return { key, kind: "schedule", id, title: id, detail: record ? String(record.schedule.prompt).split("\n")[0] : "This schedule was removed.", project, state: "note", note: true, rows: NOTE_H };
+  });
+}
 /** What ended conversations without a chat last said, as their windows show it. */
 const endedPeeks: Record<string, J[]> = {
   "k-coach": [
@@ -756,7 +768,7 @@ function canvasWindows(exited = false): J[] {
 
 function frameOf(project: string, windows: J[]): J {
   const urgency = (s: string) => (s === "question" || s === "approval" ? 0 : s === "running" || s === "starting" ? 1 : s === "idle" ? 2 : 3);
-  const best = Math.min(...windows.map((w) => urgency(w.state)));
+  const best = Math.min(3, ...windows.filter((w) => !w.note).map((w) => urgency(w.state)));
   const left = Math.min(...windows.map((w) => w.x));
   const top = Math.min(...windows.map((w) => w.y));
   const right = Math.max(...windows.map((w) => w.x + w.w));
@@ -773,7 +785,7 @@ type Block = { w: number; h: number; at: Record<string, { x: number; y: number }
 
 /** A window over the windows its agent launched in its project, centered over them, and theirs under them in turn. */
 function branch(window: J, children: Map<string, J[]>, heights: Map<string, number>): Block {
-  const tall = heights.get(window.key) ?? WIN_H;
+  const tall = window.rows ?? heights.get(window.key) ?? WIN_H;
   const kids = (children.get(window.key) ?? []).map((child) => branch(child, children, heights));
   if (!kids.length) return { w: WIN_W, h: tall, at: { [window.key]: { x: 0, y: 0 } } };
   const width = kids.reduce((n, k) => n + k.w, 0) + GAP_X * (kids.length - 1);
@@ -878,7 +890,7 @@ const byDrag = (a: string, b: string) => (dragged[a] ?? 0) - (dragged[b] ?? 0);
  */
 function board(windows: J[], heights: Map<string, number>): J[] {
   const base = layout(windows, heights);
-  const shown = windows.map((w) => ({ ...w, ...placedAt(w, base), h: heights.get(w.key) ?? WIN_H }));
+  const shown = windows.map((w) => ({ ...w, ...placedAt(w, base), h: w.rows ?? heights.get(w.key) ?? WIN_H }));
   const projects = [...new Set(shown.map((w) => w.project))].sort((a, b) => Number(b === MASTER_PROJECT) - Number(a === MASTER_PROJECT) || byName(a, b));
   for (const project of projects) {
     const members = shown.filter((w) => w.project === project).sort((a, b) => byDrag(a.key, b.key));
@@ -921,7 +933,8 @@ function placedAt(w: J, base: Record<string, { x: number; y: number }>) {
  * window's own.
  */
 function move(moves: { key: string; x: number; y: number }[], args: J) {
-  const windows = canvasWindows(args?.exited === true);
+  const onBoard = canvasWindows(args?.exited === true);
+  const windows = [...onBoard, ...scheduleNotes(onBoard)];
   const shown = new Map(board(windows, heightsOf(args?.sizes)).map((w) => [w.key, w]));
   const live = moves.filter((m) => shown.has(m.key));
   const projects = new Set(live.map((m) => shown.get(m.key)!.project));
@@ -951,14 +964,17 @@ function tidy() {
 }
 
 function canvas(args?: J): J {
-  const windows = canvasWindows(args?.exited === true);
-  const shown = board(windows, heightsOf(args?.sizes));
+  const live = canvasWindows(args?.exited === true);
+  const items = board([...live, ...scheduleNotes(live)], heightsOf(args?.sizes));
+  const shown = items.filter((w) => !w.note);
   const projects = [...new Set(shown.map((w) => w.project))].sort((a, b) => Number(b === MASTER_PROJECT) - Number(a === MASTER_PROJECT) || byName(a, b));
   colorProjects(projects);
   return {
     as_of_ms: Date.now(),
     windows: shown,
-    frames: projects.map((p) => ({ ...frameOf(p, shown.filter((w) => w.project === p)), color: colors[p], ...(p !== MASTER_PROJECT && { parent: MASTER_PROJECT }) })),
+    // A frame holds its notes too.
+    frames: projects.map((p) => ({ ...frameOf(p, items.filter((w) => w.project === p)), color: colors[p], ...(p !== MASTER_PROJECT && { parent: MASTER_PROJECT }) })),
+    notes: items.filter((w) => w.note).map(({ key, kind, id, title, detail, project, x, y, w, h }) => ({ key, kind, id, title, detail, project, x, y, w, h })),
   };
 }
 

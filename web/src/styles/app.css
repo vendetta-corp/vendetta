@@ -4671,6 +4671,54 @@ html.on-canvas body,
 .canvas-window__bar .avatar .state-dot {
   box-shadow: 0 0 0 1.5px var(--color-paper-2);
 }
+/* A schedule's note: a card in its project's color, above the agents it started; a click opens the schedule. */
+.canvas-note {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 18px;
+  border: 1.5px solid var(--project);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--project) 9%, var(--color-paper-2));
+  box-shadow: var(--shadow-card);
+  color: var(--color-ink);
+  cursor: pointer;
+  overflow: clip;
+}
+.canvas-note:hover {
+  background: color-mix(in oklab, var(--project) 15%, var(--color-paper-2));
+}
+.canvas-note:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.canvas-note__icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  color: var(--project);
+}
+.canvas-note__text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.canvas-note__title {
+  overflow: clip;
+  color: var(--project);
+  font: 600 19px / 1.25 var(--font-outlier);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-note__detail {
+  overflow: clip;
+  color: var(--color-ink-2);
+  font-size: 17px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* An ended conversation: dimmed, with no screen; its big buttons stay clear. */
 .canvas-window.is-ended {
   border-style: dashed;
