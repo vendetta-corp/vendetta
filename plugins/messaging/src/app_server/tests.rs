@@ -1425,7 +1425,8 @@ fn the_canvas_and_its_screens_reach_the_app_without_terminal_handles() {
     write(
         &mut socket,
         json!({"type":"agents","request":"m","action":"canvas_move",
-               "args":{"moves":[{"key":"conv-lead","x":-40,"y":12,"extra":1}]}}),
+               "args":{"moves":[{"key":"conv-lead","x":-40,"y":12,"extra":1}],
+                       "sizes":[{"key":"conv-lead","h":40}]}}),
     );
     assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
     write(
@@ -1473,7 +1474,7 @@ fn the_canvas_and_its_screens_reach_the_app_without_terminal_handles() {
         .unwrap();
     assert_eq!(
         moved.1,
-        json!({"moves":[{"key":"conv-lead","x":-40,"y":12}]})
+        json!({"moves":[{"key":"conv-lead","x":-40,"y":12}],"sizes":[{"key":"conv-lead","h":40}]})
     );
     assert!(calls.iter().any(|(method, _)| method == "canvas_tidy"));
 }

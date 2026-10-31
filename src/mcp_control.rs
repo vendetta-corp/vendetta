@@ -114,6 +114,22 @@ pub struct Control {
 #[serde(deny_unknown_fields)]
 struct CanvasMoves {
     moves: Vec<crate::canvas::Move>,
+    #[serde(default)]
+    sizes: Vec<crate::canvas::Size>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CanvasSizes {
+    #[serde(default)]
+    sizes: Vec<crate::canvas::Size>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CanvasColor {
+    project: String,
+    color: u32,
 }
 
 #[derive(Deserialize)]
@@ -1798,7 +1814,8 @@ impl Control {
             // window in its project's frame, where the owner left it.
             "canvas" => {
                 self.require_owner(name)?;
-                empty(&arguments)?;
+                let args: CanvasSizes = serde_json::from_value(arguments)?;
+                let heights = crate::canvas::heights(&args.sizes)?;
                 let (mut windows, members, master) = self.canvas_windows()?;
                 self.peek([&mut windows]);
                 let Value::Array(windows) = windows else {
@@ -1808,17 +1825,20 @@ impl Control {
                     windows,
                     &members,
                     &master,
+                    &heights,
                     chrono::Utc::now().timestamp_millis(),
                 )
             }
             "canvas_move" => {
                 self.require_owner(name)?;
                 let args: CanvasMoves = serde_json::from_value(arguments)?;
+                let heights = crate::canvas::heights(&args.sizes)?;
                 let (_, members, master) = self.canvas_windows()?;
                 crate::canvas::r#move(
                     &args.moves,
                     &members,
                     &master,
+                    &heights,
                     chrono::Utc::now().timestamp_millis(),
                 )?;
                 Ok(json!({}))
@@ -1828,6 +1848,18 @@ impl Control {
                 empty(&arguments)?;
                 let (_, members, _) = self.canvas_windows()?;
                 crate::canvas::tidy(&members, chrono::Utc::now().timestamp_millis())?;
+                Ok(json!({}))
+            }
+            "canvas_color" => {
+                self.require_owner(name)?;
+                let args: CanvasColor = serde_json::from_value(arguments)?;
+                let (_, members, _) = self.canvas_windows()?;
+                crate::canvas::recolor(
+                    &args.project,
+                    args.color,
+                    &members,
+                    chrono::Utc::now().timestamp_millis(),
+                )?;
                 Ok(json!({}))
             }
             // Untrusted terminal output, for clients that draw it themselves.
