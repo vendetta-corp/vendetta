@@ -1,6 +1,7 @@
 import MuxscopeKit
 import PhotosUI
 import SwiftUI
+import UIKit
 
 struct TopicListView: View {
     @Environment(AppModel.self) private var model
@@ -465,19 +466,85 @@ struct ChatListRow: View {
     }
 }
 
+/// A chat's action chosen from a menu drawn elsewhere, as the board's own
+/// long-press menu, for `ChatActions` to carry out the way its own menu does.
+struct ChatActionRequest: Equatable {
+    let id = UUID()
+    var action: ChatAction
+}
+
+extension ChatAction {
+    var title: String {
+        switch self {
+        case .interrupt: "Interrupt"
+        case .voiceNote: "Send Voice Note"
+        case .pin: "Pin"
+        case .unpin: "Unpin"
+        case .status: "Check Status"
+        case .terminal: "View Terminal"
+        case .rename: "Rename…"
+        case .picture: "Change Picture…"
+        case .stop: "Stop Agent"
+        case .delete: "Delete Agent…"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .interrupt: "hand.raised"
+        case .voiceNote: "mic"
+        case .pin: "pin"
+        case .unpin: "pin.slash"
+        case .status: "info.circle"
+        case .terminal: "apple.terminal"
+        case .rename: "pencil"
+        case .picture: "face.smiling"
+        case .stop: "stop.circle"
+        case .delete: "trash"
+        }
+    }
+
+    /// A chat's menu as UIKit shows it: the same sections, items, and guards
+    /// as `ChatActions`, each choice handed to `choose`.
+    @MainActor
+    static func uiMenu(
+        for topic: Topic, title: String, interrupt: Bool, pinned: Bool, interrupting: Bool,
+        choose: @escaping (ChatAction) -> Void
+    ) -> UIMenu {
+        UIMenu(
+            title: title,
+            children: menu(for: topic, interrupt: interrupt, pinned: pinned).map { section in
+                UIMenu(
+                    options: .displayInline,
+                    children: section.map { action in
+                        var attributes: UIMenuElement.Attributes = action.destructive ? [.destructive] : []
+                        if !enabled(action, topic: topic, interrupting: interrupting) { attributes.insert(.disabled) }
+                        return UIAction(title: action.title, image: UIImage(systemName: action.symbol), attributes: attributes) { _ in
+                            choose(action)
+                        }
+                    })
+            })
+    }
+}
+
 /// A chat's actions wherever it is listed: swipe left to delete, stop, pin, or
 /// record a voice note, right to mark read, and the same in its context menu.
-/// With `menu`, the content is instead a button that opens the same actions.
-/// `interrupt` puts Interrupt first, where the agent's terminal shows.
-/// `stop` asks before stopping.
+/// As a `.menu`, the content is instead a button that opens the same actions;
+/// as `.requests`, the content is left alone and carries out the actions
+/// `request` names, chosen from a menu drawn elsewhere. `interrupt` puts
+/// Interrupt first, where the agent's terminal shows. `stop` asks before stopping.
 struct ChatActions: ViewModifier {
+    enum Placement { case row, menu, requests }
+
     @Environment(AppModel.self) private var model
     @Environment(AudioPlayback.self) private var playback
     var topic: Topic
     var title: String
     var stop: (Topic) -> Void
     var interrupt = false
-    var menu = false
+    var placement = Placement.row
+    /// With `.requests`, the action to carry out; it is cleared as it starts, so it never runs twice.
+    var request: Binding<ChatActionRequest?>? = nil
     @State private var deleting = false
     @State private var renaming = false
     @State private var picturing = false
@@ -486,11 +553,16 @@ struct ChatActions: ViewModifier {
 
     func body(content: Content) -> some View {
         Group {
-            if menu {
-                Menu { items } label: { content }
-            } else {
-                row(content)
+            switch placement {
+            case .row: row(content)
+            case .menu: Menu { items } label: { content }
+            case .requests: content
             }
+        }
+        .onChange(of: request?.wrappedValue?.id, initial: true) {
+            guard let chosen = request?.wrappedValue else { return }
+            request?.wrappedValue = nil
+            perform(chosen.action)
         }
         .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Ask to Delete", role: .destructive) {
@@ -557,29 +629,34 @@ struct ChatActions: ViewModifier {
             }
     }
 
+    /// The shared list: Interrupt first where the terminal shows, so it never moves.
     @ViewBuilder private var items: some View {
-        if interrupt {
-            // First, so it never moves; only a running turn can end.
-            Button { Task { await model.interrupt(topic: topic.id) } } label: {
-                Label("Interrupt", systemImage: "hand.raised")
+        let sections = ChatAction.menu(for: topic, interrupt: interrupt, pinned: model.pins.pinned(chat: topic.id))
+        ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
+            if index > 0 { Divider() }
+            ForEach(section, id: \.self) { action in
+                Button(role: action.destructive ? .destructive : nil) { perform(action) } label: {
+                    Label(action.title, systemImage: action.symbol)
+                }
+                .disabled(!ChatAction.enabled(action, topic: topic, interrupting: model.interrupting.contains(topic.id)))
             }
-            .disabled(topic.state != .running || model.interrupting.contains(topic.id))
-            Divider()
         }
-        Button { recording = true } label: { Label("Send Voice Note", systemImage: "mic") }
-        Button { model.updatePins { $0.toggle(chat: topic.id) } } label: {
-            model.pins.pinned(chat: topic.id) ? Label("Unpin", systemImage: "pin.slash") : Label("Pin", systemImage: "pin")
-        }
-        QuickActions(topic: topic.id, state: topic.state)
-        if !topic.master {
-            Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
-        }
-        Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
-        if topic.state != .exited {
-            Button(role: .destructive) { stop(topic) } label: { Label("Stop Agent", systemImage: "stop.circle") }
-        }
-        if !topic.master {
-            Button(role: .destructive) { deleting = true } label: { Label("Delete Agent…", systemImage: "trash") }
+    }
+
+    /// Carries out a chosen action; stopping and deleting ask first.
+    private func perform(_ action: ChatAction) {
+        switch action {
+        case .interrupt:
+            guard ChatAction.enabled(.interrupt, topic: topic, interrupting: model.interrupting.contains(topic.id)) else { return }
+            Task { await model.interrupt(topic: topic.id) }
+        case .voiceNote: recording = true
+        case .pin, .unpin: model.updatePins { $0.toggle(chat: topic.id) }
+        case .status: model.inspect(.status, topic: topic.id)
+        case .terminal: model.inspect(.terminal, topic: topic.id)
+        case .rename: renaming = true
+        case .picture: picturing = true
+        case .stop: stop(topic)
+        case .delete: deleting = true
         }
     }
 }

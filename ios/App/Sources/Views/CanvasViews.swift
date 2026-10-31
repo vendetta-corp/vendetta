@@ -156,6 +156,9 @@ struct BoardSurface: View {
     @State private var confirmTidy = false
     @State private var tidying = false
     @State private var stopping: Topic?
+    /// The chat whose long-press menu was last used, and the action chosen there.
+    @State private var acting: String?
+    @State private var request: ChatActionRequest?
 
     /// Room the toolbar keeps at the bottom when the board fits.
     static let toolbarRoom = 64.0
@@ -244,6 +247,18 @@ struct BoardSurface: View {
                     await model.readScreens(topics)
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+        // What a window's long-press menu chose, carried out as its ⋯ menu would.
+        .background {
+            if let id = acting, let topic = model.state.topics[id] {
+                Color.clear
+                    .modifier(
+                        ChatActions(
+                            topic: topic, title: topic.master ? "Master" : topic.title, stop: { stopping = $0 },
+                            interrupt: true, placement: .requests, request: $request)
+                    )
+                    .id(id)
             }
         }
         .confirmationDialog("Tidy the board?", isPresented: $confirmTidy, titleVisibility: .visible) {
@@ -428,7 +443,29 @@ struct BoardSurface: View {
                     if !project.isEmpty { model.push(.project(project)) }
                 case .board: break
                 }
-            })
+            },
+            menu: { point in menu(at: point, board) })
+    }
+
+    /// A window's actions where the owner presses and holds: those of its ⋯
+    /// menu, for a window with a chat; nothing on a header or the board.
+    /// Holding a window selects it once its menu closes.
+    private func menu(at point: CGPoint, _ board: Board) -> BoardTouches.Menu? {
+        guard let current,
+            let window = CanvasLayout.window(
+                at: CanvasPoint(x: point.x, y: point.y), canvas: board, camera: current, labels: labels(board, camera: current)),
+            let id = window.topic, let topic = model.state.topics[id]
+        else { return nil }
+        let menu = ChatAction.uiMenu(
+            for: topic, title: topic.master ? "Master" : topic.title, interrupt: true, pinned: model.pins.pinned(chat: id),
+            interrupting: model.interrupting.contains(id)
+        ) { action in
+            acting = id
+            request = ChatActionRequest(action: action)
+        }
+        return BoardTouches.Menu(
+            key: window.key, rect: CGRect(current.toScreen(window.cells.points)), corner: min(10, max(3, 10 * current.zoom)),
+            menu: menu, closed: { selected = window.key })
     }
 
     // MARK: Changes
@@ -825,7 +862,7 @@ struct CanvasWindowView: View, Equatable {
             .contentShape(Rectangle())
         if let topic {
             glyph
-                .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, menu: true))
+                .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, placement: .menu))
                 .accessibilityLabel("Actions for \(title)")
                 .accessibilityIdentifier("canvas-menu-\(window.key)")
         }
@@ -1071,7 +1108,7 @@ struct CanvasPrompt: View {
                         .foregroundStyle(Color.app)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
-                        .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, menu: true))
+                        .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, placement: .menu))
                         .accessibilityLabel("Actions for \(title)")
                         .accessibilityIdentifier("canvas-prompt-actions")
                 }
@@ -1136,6 +1173,19 @@ struct BoardTouches: UIViewRepresentable {
         var tapped: (CGPoint) -> Void
         /// A second tap soon after the first, near it.
         var doubleTapped: (CGPoint) -> Void
+        /// The menu a long press here opens, if it is on a window with a chat.
+        var menu: (CGPoint) -> Menu?
+    }
+
+    /// A window's actions, opened by pressing and holding it.
+    struct Menu {
+        var key: String
+        /// The window on screen, which lifts while its menu shows.
+        var rect: CGRect
+        var corner: CGFloat
+        var menu: UIMenu
+        /// Called once the menu has closed.
+        var closed: () -> Void
     }
 
     var handler: Handler
@@ -1148,8 +1198,11 @@ struct BoardTouches: UIViewRepresentable {
         view.handler = handler
     }
 
-    final class TouchView: UIView, UIGestureRecognizerDelegate {
+    final class TouchView: UIView, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
         var handler: Handler
+        /// The window whose menu was asked for, and whether it shows now.
+        private var shown: Menu?
+        private var showing = false
         private let pan = UIPanGestureRecognizer()
         private let pinch = UIPinchGestureRecognizer()
         private let tap = UITapGestureRecognizer()
@@ -1173,6 +1226,8 @@ struct BoardTouches: UIViewRepresentable {
                 recognizer.delegate = self
                 addGestureRecognizer(recognizer)
             }
+            // Pressing and holding a window, or a secondary click, opens its actions.
+            addInteraction(UIContextMenuInteraction(delegate: self))
         }
 
         required init?(coder: NSCoder) { fatalError("not used") }
@@ -1230,8 +1285,9 @@ struct BoardTouches: UIViewRepresentable {
         }
 
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            // Never a pan while two fingers pinch.
+            // Never a pan while two fingers pinch, and nothing moves the board while a window's menu shows.
             if recognizer === pan, pinch.state == .began || pinch.state == .changed { return false }
+            if showing, [pan, pinch, tap].contains(where: { $0 === recognizer }) { return false }
             return super.gestureRecognizerShouldBegin(recognizer)
         }
 
@@ -1260,7 +1316,74 @@ struct BoardTouches: UIViewRepresentable {
             _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
             // Taps and the pinch never wait on one another; the pan gives way to the pinch above.
-            true
+            // A window's menu is never shown while a pan, drag, or tap goes on, nor they while it shows.
+            other.view !== self || [pan, pinch, tap].contains { $0 === other }
+        }
+
+        // MARK: A window's menu
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            // A press that became a pan, a drag, or a pinch stays one.
+            for recognizer in [pan, pinch] as [UIGestureRecognizer] where recognizer.state == .began || recognizer.state == .changed {
+                return nil
+            }
+            guard let target = handler.menu(location) else { return nil }
+            shown = target
+            return UIContextMenuConfiguration(identifier: target.key as NSString, previewProvider: nil) { _ in target.menu }
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+            highlightPreviewForItemWithIdentifier identifier: any NSCopying
+        ) -> UITargetedPreview? {
+            preview()
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+            dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+        ) -> UITargetedPreview? {
+            preview()
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+            animator: (any UIContextMenuInteractionAnimating)?
+        ) {
+            // Once the menu is up, moving the finger never drags the window or pans the board.
+            showing = true
+            for recognizer in [pan, pinch] as [UIGestureRecognizer] {
+                recognizer.isEnabled = false
+                recognizer.isEnabled = true
+            }
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+            animator: (any UIContextMenuInteractionAnimating)?
+        ) {
+            showing = false
+            guard let target = shown else { return }
+            shown = nil
+            if let animator { animator.addCompletion { target.closed() } } else { target.closed() }
+        }
+
+        /// The pressed window, lifted as it is on screen, rounded like it.
+        private func preview() -> UITargetedPreview? {
+            guard let target = shown else { return nil }
+            let rect = target.rect.intersection(bounds)
+            guard !rect.isNull, rect.width >= 1, rect.height >= 1 else { return nil }
+            let view = window.flatMap {
+                $0.resizableSnapshotView(from: convert(rect, to: $0), afterScreenUpdates: false, withCapInsets: .zero)
+            } ?? UIView()
+            view.frame = CGRect(origin: .zero, size: rect.size)
+            let parameters = UIPreviewParameters()
+            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: target.corner)
+            parameters.backgroundColor = .clear
+            return UITargetedPreview(
+                view: view, parameters: parameters, target: UIPreviewTarget(container: self, center: CGPoint(x: rect.midX, y: rect.midY)))
         }
     }
 }

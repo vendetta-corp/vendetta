@@ -573,6 +573,19 @@ public enum CanvasLayout {
     }
 }
 
+extension CanvasLayout {
+    /// The window a press at this point is on, title bar, menu, or screen;
+    /// none on a frame's header or the board.
+    public static func window(
+        at point: CanvasPoint, canvas: Board, camera: CanvasCamera, labels: [(project: String, rect: CanvasRect)]
+    ) -> WireCanvasWindow? {
+        switch hit(point, canvas: canvas, camera: camera, labels: labels) {
+        case .bar(let key), .body(let key), .menu(let key): canvas.windows.first { $0.key == key }
+        case .label, .board: nil
+        }
+    }
+}
+
 public enum CanvasHit: Equatable, Sendable {
     /// A frame's header, by project: dragging it moves the frame.
     case label(String)
