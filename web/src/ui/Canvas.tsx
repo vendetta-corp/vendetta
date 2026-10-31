@@ -20,6 +20,7 @@ import {
   type Size,
   type View,
   ZOOM_STEP,
+  bigButtons,
   cellDelta,
   centreOn,
   change,
@@ -214,6 +215,13 @@ function Board({ canvas }: { canvas: Canvas }) {
   // Back from a chat, the board is as it was; otherwise a view the owner made is kept for this browser, or everything shows.
   const [view, setViewState] = useState<View | undefined>(() => store.canvasView ?? readLocal<View | undefined>("canvasView", undefined));
   const [selected, setSelected] = useState<string | undefined>(() => store.canvasSelected);
+  /** Where the selected window was clicked, in board pixels down the board. */
+  const [tap, setTap] = useState<{ key: string; y: number }>();
+  /** Selects a window, remembering where it was clicked, if it was. */
+  const select = useCallback((key?: string, y?: number) => {
+    setSelected(key);
+    setTap(key && y !== undefined ? { key, y } : undefined);
+  }, []);
   useEffect(() => {
     store.canvasView = view;
   }, [view]);
@@ -337,19 +345,22 @@ function Board({ canvas }: { canvas: Canvas }) {
   };
 
   /** Selects a window and opens its actions menu at a point on screen, as its ⋯ button would. */
-  const openMenu = useCallback((key: string, at: Point) => {
-    setSelected(key);
-    setMenu({ key, at });
-  }, []);
+  const openMenu = useCallback(
+    (key: string, at: Point) => {
+      select(key);
+      setMenu({ key, at });
+    },
+    [select],
+  );
   const menuOpened = useCallback(() => setMenu(undefined), []);
   /** Drags windows by their title bar, or a frame by its header: whole cells, saved on the drop; a title bar held still opens its window's menu. */
   const grab = useCallback(
-    (event: React.PointerEvent, keys: string[], select?: string) => {
+    (event: React.PointerEvent, keys: string[], selecting?: string) => {
       if (event.button !== 0 || !within(event) || (event.target as HTMLElement).closest("button")) return;
       event.stopPropagation();
       const zoom = latest.current.view?.zoom ?? 1;
       // Held still on a window's title bar, the press opens its menu instead of moving it.
-      const menuFor = select && menuButton(event.currentTarget) ? select : undefined;
+      const menuFor = selecting && menuButton(event.currentTarget) ? selecting : undefined;
       press(event, {
         move: (dx, dy) => {
           const d = cellDelta(dx, dy, zoom);
@@ -357,7 +368,7 @@ function Board({ canvas }: { canvas: Canvas }) {
         },
         end: (dx, dy, moved) => {
           setDrag(undefined);
-          if (select) setSelected(select);
+          if (selecting) select(selecting);
           const d = cellDelta(dx, dy, zoom);
           if (!moved || (!d.x && !d.y)) return;
           const set = new Set(keys);
@@ -366,7 +377,7 @@ function Board({ canvas }: { canvas: Canvas }) {
         hold: menuFor ? (at) => openMenu(menuFor, at) : undefined,
       });
     },
-    [commit, openMenu],
+    [commit, openMenu, select],
   );
   const grabWindow = useCallback((event: React.PointerEvent, key: string) => grab(event, [key], key), [grab]);
   const grabFrame = useCallback(
@@ -392,9 +403,12 @@ function Board({ canvas }: { canvas: Canvas }) {
     if (target.closest(".canvas__overlay, [data-handle], button:not([data-quick]), a, textarea, input")) return;
     const key = target.closest<HTMLElement>("[data-window]")?.dataset.window;
     const from = view;
+    // Where on the board it was pressed, so a tall window's big buttons show there.
+    const top = viewport.current?.getBoundingClientRect().top ?? 0;
+    const at = (event.clientY - top - from.y) / from.zoom;
     press(event, {
       move: (dx, dy) => setView({ ...from, x: from.x + dx, y: from.y + dy }),
-      end: (_dx, _dy, moved) => !moved && setSelected(key),
+      end: (_dx, _dy, moved) => !moved && select(key, at),
       hold: key && menuButton(target) ? (at) => openMenu(key, at) : undefined,
     });
   };
@@ -492,6 +506,7 @@ function Board({ canvas }: { canvas: Canvas }) {
             palette={palette}
             advance={advance}
             mode={mode}
+            tapY={tap?.key === w.key ? tap.y : undefined}
             menu={menu?.key === w.key ? menu : undefined}
             onGrab={grabWindow}
             onOpen={open}
@@ -613,6 +628,8 @@ type WindowProps = {
   advance: number;
   /** Whether it shows its chat or its terminal. */
   mode: CanvasMode;
+  /** Where it was clicked, in board pixels down the board, if it was. */
+  tapY?: number;
   /** Its actions menu, asked to open. */
   menu?: MenuRequest;
   onGrab: (event: React.PointerEvent, key: string) => void;
@@ -642,7 +659,7 @@ function ChatWindow(props: WindowProps & { topic: Topic }) {
   return <WindowFrame {...props} actions={actions} />;
 }
 
-function WindowFrame({ window: w, selected, ring, palette, advance, mode, topic, actions, onGrab, onOpen, onMenu, onRows }: WindowProps & { topic?: Topic; actions?: ChatActions }) {
+function WindowFrame({ window: w, selected, ring, palette, advance, mode, tapY, topic, actions, onGrab, onOpen, onMenu, onRows }: WindowProps & { topic?: Topic; actions?: ChatActions }) {
   const busy = useApp((s) => !!w.topic && (s.stopping.has(w.topic) || s.interrupting.has(w.topic)));
   const rows = useCallback((count: number) => onRows(w.key, count), [onRows, w.key]);
   const state = topic && topic.state !== "exited" ? topic.state : w.state;
@@ -684,7 +701,7 @@ function WindowFrame({ window: w, selected, ring, palette, advance, mode, topic,
       <div className={cx("canvas-window__body", chat && "is-chat")}>
         {chat ? <ChatGlance topic={topic!} onRows={rows} /> : w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}
       </div>
-      {selected && actions && <BigButtons onOpen={() => onOpen(w)} onVoice={actions.record} />}
+      {selected && actions && <BigButtons place={bigButtons(r, tapY)} onOpen={() => onOpen(w)} onVoice={actions.record} />}
     </div>
   );
 }
@@ -692,8 +709,8 @@ function WindowFrame({ window: w, selected, ring, palette, advance, mode, topic,
 /** Within this long of the click that showed them, the big buttons take no click: it is a double click's second. */
 const DOUBLE_CLICK_MS = 500;
 
-/** The selected window's two big buttons over its halves: its chat on the left, a voice note to it on the right. */
-function BigButtons({ onOpen, onVoice }: { onOpen: () => void; onVoice: () => void }) {
+/** The selected window's two big buttons over its halves: its chat on the left, a voice note to it on the right; see-through, so its chat still reads. */
+function BigButtons({ place, onOpen, onVoice }: { place: { top: number; height: number }; onOpen: () => void; onVoice: () => void }) {
   const shown = useRef(performance.now());
   // A press on them pans the board; the click that ends a pan is not theirs.
   const down = useRef<Point>(undefined);
@@ -707,7 +724,7 @@ function BigButtons({ onOpen, onVoice }: { onOpen: () => void; onVoice: () => vo
     down.current = { x: event.clientX, y: event.clientY };
   };
   return (
-    <div className="canvas-big">
+    <div className="canvas-big" style={{ top: place.top, height: place.height }}>
       <button type="button" className="canvas-big__button" data-quick onPointerDown={pressed} onClick={guarded(onOpen)}>
         <MessageSquareText aria-hidden />
         <span>Open chat</span>

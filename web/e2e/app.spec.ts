@@ -3023,7 +3023,8 @@ test("a click on a window shows its two big buttons: its chat, back to the canva
   const right = (await voice.boundingBox())!;
   expect(left.x + left.width).toBeLessThan(body.x + body.width / 2 + 2);
   expect(right.x).toBeGreaterThan(body.x + body.width / 2 - 2);
-  expect(left.height).toBeGreaterThan(body.height / 2);
+  // A band as tall as a usual window's body, or its whole body when shorter.
+  expect(left.height).toBeGreaterThan(Math.min(body.height, 170) * 0.9);
   // The camera, the view, and the selection come back with the canvas.
   const camera = await page.locator(".canvas__board").getAttribute("style");
   await page.waitForTimeout(600);
@@ -3052,6 +3053,41 @@ test("a click on a window shows its two big buttons: its chat, back to the canva
   await canvasWindow(page, "aider").locator(".canvas-window__body").click();
   await expect(canvasWindow(page, "aider")).toHaveClass(/is-selected/);
   await expect(canvasWindow(page, "aider").getByRole("button", { name: "Open chat" })).toHaveCount(0);
+});
+
+test("a click in a window's chat shows its big buttons around the click, see-through so the chat still reads", async ({ page }) => {
+  await open(page, "#/", nearTop);
+  await sized(page);
+  const window = canvasWindow(page, "Checkout copy");
+  // On the reply's text, well down the tall window.
+  const paragraph = (await window.locator(".glance .message--agent p", { hasText: "Paragraph 6:" }).boundingBox())!;
+  const at = { x: paragraph.x + 30, y: paragraph.y + paragraph.height / 2 };
+  await page.mouse.click(at.x, at.y);
+  await expect(window).toHaveClass(/is-selected/);
+  const openChat = window.getByRole("button", { name: "Open chat" });
+  const voice = window.getByRole("button", { name: "Voice note" });
+  await expect(openChat).toBeVisible();
+  const left = (await openChat.boundingBox())!;
+  expect(left.y).toBeLessThan(at.y);
+  expect(left.y + left.height).toBeGreaterThan(at.y);
+  expect(left.height).toBeLessThan((await window.boundingBox())!.height / 2);
+  // Frosted at about half, so the reply under them still reads.
+  for (const button of [openChat, voice]) {
+    const alpha = await button.evaluate((el) => {
+      const color = getComputedStyle(el).backgroundColor;
+      const match = /\/\s*([\d.]+)\s*\)$/.exec(color) ?? /rgba\([^)]*,\s*([\d.]+)\)$/.exec(color);
+      return match ? Number(match[1]) : 1;
+    });
+    expect(alpha).toBeGreaterThanOrEqual(0.35);
+    expect(alpha).toBeLessThanOrEqual(0.55);
+  }
+  // A click on the title bar shows them at the top of the window instead.
+  await page.keyboard.press("Escape");
+  await expect(openChat).toHaveCount(0);
+  await window.locator(".canvas-window__title").click();
+  await expect(openChat).toBeVisible();
+  const body = (await window.locator(".canvas-window__body").boundingBox())!;
+  expect((await openChat.boundingBox())!.y).toBeLessThan(body.y + 20);
 });
 
 test("a double click opens the chat, and its second click never presses a big button", async ({ page }) => {
