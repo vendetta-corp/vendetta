@@ -116,6 +116,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
   const closeRecording = useCallback(() => setRecording(false), []);
+  const openRecording = useCallback(() => setRecording(true), []);
   /** Choosing the chat's picture. */
   const [picture, setPicture] = useState(false);
   const closePicture = useCallback(() => setPicture(false), []);
@@ -145,6 +146,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     onPointerDown: menu.fromHold,
     /** Opens the menu at a point on screen. */
     openAt: menu.openAt,
+    /** Records a voice note for the chat, as the menu's Send voice note does. */
+    record: openRecording,
     voice: (className: string) => (
       <button type="button" className={cx(className, "icon-button")} onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
         <Mic size={16} />
@@ -165,6 +168,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     ),
   };
 }
+
+export type ChatActions = ReturnType<typeof useChatActions>;
 
 export const TopicRow = memo(function TopicRow({
   topic,

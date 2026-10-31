@@ -26,7 +26,7 @@ import {
 import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
 import { type Overview, parseOverview } from "../kit/overview";
-import { type Canvas, type CanvasMove, type Point, parseCanvas } from "../kit/canvas";
+import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, canvasMode, parseCanvas } from "../kit/canvas";
 import { type Screen, parseScreens } from "../kit/screen";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import { type AgentInfo, parseAgentInfo } from "../kit/usage";
@@ -195,6 +195,11 @@ export class AppStore {
   canvasError?: string;
   /** Windows moved here that a reread has not shown yet, by key: drawn where they were dropped. */
   canvasMoves: ReadonlyMap<string, Point> = new Map();
+  /** Whether the canvas windows show their chats or their terminals; this browser's choice. */
+  canvasMode: CanvasMode = canvasMode(readLocal("canvasMode", "chat"));
+  /** Where the board was and which window was selected when it last showed, so coming back from a chat finds it as it was. */
+  canvasView?: View;
+  canvasSelected?: string;
   private canvasRead?: Promise<void>;
   private canvasStale = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
@@ -868,6 +873,12 @@ export class AppStore {
   setShowCurrentTools(value: boolean) {
     this.showCurrentTools = value;
     writeLocal("showCurrentTools", value);
+    this.changed();
+  }
+
+  setCanvasMode(mode: CanvasMode) {
+    this.canvasMode = mode;
+    writeLocal("canvasMode", mode);
     this.changed();
   }
 

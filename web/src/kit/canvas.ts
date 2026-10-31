@@ -2,7 +2,7 @@
 // the frames a tree under the Master's. The server lays it out in terminal
 // cells; the client draws it, moves it while the owner drags, and keeps the
 // owner's moves to undo.
-import { arr, bool, num, obj, str } from "./models";
+import { type Message, arr, bool, displayed, groupingImages, isBlank, isStatus, num, obj, str } from "./models";
 import { contrast } from "./screen";
 import type * as Wire from "./wire";
 
@@ -266,6 +266,43 @@ export function dotSpacing(zoom: number): number {
   let spacing = CELL_W * 3 * zoom;
   while (spacing < 14) spacing *= 2;
   return spacing;
+}
+
+// MARK: The chat view
+
+/** What every window shows: its agent's chat, or its terminal screen. */
+export type CanvasMode = "chat" | "terminal";
+
+/** A saved mode; the chat for anything else, as when nothing was saved. */
+export function canvasMode(value: unknown): CanvasMode {
+  return value === "terminal" ? "terminal" : "chat";
+}
+
+/** What a window shows of its chat. */
+export interface Glance {
+  /** The owner's newest message. */
+  owner?: Message;
+  /** The newest thing the agent showed since: a response, thinking, a question, or the final reply. */
+  agent?: Message;
+  /** While it runs, the turn's status and plan, for its working line. */
+  status?: Message;
+}
+
+/**
+ * A chat at a glance, as its own view shows the messages: the owner's newest
+ * message, the newest the agent showed after it (each response of a running
+ * turn on its own, thinking only while it shows), and while running the
+ * turn's status.
+ */
+export function glance(messages: readonly Message[], showThinking: boolean, running: boolean): Glance {
+  const expanded = messages.flatMap((m) => displayed(m, showThinking));
+  const shown = groupingImages(expanded.filter((m) => !isStatus(m)));
+  const ownerAt = shown.findLastIndex((m) => m.from === "owner");
+  return {
+    owner: ownerAt >= 0 ? shown[ownerAt] : undefined,
+    agent: shown.slice(ownerAt + 1).findLast((m) => m.from === "agent" && !isBlank(m)),
+    status: running ? expanded.findLast(isStatus) : undefined,
+  };
 }
 
 // MARK: Screens

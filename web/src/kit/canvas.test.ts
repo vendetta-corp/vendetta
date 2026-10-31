@@ -12,6 +12,7 @@ import {
   PROJECT_CONTRAST,
   PROJECT_TONES,
   bounds,
+  canvasMode,
   cellDelta,
   change,
   dotSpacing,
@@ -21,6 +22,7 @@ import {
   frameAround,
   frameState,
   fromMap,
+  glance,
   hslHex,
   mapScale,
   parseCanvas,
@@ -39,6 +41,7 @@ import {
   withMoves,
   zoomAt,
 } from "./canvas";
+import type { Message } from "./models";
 import { PALETTES, contrast, fontFor, hexColor, mix, paletteColor, parseScreens, runStyle } from "./screen";
 
 const win = (key: string, project: string, x: number, y: number, extra: Partial<CanvasWindow> = {}): CanvasWindow => ({
@@ -189,6 +192,76 @@ describe("screens to read", () => {
   test("at most the limit", () => {
     const many = Array.from({ length: 40 }, (_, i) => win(`w${i}`, "p", (i % 8) * 20, Math.floor(i / 8) * 10));
     expect(pollOrder(many, { x: 0, y: 0, zoom: 0.5 }, viewport)).toHaveLength(24);
+  });
+});
+
+describe("the chat view", () => {
+  let next = 0;
+  const msg = (from: "owner" | "agent", text: string, extra: Partial<Message> = {}): Message => ({
+    id: String(++next),
+    from,
+    ts: next * 1000,
+    kind: "text",
+    text,
+    format: from === "owner" ? "plain" : "markdown",
+    bold: [],
+    buttons: [],
+    replyPrompt: false,
+    blobs: [],
+    ...extra,
+  });
+
+  test("is the default, and a saved terminal choice is kept", () => {
+    expect(canvasMode(undefined)).toBe("chat");
+    expect(canvasMode("chat")).toBe("chat");
+    expect(canvasMode("terminal")).toBe("terminal");
+    expect(canvasMode("TERMINAL")).toBe("chat");
+    expect(canvasMode(3)).toBe("chat");
+  });
+
+  test("shows the owner's newest message and the agent's newest after it", () => {
+    const first = msg("owner", "Fix the HUD");
+    const voice = msg("owner", "", { kind: "voice", transcript: "Make it shorter", blobs: [{ id: "b1", mime: "audio/wav", size: 9 }] });
+    const reply = msg("agent", "Done: it is shorter.");
+    const picked = glance([first, msg("agent", "On it."), voice, msg("agent", "Shortening it."), reply], true, false);
+    expect(picked.owner).toBe(voice);
+    expect(picked.agent).toBe(reply);
+    expect(picked.status).toBeUndefined();
+  });
+
+  test("shows nothing of the agent's from before the owner's newest message", () => {
+    const sent = msg("owner", "And the tabs?");
+    const picked = glance([msg("owner", "Fix the HUD"), msg("agent", "Fixed."), sent], true, true);
+    expect(picked).toEqual({ owner: sent, agent: undefined, status: undefined });
+  });
+
+  test("a running turn's newest response, its thinking only while thinking shows, and its status", () => {
+    const plan = { title: "Todo", done: 1, total: 2, phases: [{ name: "Plan", items: [] }] };
+    const turn = msg("agent", "", { format: "progress", responses: ["Reading the code.", "The anchor is computed twice."], thinking: [1], plan });
+    const messages = [msg("owner", "Fix the HUD"), turn];
+    const thinking = glance(messages, true, true);
+    expect(thinking.agent).toMatchObject({ text: "The anchor is computed twice.", thought: true, step: true });
+    expect(thinking.status).toMatchObject({ format: "progress", text: "", plan });
+    const hidden = glance(messages, false, true);
+    expect(hidden.agent).toMatchObject({ text: "Reading the code.", step: true });
+    expect(hidden.agent?.thought).toBeUndefined();
+    // Once the turn ends, there is no working line.
+    expect(glance(messages, true, false).status).toBeUndefined();
+  });
+
+  test("a question, a reply newer than any response, and an agent the owner never wrote to", () => {
+    const question = msg("agent", "Which corner?", { format: "question", buttons: [[{ text: "1", data: "q:1" }]] });
+    expect(glance([msg("owner", "Fix the HUD"), msg("agent", "", { format: "progress", responses: ["Looking."] }), question], true, false).agent).toBe(question);
+    const alone = msg("agent", "I started on my own.");
+    expect(glance([alone], true, false)).toEqual({ owner: undefined, agent: alone, status: undefined });
+    expect(glance([], true, true)).toEqual({ owner: undefined, agent: undefined, status: undefined });
+  });
+
+  test("photos sent one after another show as one album, as in the chat", () => {
+    const photo = (id: string) => msg("agent", "", { kind: "image", format: "plain", blobs: [{ id, mime: "image/png", size: 1 }] });
+    const picked = glance([msg("owner", "Show me"), photo("p1"), photo("p2")], true, false);
+    expect(picked.agent).toMatchObject({ kind: "album" });
+    expect(picked.agent?.blobs.map((b) => b.id)).toEqual(["p1", "p2"]);
   });
 });
 
