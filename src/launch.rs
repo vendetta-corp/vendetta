@@ -24,6 +24,9 @@ struct SavedLaunch {
     /// its provider reports one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     resumed: Option<String>,
+    /// The conversation of the agent that launched it, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launched_by: Option<String>,
 }
 
 impl SavedLaunch {
@@ -197,6 +200,38 @@ fn resumed_session_in(
         .filter(|id| safe_session_id(id))
 }
 
+/// The conversation of the agent that launched this exact pane root
+/// process through Muxscope, as its launch recorded it.
+pub(crate) fn launched_by(server: &str, pid: u32, start: &str) -> Option<String> {
+    launched_by_in(
+        &crate::hooks::directory().join("conversation-launches"),
+        server,
+        pid,
+        start,
+    )
+}
+
+fn launched_by_in(dir: &Path, server: &str, pid: u32, start: &str) -> Option<String> {
+    read_private_json::<SavedLaunch>(&dir.join(process_launch_name(server, pid, start)))
+        .ok()
+        .flatten()?
+        .launched_by
+}
+
+/// Records which agent's conversation launched what `receipt` started.
+pub(crate) fn record_launcher<H: Host + ?Sized>(
+    host: &H,
+    receipt: &LaunchReceipt,
+    launcher: &str,
+) -> Result<()> {
+    let root = host.master_receipt(&receipt.location())?;
+    let path = process_launch_path(&root.server, root.pane_pid, &root.pane_start)?;
+    let mut saved =
+        read_private_json::<SavedLaunch>(&path)?.context("missing durable launch arguments")?;
+    saved.launched_by = Some(launcher.to_owned());
+    save_launch_value(&path, &saved)
+}
+
 fn conversation_launch_path(provider: &str, session: &str) -> Result<PathBuf> {
     Ok(resume_store()?.join(format!(
         "conversation-{}.json",
@@ -305,6 +340,7 @@ fn remember_launch<H: Host + ?Sized>(
             .collect(),
         session: None,
         resumed: resume.map(|guard| guard.session.clone()),
+        launched_by: None,
     };
     save_launch_value(
         &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
@@ -394,6 +430,10 @@ pub(crate) fn restore<H: Host + ?Sized>(
             Some(&guard),
         )?;
         guard.record(host, &receipt)?;
+        // The canvas's line to its launcher is not worth failing a restore.
+        if let Some(launcher) = &saved.launched_by {
+            let _ = record_launcher(host, &receipt, launcher);
+        }
         return Ok(receipt);
     }
     let resume = resume_arguments(&entry)?;
@@ -822,6 +862,7 @@ mod tests {
             cwd: entry.cwd.clone(),
             session: Some(entry.session_id.clone()),
             resumed: None,
+            launched_by: None,
             command: vec![
                 "env".into(),
                 "--".into(),
@@ -958,6 +999,7 @@ mod tests {
             cwd: "/tmp".into(),
             session: Some("thread".into()),
             resumed: None,
+            launched_by: None,
             command: vec![
                 "env".into(),
                 "--".into(),
@@ -994,6 +1036,7 @@ mod tests {
             cwd: "/tmp".into(),
             session: None,
             resumed: resumed.map(String::from),
+            launched_by: None,
             command: vec!["/bin/claude".into()],
         };
         let path = dir.path().join(process_launch_name("server", 7, "70"));
@@ -1011,6 +1054,28 @@ mod tests {
     }
 
     #[test]
+    fn a_launch_remembers_the_conversation_that_launched_it() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let path = dir.path().join(process_launch_name("server", 7, "70"));
+        let mut saved = SavedLaunch {
+            provider: "claude".into(),
+            cwd: "/tmp".into(),
+            session: None,
+            resumed: None,
+            launched_by: None,
+            command: vec!["/bin/claude".into()],
+        };
+        save_launch_value(&path, &saved).unwrap();
+        assert_eq!(launched_by_in(dir.path(), "server", 7, "70"), None);
+        saved.launched_by = Some("conv-master".into());
+        save_launch_value(&path, &saved).unwrap();
+        let found = |pid, start| launched_by_in(dir.path(), "server", pid, start);
+        assert_eq!(found(7, "70").as_deref(), Some("conv-master"));
+        assert_eq!(found(7, "71"), None);
+        assert_eq!(launched_by_in(dir.path(), "other", 7, "70"), None);
+    }
+
+    #[test]
     fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
         let dir = crate::test_support::tempdir().unwrap();
         let path = dir.path().join("launch.json");
@@ -1020,6 +1085,7 @@ mod tests {
             cwd: entry.cwd.clone(),
             session: Some(entry.session_id.clone()),
             resumed: None,
+            launched_by: None,
             command: vec![std::env::current_exe().unwrap().to_str().unwrap().into()],
         };
         save_launch_value(&path, &saved).unwrap();
