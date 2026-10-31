@@ -239,10 +239,12 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
                  "the selected window did not show its pane's live terminal at 100%")
         print('PASS the overview draws frames, windows, live terminals, and the side panel')
 
-        # m moves the selected window: three steps right, two down, then Enter saves it.
+        # m moves the selected window: three steps left, away from its neighbor
+        # (the worker moves a window dropped too close to another), two down,
+        # then Enter saves it.
         key('m')
         wait_for(lambda: 'drop' in screen() and 'put back' in screen(), 'm did not start moving the window')
-        for arrow in ('Right', 'Right', 'Right', 'Down', 'Down'):
+        for arrow in ('Left', 'Left', 'Left', 'Down', 'Down'):
             key(arrow)
         key('Enter')
         moved = wait_for(lambda: (lambda now: now if now != placed else None)(layout()),
@@ -250,7 +252,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         changed = {key: place for key, place in moved.items() if placed.get(key) != place}
         assert len(changed) == 1, (placed, moved)
         (window, place), = changed.items()
-        assert place == (placed[window][0] + 6, placed[window][1] + 2), (placed[window], place)
+        assert place == (placed[window][0] - 6, placed[window][1] + 2), (placed[window], place)
         # The board keeps it there across the worker's rereads.
         time.sleep(1.5)
         assert layout()[window] == place
