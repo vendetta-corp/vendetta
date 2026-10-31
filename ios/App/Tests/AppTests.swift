@@ -82,7 +82,7 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
-        let message = try XCTUnwrap(model.state.messages["t-question"]?.first)
+        let message = try XCTUnwrap(model.state.messages["t-question"]?.first { $0.format == .question })
         let card = try XCTUnwrap(QuestionCard(message: message))
         model.press(card.options[0].button, on: message)
         let answered = await wait { model.state.find("t-question", id: message.id)?.text == "Question answered" }
@@ -404,6 +404,38 @@ final class AppModelTests: XCTestCase {
         // The board's long-press menu opens the chat first, since a double tap there zooms.
         let board = ChatAction.uiMenu(for: running, title: "Fix flaky tests", interrupt: true, pinned: false, interrupting: false, open: true) { _ in }
         XCTAssertEqual(titles(board).first, ["Open Chat", "Interrupt"])
+    }
+
+    func testAWindowsChatShowsTheOwnersAndTheAgentsNewestAndScreensAreReadOnlyForTerminals() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let messages = { (topic: String) in model.state.messages[topic] ?? [] }
+        // The owner's voice note, then the question it led to.
+        let refactor = ChatGlance(messages: messages("t-question"), showThinking: true, running: false)
+        XCTAssertEqual(refactor.owner?.kind, .voice)
+        XCTAssertEqual(refactor.agent?.format, .question)
+        // A running turn: its newest response, and its status for the working line.
+        let flaky = ChatGlance(messages: messages("t-running"), showThinking: true, running: true)
+        XCTAssertEqual(flaky.owner?.text, "Run the suite and fix flakes")
+        XCTAssertTrue(flaky.agent?.text.hasPrefix("It fails about one run in five") ?? false)
+        XCTAssertNotNil(flaky.status)
+        XCTAssertNotNil(model.state.topics["t-running"]?.currentTool)
+        // Thinking shows or not as this device's chats show it.
+        let cart = ChatGlance(messages: messages("t-thinking"), showThinking: true, running: true)
+        XCTAssertEqual(cart.agent?.isThinking, true)
+        let plain = ChatGlance(messages: messages("t-thinking"), showThinking: false, running: true)
+        XCTAssertEqual(plain.agent?.text, "Checking how the totals are rounded.")
+        // A finished reply with nothing from the owner.
+        let master = ChatGlance(messages: messages("t-master"), showThinking: true, running: false)
+        XCTAssertNil(master.owner)
+        XCTAssertTrue(master.agent?.isFinal ?? false)
+        // Chats by default; screens are read only for terminals.
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "canvas-\(UUID().uuidString)"))
+        XCTAssertEqual(CanvasMode.stored(in: defaults), .chat)
+        XCTAssertFalse(CanvasMode.stored(in: defaults).readsScreens)
+        defaults.set(CanvasMode.terminal.rawValue, forKey: CanvasMode.key)
+        XCTAssertTrue(CanvasMode.stored(in: defaults).readsScreens)
     }
 
     func testHistoryPersistsAcrossLaunches() async {
