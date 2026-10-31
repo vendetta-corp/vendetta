@@ -4671,6 +4671,28 @@ html.on-canvas body,
 .canvas-window__bar .avatar .state-dot {
   box-shadow: 0 0 0 1.5px var(--color-paper-2);
 }
+/* An ended conversation: dimmed, with no screen; its big buttons stay clear. */
+.canvas-window.is-ended {
+  border-style: dashed;
+  box-shadow: none;
+}
+.canvas-window.is-ended > .canvas-window__bar {
+  opacity: 0.72;
+}
+.canvas-window.is-ended > .canvas-window__body {
+  opacity: 0.55;
+  filter: saturate(0.5);
+}
+.canvas-window__ended {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--color-rule-2);
+  border-radius: var(--radius-pill);
+  color: var(--color-muted);
+  font: 600 10px / 1.4 var(--font-body);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 .canvas-window__title {
   min-width: 0;
   overflow: clip;

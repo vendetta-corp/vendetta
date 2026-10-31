@@ -13,6 +13,7 @@ import {
   PROJECT_CONTRAST,
   PROJECT_TONES,
   bigButtons,
+  boardArgs,
   bounds,
   canvasMode,
   cellDelta,
@@ -113,6 +114,7 @@ describe("frames", () => {
         { key: "k1", title: "One", provider: "codex", project: "p", state: "question", detail: "", updated_ms: 1, conversation_key: "k1", x: 0, y: 3, w: 80, h: 24, terminal: false, peek: [{ owner: true, response: false, text: "hi", ts_ms: 1 }] },
         { key: "k2", x: "no", y: 0, w: 80, h: 24 },
         { title: "no key", x: 0, y: 0, w: 80, h: 24 },
+        { key: "k3", title: "Ended", provider: "claude", project: "p", state: "exited", detail: "", updated_ms: 1, conversation_key: "k3", x: 0, y: 40, w: 80, h: 24, terminal: false, exited: true },
       ],
       frames: [
         { project: "p", state: "attention", color: 4, parent: "hub", x: -2, y: 0, w: 84, h: 28 },
@@ -121,8 +123,10 @@ describe("frames", () => {
         { project: "none", state: "ready", color: "red", x: 0, y: 80, w: 84, h: 28 },
       ],
     });
-    expect(canvas?.windows.map((w) => w.key)).toEqual(["k1"]);
+    expect(canvas?.windows.map((w) => w.key)).toEqual(["k1", "k3"]);
+    expect(canvas?.windows[1]).toMatchObject({ exited: true, state: "exited" });
     expect(canvas?.windows[0]).toMatchObject({ terminal: false, topic: undefined, parent: undefined, peek: [{ owner: true, text: "hi" }] });
+    expect(canvas?.windows[0]).not.toHaveProperty("exited");
     expect(canvas?.frames[0]).toEqual({ project: "p", state: "attention", color: 4, parent: "hub", x: -2, y: 0, w: 84, h: 28 });
     // The Master's frame has no parent; a color outside 0 to 11 wraps, and one that is not a whole number is the first.
     expect(canvas?.frames[1]).not.toHaveProperty("parent");
@@ -300,6 +304,14 @@ describe("the chat view", () => {
     expect(bigButtons(tall, tall.y + tall.h + 50)).toEqual({ top: 30 + (100 * 16 - 32) - 352, height: 352 });
     // A window shorter than its buttons would be has them over its whole body.
     expect(bigButtons(pixels({ x: 0, y: 0, w: 80, h: 8 }), 100)).toEqual({ top: 30, height: 8 * 16 - 32 });
+  });
+
+  test("every read, move, and tidy says the heights that are not 24 and whether ended ones show", () => {
+    expect(boardArgs(new Map(), false)).toBeUndefined();
+    expect(boardArgs(new Map([["a", 24]]), false)).toBeUndefined();
+    expect(boardArgs(new Map([["a", 30]]), false)).toEqual({ sizes: [{ key: "a", h: 30 }] });
+    expect(boardArgs(new Map(), true)).toEqual({ exited: true });
+    expect(boardArgs(new Map([["a", 30]]), true)).toEqual({ sizes: [{ key: "a", h: 30 }], exited: true });
   });
 
   test("photos sent one after another show as one album, as in the chat", () => {

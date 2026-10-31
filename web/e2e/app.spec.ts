@@ -1751,9 +1751,11 @@ test("shows project task counts at once and follows task changes from elsewhere"
 test("hides exited agents until asked, and search still finds them", async ({ page }) => {
   await open(page);
   await expect(row(page, "Product photos")).toHaveCount(1);
+  // Health check has ended already.
+  await expect(page.getByRole("button", { name: "Show 1 exited agent" })).toBeVisible();
   await fetch(`${MOCK}/exit?topic=t5`);
   await expect(row(page, "Product photos")).toHaveCount(0);
-  const toggle = page.getByRole("button", { name: "Show 1 exited agent" });
+  const toggle = page.getByRole("button", { name: "Show 2 exited agents" });
   await toggle.click();
   await expect(row(page, "Product photos")).toHaveCount(1);
   await page.getByRole("button", { name: "Hide exited agents" }).click();
@@ -2080,7 +2082,8 @@ test("acts on an agent from the overview as from its chat row", async ({ page })
   await expect(page.getByRole("menuitem", { name: "Delete agent and chat" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
-  await expect(canvasWindow(page, "Web client parity")).toHaveCount(0);
+  // It started agents that still run, so it stays on the board, ended.
+  await expect(canvasWindow(page, "Web client parity")).toHaveClass(/is-ended/);
   // An idle agent's Interrupt waits for a turn.
   await canvasWindow(page, "Checkout copy").getByRole("button", { name: "Actions for Checkout copy" }).click();
   await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
@@ -2460,7 +2463,8 @@ test("draws each project's frame in its color with its agents' windows, live scr
   const overview = page.getByRole("main", { name: "Overview" });
   await expect(overview.locator(".canvas-frame")).toHaveCount(5);
   for (const label of ["hub: Ready", "muxscope: Needs you", "acme-art.shop: Ready", "dot: Working", "peak-coach: Ready"]) await expect(overview.getByRole("group", { name: label })).toBeVisible();
-  await expect(overview.locator(".canvas-window")).toHaveCount(9);
+  // Every live agent, and the ended one that started Release notes.
+  await expect(overview.locator(".canvas-window")).toHaveCount(10);
   // Each project has its own color; its state is the dot in its header.
   await expect(overview.getByRole("group", { name: "muxscope: Needs you" }).locator(".canvas-label__dot")).toHaveClass(/is-attention/);
   await expect(overview.getByRole("group", { name: "dot: Working" }).locator(".canvas-label__dot")).toHaveClass(/is-running/);
@@ -2531,6 +2535,12 @@ test("dragging a frame by its header moves all its windows together, and its lin
   await open(page, "#/", terminalView);
   const window = canvasWindow(page, "Release notes");
   const was = (await window.boundingBox())!;
+  // Where each of its windows is, in cells, as the board draws them.
+  const start: Record<string, [number, number]> = Object.fromEntries(
+    await page
+      .locator('.canvas-window[data-window^="k-t"]')
+      .evaluateAll((all) => all.map((el) => [(el as HTMLElement).dataset.window!, [parseFloat((el as HTMLElement).style.left) / 8, parseFloat((el as HTMLElement).style.top) / 16]])),
+  );
   const line = page.locator('[data-tree="hub>muxscope"]');
   const lineWas = (await line.boundingBox())!;
   // While it is dragged, its line follows it.
@@ -2543,8 +2553,8 @@ test("dragging a frame by its header moves all its windows together, and its lin
   await page.mouse.up();
   await expect.poll(() => moves.length).toBe(1);
   const sent = moves[0].moves as { key: string; x: number; y: number }[];
-  expect(sent.map((m) => m.key).sort()).toEqual(["k-t1", "k-t2", "k-t3", "k-t6"]);
-  const start: Record<string, [number, number]> = { "k-t1": [454, 41], "k-t2": [286, 41], "k-t3": [370, 41], "k-t6": [454, 68] };
+  // Its ended window moves with the rest.
+  expect(sent.map((m) => m.key).sort()).toEqual(["k-t1", "k-t2", "k-t3", "k-t6", "k-t8"]);
   const shift = sent[0].x - start[sent[0].key][0];
   expect(shift).toBeGreaterThan(20);
   for (const m of sent) expect([m.x - start[m.key][0], m.y]).toEqual([shift, start[m.key][1]]);
@@ -3141,6 +3151,76 @@ test("a frame's header offers the 12 project colors, its own checked, and pickin
   expect(picks).toHaveLength(1);
   await page.reload();
   await expect.poll(() => colorOf(frame)).toBe(sky);
+});
+
+test("an ended agent that started a live one shows dimmed with its last exchange, and offers its chat and to resume it", async ({ page }) => {
+  await open(page);
+  await sized(page);
+  const ended = canvasWindow(page, "Health check");
+  await expect(ended).toHaveClass(/is-ended/);
+  await expect(ended.locator(".canvas-window__ended")).toHaveText("Ended");
+  await expect(ended.locator(".canvas-window__body")).toHaveCSS("opacity", "0.55");
+  // Its last exchange, never a terminal; and a line to the live agent it started.
+  await expect(ended.locator(".glance .message--owner")).toContainText("Check the cluster and report anything unusual.");
+  await expect(ended.locator(".glance .message--agent")).toContainText("All nodes are healthy.");
+  await expect(page.locator('[data-edge="k-t8>k-t3"]')).toHaveCount(1);
+  // Its menu and its big buttons: its chat, and Resume, which asks first.
+  await ended.locator(".canvas-window__title").click({ button: "right" });
+  await expect(page.getByRole("menuitem")).toHaveText(["Open chat", "Resume"]);
+  await page.keyboard.press("Escape");
+  await ended.locator(".canvas-window__body").click();
+  await expect(ended).toHaveClass(/is-selected/);
+  await expect(ended.locator(".canvas-big__button")).toHaveText(["Open chat", "Resume"]);
+  await page.waitForTimeout(600);
+  await ended.getByRole("button", { name: "Resume" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Resume Health check?" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await ended.getByRole("button", { name: "Open chat" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t8$/);
+  await page.goBack();
+  // In Terminal view it still has no screen.
+  await page.getByRole("radio", { name: "Terminal", exact: true }).click();
+  await expect(ended).toContainText("This conversation has ended.");
+  await expect(ended.getByLabel("Terminal screen")).toHaveCount(0);
+});
+
+test("a toolbar toggle shows every recent ended agent too, kept for this browser and sent with reads, moves, and tidies", async ({ page }) => {
+  const reads = agentsSent(page, "canvas");
+  const moves = agentsSent(page, "canvas_move");
+  const tidies = agentsSent(page, "canvas_tidy");
+  await open(page, "#/", terminalView);
+  const toggle = page.getByRole("button", { name: "Show ended agents" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  const coach = canvasWindow(page, "Personal coach");
+  await expect(coach).toHaveCount(0);
+  await expect(canvasWindow(page, "Health check")).toBeVisible();
+  expect(reads.every((args) => args.exited === undefined)).toBe(true);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => reads.at(-1)?.exited).toBe(true);
+  await expect(coach).toHaveClass(/is-ended/);
+  await expect(canvasWindow(page, "Old pricing experiment")).toHaveClass(/is-ended/);
+  // Without a chat it shows what it last said, and offers only to resume it.
+  await expect(coach).toContainText("Plan this week's sessions.");
+  await coach.locator(".canvas-window__title").click({ button: "right" });
+  await expect(page.getByRole("menuitem")).toHaveText(["Resume"]);
+  await page.keyboard.press("Escape");
+  // Moves and tidies say so too.
+  await dragBy(page, canvasWindow(page, "Checkout copy").locator(".canvas-window__bar"), 0, 120);
+  await expect.poll(() => moves.length).toBe(1);
+  expect(moves[0].exited).toBe(true);
+  await page.getByRole("button", { name: "Tidy" }).click();
+  await expect.poll(() => tidies.length).toBe(1);
+  expect(tidies[0]).toEqual({ exited: true });
+  // The choice holds after a reload, and turned off, only the ended agents that started live ones stay.
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(coach).toBeVisible();
+  await toggle.click();
+  await expect(coach).toHaveCount(0);
+  await expect(canvasWindow(page, "Health check")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("muxscope.canvasExited"))).toBe("false");
 });
 
 test("shows the plan's limits for Master, then for the selected agent, and opens its usage", async ({ page }) => {
