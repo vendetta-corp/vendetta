@@ -423,7 +423,7 @@ preview_right = ["Alt+Right"]
 preview_follow = ["V"]
 cycle_view = ["c"]
 attention = ["!"]
-exited = ["e"] # hide or show exited conversations; remembered
+exited = ["e"] # hide or show exited conversations; on the overview's board, every recently ended agent; remembered
 sort = ["O"]
 reverse = ["r"]
 tag = ["t"]
@@ -443,7 +443,7 @@ new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confir
 quit = ["q"]
 abort = ["Ctrl+c"]
 # The overview's board only. These may reuse a tree-only key, never one the
-# overview also takes, such as arrows, Enter, Esc, Tab, g, S, x, R, s, or ?.
+# overview also takes, such as arrows, Enter, Esc, Tab, g, e, S, x, R, s, or ?.
 pan_left = ["Shift+Left", "H"]
 pan_down = ["Shift+Down", "J"]
 pan_up = ["Shift+Up", "K"]

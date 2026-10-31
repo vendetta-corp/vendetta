@@ -5,7 +5,7 @@
 //! windows or whole frames; each drop goes back through `canvas_move`.
 use crate::{
     dialog::{self, BG, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
-    icons::IconSet,
+    icons::{Icon, IconSet},
     overview_ui::{color, state},
     preview::{Preview, Scroll},
 };
@@ -81,12 +81,22 @@ pub(crate) struct Message {
     pub text: String,
 }
 
-/// A live agent on the board.
+/// What started agents besides the owner and other agents: a schedule,
+/// which `id` names.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Note {
+    pub kind: String,
+    pub id: String,
+    pub detail: String,
+}
+
+/// An agent on the board, live or ended, or a note for what started some.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Window {
     /// What `canvas_move` takes.
     pub key: String,
-    /// The key of the window whose agent launched this one.
+    /// The key of the window whose agent launched this one, or of the note
+    /// for what did.
     pub parent: Option<String>,
     pub title: String,
     pub provider: String,
@@ -96,7 +106,12 @@ pub(crate) struct Window {
     pub pane: String,
     pub pid: u32,
     pub process_key: String,
+    pub conversation_key: String,
     pub peek: Vec<Message>,
+    /// An ended conversation, with no terminal.
+    pub exited: bool,
+    /// A note rather than an agent.
+    pub note: Option<Note>,
     pub x: i32,
     pub y: i32,
     pub w: i32,
@@ -104,6 +119,24 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    /// A note, which is drawn and moved as a window is.
+    fn note(value: &Value) -> Option<Self> {
+        let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
+        Some(Self {
+            note: Some(Note {
+                kind: text("kind"),
+                id: text("id"),
+                detail: text("detail"),
+            }),
+            state: String::new(),
+            provider: String::new(),
+            pane: String::new(),
+            process_key: String::new(),
+            pid: 0,
+            ..Self::parse(value)?
+        })
+    }
+
     fn parse(value: &Value) -> Option<Self> {
         let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
         let number = |key: &str, default: i64| value[key].as_i64().unwrap_or(default);
@@ -125,6 +158,9 @@ impl Window {
             pane: text("pane"),
             pid: u32::try_from(number("pid", 0)).unwrap_or_default(),
             process_key: text("process_key"),
+            conversation_key: text("conversation_key"),
+            exited: value["exited"] == true,
+            note: None,
             peek: value["peek"]
                 .as_array()
                 .into_iter()
@@ -153,9 +189,23 @@ impl Window {
 
     pub(crate) fn name(&self) -> &str {
         match self.title.as_str() {
+            "" if self.note.is_some() => "Schedule",
             "" => dialog::provider_name(Provider::parse(&self.provider).unwrap_or(Provider::Codex)),
             title => title,
         }
+    }
+
+    /// A live agent's window, which may show its terminal and take input.
+    pub(crate) fn live(&self) -> bool {
+        !self.exited && self.note.is_none()
+    }
+
+    /// The schedule a note stands for.
+    pub(crate) fn schedule(&self) -> Option<&str> {
+        self.note
+            .as_ref()
+            .filter(|note| note.kind == "schedule" && !note.id.is_empty())
+            .map(|note| note.id.as_str())
     }
 }
 
@@ -255,10 +305,12 @@ impl Board {
             .as_array()
             .ok_or("The worker's canvas has no windows")?;
         let mut seen = HashSet::new();
+        let notes = value["notes"].as_array().into_iter().flatten();
         Ok(Self {
             windows: windows
                 .iter()
                 .filter_map(Window::parse)
+                .chain(notes.filter_map(Window::note))
                 .filter(|window| seen.insert(window.key.clone()))
                 .collect(),
             frames: value["frames"]
@@ -478,6 +530,15 @@ struct Pending {
     at: Instant,
 }
 
+/// What a mouse gesture on the board asks of the overview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Gesture {
+    /// The moves a drop saves.
+    Drop(Vec<Move>),
+    /// Open the selected note's schedule.
+    Open,
+}
+
 /// What a right-click on the board is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Spot {
@@ -601,11 +662,11 @@ impl Canvas {
         self.selected = current.or_else(|| self.first());
     }
 
-    /// The window that needs the owner most, else the newest.
+    /// The live window that needs the owner most, else the newest.
     fn first(&self) -> Option<(String, String)> {
         self.windows
             .iter()
-            .max_by_key(|window| (Tone::of(&window.state), window.updated_ms))
+            .max_by_key(|window| (window.live(), Tone::of(&window.state), window.updated_ms))
             .map(|window| (window.key.clone(), window.process_key.clone()))
     }
 
@@ -749,7 +810,7 @@ impl Canvas {
         if let Some(window) = self
             .windows
             .iter()
-            .find(|window| window.process_key == process_key)
+            .find(|window| window.live() && window.process_key == process_key)
         {
             self.selected = Some((window.key.clone(), window.process_key.clone()));
             self.reveal();
@@ -1231,10 +1292,10 @@ impl Canvas {
         self.fitted.set(false);
     }
 
-    /// A click selects, a title drags its window, a frame's header the
-    /// frame, and anything else the board; the wheel pans, or zooms with
-    /// Ctrl. Returns the moves a drop saves.
-    pub(crate) fn mouse(&mut self, mouse: MouseEvent) -> Option<Vec<Move>> {
+    /// A click selects, a title drags its window or note, a click on a
+    /// note's body opens it, a frame's header drags the frame, and anything
+    /// else the board; the wheel pans, or zooms with Ctrl.
+    pub(crate) fn mouse(&mut self, mouse: MouseEvent) -> Option<Gesture> {
         let area = self.area.get();
         let (column, row) = (mouse.column, mouse.row);
         let inside = area.contains(Position::new(column, row));
@@ -1253,10 +1314,12 @@ impl Canvas {
                     return None;
                 }
                 if let Some((window, title)) = self.window_at(column, row) {
-                    let key = window.key.clone();
+                    let (key, note) = (window.key.clone(), window.note.is_some());
                     self.select(&key);
                     if title && self.start_move(false) {
                         self.drag = Some(Drag::Move { column, row });
+                    } else if note {
+                        return Some(Gesture::Open);
                     }
                 } else if let Some(frame) = self.header_at(column, row) {
                     let project = frame.project.clone();
@@ -1314,7 +1377,7 @@ impl Canvas {
             },
             MouseEventKind::Up(MouseButton::Left) => {
                 if let Some(Drag::Move { .. }) = self.drag.take() {
-                    return self.drop_move();
+                    return self.drop_move().map(Gesture::Drop);
                 }
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if inside => {
@@ -1444,7 +1507,17 @@ impl Canvas {
                 continue;
             }
             let chosen = Some(&window.key) == selected.as_ref();
-            let tile = window_tile(window, span, view.zoom, chosen, ctx);
+            let tile = match &window.note {
+                Some(note) => {
+                    let hue = self
+                        .frames
+                        .iter()
+                        .find(|frame| frame.project == window.project)
+                        .map_or(MUTED, Group::hue);
+                    note_tile(window, note, span, hue, chosen, ctx)
+                }
+                None => window_tile(window, span, view.zoom, chosen, ctx),
+            };
             blit(&tile.buffer, buffer, span, area);
             if tile.terminal {
                 drawn.panes.push((window.pane.clone(), window.pid));
@@ -1727,7 +1800,9 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
     let icon = state.map_or("·", |state| ctx.icons.state(state));
     let provider = Provider::parse(&window.provider);
     let (badge, badge_color) = ctx.icons.provider(provider);
-    let typing = chosen && ctx.typing;
+    // An ended conversation is dimmed, with no terminal.
+    let ended = window.exited;
+    let typing = chosen && ctx.typing && !ended;
     let edge = match () {
         _ if typing => GREEN,
         _ if chosen && ctx.focused => BLUE,
@@ -1741,20 +1816,27 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
         } else {
             format!(" {icon} ")
         },
-        color(state),
+        if ended {
+            Style::default().fg(MUTED)
+        } else {
+            color(state).into()
+        },
     )];
     // A narrow tile keeps its room for the title.
     if !tile || rect.width >= 20 {
-        title.push(Span::styled(format!("{badge} "), badge_color));
+        title.push(Span::styled(
+            format!("{badge} "),
+            if ended { MUTED } else { badge_color },
+        ));
     }
+    let name = Style::default().fg(if ended { MUTED } else { FG });
     title.extend([Span::styled(
         dialog::one_line(window.name()).into_owned(),
-        if chosen {
-            Style::default().fg(FG).bold()
-        } else {
-            Style::default().fg(FG)
-        },
+        if chosen { name.bold() } else { name },
     )]);
+    if ended {
+        title.push(Span::styled(" · ended", Style::default().fg(MUTED)));
+    }
     if typing {
         title.push(Span::styled(" · typing", Style::default().fg(GREEN)));
     }
@@ -1762,6 +1844,8 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
     if tile {
         let fill = if chosen {
             tint(BLUE, 0.45)
+        } else if ended {
+            tint(MUTED, 0.15)
         } else {
             tint(Tone::of(&window.state).color(), 0.3)
         };
@@ -1791,10 +1875,15 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
     let shot = ctx
         .shots
         .get(&window.pane)
-        .filter(|_| !window.pane.is_empty());
+        .filter(|_| !ended && !window.pane.is_empty());
     let terminal = matches!(shot, Some(Ok(_)));
     let mut source = Buffer::empty(full);
     contents(window, shot, &mut source);
+    if ended {
+        for cell in source.content.iter_mut() {
+            cell.set_fg(MUTED);
+        }
+    }
     if zoom >= 1.0 {
         for row in 0..body.height.min(full.height) {
             for column in 0..body.width.min(full.width) {
@@ -1807,7 +1896,72 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
     Tile {
         buffer,
         body,
-        terminal: terminal || !window.pane.is_empty(),
+        terminal: !ended && (terminal || !window.pane.is_empty()),
+    }
+}
+
+/// A note: a small box in its frame's color headed by a clock and its
+/// title, with its detail; a tile when there is no room for a box.
+fn note_tile(
+    window: &Window,
+    note: &Note,
+    span: Span2,
+    hue: Color,
+    chosen: bool,
+    ctx: &Ctx,
+) -> Tile {
+    let mut buffer = sized(span);
+    let rect = buffer.area;
+    let clock = ctx.icons.get(Icon::Clock);
+    let name = dialog::one_line(window.name()).into_owned();
+    let edge = match () {
+        _ if chosen && ctx.focused => BLUE,
+        _ if chosen => FG,
+        _ => hue,
+    };
+    let tile = i32::from(rect.width) < TILE_WIDTH || i32::from(rect.height) < TILE_HEIGHT;
+    if tile {
+        let fill = if chosen {
+            tint(BLUE, 0.45)
+        } else {
+            tint(hue, 0.4)
+        };
+        buffer.set_style(rect, Style::default().bg(fill));
+        buffer.set_line(
+            0,
+            0,
+            &Line::from(vec![
+                Span::styled(format!("{clock} "), Style::default().fg(hue)),
+                Span::styled(name, Style::default().fg(FG).bold()),
+            ]),
+            rect.width,
+        );
+        return Tile {
+            buffer,
+            body: Rect::default(),
+            terminal: false,
+        };
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(edge))
+        .title(Line::from(vec![
+            Span::styled(format!(" {clock} "), Style::default().fg(hue)),
+            Span::styled(name, Style::default().fg(hue).bold()),
+            Span::raw(" "),
+        ]))
+        .style(Style::reset().bg(tint(hue, 0.12)));
+    let body = block.inner(rect);
+    block.render(rect, &mut buffer);
+    Paragraph::new(dialog::one_line(&note.detail).into_owned())
+        .style(Style::default().fg(FG))
+        .wrap(Wrap { trim: true })
+        .render(body, &mut buffer);
+    Tile {
+        buffer,
+        body,
+        terminal: false,
     }
 }
 
@@ -1833,7 +1987,9 @@ fn contents(window: &Window, shot: Option<&Result<Preview, String>>, buffer: &mu
         _ => {}
     }
     if window.peek.is_empty() {
-        let text = if window.pane.is_empty() {
+        let text = if window.exited {
+            "This conversation has ended."
+        } else if window.pane.is_empty() {
             "No terminal here and no transcript to read."
         } else {
             ""
@@ -2473,6 +2629,186 @@ mod tests {
         assert_eq!(at(&buffer, 150, 40), "─");
     }
 
+    /// A schedule's note above the agent it started, and an ended agent
+    /// that started a live one, as the worker sends them.
+    fn origins() -> Value {
+        json!({
+            "as_of_ms": 0,
+            "windows": [
+                {"key":"w","parent":"schedule:daily:work","title":"Report","provider":"codex","project":"work","state":"running","updated_ms":2,"pane":"%5","pid":15,"process_key":"pw","x":0,"y":9,"w":80,"h":24},
+                {"key":"old","title":"Planner","provider":"claude","project":"work","state":"exited","updated_ms":5,"pane":"","conversation_key":"old","exited":true,"x":84,"y":0,"w":80,"h":24,
+                 "peek":[{"owner":true,"response":false,"text":"Plan the release","ts_ms":0}]},
+                {"key":"h","parent":"old","title":"Helper","provider":"omp","project":"work","state":"idle","updated_ms":1,"pane":"%6","pid":16,"process_key":"ph","x":84,"y":27,"w":80,"h":24},
+            ],
+            "notes": [
+                {"key":"schedule:daily:work","kind":"schedule","id":"daily","title":"daily","detail":"Write the daily report","project":"work","x":0,"y":0,"w":80,"h":6},
+            ],
+            "frames": [{"project":"work","state":"running","color":3,"x":-2,"y":-3,"w":168,"h":55}],
+        })
+    }
+
+    #[test]
+    fn notes_and_ended_agents_show_what_started_each_window() {
+        let board = Board::parse(&origins()).unwrap();
+        let note = board
+            .windows
+            .iter()
+            .find(|w| w.key == "schedule:daily:work")
+            .unwrap();
+        assert_eq!(
+            note.note,
+            Some(Note {
+                kind: "schedule".into(),
+                id: "daily".into(),
+                detail: "Write the daily report".into()
+            })
+        );
+        assert_eq!(
+            (note.schedule(), note.live(), note.cells().h),
+            (Some("daily"), false, 6)
+        );
+        let old = board.windows.iter().find(|w| w.key == "old").unwrap();
+        assert!(old.exited && !old.live() && old.schedule().is_none());
+        assert_eq!(frame_around(&board.windows), Some(board.frames[0].cells));
+        let mut canvas = Canvas::new();
+        canvas.update(board);
+        // A live agent is selected first, though an ended one is newer.
+        assert_eq!(canvas.selected().unwrap().key, "w");
+        let mut shots = HashMap::new();
+        for pane in ["%5", "%6"] {
+            shots.insert(
+                pane.to_owned(),
+                Ok(Preview::new("live terminal\n", 80, 24, 0, 1, true)),
+            );
+        }
+        let (buffer, drawn) = render(&canvas, 200, 70, &shots);
+        let text = lines(&buffer).join("\n");
+        assert_eq!(canvas.zoom(), 1.0);
+        // The note: a clock, its schedule, and its prompt's first line, in
+        // the frame's color.
+        let (area, view) = (canvas.area.get(), canvas.view.get());
+        let span = |key: &str| {
+            view.screen(
+                area,
+                canvas
+                    .windows
+                    .iter()
+                    .find(|w| w.key == key)
+                    .unwrap()
+                    .cells(),
+            )
+        };
+        let at = |x: i32, y: i32| &buffer[(x as u16, y as u16)];
+        let note = span("schedule:daily:work");
+        assert!(text.contains("╭ ◷ daily ─"), "{text}");
+        assert!(text.contains("│Write the daily report"), "{text}");
+        assert_eq!(at(note.x0, note.y0).symbol(), "╭");
+        assert_eq!(at(note.x0, note.y0).fg, project_color(3));
+        assert_eq!(
+            at(note.x0 + 1, note.y0 + 1).bg,
+            tint(project_color(3), 0.12)
+        );
+        // A line runs from it down to the agent it started.
+        let report = span("w");
+        assert_eq!(at(note.x0 + 40, note.y1).symbol(), "│");
+        assert_eq!(at(note.x0 + 40, report.y0 - 1).symbol(), "▼");
+        // The ended agent: dimmed and marked, its last prompt and no
+        // terminal, with a line to the agent it started.
+        let planner = span("old");
+        assert!(text.contains("╭ · Claude Planner · ended ─"), "{text}");
+        assert_eq!(at(planner.x0 + 13, planner.y0).fg, MUTED);
+        assert!(text.contains("› Plan the release"), "{text}");
+        assert_eq!(at(planner.x0 + 1, planner.y0 + 1).fg, MUTED);
+        let helper = span("h");
+        assert_eq!(at(helper.x0 + 40, helper.y0 - 1).symbol(), "▼");
+        assert_eq!(
+            drawn.panes,
+            vec![("%6".to_owned(), 16), ("%5".to_owned(), 15)]
+        );
+        // Arrows select the note and the ended agent like any window.
+        canvas.step(0, -1);
+        assert_eq!(canvas.selected().unwrap().schedule(), Some("daily"));
+        canvas.step(1, 0);
+        assert_eq!(canvas.selected().unwrap().key, "old");
+        // A note moves like a window.
+        canvas.select("schedule:daily:work");
+        assert!(canvas.start_move(false));
+        canvas.nudge(-4, 0);
+        assert_eq!(
+            canvas.drop_move(),
+            Some(vec![Move {
+                key: "schedule:daily:work".into(),
+                x: -4,
+                y: 0
+            }])
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_notes_body_opens_it_and_its_title_drags_it() {
+        let mut canvas = Canvas::new();
+        canvas.update(Board::parse(&origins()).unwrap());
+        render(&canvas, 200, 70, &HashMap::new());
+        let (area, view) = (canvas.area.get(), canvas.view.get());
+        let note = view.screen(
+            area,
+            canvas
+                .windows
+                .iter()
+                .find(|w| w.note.is_some())
+                .unwrap()
+                .cells(),
+        );
+        let click = |kind, column: i32, row: i32| MouseEvent {
+            kind,
+            column: column as u16,
+            row: row as u16,
+            modifiers: KeyModifiers::empty(),
+        };
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+        assert_eq!(
+            canvas.mouse(click(down, note.x0 + 5, note.y0 + 2)),
+            Some(Gesture::Open)
+        );
+        assert_eq!(canvas.selected().unwrap().schedule(), Some("daily"));
+        assert_eq!(canvas.mouse(click(up, note.x0 + 5, note.y0 + 2)), None);
+        // Its title drags it; a click there alone moves nothing.
+        canvas.select("w");
+        assert_eq!(canvas.mouse(click(down, note.x0 + 5, note.y0)), None);
+        assert_eq!(canvas.selected().unwrap().schedule(), Some("daily"));
+        assert_eq!(canvas.mouse(click(up, note.x0 + 5, note.y0)), None);
+        assert_eq!(canvas.mouse(click(down, note.x0 + 5, note.y0)), None);
+        canvas.mouse(click(
+            MouseEventKind::Drag(MouseButton::Left),
+            note.x0 + 8,
+            note.y0,
+        ));
+        assert_eq!(
+            canvas.mouse(click(up, note.x0 + 8, note.y0)),
+            Some(Gesture::Drop(vec![Move {
+                key: "schedule:daily:work".into(),
+                x: 3,
+                y: 0
+            }]))
+        );
+        // A click on a window's body only selects it.
+        let report = view.screen(
+            area,
+            canvas
+                .windows
+                .iter()
+                .find(|w| w.key == "w")
+                .unwrap()
+                .cells(),
+        );
+        assert_eq!(
+            canvas.mouse(click(down, report.x0 + 5, report.y0 + 5)),
+            None
+        );
+        assert_eq!(canvas.selected().unwrap().key, "w");
+    }
+
     #[test]
     fn small_zooms_shrink_terminals_into_colored_blocks() {
         let canvas = canvas();
@@ -2714,11 +3050,11 @@ mod tests {
         ));
         assert_eq!(
             moves,
-            Some(vec![Move {
+            Some(Gesture::Drop(vec![Move {
                 key: "m".into(),
                 x: 4,
                 y: 2
-            }])
+            }]))
         );
         // A click below every frame drags the board.
         let before = canvas.view.get();

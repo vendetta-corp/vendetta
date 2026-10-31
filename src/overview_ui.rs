@@ -4,7 +4,7 @@
 //! history, tasks, or the canvas change; the app and web client render the
 //! same snapshots.
 use crate::{
-    canvas_ui::{self, Board, Canvas, Move, Spot},
+    canvas_ui::{self, Board, Canvas, Gesture, Move, Spot},
     codex::State,
     dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
     icons::{Icon, IconSet},
@@ -35,6 +35,10 @@ use std::{
 /// The side panel shows by default from this terminal width.
 const PANEL_FROM: u16 = 160;
 
+/// The chooser's remembered choice to show every recently ended agent on
+/// the board.
+const ENDED: &str = "canvas_exited";
+
 /// What an entry opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Entry {
@@ -45,6 +49,8 @@ pub(crate) enum Entry {
         pane: String,
         exited: bool,
     },
+    /// An ended conversation on the board, by its conversation key.
+    Ended(String),
     Schedule(String),
     Task(String),
 }
@@ -112,13 +118,16 @@ struct Prompt {
     sending: Option<mpsc::Receiver<Result<String, (String, bool)>>>,
 }
 
-/// The live agent the owner acts on, as the board or the list shows it.
+/// The agent the owner acts on, as the board or the list shows it: live,
+/// or ended on the board.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chosen {
+    /// Its window's key, its conversation's.
+    key: String,
     process_key: String,
     pid: u32,
     title: String,
-    /// Its overview state, as `running` or `idle`.
+    /// Its overview state, as `running`, `idle`, or `exited`.
     state: String,
     /// Its tmux pane, or empty outside tmux.
     pane: String,
@@ -143,18 +152,27 @@ const MENU: [(Action, &str); 9] = [
 /// The actions menu's items for an agent in overview `state`, with a tmux
 /// pane or not, on the board or the compact list: each with its label and
 /// whether it can act. Interrupt only while it runs, as in the apps, and
-/// typing only into a pane on the board.
+/// typing only into a pane on the board; an ended agent is restored,
+/// colored, or deleted from the history.
 pub(crate) fn menu_items(
     state: &str,
     pane: bool,
     board: bool,
 ) -> Vec<(Action, &'static str, bool)> {
+    let ended = state == "exited";
     MENU.iter()
         .map(|&(action, label)| {
             let enabled = match action {
+                Action::Confirm | Action::ProjectColor | Action::Close => true,
+                _ if ended => false,
                 Action::Interrupt => state == "running",
                 Action::PreviewEnter => pane && board,
                 _ => true,
+            };
+            let label = match action {
+                Action::Confirm if ended => "Restore its conversation",
+                Action::Close if ended => "Delete it from the history",
+                _ => label,
             };
             (action, label, enabled)
         })
@@ -173,9 +191,10 @@ fn menu_rows() -> Vec<Option<usize>> {
         .collect()
 }
 
-/// The actions menu for one live agent, which closes when another takes
-/// its place.
+/// The actions menu for one agent, which closes when another takes its
+/// place.
 struct Menu {
+    key: String,
     process_key: String,
     pid: u32,
     /// The item Enter picks.
@@ -258,6 +277,11 @@ pub(crate) struct Screen {
     status: Option<(String, bool)>,
     /// Opened on its own, as by Alt+w: leaving it closes the chooser.
     pub(crate) standalone: bool,
+    /// The board shows every recently ended agent, not only those that
+    /// started live ones; the reader asks for them.
+    ended: Arc<AtomicBool>,
+    /// The owner's choice of `ended` is remembered.
+    remembers: bool,
     captures: Captures,
     /// The list's columns as last drawn, for the mouse.
     drawn: RefCell<Vec<Column>>,
@@ -278,16 +302,31 @@ impl Screen {
     pub(crate) fn new(socket: &Path, standalone: bool, wake: Option<mpsc::SyncSender<()>>) -> Self {
         let (sender, results) = mpsc::sync_channel(1);
         let (refresh, requests) = mpsc::sync_channel(1);
-        let screen = Self::with(
+        let mut screen = Self::with(
             results,
             refresh,
             Worker::Socket(socket.to_owned()),
             standalone,
         );
+        screen.remembers = true;
+        screen.ended.store(
+            crate::ui::remembered(ENDED).unwrap_or(false),
+            Ordering::Release,
+        );
         let (socket, stopping, waking) = (socket.to_owned(), screen.stop.clone(), wake.clone());
+        let ended = screen.ended.clone();
         let _ = std::thread::Builder::new()
             .name("overview".into())
-            .spawn(move || watch(&socket, &sender, &requests, &stopping, waking.as_ref()));
+            .spawn(move || {
+                watch(
+                    &socket,
+                    &sender,
+                    &requests,
+                    &stopping,
+                    &ended,
+                    waking.as_ref(),
+                )
+            });
         let (wanted, shots, stopping) = (
             screen.captures.wanted.clone(),
             screen.captures.shots.clone(),
@@ -330,6 +369,8 @@ impl Screen {
             saving: Vec::new(),
             status: None,
             standalone,
+            ended: Arc::new(AtomicBool::new(false)),
+            remembers: false,
             captures: Captures {
                 wanted: Arc::new(Mutex::new((Vec::new(), Duration::from_millis(100)))),
                 shots: Arc::new(Mutex::new(HashMap::new())),
@@ -468,7 +509,7 @@ impl Screen {
 
     /// The selected window's pane and process, to type into.
     pub(crate) fn typing_target(&self) -> Option<(String, u32)> {
-        let window = self.canvas.selected()?;
+        let window = self.canvas.selected().filter(|window| window.live())?;
         (!window.pane.is_empty()).then(|| (window.pane.clone(), window.pid))
     }
 
@@ -573,13 +614,20 @@ impl Screen {
         self.selected = starts[next];
     }
 
-    /// The entry the owner acts on: the board's selected window, or the
-    /// list's selection.
+    /// The entry the owner acts on: the board's selected window, ended
+    /// agent, or note's schedule, or the list's selection.
     fn target(&self) -> Option<Entry> {
         if self.listing() {
             return self.entries().get(self.selected).cloned();
         }
-        self.canvas.selected().map(|window| Entry::Agent {
+        let window = self.canvas.selected()?;
+        if window.note.is_some() {
+            return window.schedule().map(|id| Entry::Schedule(id.to_owned()));
+        }
+        if window.exited {
+            return Some(Entry::Ended(window.conversation_key.clone()));
+        }
+        Some(Entry::Agent {
             pid: window.pid,
             provider: window.provider.clone(),
             pane: window.pane.clone(),
@@ -587,7 +635,8 @@ impl Screen {
         })
     }
 
-    /// The selected live agent: the board's window, or the list's entry.
+    /// The selected agent: the board's window, live or ended, or the list's
+    /// live entry; never a note.
     fn chosen(&self) -> Option<Chosen> {
         if self.listing() {
             let (_, agent) = self.listed().into_iter().nth(self.selected)?;
@@ -599,6 +648,7 @@ impl Screen {
                 title => title,
             };
             return Some(Chosen {
+                key: text(&agent["conversation_key"]).to_owned(),
                 process_key: text(&agent["process_key"]).to_owned(),
                 pid: agent["pid"].as_u64().unwrap_or_default() as u32,
                 title: title.to_owned(),
@@ -607,8 +657,12 @@ impl Screen {
                 project: text(&agent["project"]).to_owned(),
             });
         }
-        let window = self.canvas.selected()?;
+        let window = self
+            .canvas
+            .selected()
+            .filter(|window| window.note.is_none())?;
         Some(Chosen {
+            key: window.key.clone(),
             process_key: window.process_key.clone(),
             pid: window.pid,
             title: window.name().to_owned(),
@@ -621,22 +675,38 @@ impl Screen {
     /// The selected live agent's process, pid, and title, for a message.
     fn recipient(&self) -> Option<(String, u32, String)> {
         self.chosen()
+            .filter(|agent| agent.state != "exited")
             .map(|agent| (agent.process_key, agent.pid, agent.title))
     }
 
     /// The open menu's agent, while it is still the one selected.
     fn menu_agent(&self) -> Option<Chosen> {
         let menu = self.menu.as_ref()?;
-        self.chosen()
-            .filter(|agent| agent.process_key == menu.process_key && agent.pid == menu.pid)
+        self.chosen().filter(|agent| {
+            agent.key == menu.key && agent.process_key == menu.process_key && agent.pid == menu.pid
+        })
     }
 
-    /// Opens the actions menu for the selected live agent, at a right-click
-    /// or beside its window, with Open picked.
+    /// The selected window is a note.
+    fn on_note(&self) -> bool {
+        !self.listing()
+            && self
+                .canvas
+                .selected()
+                .is_some_and(|window| window.note.is_some())
+    }
+
+    /// Opens the actions menu for the selected agent, at a right-click or
+    /// beside its window, with Open picked.
     fn open_menu(&mut self, at: Option<(u16, u16)>) {
+        if self.on_note() {
+            self.status = Some(self.note_notice());
+            return;
+        }
         match self.chosen() {
             Some(agent) => {
                 self.menu = Some(Menu {
+                    key: agent.key,
                     process_key: agent.process_key,
                     pid: agent.pid,
                     selected: MENU
@@ -703,9 +773,42 @@ impl Screen {
         self.act(action)
     }
 
+    /// What a note does, said when another key was pressed on it.
+    fn note_notice(&self) -> (String, bool) {
+        (
+            "A schedule started the agents under this note; open it to see the schedule.".into(),
+            true,
+        )
+    }
+
+    /// The selected window's project, or the list's agent's.
+    fn project(&self) -> Option<String> {
+        if self.listing() {
+            return self.chosen().map(|agent| agent.project);
+        }
+        self.canvas.selected().map(|window| window.project.clone())
+    }
+
     /// What the overview's keys do for the selected agent: open, message,
     /// type, interrupt, and the tree's stop, close, rename, and schedule.
+    /// An ended agent is restored or deleted from the history, and a note
+    /// opens its schedule; either takes its project's color.
     fn act(&mut self, action: Action) -> Outcome {
+        if !matches!(action, Action::Confirm | Action::ProjectColor) {
+            if self.on_note() {
+                self.status = Some(self.note_notice());
+                return Outcome::Stay;
+            }
+            if action != Action::Close
+                && let Some(agent) = self.chosen().filter(|agent| agent.state == "exited")
+            {
+                self.status = Some((
+                    format!("{} has ended; open it to restore it.", agent.title),
+                    true,
+                ));
+                return Outcome::Stay;
+            }
+        }
         match action {
             Action::Prompt => match self.recipient() {
                 Some((process_key, pid, title)) => {
@@ -720,11 +823,9 @@ impl Screen {
                 None => self.status = Some(("Select a live agent to message.".into(), true)),
             },
             Action::Interrupt => self.interrupt(),
-            Action::ProjectColor => match self.chosen() {
-                Some(agent) => self.open_picker(agent.project),
-                None => {
-                    self.status = Some(("Select a live agent to color its project.".into(), true))
-                }
+            Action::ProjectColor => match self.project() {
+                Some(project) => self.open_picker(project),
+                None => self.status = Some(("Select a window to color its project.".into(), true)),
             },
             Action::Stop | Action::Close | Action::Rename | Action::Schedule => {
                 if let Some(entry) = self.target() {
@@ -816,11 +917,37 @@ impl Screen {
     }
 
     fn save_moves(&mut self, moves: Vec<Move>) {
-        let params = json!({"moves": moves
+        let mut params = self.board_params();
+        params["moves"] = moves
             .iter()
             .map(|change| json!({"key": change.key, "x": change.x, "y": change.y}))
-            .collect::<Vec<_>>()});
+            .collect();
         self.save("canvas_move", params, Change::Moves(moves));
+    }
+
+    /// The board's own parameters, as it shows now.
+    fn board_params(&self) -> Value {
+        board_params(self.ended.load(Ordering::Acquire))
+    }
+
+    /// Shows every recently ended agent on the board, or again only those
+    /// that started live ones; remembered.
+    fn toggle_ended(&mut self) {
+        let ended = !self.ended.load(Ordering::Acquire);
+        self.ended.store(ended, Ordering::Release);
+        if self.remembers {
+            crate::ui::remember(ENDED, ended);
+        }
+        let _ = self.refresh.try_send(());
+        self.status = Some((
+            if ended {
+                "The board shows every recently ended agent."
+            } else {
+                "The board shows only the ended agents that started live ones."
+            }
+            .into(),
+            false,
+        ));
     }
 
     /// Opens the color picker for a project on the board, its color now
@@ -936,7 +1063,8 @@ impl Screen {
                 Some(Action::Confirm) => {
                     self.tidy = false;
                     self.canvas.before_tidy();
-                    self.save("canvas_tidy", json!({}), Change::Moves(Vec::new()));
+                    let params = self.board_params();
+                    self.save("canvas_tidy", params, Change::Moves(Vec::new()));
                 }
                 Some(Action::Cancel | Action::Quit) => self.tidy = false,
                 _ => {}
@@ -962,6 +1090,7 @@ impl Screen {
             Some(Action::Cancel | Action::Quit | Action::Overview) => return Outcome::Close,
             Some(Action::Help) => self.help = true,
             Some(Action::Actions) => self.open_menu(None),
+            Some(Action::Exited) => self.toggle_ended(),
             Some(Action::Panel) if !self.compact() => {
                 let shown = !self.shown.get().list.is_empty();
                 self.panel = Some(!shown);
@@ -1181,8 +1310,10 @@ impl Screen {
                 }
                 return Outcome::Stay;
             }
-            if let Some(moves) = self.canvas.mouse(mouse) {
-                self.save_moves(moves);
+            match self.canvas.mouse(mouse) {
+                Some(Gesture::Drop(moves)) => self.save_moves(moves),
+                Some(Gesture::Open) => return self.act(Action::Confirm),
+                None => {}
             }
             return Outcome::Stay;
         }
@@ -1409,6 +1540,10 @@ impl Screen {
         let mut hints = vec![(Action::Confirm, "open")];
         match self.target() {
             Some(Entry::Agent { exited: true, .. }) => hints.push((Action::Close, "delete")),
+            Some(Entry::Ended(_)) => {
+                hints[0].1 = "restore";
+                hints.extend([(Action::Actions, "actions"), (Action::Close, "delete")]);
+            }
             Some(Entry::Agent { exited: false, .. }) => {
                 hints.push((Action::Actions, "actions"));
                 hints.push((Action::Prompt, "message"));
@@ -1429,6 +1564,7 @@ impl Screen {
                 (Action::MoveWindow, "move"),
                 (Action::ZoomFit, "fit"),
                 (Action::ZoomIn, "zoom"),
+                (Action::Exited, "ended"),
             ]);
             if !self.shown.get().list.is_empty() {
                 hints.push((Action::FocusHistory, "panel"));
@@ -1626,6 +1762,16 @@ fn interrupt(worker: &Worker, process: &str, pid: u32, title: &str) -> Result<St
     }
 }
 
+/// What `canvas`, `canvas_move`, and `canvas_tidy` take besides their own:
+/// whether the board shows every recently ended agent.
+fn board_params(ended: bool) -> Value {
+    if ended {
+        json!({"exited": true})
+    } else {
+        json!({})
+    }
+}
+
 /// Rereads the board and the overview at once, then on each change event,
 /// at most once a second, at once after the owner's own change, and every
 /// 10 seconds for the clock-driven parts.
@@ -1634,6 +1780,7 @@ fn watch(
     sender: &mpsc::SyncSender<Read>,
     refresh: &mpsc::Receiver<()>,
     stop: &AtomicBool,
+    ended: &AtomicBool,
     wake: Option<&mpsc::SyncSender<()>>,
 ) {
     use muxscope_protocol::Topic;
@@ -1661,14 +1808,14 @@ fn watch(
         }
         let read = match (&watcher, failure) {
             (Some(connection), None) => {
-                let call = |method| {
+                let call = |method, params| {
                     connection
-                        .call(method, json!({}))
+                        .call(method, params)
                         .map_err(|error| format!("{error:#}"))
                 };
                 Read {
-                    canvas: call("canvas"),
-                    overview: call("overview"),
+                    canvas: call("canvas", board_params(ended.load(Ordering::Acquire))),
+                    overview: call("overview", json!({})),
                 }
             }
             (_, failure) => {
@@ -2080,7 +2227,7 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         ),
         (
             keys.label(Action::Confirm),
-            "Open the selected agent's pane, or the list's entry",
+            "Open the selected agent's pane, restore an ended one, open a note's schedule, or the list's entry",
         ),
         (
             keys.label(Action::PreviewEnter),
@@ -2099,6 +2246,10 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         (
             keys.label(Action::FocusHistory),
             "Switch between the board and the side panel",
+        ),
+        (
+            keys.label(Action::Exited),
+            "Show every recently ended agent, or only those that started live ones; remembered",
         ),
     ];
     for (title, actions) in keys.sections() {
@@ -2126,7 +2277,7 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         .collect();
     lines.push(Line::default());
     lines.push(Line::styled(
-        "Mouse: click selects; right-click a window for its actions, a frame's header for its color; drag a title to move its window, a frame's header to move the frame, or the board to pan; the wheel pans, with Ctrl it zooms; click the minimap to look there.",
+        "Mouse: click selects, and opens a note's schedule; right-click a window for its actions, a frame's header for its color; drag a title to move its window, a frame's header to move the frame, or the board to pan; the wheel pans, with Ctrl it zooms; click the minimap to look there.",
         Style::default().fg(MUTED),
     ));
     let screen = frame.area();
@@ -3302,6 +3453,194 @@ mod tests {
         assert_eq!(
             screen.status,
             Some(("a left the board; its color picker closed.".into(), true))
+        );
+    }
+
+    /// The board with a schedule's note above its windows and an ended
+    /// agent beside them.
+    fn origins() -> Value {
+        let mut board = board();
+        board["windows"].as_array_mut().unwrap().push(json!(
+            {"key":"k9","title":"Planner","provider":"claude","project":"a","state":"exited","updated_ms":9,"pane":"","conversation_key":"k9","exited":true,"x":168,"y":0,"w":80,"h":24}
+        ));
+        board["notes"] = json!([
+            {"key":"schedule:daily:a","kind":"schedule","id":"daily","title":"daily","detail":"Report","project":"a","x":0,"y":-30,"w":80,"h":6}
+        ]);
+        board
+    }
+
+    #[test]
+    fn a_note_opens_its_schedule_and_nothing_else() {
+        let (mut screen, sender, log) = screen();
+        sender
+            .send(Read {
+                canvas: Ok(origins()),
+                overview: Ok(overview()),
+            })
+            .unwrap();
+        screen.poll();
+        draw(&screen, 200, 50, false);
+        assert_eq!(screen.canvas.selected().unwrap().key, "k3");
+        press(&mut screen, KeyCode::Up);
+        assert_eq!(screen.canvas.selected().unwrap().schedule(), Some("daily"));
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Outcome::Open(Entry::Schedule(id)) if id == "daily"
+        ));
+        // An agent's keys say what the note is, and send nothing.
+        for key in ['S', 'x', 'i', 'a', 'R'] {
+            assert!(
+                matches!(press(&mut screen, KeyCode::Char(key)), Outcome::Stay),
+                "{key}"
+            );
+            assert!(
+                screen
+                    .status
+                    .as_ref()
+                    .is_some_and(|(text, _)| text.contains("A schedule started")),
+                "{key}: {:?}",
+                screen.status
+            );
+            assert!(screen.prompt.is_none() && screen.menu.is_none(), "{key}");
+        }
+        assert!(screen.typing_target().is_none());
+        // Its project's color is chosen from it too.
+        press(&mut screen, KeyCode::Char('c'));
+        assert_eq!(screen.picker.as_ref().unwrap().project, "a");
+        press(&mut screen, KeyCode::Esc);
+        // A click on its body opens it.
+        screen.canvas.full_size();
+        draw(&screen, 200, 50, false);
+        let note = screen.canvas.selected_area().unwrap();
+        assert_eq!(note.height, 6);
+        assert!(matches!(
+            screen.mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: note.x + 5,
+                row: note.y + 3,
+                modifiers: KeyModifiers::empty(),
+            }),
+            Outcome::Open(Entry::Schedule(id)) if id == "daily"
+        ));
+        assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+    }
+
+    #[test]
+    fn an_ended_agent_is_restored_or_deleted_and_takes_no_input() {
+        let (mut screen, sender, log) = screen();
+        sender
+            .send(Read {
+                canvas: Ok(origins()),
+                overview: Ok(overview()),
+            })
+            .unwrap();
+        screen.poll();
+        draw(&screen, 200, 50, false);
+        press(&mut screen, KeyCode::Right);
+        press(&mut screen, KeyCode::Right);
+        assert_eq!(screen.canvas.selected().unwrap().key, "k9");
+        let text = draw(&screen, 200, 50, false);
+        assert!(text.contains("Planner · ended"), "{text}");
+        assert!(
+            text.contains("Enter\u{a0}restore") && text.contains("x\u{a0}delete"),
+            "{text}"
+        );
+        assert!(screen.typing_target().is_none());
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Outcome::Open(Entry::Ended(key)) if key == "k9"
+        ));
+        assert!(matches!(
+            press(&mut screen, KeyCode::Char('x')),
+            Outcome::Act(Action::Close, Entry::Ended(key)) if key == "k9"
+        ));
+        // Messages, typing, interrupts, and the tree's other actions are
+        // refused before anything is sent.
+        let keys: Keys = toml::from_str("interrupt = ['I']").unwrap();
+        for key in [
+            KeyCode::Char('i'),
+            KeyCode::Char('S'),
+            KeyCode::Char('R'),
+            KeyCode::Char('s'),
+            KeyCode::Char('I'),
+            KeyCode::Enter,
+        ] {
+            let event = KeyEvent::new(
+                key,
+                if key == KeyCode::Enter {
+                    KeyModifiers::SHIFT
+                } else {
+                    KeyModifiers::empty()
+                },
+            );
+            assert!(matches!(screen.key(event, &keys), Outcome::Stay), "{key:?}");
+            assert_eq!(
+                screen.status,
+                Some(("Planner has ended; open it to restore it.".into(), true)),
+                "{key:?}"
+            );
+        }
+        assert!(screen.prompt.is_none());
+        // Its menu restores it, colors its project, or deletes it.
+        press(&mut screen, KeyCode::Char('a'));
+        let text = draw(&screen, 200, 50, false);
+        for row in ["Restore its conversation", "Delete it from the history"] {
+            assert!(text.contains(row), "{row}\n{text}");
+        }
+        let items = menu_items("exited", false, true);
+        let enabled: Vec<Action> = items
+            .iter()
+            .filter(|(_, _, enabled)| *enabled)
+            .map(|(action, _, _)| *action)
+            .collect();
+        assert_eq!(
+            enabled,
+            [Action::Confirm, Action::ProjectColor, Action::Close]
+        );
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Down);
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Outcome::Act(Action::Close, Entry::Ended(key)) if key == "k9"
+        ));
+        assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+    }
+
+    #[test]
+    fn the_exited_key_shows_every_ended_agent_on_the_board() {
+        let (mut screen, _, log) = screen();
+        draw(&screen, 140, 40, false);
+        assert!(draw(&screen, 140, 40, false).contains("e\u{a0}ended"));
+        press(&mut screen, KeyCode::Char('e'));
+        assert!(screen.ended.load(Ordering::Acquire));
+        assert_eq!(
+            screen.status,
+            Some(("The board shows every recently ended agent.".into(), false))
+        );
+        // Moves and tidies go with the board they were made on.
+        press(&mut screen, KeyCode::Char('m'));
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Enter);
+        let step = screen.canvas.nudge_step(false);
+        assert_eq!(
+            wait(&log, "canvas_move"),
+            json!({"exited": true, "moves":[{"key":"k3","x":0,"y":step.1}]})
+        );
+        press(&mut screen, KeyCode::Char('T'));
+        press(&mut screen, KeyCode::Enter);
+        assert_eq!(wait(&log, "canvas_tidy"), json!({"exited": true}));
+        // Again, only the ended agents that started live ones.
+        log.lock().unwrap().clear();
+        press(&mut screen, KeyCode::Char('e'));
+        assert!(!screen.ended.load(Ordering::Acquire));
+        press(&mut screen, KeyCode::Char('m'));
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Enter);
+        assert!(
+            !wait(&log, "canvas_move")
+                .as_object()
+                .unwrap()
+                .contains_key("exited")
         );
     }
 
