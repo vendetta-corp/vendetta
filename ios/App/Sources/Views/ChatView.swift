@@ -1006,8 +1006,9 @@ struct ApprovalBanner: View {
 struct WorkingBar<Accessory: View>: View {
     /// The running turn's status message, with its plan or footer.
     var status: Message?
-    /// The newest tool call in flight, and how many others are. It takes the
-    /// place of the word and the plan's progress, so the line keeps its height.
+    /// The newest tool call in flight, and how many others are, or with none
+    /// open the turn's last, done. It takes the place of the word and the
+    /// plan's progress, so the line keeps its height.
     var tool: (call: ToolCall, others: Int)?
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
@@ -1083,15 +1084,23 @@ struct WorkingBar<Accessory: View>: View {
 }
 
 /// The tool call in flight, on one line as Claude Code shows it: the tool,
-/// then what it was given, then how many other calls are in flight.
+/// then what it was given, then how many other calls are in flight. A done
+/// call, the last the agent made as it thinks before the next, is dimmed.
 struct CurrentToolLine: View {
     var call: ToolCall
     var others: Int
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(call.name).fontWeight(.semibold).foregroundStyle(.tint).lineLimit(1)
-                .layoutPriority(1)
+            Group {
+                if call.done {
+                    Text(call.name).foregroundStyle(.secondary)
+                } else {
+                    Text(call.name).fontWeight(.semibold).foregroundStyle(.tint)
+                }
+            }
+            .lineLimit(1)
+            .layoutPriority(1)
             if let detail = call.detail {
                 Text(detail).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -1102,7 +1111,8 @@ struct CurrentToolLine: View {
         .font(.subheadline)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            [call.name, call.detail, others > 0 ? "and \(others) more" : nil].compactMap { $0 }.joined(separator: ", "))
+            [call.name, call.detail, call.done ? "done" : nil, others > 0 ? "and \(others) more" : nil].compactMap { $0 }
+                .joined(separator: ", "))
         .accessibilityIdentifier("working-tool")
     }
 }

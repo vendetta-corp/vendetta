@@ -98,12 +98,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         }
     }
 
-    /// Tool calls in flight in running chats, oldest first.
+    /// Tool calls in flight in running chats, oldest first; with none open, the turn's newest, done.
     nonisolated(unsafe) static var tools: [String: JSON] = [
         "t-running": [
             ["name": "Read", "detail": "crates/scheduler/src/retry.rs"],
             ["name": "Bash", "detail": "cargo test -p scheduler retry -- --test-threads=1"],
-        ]
+        ],
+        "t-thinking": [["name": "Read", "detail": "src/cart/totals.ts", "done": true]],
     ]
 
     func send(_ text: String) async throws {
@@ -660,6 +661,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topics.append(Self.topic("t-starting", "Index rebuild", "starting", group: "g-mux"))
         topics.append(Self.topic("t-docs", "Docs pass", "exited", group: "g-mux"))
         topics.append(Self.topic("t-approval", "Deploy", "approval", group: "g-shop"))
+        // Thinking after a call: the call stays, done.
+        topics.append(Self.topic("t-thinking", "Cart totals", "running", group: "g-shop"))
         topics.append(Self.topic("t-coach", "Training coach", "idle", group: "g-coach"))
         let plan: JSON = [
             "title": "Todo", "done": 1, "total": 3,
@@ -688,6 +691,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(5, "t-question", "agent", 5, question, ["format": "question", "buttons": .array(buttons), "question": card]))
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
         messages.append(message(7, "t-running", "agent", 7, "", ["kind": "image", "blobs": [chart]]))
+        messages.append(message(16, "t-thinking", "owner", 6, "Some cart totals are a cent off. Find out why."))
+        messages.append(message(
+            17, "t-thinking", "agent", 6.5, "", ["format": "progress", "responses": ["Checking how the totals are rounded."]]))
         // The coach's page, a set sent from it, the reply, and the alert that ended the rest.
         let training: JSON = ["id": "page-training", "mime": "text/html", "size": 4000, "file_name": "2026-10-31-training-log.html"]
         messages.append(message(

@@ -47,6 +47,8 @@ final class AppModelTests: XCTestCase {
         let running = model.state.topics["t-running"]?.currentTool
         XCTAssertEqual(running?.call, ToolCall(name: "Bash", detail: "cargo test -p scheduler retry -- --test-threads=1"))
         XCTAssertEqual(running?.others, 1)
+        // One thinking after a call keeps it, done.
+        XCTAssertEqual(model.state.topics["t-thinking"]?.currentTool?.call, ToolCall(name: "Read", detail: "src/cart/totals.ts", done: true))
         XCTAssertNil(model.state.topics["t-master"]?.currentTool)
     }
 

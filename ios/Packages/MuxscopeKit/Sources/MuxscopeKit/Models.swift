@@ -52,20 +52,22 @@ public enum ChatPicture: Codable, Equatable, Sendable {
     }
 }
 
-/// A tool call the running agent has started and not yet finished, as Claude
-/// Code shows it: `⏺ Bash(cargo test)`.
+/// A tool call of the running agent, as Claude Code shows it: `⏺ Bash(cargo test)`.
 public struct ToolCall: Equatable, Hashable, Sendable {
     public var name: String
     /// Its most telling input, on one line.
     public var detail: String?
+    /// Its result arrived: no call is open, and this was the turn's newest.
+    public var done: Bool
 
-    public init(name: String, detail: String? = nil) {
+    public init(name: String, detail: String? = nil, done: Bool = false) {
         self.name = name
         self.detail = detail
+        self.done = done
     }
 
     init(wire: WireToolCall) {
-        self.init(name: wire.name, detail: wire.detail?.isEmpty == false ? wire.detail : nil)
+        self.init(name: wire.name, detail: wire.detail?.isEmpty == false ? wire.detail : nil, done: wire.done == true)
     }
 }
 
@@ -103,7 +105,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var createdMs: Int64
     public var picture: ChatPicture?
     /// The tool calls the running agent has started and not yet finished,
-    /// oldest first: live state, never saved.
+    /// oldest first, or with none open the turn's newest, done: live state,
+    /// never saved.
     public var tools: [ToolCall] = []
     /// The pages pinned to the chat, in the order they were pinned; the last is the newest.
     public var pins: [PagePin] = []
@@ -151,10 +154,12 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             pins: try values.decodeIfPresent([PagePin].self, forKey: .pins) ?? [])
     }
 
-    /// The newest call in flight while the agent runs, and how many others are.
+    /// The newest call in flight while the agent runs, and how many others are;
+    /// with none open, the turn's newest, done, alone.
     public var currentTool: (call: ToolCall, others: Int)? {
-        guard state == .running, let call = tools.last else { return nil }
-        return (call, tools.count - 1)
+        let open = tools.filter { !$0.done }
+        guard state == .running, let call = open.last ?? tools.last else { return nil }
+        return (call, max(0, open.count - 1))
     }
 
     /// The pin of the page a blob holds: the same blob, or a later version of

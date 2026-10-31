@@ -277,6 +277,27 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(idle.currentTool?.call, ToolCall(name: "Bash"))
     }
 
+    func testWithNoCallOpenTheTurnsNewestStaysDone() {
+        func running(_ tools: JSON) -> JSON {
+            guard case .object(var fields) = topic("t1", "tests", "running", group: "g1") else { return .null }
+            fields["tools"] = tools
+            return .object(fields)
+        }
+        var state = ChatState()
+        _ = state.apply(snapshot(topics: [running([["name": "Read", "detail": "src/lib.rs", "done": true]])]))
+        XCTAssertEqual(state.topics["t1"]?.tools, [ToolCall(name: "Read", detail: "src/lib.rs", done: true)])
+        let current = state.topics["t1"]?.currentTool
+        XCTAssertEqual(current?.call, ToolCall(name: "Read", detail: "src/lib.rs", done: true), "the last call stays")
+        XCTAssertEqual(current?.others, 0)
+        // Only a wire true is done.
+        _ = state.apply(["type": "topic", "seq": 6, "topic": running([["name": "Bash", "done": false], ["name": "Grep", "done": .null]])])
+        XCTAssertEqual(state.topics["t1"]?.tools, [ToolCall(name: "Bash"), ToolCall(name: "Grep")])
+        // A done call beside open ones is never current and never counted.
+        _ = state.apply(["type": "topic", "seq": 7, "topic": running([["name": "Bash"], ["name": "Read", "done": true]])])
+        XCTAssertEqual(state.topics["t1"]?.currentTool?.call, ToolCall(name: "Bash"))
+        XCTAssertEqual(state.topics["t1"]?.currentTool?.others, 0)
+    }
+
     func testToolCallsInFlightAreNeverSaved() throws {
         var state = loaded()
         state.topics["t1"]?.tools = [ToolCall(name: "Bash", detail: "cargo test")]
