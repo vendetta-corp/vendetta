@@ -8,12 +8,15 @@ import UIKit
 /// frames (saved on the server for every app), and prompts the selected window.
 struct CanvasScreen: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
-    /// The lists, over the board on a phone.
+    /// The lists, over the board where there is no room beside it.
     @State private var lists = false
     /// The lists beside the board where there is room.
     @AppStorage("canvasPanel") private var panel = true
+    @State private var width: CGFloat = 0
+
+    /// Wide enough for the lists beside a board that still shows its windows.
+    private var roomy: Bool { width >= 900 }
 
     /// Changes whenever an agent appears, leaves, or changes state.
     private var agentStates: String {
@@ -23,18 +26,19 @@ struct CanvasScreen: View {
     var body: some View {
         HStack(spacing: 0) {
             board
-            if sizeClass == .regular && panel {
+            if roomy && panel {
                 Divider()
                 OverviewLists().frame(width: 360)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .navigationTitle("Overview")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Haptics.select()
-                    if sizeClass == .regular { panel.toggle() } else { lists = true }
+                    if roomy { panel.toggle() } else { lists = true }
                 } label: {
                     Image(systemName: "list.bullet.rectangle.portrait")
                 }
@@ -688,7 +692,8 @@ struct CanvasWindowView: View, Equatable {
     var body: some View {
         let topic = window.topic.flatMap { model.state.topics[$0] }
         let state = topic.map { $0.state == .exited ? AgentState(window.state) : model.shownState($0) } ?? AgentState(window.state)
-        let title = topic?.master == true ? "Master" : window.title
+        // The chat's own title, so a rename shows at once.
+        let title = topic?.master == true ? "Master" : topic?.title ?? window.title
         let bar = CanvasLayout.bar(windowHeight: rect.h, zoom: zoom)
         let palette = dark ? TermPalette.dark : TermPalette.light
         let corner = min(10, max(3, 10 * zoom))
@@ -967,7 +972,7 @@ struct CanvasPrompt: View {
 
     var body: some View {
         let topic = window.topic.flatMap { model.state.topics[$0] }
-        let title = topic?.master == true ? "Master" : window.title
+        let title = topic?.master == true ? "Master" : topic?.title ?? window.title
         let state = topic.map(model.shownState) ?? AgentState(window.state)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -1111,6 +1116,16 @@ struct BoardTouches: UIViewRepresentable {
         }
 
         required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            // Swiping in from the left edge still goes back; a pan there waits for it.
+            var responder: UIResponder? = self
+            while let next = responder?.next, !(next is UINavigationController) { responder = next }
+            if let back = (responder?.next as? UINavigationController)?.interactivePopGestureRecognizer {
+                pan.require(toFail: back)
+            }
+        }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             if let touch = touches.first, event?.allTouches?.count ?? 1 == 1 { down = touch.location(in: self) }
