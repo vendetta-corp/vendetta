@@ -186,8 +186,6 @@ struct BoardSurface: View {
     @State private var detail: CanvasRect?
     /// Every window's chat, or every window's terminal, as this device keeps it.
     @AppStorage(CanvasMode.key) private var mode = CanvasMode.standard
-    /// The window a tap selected, showing its two big buttons, and when they appeared.
-    @State private var buttons: (key: String, since: TimeInterval)?
     /// Each Chat view window's whole exchange, as tall as it lays out at the reading width.
     @State private var measured: [String: CGFloat] = [:]
     /// A redraw at the zoom a gesture rests at.
@@ -259,11 +257,6 @@ struct BoardSurface: View {
                         .scaleEffect(current.zoom / camera.zoom, anchor: .topLeading)
                         .offset(x: current.x, y: current.y)
                 }
-                if let current, let key = buttons?.key, let window = shown.windows.first(where: { $0.key == key }),
-                    case let choices = bigButtons(window), !choices.isEmpty
-                {
-                    BigButtons(rect: current.toScreen(window.cells.points), zoom: current.zoom, buttons: choices)
-                }
                 if canvas.windows.isEmpty {
                     ContentUnavailableView(
                         "No Agents Running", systemImage: "square.grid.2x2",
@@ -313,10 +306,6 @@ struct BoardSurface: View {
         .animation(.snappy(duration: 0.25), value: selected)
         .onChange(of: camera) { track() }
         .onChange(of: detail) { keepPictures() }
-        // The big buttons go with the selection that brought them.
-        .onChange(of: selected) { _, selected in
-            if buttons?.key != selected { buttons = nil }
-        }
         // While a gesture or a move goes on, nothing is laid out: the board, its
         // windows' pictures among it, moves and scales whole. As soon as it rests,
         // or ends, it is drawn again at its zoom and the pictures it needs follow.
@@ -523,9 +512,6 @@ struct BoardSurface: View {
         if selected != key { Haptics.select() }
         selected = key
         fitting = false
-        if let window = shown.windows.first(where: { $0.key == key }), !bigButtons(window).isEmpty {
-            buttons = (key, ProcessInfo.processInfo.systemUptime)
-        }
         if promptShows {
             focus(on: key)
         } else {
@@ -716,22 +702,10 @@ struct BoardSurface: View {
             },
             tapped: { point in
                 switch hit(point, board) {
-                case .body(let key):
-                    // A tap on a big button, once a double tap can no longer be under way.
-                    if let shown = buttons, shown.key == key,
-                        ProcessInfo.processInfo.systemUptime - shown.since >= BoardTouches.TouchView.doubleTapTime,
-                        let current, let window = board.windows.first(where: { $0.key == key }),
-                        case let choices = bigButtons(window), !choices.isEmpty
-                    {
-                        let rect = current.toScreen(window.cells.points)
-                        choices[BigButtons.index(of: point.x, in: rect, count: choices.count)].action()
-                    } else {
-                        select(tapped: key)
-                    }
                 case .menu(let key) where hasMenu(key, board):
                     // Its ⋯ opened the window's menu.
                     break
-                case .bar(let key), .menu(let key):
+                case .body(let key), .bar(let key), .menu(let key):
                     select(tapped: key)
                 case .note(let key):
                     if let note = board.notes.first(where: { $0.key == key }) { openSchedule(note.id) }
@@ -786,15 +760,23 @@ struct BoardSurface: View {
             key: key, rect: CGRect(x: rect.maxX - bar, y: rect.y, width: bar, height: bar), corner: 0, menu: menu, closed: {})
     }
 
-    /// A window's menu, as holding it or its ⋯ opens it: a live chat's
-    /// actions, as its chat's ⋯ menu has them; an ended conversation's chat,
-    /// when it has one here, and Resume, when history has it; none for a
-    /// window with neither.
+    /// A window's menu, as holding it or its ⋯ opens it: a live chat's Open
+    /// Chat and Send Voice Note, then its other actions as its chat's ⋯ menu
+    /// has them; an ended conversation's chat, when it has one here, and
+    /// Resume, when history has it; none for a window with neither.
     private func windowMenu(_ window: WireCanvasWindow) -> UIMenu? {
         if window.exited == true {
-            let choices = bigButtons(window).map { choice in
-                UIAction(title: choice.title, image: UIImage(systemName: choice.symbol)) { _ in choice.action() } as UIMenuElement
-            }
+            let (chat, entry) = model.endedChoices(window)
+            let choices = [
+                chat.map { chat in
+                    UIAction(title: ChatAction.open.title, image: UIImage(systemName: ChatAction.open.symbol)) { _ in
+                        choose(.open, for: chat)
+                    }
+                },
+                entry.map { entry in
+                    UIAction(title: "Resume", image: UIImage(systemName: "arrow.counterclockwise")) { _ in resuming = entry }
+                },
+            ].compactMap { $0 }
             guard !choices.isEmpty else { return nil }
             return UIMenu(title: window.topic.flatMap { model.state.topics[$0]?.title } ?? window.title, children: choices)
         }
@@ -840,41 +822,10 @@ struct BoardSurface: View {
             children: [UIMenu(options: .displayInline, children: swatches)])
     }
 
-    /// Opens a chat over the board; Back returns to the board as it was.
-    private func open(_ topic: String) {
-        Haptics.select()
-        model.push(.topic(topic))
-    }
-
-    /// A selected window's big buttons, which its long-press menu also offers
-    /// when it has ended: a live chat's chat and a voice note to it; an ended
-    /// conversation's chat, when it has one, and Resume, when history has it.
-    private func bigButtons(_ window: WireCanvasWindow) -> [BigButton] {
-        let chat = window.topic.flatMap { model.state.topics[$0] != nil ? $0 : nil }
-        let open = chat.map { topic in
-            BigButton(title: "Open Chat", symbol: "bubble.left.and.bubble.right.fill", id: "canvas-big-open") { self.open(topic) }
-        }
-        guard window.exited == true else {
-            guard let open, let chat else { return [] }
-            return [open, BigButton(title: "Voice Note", symbol: "mic.fill", id: "canvas-big-voice") { voice(chat) }]
-        }
-        let resume = model.endedChoices(window).resume.map { entry in
-            BigButton(title: "Resume", symbol: "arrow.counterclockwise", id: "canvas-big-resume") { resuming = entry }
-        }
-        return [open, resume].compactMap { $0 }
-    }
-
     /// Opens the schedule a note stands for over the board; Back returns to the board as it was.
     private func openSchedule(_ id: String) {
         Haptics.select()
         model.push(.schedule(id))
-    }
-
-    /// Records a voice note for a chat, as its menu's Send Voice Note does.
-    private func voice(_ topic: String) {
-        Haptics.select()
-        acting = topic
-        request = ChatActionRequest(action: .voiceNote)
     }
 
     // MARK: Changes
@@ -1442,82 +1393,6 @@ struct ExchangeMeasurer: View, Equatable {
                     ) { report(chat.key, $0) }
                 }
             }
-    }
-}
-
-/// One of a selected window's big buttons.
-struct BigButton {
-    let title: String
-    let symbol: String
-    let id: String
-    let action: () -> Void
-}
-
-/// Big buttons side by side over a tapped window's screen: a live chat's
-/// chat and a voice note to it, or an ended one's chat and Resume. They take
-/// no touches themselves: the board's tap decides, so a double tap there still zooms.
-struct BigButtons: View {
-    let rect: CanvasRect
-    let zoom: Double
-    let buttons: [BigButton]
-
-    /// Which of `count` buttons side by side a tap at `x` is on.
-    static func index(of x: Double, in rect: CanvasRect, count: Int) -> Int {
-        min(count - 1, max(0, Int((x - rect.x) / max(1, rect.w) * Double(count))))
-    }
-
-    var body: some View {
-        let bar = CanvasLayout.bar(windowHeight: rect.h, zoom: zoom)
-        let area = CGRect(x: rect.x, y: rect.y + bar, width: rect.w, height: rect.h - bar)
-        let gap = max(4, area.width * 0.03)
-        let count = Double(max(1, buttons.count))
-        let wide = (area.width - (count + 1) * gap) / count
-        let height = area.height - 2 * gap
-        // Each button's size, as two side by side would be, so one alone is no larger.
-        let side = min((area.width - 3 * gap) / 2, height)
-        HStack(spacing: gap) {
-            ForEach(buttons, id: \.id) { choice in
-                button(choice.title, symbol: choice.symbol, id: choice.id, side: side, action: choice.action)
-                    .frame(width: wide, height: height)
-            }
-        }
-        .padding(gap)
-        .frame(width: area.width, height: area.height)
-        .offset(x: area.minX, y: area.minY)
-        .allowsHitTesting(false)
-        .transition(.opacity)
-    }
-
-    private func button(_ title: String, symbol: String, id: String, side: Double, action: @escaping () -> Void) -> some View {
-        VStack(spacing: side * 0.08) {
-            Image(systemName: symbol)
-                .font(.system(size: side * 0.28, weight: .semibold))
-            Text(title)
-                .font(.system(size: max(9, side * 0.11), weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
-        .foregroundStyle(Color.app)
-        // Clear on any ground: a halo of the background around the icon and label.
-        .shadow(color: Color(uiColor: .systemBackground), radius: 1.5)
-        .shadow(color: Color(uiColor: .systemBackground).opacity(0.8), radius: 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // See-through, so the exchange behind stays readable.
-        .background {
-            RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous)
-                .fill(.ultraThinMaterial)
-                .opacity(0.45)
-                .overlay(
-                    RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous).fill(Color.app.opacity(0.06)))
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: max(8, side * 0.14), style: .continuous).strokeBorder(Color.app.opacity(0.45), lineWidth: 1.5)
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { action() }
-        .accessibilityIdentifier(id)
     }
 }
 
@@ -2205,7 +2080,7 @@ struct BoardTouches: UIViewRepresentable {
             pan.maximumNumberOfTouches = 1
             pan.addTarget(self, action: #selector(panned))
             pinch.addTarget(self, action: #selector(pinched))
-            // A tap selects at once; a second one soon after opens what it selected.
+            // A tap selects at once; a second one soon after and near it zooms in.
             tap.addTarget(self, action: #selector(tapped))
             twoFingerTap.numberOfTouchesRequired = 2
             twoFingerTap.addTarget(self, action: #selector(twoFingerTapped))

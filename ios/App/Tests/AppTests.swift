@@ -508,9 +508,12 @@ final class AppModelTests: XCTestCase {
         let idle = ChatAction.uiMenu(for: master, title: "Master", interrupt: true, pinned: true, interrupting: false) { _ in }
         XCTAssertEqual(titles(idle), [["Interrupt"], ["Send Voice Note", "Unpin", "Check Status", "View Terminal", "Change Picture…", "Stop Agent"]])
         XCTAssertTrue(try XCTUnwrap(action(idle, "Interrupt")).attributes.contains(.disabled))
-        // The board's long-press menu opens the chat first, since a double tap there zooms.
+        // A board window's menu opens the chat or records a voice note first, then the rest, each once.
         let board = ChatAction.uiMenu(for: running, title: "Fix flaky tests", interrupt: true, pinned: false, interrupting: false, open: true) { _ in }
-        XCTAssertEqual(titles(board).first, ["Open Chat", "Interrupt"])
+        XCTAssertEqual(
+            titles(board),
+            [["Open Chat", "Send Voice Note"], ["Interrupt"],
+             ["Pin", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
     }
 
     func testAPressAWindowsMenuWaitsOnNeverKeepsTheBoardFromPanningOrPinching() throws {
@@ -716,12 +719,16 @@ final class AppModelTests: XCTestCase {
         let area = touches.convert(touches.bounds, to: window)
         let windows = Set(model.shownCanvas?.windows.map(\.key) ?? [])
         var onWindows = 0
+        var menus: [String: UIMenu] = [:]
         for x in stride(from: area.minX + 4, to: area.maxX, by: 12) {
             for y in stride(from: area.minY + 4, to: area.maxY - 80, by: 12) {
                 if x > area.maxX - 160, y < area.minY + 110 { continue }
                 let point = CGPoint(x: x, y: y)
                 let local = touches.convert(point, from: window)
-                if let menu = touches.handler.menu(local), windows.contains(menu.key) { onWindows += 1 }
+                if let menu = touches.handler.menu(local), windows.contains(menu.key) {
+                    onWindows += 1
+                    menus[menu.key] = menu.menu
+                }
                 let hit = try XCTUnwrap(window.hitTest(point, with: nil), "nothing at \(point)")
                 // A window's ⋯ is the button that opens its menu.
                 let ours = touches.handler.actions(local) == nil ? touches.presses : touches.actions
@@ -729,8 +736,13 @@ final class AppModelTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(onWindows, 20, "the board shows windows with menus")
-        // A window's ⋯ opens the same menu as holding the window, at once.
+        // An ended conversation's window keeps its own: its chat and Resume.
         let canvas = try XCTUnwrap(model.shownCanvas)
+        let ended = try XCTUnwrap(canvas.windows.first { $0.exited == true && model.endedChoices($0).chat != nil })
+        let endedTitles = try XCTUnwrap(menus[ended.key]).children.map(\.title)
+        XCTAssertEqual(endedTitles.first, "Open Chat")
+        XCTAssertTrue(Set(endedTitles).isSubset(of: ["Open Chat", "Resume"]), "\(endedTitles)")
+        // A window's ⋯ opens the same menu as holding the window, at once.
         let running = try XCTUnwrap(canvas.windows.first { $0.topic == "t-running" })
         var dots: CGPoint?
         for x in stride(from: touches.bounds.maxX, to: 0, by: -3) where dots == nil {
@@ -745,6 +757,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(touches.hitTest(point, with: nil) === touches.actions)
         XCTAssertTrue(touches.actions.showsMenuAsPrimaryAction)
         let held = try XCTUnwrap(touches.handler.menu(point)?.menu)
+        XCTAssertEqual((held.children.first as? UIMenu)?.children.map(\.title), ["Open Chat", "Send Voice Note"])
         XCTAssertEqual(touches.actions.menu?.title, held.title)
         XCTAssertEqual(
             touches.actions.menu?.children.compactMap { ($0 as? UIMenu)?.children.map(\.title) },

@@ -313,9 +313,16 @@ final class ChatMenuTests: XCTestCase {
         XCTAssertFalse(ChatAction.enabled(.interrupt, topic: running, interrupting: true))
         // The chat list has no Interrupt.
         XCTAssertEqual(ChatAction.menu(for: running, interrupt: false, pinned: true).first?.first, .voiceNote)
-        // A window's long-press menu opens its chat first, where a double tap now zooms.
-        XCTAssertEqual(ChatAction.menu(for: running, interrupt: true, pinned: false, open: true).first, [.open, .interrupt])
+        // A board window's menu opens its chat or records a voice note first, then
+        // the rest in their order, each once.
+        XCTAssertEqual(
+            ChatAction.menu(for: running, interrupt: true, pinned: false, open: true),
+            [[.open, .voiceNote], [.interrupt], [.pin, .status, .terminal, .rename, .picture, .stop, .delete]])
+        XCTAssertEqual(
+            ChatAction.menu(for: Topic(id: "m", title: "Master", state: .idle, master: true), interrupt: true, pinned: true, open: true),
+            [[.open, .voiceNote], [.interrupt], [.unpin, .status, .terminal, .picture, .stop]])
         XCTAssertTrue(ChatAction.enabled(.open, topic: running, interrupting: true))
+        XCTAssertTrue(ChatAction.enabled(.voiceNote, topic: running, interrupting: true))
     }
 
     func testAnIdleWindowCannotBeInterruptedAndTheMasterIsNeverRenamedOrDeleted() {
