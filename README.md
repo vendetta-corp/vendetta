@@ -416,32 +416,44 @@ directory to clear history.
 
 ## Overview
 
-The overview is one screen for everything at once. Press **w** in the chooser,
-or **Alt+w** in tmux to open it in a popup. It shows:
+The overview shows every agent's terminal at once. Press **w** in the chooser,
+or **Alt+w** in tmux to open it in a popup.
 
-- **Needs you**: agents with a question or an approval, the longest waiting first.
-- **Working** and **Ready**: running agents and those waiting for a prompt, the
-  most recent first.
-- **Recently ended**: conversations that exited in the last day.
-- **Coming up**: the next scheduled runs, schedules that failed, are uncertain,
-  or need recovery, and how many are paused.
-- **Today**: personal tasks that are overdue, due today, or started and still open.
-- **Projects**: each project's agents by state.
+Each live agent is a window on a board, inside its project's frame. A frame's
+color says what its agents need most: red a question or approval, yellow
+running, green ready, gray unknown. A line runs from an agent to each agent it
+launched. A window shows its tmux pane's live terminal; an agent outside tmux
+shows its newest prompts and replies. The minimap in the corner outlines the
+part in view.
 
-Each live OMP, Codex, or Claude agent's row ends with what it last said, read
-from its own transcript. On a wide screen the selected agent's live terminal
-shows beside the list, or its newest prompts and replies when it runs outside
-tmux; on a narrow one its row lists those messages.
+| Key | Action |
+|---|---|
+| ↑/↓/←/→, hjkl | Select the nearest window that way |
+| Tab / Shift+Tab | Next / previous frame |
+| Shift+arrows, HJKL | Pan |
+| + / - | Zoom in / out: below 100%, terminals shrink to colored blocks, then title tiles |
+| z | Fit every window; again, the selected one at 100% |
+| Enter | Open the agent's pane |
+| i | Message the agent, with the same guards as the apps |
+| Shift+Enter | Type into its terminal, as in the preview, until pressed again |
+| S / x / s | Stop it / close its terminal / schedule it, confirmed as in the tree |
+| m / M | Move the window / its whole frame: arrows move it, Shift+arrows further, Enter drops it, Esc puts it back |
+| T | Lay every window out again, after a confirmation |
+| u / U | Undo / redo your moves and tidies |
+| o / g | Show or hide the side panel / move between it and the board |
+| ? | The overview's keys |
+| Esc | Back, or close the popup |
 
-Tab and Shift+Tab move between sections. Enter opens the selection: an agent's
-pane, an ended conversation in the history (Enter there restores it), a
-schedule, a task, or a project, selected in the tree. An agent also takes the tree's keys: **S** stops
-it, **x** closes its terminal, and **s** schedules it, each confirmed as in the
-tree; **x** on an ended conversation deletes it from the history.
-**Shift+Enter** types into the terminal beside the list, as in the preview,
-until pressed again. Esc goes back,
-or closes the popup. The overview
-refreshes as agents change.
+With the mouse, click to select, drag a window's title or a frame's header to
+move it, drag the board to pan, and use the wheel to pan (with Ctrl, to zoom).
+Clicking the minimap looks there. The worker keeps the layout for every client.
+
+From 160 columns a side panel lists what needs you, the next scheduled runs and
+schedules that failed, are uncertain, or need recovery, today's personal tasks,
+and conversations that ended in the last day. Enter opens an entry: a schedule,
+a task, or an ended conversation in the history, where Enter restores it; **x**
+deletes an ended conversation. A compact terminal shows that list alone, with
+running and ready agents too.
 
 The apps show the same overview from a grid button: the web client also shows it
 with no chat open. There, each live agent shows its newest messages beneath it,
@@ -1380,7 +1392,9 @@ your terminal runs on another machine.
 ### Custom shortcuts
 
 Every action can be rebound under `[keys]`. A binding replaces that action's whole
-list, and `[]` unbinds it. Help and the footer show your bindings.
+list, and `[]` unbinds it. Help and the footer show your bindings. The overview
+board's own keys may reuse a key only the tree takes, never one the overview
+also takes.
 
 Key names:
 
@@ -1441,6 +1455,21 @@ new_session = ["N"]
 focus_master = ["Alt+A"]
 quit = ["q"]
 abort = ["Ctrl+c"]
+# The overview's board
+pan_left = ["Shift+Left", "H"]
+pan_down = ["Shift+Down", "J"]
+pan_up = ["Shift+Up", "K"]
+pan_right = ["Shift+Right", "L"]
+zoom_in = ["+", "="]
+zoom_out = ["-"]
+zoom_fit = ["z"]
+move_window = ["m"]
+move_frame = ["M"]
+tidy = ["T"]
+undo = ["u"]
+redo = ["U", "Ctrl+r"]
+panel = ["o"]
+prompt = ["i"]
 ```
 
 ## How status is detected

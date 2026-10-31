@@ -430,7 +430,7 @@ tag = ["t"]
 tag_all = ["T"]
 clear_tags = ["Ctrl+t"]
 clear_input = ["Ctrl+u"] # clear the text being typed
-overview = ["w", "Alt+w"] # the overview dashboard
+overview = ["w", "Alt+w"] # the overview: every agent's terminal on a board
 close = ["x"]
 close_tagged = ["X"]
 rename = ["R"]
@@ -442,3 +442,19 @@ new_agent = ["n"] # shared managed launch: provider, project, cwd, optional prov
 new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confirm and open
 quit = ["q"]
 abort = ["Ctrl+c"]
+# The overview's board only. These may reuse a tree-only key, never one the
+# overview also takes (arrows, Enter, Esc, Tab, g, S, x, s, Shift+Enter, ?).
+pan_left = ["Shift+Left", "H"]
+pan_down = ["Shift+Down", "J"]
+pan_up = ["Shift+Up", "K"]
+pan_right = ["Shift+Right", "L"]
+zoom_in = ["+", "="]
+zoom_out = ["-"]
+zoom_fit = ["z"] # every window; again, the selected one at 100%
+move_window = ["m"] # arrows move it, Enter drops, Esc puts it back
+move_frame = ["M"] # the selected window's whole project frame
+tidy = ["T"] # lay every window out again, after a confirmation
+undo = ["u"] # your last move or tidy
+redo = ["U", "Ctrl+r"]
+panel = ["o"] # side panel: needs you, coming up, today, recently ended
+prompt = ["i"] # message the selected agent
