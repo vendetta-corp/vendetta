@@ -228,6 +228,11 @@ def delete_history(client, env, root, binary):
         picture = chat_pictures(agents, client, seen, env, chat)
         page_api(client, seen, env, chat, binary)
         alerts(client, seen, env, root, binary, chat)
+        refused = agents('interrupt', {'topic': chat})
+        assert refused['type'] == 'agents_result' and not refused['ok'] and not refused['uncertain'], refused
+        assert refused['message'] == "The agent isn't working on a turn. Nothing was interrupted.", refused
+        assert Path(f'/proc/{pid}').exists(), 'the refused interrupt touched the agent'
+        print('PASS interrupt refuses an agent that is not running, through the worker')
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
         try:

@@ -79,17 +79,18 @@ def main():
         def do_POST(self):
             assert self.path == '/v1/chat/completions', self.path
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-            reply = '' if len(requests) == 10 else f'OWNED_SUBMISSION_CONFIRMED_{len(requests)}'
-            if len(requests) in (4, 6, 8, 11, 12):
+            number = len(requests)
+            reply = '' if number == 10 else f'OWNED_SUBMISSION_CONFIRMED_{number}'
+            if number in (4, 6, 8, 11, 12, 13):
                 held.set()
                 assert release.wait(30), 'Running submission fixture was not released'
-                if len(requests) == 12:
+                if number in (12, 13):
                     return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
             delta = {'role': 'assistant', 'content': reply}
-            if len(requests) == 10:
+            if number == 10:
                 delta['reasoning_content'] = 'Owned reasoning-only response.'
             for delta, finish in [(delta, None), ({}, 'stop')]:
                 chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
@@ -310,6 +311,24 @@ def main():
                 wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_11' in screen(), 'Continuation did not complete')
                 wait_for(idle, 'True completion did not restore the ready state')
                 print('PASS real OMP automatic continuation stays running across nonterminal agent_end')
+                agent = wait_for(idle, 'OMP did not become ready for interrupt verification')
+                assert call('interrupt_agent', {'id': agent['id']}) == {
+                    'id': agent['id'], 'interrupt_sent': False, 'rejected': True, 'reason': 'not_running',
+                }, 'An idle OMP took an interrupt'
+                held.clear()
+                release.clear()
+                call('send_message', {'id': agent['id'], 'text': 'Start the owned interrupt check.'})
+                assert held.wait(10), 'Owned interrupt request did not start'
+                running = wait_for(lambda: next((item for item in call('list_agents')['agents']
+                                                 if item['id'] == agent['id'] and item['state'] == 'running'), None),
+                                   'OMP did not report running before the interrupt')
+                assert call('interrupt_agent', {'id': running['id']}) == {
+                    'id': running['id'], 'interrupt_sent': True,
+                }
+                wait_for(idle, 'The interrupted OMP turn stayed running')
+                assert len(requests) == 12, 'The interrupted turn went on'
+                release.set()
+                print('PASS real OMP interrupt ends the running turn natively and the agent waits for a prompt')
                 agent = wait_for(idle, 'OMP did not become ready for shutdown verification')
                 transcripts = {path: path.stat().st_size
                                for path in (directory / 'sessions').rglob('*.jsonl')}
