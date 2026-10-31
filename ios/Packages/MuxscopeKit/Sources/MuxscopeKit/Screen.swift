@@ -15,7 +15,33 @@ extension WireScreen {
     /// Its width in columns: as sent, else its widest row.
     public var columns: Int {
         if let cols, cols > 0 { return Int(cols) }
-        return max(1, (lines ?? []).map { $0.reduce(0) { $0 + $1.t.count } }.max() ?? 1)
+        return max(1, (lines ?? []).map { $0.reduce(0) { $0 + TermWidth.columns($1.t) } }.max() ?? 1)
+    }
+}
+
+/// How many terminal columns text takes: a screen sends one character per
+/// column, and a wide one, as CJK or an emoji, once for its two.
+public enum TermWidth {
+    public static func columns(_ text: String) -> Int {
+        text.reduce(0) { $0 + columns($1) }
+    }
+
+    public static func columns(_ character: Character) -> Int {
+        guard let scalar = character.unicodeScalars.first else { return 0 }
+        return isWide(scalar) ? 2 : 1
+    }
+
+    /// East Asian wide and fullwidth characters, and emoji shown as emoji.
+    static func isWide(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.properties.isEmojiPresentation { return true }
+        switch scalar.value {
+        case 0x1100...0x115F, 0x2E80...0x303E, 0x3041...0x33FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xA000...0xA4CF,
+            0xA960...0xA97F, 0xAC00...0xD7A3, 0xF900...0xFAFF, 0xFE10...0xFE19, 0xFE30...0xFE6F, 0xFF00...0xFF60,
+            0xFFE0...0xFFE6, 0x1B000...0x1B2FF, 0x20000...0x3FFFD:
+            return true
+        default:
+            return false
+        }
     }
 }
 
