@@ -128,8 +128,8 @@ public struct Board: Equatable, Sendable {
     /// At most this many screens per `screens` request.
     public static let screensPerPoll = 24
 
-    /// The chats whose screens to read: windows in view with a terminal and a
-    /// chat, the selected one first and then the most central, at most `limit`.
+    /// The chats whose screens to read: live windows in view with a terminal
+    /// and a chat, the selected one first and then the most central, at most `limit`.
     public static func pollOrder(
         _ windows: [WireCanvasWindow], camera: CanvasCamera, viewport: CanvasSize, selected: String? = nil,
         limit: Int = screensPerPoll
@@ -138,7 +138,7 @@ public struct Board: Equatable, Sendable {
         let middle = shown.mid
         return windows.compactMap { window -> (topic: String, first: Bool, far: Double)? in
             let rect = window.cells.points
-            guard let topic = window.topic, window.terminal, rect.intersects(shown) else { return nil }
+            guard let topic = window.topic, window.terminal, window.exited != true, rect.intersects(shown) else { return nil }
             return (topic, window.key == selected, hypot(rect.mid.x - middle.x, rect.mid.y - middle.y))
         }
         .sorted { $0.first != $1.first ? $0.first : $0.far < $1.far }

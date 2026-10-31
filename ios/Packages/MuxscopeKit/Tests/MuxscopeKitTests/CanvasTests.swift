@@ -134,6 +134,14 @@ final class CanvasFrameTests: XCTestCase {
         XCTAssertEqual(canvas.places(["note:daily:p"]), [WireCanvasMove(key: "note:daily:p", x: 0, y: 0)])
     }
 
+    func testAnEndedWindowHasNoScreenToRead() {
+        XCTAssertEqual(
+            Board.pollOrder(
+                [window("e", "p", 0, 0, state: .exited, exited: true), window("l", "p", 90, 0)],
+                camera: CanvasCamera(x: 0, y: 0, zoom: 0.5), viewport: CanvasSize(w: 2000, h: 2000)),
+            ["t-l"])
+    }
+
     func testMovingANoteMovesItAndItsFrameHoldsIt() throws {
         var canvas = board([window("a", "p", 2, 12)])
         canvas.notes = [note("daily", "p", 2, 3)]

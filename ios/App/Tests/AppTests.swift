@@ -320,7 +320,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(coach.terminal)
         XCTAssertFalse(coach.peek?.isEmpty ?? true)
         XCTAssertTrue(canvas.windows.contains { $0.topic == nil && $0.terminal })
-        XCTAssertFalse(canvas.windows.contains { $0.topic == "t-docs" })
         // A tree: the Master's project on top, centered over the others in one row 10 rows down, each its own color.
         let top = try XCTUnwrap(canvas.frames.first)
         let row = canvas.frames.dropFirst()
@@ -366,11 +365,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(note.detail, "Summarize last week's commits")
         XCTAssertEqual([note.w, note.h], [80, 6])
         // A line from it to the agent it started, in its frame, above it.
-        XCTAssertTrue(Board.edges(canvas.windows, notes: canvas.notes).contains(CanvasEdge(parent: note.key, child: "conv-t-question")))
+        XCTAssertTrue(Board.edges(canvas.windows, notes: canvas.notes).contains(CanvasEdge(parent: note.key, child: "conv-docs")))
         let frame = try XCTUnwrap(canvas.frames.first { $0.project == "muxscope" })
         XCTAssertTrue(frame.cells.contains(note.cells))
-        let refactor = try XCTUnwrap(canvas.windows.first { $0.key == "conv-t-question" })
-        XCTAssertGreaterThanOrEqual(refactor.y, note.y + 6 + 3)
+        let docs = try XCTUnwrap(canvas.windows.first { $0.key == "conv-docs" })
+        XCTAssertGreaterThanOrEqual(docs.y, note.y + 6 + 3)
         // A touch on it is on the note, which opens its schedule.
         let camera = CanvasCamera(x: 0, y: 0, zoom: 0.5)
         let point = camera.toScreen(note.cells.points).mid
@@ -384,6 +383,35 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(ok)
         XCTAssertEqual(model.canvas?.notes.first?.y, note.y - 5)
         XCTAssertEqual(model.shownCanvas, model.canvas)
+    }
+
+    func testAnEndedAgentThatStartedALiveOneStaysOnTheBoardWithItsChatAndResume() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshCanvas()
+        let canvas = try XCTUnwrap(model.canvas)
+        let docs = try XCTUnwrap(canvas.windows.first { $0.key == "conv-docs" })
+        XCTAssertEqual(docs.exited, true)
+        XCTAssertEqual(docs.state, .exited)
+        XCTAssertFalse(docs.terminal)
+        // Its chain is whole: the weekly report started it, and it started Refactor.
+        let edges = Board.edges(canvas.windows, notes: canvas.notes)
+        XCTAssertTrue(edges.contains(CanvasEdge(parent: "note:weekly-report:muxscope", child: "conv-docs")))
+        XCTAssertTrue(edges.contains(CanvasEdge(parent: "conv-docs", child: "conv-t-question")))
+        // Ended agents that started nothing on the board stay off it, and no ended one has a screen to read.
+        XCTAssertFalse(canvas.windows.contains { $0.key == "conv-coach" || $0.key == "conv-tesla" })
+        let everything = CanvasCamera(x: 0, y: 0, zoom: 0.01)
+        XCTAssertFalse(Board.pollOrder(canvas.windows, camera: everything, viewport: CanvasSize(w: 1000, h: 1000)).contains("t-docs"))
+        // In Chat view it shows its last exchange.
+        let glance = ChatGlance(messages: model.state.messages["t-docs"] ?? [], showThinking: true, running: false)
+        XCTAssertEqual(glance.owner?.text, "Go through the docs and fix anything out of date.")
+        XCTAssertTrue(glance.agent?.text.contains("Refactor") ?? false)
+        // It offers its chat, and Resume once history has its conversation.
+        XCTAssertEqual(model.endedChoices(docs).chat, "t-docs")
+        XCTAssertNil(model.endedChoices(docs).resume)
+        _ = await model.refreshHistory()
+        XCTAssertEqual(model.endedChoices(docs).resume?.id, "h-6")
     }
 
     func testScreensKeepTheirLinesWhileUnchangedAndSayWhyWhenThereIsNone() async throws {

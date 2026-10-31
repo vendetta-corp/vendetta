@@ -158,6 +158,8 @@ struct BoardSurface: View {
     @State private var confirmTidy = false
     @State private var tidying = false
     @State private var stopping: Topic?
+    /// An ended conversation to resume, once the owner confirms.
+    @State private var resuming: HistoryEntry?
     /// The chat whose long-press menu was last used, and the action chosen there.
     @State private var acting: String?
     @State private var request: ChatActionRequest?
@@ -236,7 +238,7 @@ struct BoardSurface: View {
                     let extent = BoardContent.extent(shown, zoom: camera.zoom)
                     BoardContent(
                         canvas: shown, zoom: camera.zoom, selected: selected, dark: dark, detail: detail, mode: mode,
-                        stop: { stopping = $0 })
+                        stop: { stopping = $0 }, resume: { resuming = $0 })
                         .equatable()
                         .fixedSize()
                         .position(x: extent.width / 2, y: extent.height / 2)
@@ -244,9 +246,9 @@ struct BoardSurface: View {
                         .offset(x: current.x, y: current.y)
                 }
                 if let current, let key = buttons?.key, let window = shown.windows.first(where: { $0.key == key }),
-                    let topic = window.topic, model.state.topics[topic] != nil
+                    case let choices = bigButtons(window), !choices.isEmpty
                 {
-                    BigButtons(rect: current.toScreen(window.cells.points), zoom: current.zoom, open: { open(topic) }, voice: { voice(topic) })
+                    BigButtons(rect: current.toScreen(window.cells.points), zoom: current.zoom, buttons: choices)
                 }
                 if canvas.windows.isEmpty {
                     ContentUnavailableView(
@@ -278,7 +280,7 @@ struct BoardSurface: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let window = selectedWindow {
-                CanvasPrompt(window: window, close: { selected = nil }, stop: { stopping = $0 })
+                CanvasPrompt(window: window, close: { selected = nil }, stop: { stopping = $0 }, resume: { resuming = $0 })
                     .id(window.key)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -363,6 +365,20 @@ struct BoardSurface: View {
             }
         } message: {
             Text("The agent process exits; its conversation is kept and can be resumed from History.")
+        }
+        .confirmationDialog(
+            "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let entry = resuming {
+                Button("Resume") { Task { await model.resume(entry) } }
+            }
+        } message: {
+            Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
+        }
+        // An ended window offers Resume from history, so history is read as ended windows show.
+        .task(id: canvas.windows.filter { $0.exited == true }.map(\.conversation_key)) {
+            if canvas.windows.contains(where: { $0.exited == true }) { await model.refreshHistory() }
         }
     }
 
@@ -457,7 +473,7 @@ struct BoardSurface: View {
         if selected != key { Haptics.select() }
         selected = key
         fitting = false
-        if let topic = shown.windows.first(where: { $0.key == key })?.topic, model.state.topics[topic] != nil {
+        if let window = shown.windows.first(where: { $0.key == key }), !bigButtons(window).isEmpty {
             buttons = (key, ProcessInfo.processInfo.systemUptime)
         }
         if promptShows {
@@ -639,9 +655,11 @@ struct BoardSurface: View {
                     // A tap on a big button, once a double tap can no longer be under way.
                     if let shown = buttons, shown.key == key,
                         ProcessInfo.processInfo.systemUptime - shown.since >= BoardTouches.TouchView.doubleTapTime,
-                        let current, let window = board.windows.first(where: { $0.key == key }), let topic = window.topic
+                        let current, let window = board.windows.first(where: { $0.key == key }),
+                        case let choices = bigButtons(window), !choices.isEmpty
                     {
-                        if point.x < current.toScreen(window.cells.points).mid.x { open(topic) } else { voice(topic) }
+                        let rect = current.toScreen(window.cells.points)
+                        choices[BigButtons.index(of: point.x, in: rect, count: choices.count)].action()
                     } else {
                         select(tapped: key)
                     }
@@ -680,9 +698,19 @@ struct BoardSurface: View {
         }
         guard
             let window = CanvasLayout.window(
-                at: CanvasPoint(x: point.x, y: point.y), canvas: board, camera: current, labels: labels(board, camera: current)),
-            let id = window.topic, let topic = model.state.topics[id]
+                at: CanvasPoint(x: point.x, y: point.y), canvas: board, camera: current, labels: labels(board, camera: current))
         else { return nil }
+        if window.exited == true {
+            let choices = bigButtons(window).map { choice in
+                UIAction(title: choice.title, image: UIImage(systemName: choice.symbol)) { _ in choice.action() } as UIMenuElement
+            }
+            guard !choices.isEmpty else { return nil }
+            let title = window.topic.flatMap { model.state.topics[$0]?.title } ?? window.title
+            return BoardTouches.Menu(
+                key: window.key, rect: CGRect(current.toScreen(window.cells.points)), corner: min(10, max(3, 10 * current.zoom)),
+                menu: UIMenu(title: title, children: choices), closed: { selected = window.key })
+        }
+        guard let id = window.topic, let topic = model.state.topics[id] else { return nil }
         let menu = ChatAction.uiMenu(
             for: topic, title: topic.master ? "Master" : topic.title, interrupt: true, pinned: model.pins.pinned(chat: id),
             interrupting: model.interrupting.contains(id), open: true
@@ -718,6 +746,24 @@ struct BoardSurface: View {
     private func open(_ topic: String) {
         Haptics.select()
         model.push(.topic(topic))
+    }
+
+    /// A selected window's big buttons, which its long-press menu also offers
+    /// when it has ended: a live chat's chat and a voice note to it; an ended
+    /// conversation's chat, when it has one, and Resume, when history has it.
+    private func bigButtons(_ window: WireCanvasWindow) -> [BigButton] {
+        let chat = window.topic.flatMap { model.state.topics[$0] != nil ? $0 : nil }
+        let open = chat.map { topic in
+            BigButton(title: "Open Chat", symbol: "bubble.left.and.bubble.right.fill", id: "canvas-big-open") { self.open(topic) }
+        }
+        guard window.exited == true else {
+            guard let open, let chat else { return [] }
+            return [open, BigButton(title: "Voice Note", symbol: "mic.fill", id: "canvas-big-voice") { voice(chat) }]
+        }
+        let resume = model.endedChoices(window).resume.map { entry in
+            BigButton(title: "Resume", symbol: "arrow.counterclockwise", id: "canvas-big-resume") { resuming = entry }
+        }
+        return [open, resume].compactMap { $0 }
     }
 
     /// Opens the schedule a note stands for over the board; Back returns to the board as it was.
@@ -863,6 +909,7 @@ struct BoardContent: View, Equatable {
     let detail: CanvasRect?
     let mode: CanvasMode
     var stop: (Topic) -> Void
+    var resume: (HistoryEntry) -> Void
 
     /// A reread that changed nothing draws nothing again.
     static func == (a: Self, b: Self) -> Bool {
@@ -900,7 +947,7 @@ struct BoardContent: View, Equatable {
                 let rect = camera.toScreen(window.cells.points)
                 CanvasWindowView(
                     window: window, rect: rect, zoom: zoom, selected: window.key == selected, dark: dark,
-                    detailed: CanvasLayout.detailed(window, zoom: zoom, region: detail), mode: mode, stop: stop)
+                    detailed: CanvasLayout.detailed(window, zoom: zoom, region: detail), mode: mode, stop: stop, resume: resume)
                     .equatable()
                     .frame(width: rect.w, height: rect.h)
                     .offset(x: rect.x, y: rect.y)
@@ -1126,6 +1173,7 @@ struct CanvasWindowView: View, Equatable {
     let detailed: Bool
     let mode: CanvasMode
     var stop: (Topic) -> Void
+    var resume: (HistoryEntry) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
         a.window == b.window && a.rect == b.rect && a.zoom == b.zoom && a.selected == b.selected && a.dark == b.dark
@@ -1135,9 +1183,14 @@ struct CanvasWindowView: View, Equatable {
     /// The screen's inset in the window, at full size.
     static let inset = 8.0
 
+    /// An ended conversation: dimmed, with no terminal.
+    private var ended: Bool { window.exited == true }
+    /// How much an ended window shows through.
+    static let endedOpacity = 0.55
+
     var body: some View {
         let topic = window.topic.flatMap { model.state.topics[$0] }
-        let state = topic.map { $0.state == .exited ? AgentState(window.state) : model.shownState($0) } ?? AgentState(window.state)
+        let state = topic.map { $0.state == .exited || ended ? AgentState(window.state) : model.shownState($0) } ?? AgentState(window.state)
         // The chat's own title, so a rename shows at once.
         let title = topic?.master == true ? "Master" : topic?.title ?? window.title
         let bar = CanvasLayout.bar(windowHeight: rect.h, zoom: zoom)
@@ -1163,8 +1216,9 @@ struct CanvasWindowView: View, Equatable {
                 .fill(Color(palette.bg))
                 .shadow(color: .black.opacity(dark ? 0.5 : 0.14), radius: max(2, 8 * zoom), y: max(1, 3 * zoom))
         }
+        .opacity(ended ? Self.endedOpacity : 1)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(title), \(state.label)")
+        .accessibilityLabel("\(title), \(ended ? "Ended" : state.label)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityAction(named: "Open Chat") {
             if let topic = window.topic { model.push(.topic(topic)) }
@@ -1184,6 +1238,17 @@ struct CanvasWindowView: View, Equatable {
                 .font(.system(size: bar * 0.44, weight: .semibold))
                 .lineLimit(1)
                 .foregroundStyle(.primary)
+            if ended {
+                Text("Ended")
+                    .font(.system(size: bar * 0.32, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, bar * 0.22)
+                    .padding(.vertical, bar * 0.06)
+                    .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityIdentifier("canvas-ended-\(window.key)")
+            }
             if busy {
                 Spinner(color: .secondary, lineWidth: max(1, bar * 0.06))
                     .frame(width: bar * 0.4, height: bar * 0.4)
@@ -1196,7 +1261,7 @@ struct CanvasWindowView: View, Equatable {
                     .lineLimit(1)
             }
             // Room for the menu over the bar's end.
-            Color.clear.frame(width: topic == nil ? bar * 0.3 : bar, height: bar)
+            Color.clear.frame(width: topic == nil && !ended ? bar * 0.3 : bar, height: bar)
         }
         .padding(.leading, bar * 0.24)
         .frame(height: bar)
@@ -1211,7 +1276,24 @@ struct CanvasWindowView: View, Equatable {
             .foregroundStyle(.secondary)
             .frame(width: bar, height: bar)
             .contentShape(Rectangle())
-        if let topic {
+        if ended {
+            // An ended conversation's chat, when it has one, and Resume, when history has it.
+            let entry = model.endedChoices(window).resume
+            if topic != nil || entry != nil {
+                Menu {
+                    if let topic {
+                        Button("Open Chat", systemImage: "bubble.left.and.bubble.right") { model.push(.topic(topic.id)) }
+                    }
+                    if let entry {
+                        Button("Resume", systemImage: "arrow.counterclockwise") { resume(entry) }
+                    }
+                } label: {
+                    glyph
+                }
+                .accessibilityLabel("Actions for \(title)")
+                .accessibilityIdentifier("canvas-menu-\(window.key)")
+            }
+        } else if let topic {
             glyph
                 .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, placement: .menu))
                 .accessibilityLabel("Actions for \(title)")
@@ -1225,10 +1307,12 @@ struct CanvasWindowView: View, Equatable {
             pictured(topic: topic, drawn: drawn, height: rect.h - bar - 0.5)
         } else if mode == .chat, let topic = window.topic {
             ChatGlanceBody(topic: topic, width: rect.w, height: rect.h - bar - 0.5, detailed: detailed)
-        } else if window.terminal, let topic = window.topic {
+        } else if !ended, window.terminal, let topic = window.topic {
             TerminalBody(
                 slot: model.screens.slot(topic), window: window, zoom: zoom, width: rect.w, height: rect.h - bar - 0.5,
                 dark: dark, detailed: detailed)
+        } else if ended {
+            PeekBody(peek: window.peek ?? [], zoom: zoom, note: "Ended · latest messages", empty: "This conversation has ended.")
         } else {
             PeekBody(
                 peek: window.peek ?? [], zoom: zoom,
@@ -1277,27 +1361,41 @@ struct ExchangeMeasurer: View, Equatable {
     }
 }
 
-/// Two big buttons over a tapped window's screen: its chat on the left, a
-/// voice note on the right. They take no touches themselves: the board's tap
-/// decides, so a double tap there still zooms.
+/// One of a selected window's big buttons.
+struct BigButton {
+    let title: String
+    let symbol: String
+    let id: String
+    let action: () -> Void
+}
+
+/// Big buttons side by side over a tapped window's screen: a live chat's
+/// chat and a voice note to it, or an ended one's chat and Resume. They take
+/// no touches themselves: the board's tap decides, so a double tap there still zooms.
 struct BigButtons: View {
     let rect: CanvasRect
     let zoom: Double
-    var open: () -> Void
-    var voice: () -> Void
+    let buttons: [BigButton]
+
+    /// Which of `count` buttons side by side a tap at `x` is on.
+    static func index(of x: Double, in rect: CanvasRect, count: Int) -> Int {
+        min(count - 1, max(0, Int((x - rect.x) / max(1, rect.w) * Double(count))))
+    }
 
     var body: some View {
         let bar = CanvasLayout.bar(windowHeight: rect.h, zoom: zoom)
         let area = CGRect(x: rect.x, y: rect.y + bar, width: rect.w, height: rect.h - bar)
         let gap = max(4, area.width * 0.03)
-        let half = (area.width - 3 * gap) / 2
+        let count = Double(max(1, buttons.count))
+        let wide = (area.width - (count + 1) * gap) / count
         let height = area.height - 2 * gap
-        let side = min(half, height)
+        // Each button's size, as two side by side would be, so one alone is no larger.
+        let side = min((area.width - 3 * gap) / 2, height)
         HStack(spacing: gap) {
-            button("Open Chat", symbol: "bubble.left.and.bubble.right.fill", id: "canvas-big-open", side: side, action: open)
-                .frame(width: half, height: height)
-            button("Voice Note", symbol: "mic.fill", id: "canvas-big-voice", side: side, action: voice)
-                .frame(width: half, height: height)
+            ForEach(buttons, id: \.id) { choice in
+                button(choice.title, symbol: choice.symbol, id: choice.id, side: side, action: choice.action)
+                    .frame(width: wide, height: height)
+            }
         }
         .padding(gap)
         .frame(width: area.width, height: area.height)
@@ -1797,6 +1895,7 @@ struct CanvasPrompt: View {
     let window: WireCanvasWindow
     var close: () -> Void
     var stop: (Topic) -> Void
+    var resume: (HistoryEntry) -> Void
     @State private var queueMode = false
     @State private var opened = Int64(Date().timeIntervalSince1970 * 1000)
 
@@ -1860,7 +1959,21 @@ struct CanvasPrompt: View {
             .padding(.horizontal, 14)
             .padding(.top, 10)
             .padding(.bottom, 6)
-            if let topic, topic.state != .exited {
+            if window.exited == true {
+                HStack {
+                    Text("This conversation has ended.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    if let entry = model.endedChoices(window).resume {
+                        Button("Resume", systemImage: "arrow.counterclockwise") { resume(entry) }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("canvas-resume")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
+            } else if let topic, topic.state != .exited {
                 Composer(topic: topic.id, replyTo: .constant(nil), queueMode: $queueMode, showsModes: topic.state == .running)
             } else {
                 Text(window.topic == nil ? "This agent has no chat yet, so it can't take a prompt from here." : "This agent has exited.")
