@@ -268,23 +268,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             var renamed: JSON?
             switch frame["action"].string {
             case "history":
-                // As the server lists it: clean titles, live first, running leading.
-                let entries: [JSON] = [
-                    ["id": "h-1", "title": "Fix flaky tests", "provider": "claude", "project": "muxscope",
-                     "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running"],
-                    ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope",
-                     "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor"],
-                    // An agent still starting: no activity yet.
-                    ["id": "h-5", "title": "Index rebuild", "provider": "claude", "project": "muxscope",
-                     "state": "starting", "updated_ms": 0, "topic": "t-starting", "conversation_key": "conv-starting"],
-                    ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
-                     "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach"],
-                    ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",
-                     "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla"],
-                    ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
-                     "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs"],
-                ]
-                value = ["entries": .array(entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") })]
+                value = ["entries": .array(Self.history(now: now))]
             case "delete_plan":
                 // As the server: only exited conversations, each with its topics and chats.
                 let id = frame["args"]["id"].string ?? ""
@@ -386,7 +370,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             case "canvas":
                 Self.take(sizes: frame["args"]["sizes"])
                 Self.canvasReads += 1
-                value = canvas()
+                Self.exitedSent["canvas"] = frame["args"]["exited"] == true
+                value = canvas(exited: frame["args"]["exited"] == true)
             case "canvas_move":
                 // As the worker: saves where live windows were dropped, in whole cells.
                 guard let moves = frame["args"]["moves"].array, !moves.isEmpty,
@@ -396,9 +381,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                           "message": "canvas_move needs moves, each with a key and whole-cell x and y"])
                     return
                 }
-                let windows = canvasWindows()
+                let windows = canvasWindows(exited: frame["args"]["exited"] == true)
                 let live = Set((windows + Self.notes(windows)).compactMap { $0["key"].string })
                 Self.take(sizes: frame["args"]["sizes"])
+                Self.exitedSent["canvas_move"] = frame["args"]["exited"] == true
                 for move in moves where live.contains(move["key"].string ?? "") {
                     Self.placed[move["key"].string ?? ""] = (move["x"].int ?? 0, move["y"].int ?? 0)
                 }
@@ -412,11 +398,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                           "message": "canvas_color needs a project and a color from 0 to 11"])
                     return
                 }
-                if canvasWindows().contains(where: { $0["project"].string == project }) {
+                if canvasWindows().contains(where: { $0["project"].string == project && $0["exited"] != true }) {
                     Self.projectColors[project] = UInt32(color)
                 }
                 value = [:]
             case "canvas_tidy":
+                Self.exitedSent["canvas_tidy"] = frame["args"]["exited"] == true
                 tidy(canvasWindows())
                 value = [:]
             case "screens":
@@ -773,6 +760,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if Self.timerEnds == nil { Self.timerEnds = ((Date().timeIntervalSince1970 + Self.timerSeconds) * 1000).rounded() }
         messages.append(Self.restTimer())
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
+        // Docs pass ended after starting Refactor.
+        messages.append(message(19, "t-docs", "owner", -2_880, "Go through the docs and fix anything out of date."))
+        messages.append(message(
+            20, "t-docs", "agent", -2_870,
+            "The docs are current except the cache section, which needs code first, so I started **Refactor** to wire the cache.",
+            ["format": "markdown"]))
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["features"] = [
             "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
@@ -959,6 +952,8 @@ extension MockSocket {
     /// The latest `sizes` that arrived, and how many canvas reads did, for tests.
     nonisolated(unsafe) static var sizesSent: [JSON] = []
     nonisolated(unsafe) static var canvasReads = 0
+    /// Whether the latest `canvas`, `canvas_move`, and `canvas_tidy` asked for every ended agent, for tests.
+    nonisolated(unsafe) static var exitedSent: [String: Bool] = [:]
 
     /// Takes a request's `sizes`, kept to 8–400 rows.
     static func take(sizes: JSON) {
@@ -977,12 +972,77 @@ extension MockSocket {
         "t-master": "claude", "t-running": "claude", "t-question": "omp", "t-starting": "omp", "t-approval": "omp",
         "t-thinking": "codex", "t-coach": "claude",
     ]
-    /// Which window, or schedule's note, started which, by key.
+    /// Which window, or schedule's note, started which, by key: the weekly
+    /// report started Docs pass, which ended after starting Refactor.
     static let parents = [
         "conv-t-running": "conv-t-master", "conv-t-approval": "conv-t-master", "conv-t-coach": "conv-t-master",
         "conv-t-thinking": "conv-t-approval", "proc-b1-48211-7731": "conv-t-running",
-        "conv-t-question": "note:weekly-report:muxscope",
+        "conv-t-question": "conv-docs", "conv-docs": "note:weekly-report:muxscope",
     ]
+    /// What ended conversations without a chat last said, as their windows show it.
+    static let endedPeeks: [String: [(owner: Bool, text: String, hours: Double)]] = [
+        "conv-coach": [
+            (true, "Plan this week's sessions.", 27),
+            (false, "Three sessions: Monday, Wednesday, and Friday. The plan is pinned to the coach's chat.", 26),
+        ],
+        "conv-tesla": [(false, "Deliveries rose 6% on the quarter; the summary is in the research notes.", 72)],
+    ]
+
+    /// Every conversation, as the server lists it: clean titles, live first, running leading.
+    static func history(now: Double) -> [JSON] {
+        let entries: [JSON] = [
+            ["id": "h-1", "title": "Fix flaky tests", "provider": "claude", "project": "muxscope",
+             "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running"],
+            ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope",
+             "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor"],
+            // An agent still starting: no activity yet.
+            ["id": "h-5", "title": "Index rebuild", "provider": "claude", "project": "muxscope",
+             "state": "starting", "updated_ms": 0, "topic": "t-starting", "conversation_key": "conv-starting"],
+            ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
+             "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach"],
+            ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",
+             "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla"],
+            ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
+             "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs"],
+        ]
+        return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }
+    }
+
+    /// Ended conversations on the board: every one that started a window on
+    /// it, and those that started them, so each chain is whole; with `all`,
+    /// every one in history too.
+    static func endedWindows(_ live: [JSON], all: Bool, now: Double) -> [JSON] {
+        let entries = history(now: now).filter { $0["state"] == "exited" }
+        let shown = Set(live.compactMap { $0["key"].string })
+        var wanted: [String] = []
+        var up = live.compactMap { $0["parent"].string }
+        while !up.isEmpty {
+            var next: [String] = []
+            for key in up where !shown.contains(key) && !wanted.contains(key) && entries.contains(where: { $0["conversation_key"].string == key }) {
+                wanted.append(key)
+                if let parent = parents[key] { next.append(parent) }
+            }
+            up = next
+        }
+        if all { for key in entries.compactMap({ $0["conversation_key"].string }) where !wanted.contains(key) { wanted.append(key) } }
+        return entries.filter { wanted.contains($0["conversation_key"].string ?? "") }.map { entry in
+            let key = entry["conversation_key"].string ?? ""
+            var window: [String: JSON] = [
+                "key": .string(key), "title": entry["title"], "provider": entry["provider"], "project": entry["project"],
+                "state": "exited", "detail": "", "updated_ms": entry["updated_ms"], "conversation_key": .string(key),
+                "terminal": false, "exited": true,
+            ]
+            if let topic = entry["topic"].string { window["topic"] = .string(topic) }
+            if let parent = parents[key] { window["parent"] = .string(parent) }
+            if let peek = endedPeeks[key] {
+                window["peek"] = .array(peek.map { said in
+                    ["owner": .bool(said.owner), "response": false, "text": .string(said.text),
+                     "ts_ms": .number(now - said.hours * 3_600_000)]
+                })
+            }
+            return .object(window)
+        }
+    }
     /// Notes are 80 columns by 6 rows.
     static let noteRows = 6
     /// Running outside tmux: no screen, so its window shows what it last said.
@@ -1019,8 +1079,10 @@ extension MockSocket {
         }
     }
 
-    /// Every live agent, from the chats the snapshot lists, and one process without a chat yet.
-    func canvasWindows() -> [JSON] {
+    /// Every live agent, from the chats the snapshot lists, and one process
+    /// without a chat yet; the ended ones that started them, and with
+    /// `exited`, every recent ended one.
+    func canvasWindows(exited: Bool = false) -> [JSON] {
         let now = (Date().timeIntervalSince1970 * 1000).rounded()
         let topics = (snapshot()["topics"].array ?? []).filter { $0["state"] != "exited" }
         var windows: [JSON] = topics.map { topic in
@@ -1046,7 +1108,7 @@ extension MockSocket {
             "detail": "", "updated_ms": .number(now - 240_000), "conversation_key": "", "terminal": true,
             "parent": .string(Self.parents["proc-b1-48211-7731"] ?? ""),
         ])
-        return windows
+        return windows + Self.endedWindows(windows, all: exited, now: now)
     }
 
     /// A note for each schedule that started a window on the board, in that
@@ -1141,8 +1203,8 @@ extension MockSocket {
     /// The board as the worker lays it out: the Master's project on top,
     /// centered over the other projects in one row beneath it, 16 columns
     /// apart and 10 rows down; the owner's drags where they were dropped.
-    func canvas() -> JSON {
-        let live = canvasWindows()
+    func canvas(exited: Bool = false) -> JSON {
+        let live = canvasWindows(exited: exited)
         // A frame holds its notes too.
         let windows = live + Self.notes(live)
         let projects = projectOrder(windows)

@@ -901,6 +901,13 @@ final class AppModel {
         canvas?.moving(heldMoves.mapValues(\.cell))
     }
 
+    /// What an ended window offers: its chat, when it has one here, and its
+    /// conversation to resume, when history has it.
+    func endedChoices(_ window: WireCanvasWindow) -> (chat: String?, resume: HistoryEntry?) {
+        (window.topic.flatMap { state.topics[$0] != nil ? $0 : nil },
+         history.first { $0.exited && $0.conversationKey == window.conversation_key })
+    }
+
     /// Rereads the canvas; asked again while a read is out, it reads once more
     /// after it, and both callers wait for that. A failure keeps the last one shown.
     func refreshCanvas() async {
