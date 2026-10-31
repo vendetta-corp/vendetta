@@ -198,6 +198,15 @@ public struct CanvasRect: Equatable, Sendable {
         point.x >= x && point.x <= maxX && point.y >= y && point.y <= maxY
     }
 
+    public func contains(_ other: CanvasRect) -> Bool {
+        other.x >= x && other.maxX <= maxX && other.y >= y && other.maxY <= maxY
+    }
+
+    /// Grown by `fraction` of its size on each side.
+    public func expanded(by fraction: Double) -> CanvasRect {
+        CanvasRect(x: x - w * fraction, y: y - h * fraction, w: w * (1 + 2 * fraction), h: h * (1 + 2 * fraction))
+    }
+
     /// The smallest rectangle holding all of these; nothing for none.
     public static func bounds(_ rects: [CanvasRect]) -> CanvasRect? {
         guard let first = rects.first else { return nil }
@@ -609,6 +618,26 @@ public enum CanvasLayout {
 }
 
 extension CanvasLayout {
+    /// The least width on screen at which a window's text is drawn to be read; smaller, its rows are bars.
+    public static let leastDetail = 72.0
+    /// How far around the view windows are drawn in detail, as a share of the view on each side.
+    public static let detailMargin = 0.5
+
+    /// Whether a window's text is drawn to be read: wide enough on screen at
+    /// this zoom, and within the region around the view.
+    public static func detailed(_ window: WireCanvasWindow, zoom: Double, region: CanvasRect?) -> Bool {
+        let rect = window.cells.points
+        return rect.w * zoom >= leastDetail && (region.map(rect.intersects) ?? true)
+    }
+
+    /// The region to draw in detail for this view: the view with a margin
+    /// around it, kept while the view stays inside it and is not far smaller,
+    /// so a pan redraws only as it nears the edge. Nil keeps the current one.
+    public static func detailRegion(current: CanvasRect?, visible: CanvasRect) -> CanvasRect? {
+        if let current, current.contains(visible), current.w * current.h <= 16 * visible.w * visible.h { return nil }
+        return visible.expanded(by: detailMargin)
+    }
+
     /// The window a press at this point is on, title bar, menu, or screen;
     /// none on a frame's header or the board.
     public static func window(

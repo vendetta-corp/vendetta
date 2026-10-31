@@ -166,9 +166,25 @@ struct BoardSurface: View {
     @State private var landing: CanvasCamera?
     /// A tapped window to bring close once the prompt box it brings up has made room.
     @State private var focusing: String?
+    /// Where windows' text is drawn to be read: around the view, moved only as the view nears its edge.
+    @State private var detail: CanvasRect?
+    /// A redraw at the zoom a gesture rests at.
+    @State private var sharpen: Task<Void, Never>?
 
     /// Room the toolbar keeps at the bottom when the board fits.
     static let toolbarRoom = 64.0
+    /// How far a gesture's zoom strays from the drawn one before the board is drawn again.
+    static let sharpenRatio = 1.4
+
+    /// Keeps the region drawn in detail around the view.
+    private func track() {
+        guard let current, size.width > 0 else { return }
+        if let next = CanvasLayout.detailRegion(
+            current: detail, visible: current.visible(CanvasSize(w: size.width, h: size.height)))
+        {
+            detail = next
+        }
+    }
 
     /// The board as drawn: windows being dragged where they are now.
     private var shown: Board {
@@ -198,7 +214,8 @@ struct BoardSurface: View {
                     BoardDots(camera: current)
                     // The board at its own size, its origin at the viewport's, which it never resizes.
                     let extent = BoardContent.extent(shown, zoom: camera.zoom)
-                    BoardContent(canvas: shown, zoom: camera.zoom, selected: selected, dark: dark, stop: { stopping = $0 })
+                    BoardContent(
+                        canvas: shown, zoom: camera.zoom, selected: selected, dark: dark, detail: detail, stop: { stopping = $0 })
                         .equatable()
                         .fixedSize()
                         .position(x: extent.width / 2, y: extent.height / 2)
@@ -239,6 +256,25 @@ struct BoardSurface: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: selected)
+        .onChange(of: camera) { track() }
+        // While a gesture or a move goes on, the board is drawn sharp again as
+        // its zoom strays from the one it was drawn at, or as it rests.
+        .onChange(of: live) { _, live in
+            track()
+            sharpen?.cancel()
+            guard let live, let camera else { return }
+            let ratio = live.zoom / camera.zoom
+            if ratio > Self.sharpenRatio || ratio < 1 / Self.sharpenRatio {
+                self.camera = live
+                return
+            }
+            guard ratio != 1 else { return }
+            sharpen = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled, let rest = self.live, rest == live else { return }
+                self.camera = rest
+            }
+        }
         .onChange(of: canvas.contentBounds) { if fitting { fitAll() } }
         .onChange(of: canvas.windows.map(\.key)) { _, keys in
             if let selected, !keys.contains(selected) { self.selected = nil }
@@ -293,6 +329,7 @@ struct BoardSurface: View {
         let wider = next.width != size.width
         let shorter = next.height < size.height
         size = next
+        defer { track() }
         if let key = focusing {
             focus(on: key)
         } else if camera == nil || (fitting && (wider || selected == nil)) {
@@ -699,12 +736,14 @@ struct BoardContent: View, Equatable {
     let zoom: Double
     let selected: String?
     let dark: Bool
+    /// Where windows' text is drawn to be read, in board points; elsewhere their rows are bars.
+    let detail: CanvasRect?
     var stop: (Topic) -> Void
 
     /// A reread that changed nothing draws nothing again.
     static func == (a: Self, b: Self) -> Bool {
         a.canvas.windows == b.canvas.windows && a.canvas.frames == b.canvas.frames && a.zoom == b.zoom
-            && a.selected == b.selected && a.dark == b.dark
+            && a.selected == b.selected && a.dark == b.dark && a.detail == b.detail
     }
 
     var body: some View {
@@ -728,7 +767,9 @@ struct BoardContent: View, Equatable {
             BoardEdges(canvas: canvas, zoom: zoom, selected: selected)
             ForEach(canvas.windows) { window in
                 let rect = camera.toScreen(window.cells.points)
-                CanvasWindowView(window: window, rect: rect, zoom: zoom, selected: window.key == selected, dark: dark, stop: stop)
+                CanvasWindowView(
+                    window: window, rect: rect, zoom: zoom, selected: window.key == selected, dark: dark,
+                    detailed: CanvasLayout.detailed(window, zoom: zoom, region: detail), stop: stop)
                     .equatable()
                     .frame(width: rect.w, height: rect.h)
                     .offset(x: rect.x, y: rect.y)
@@ -887,10 +928,12 @@ struct CanvasWindowView: View, Equatable {
     let zoom: Double
     let selected: Bool
     let dark: Bool
+    let detailed: Bool
     var stop: (Topic) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
         a.window == b.window && a.rect == b.rect && a.zoom == b.zoom && a.selected == b.selected && a.dark == b.dark
+            && a.detailed == b.detailed
     }
 
     /// The screen's inset in the window, at full size.
@@ -985,7 +1028,7 @@ struct CanvasWindowView: View, Equatable {
         if window.terminal, let topic = window.topic {
             TerminalBody(
                 slot: model.screens.slot(topic), window: window, zoom: zoom, width: rect.w, height: rect.h - bar - 0.5,
-                dark: dark)
+                dark: dark, detailed: detailed)
         } else {
             PeekBody(
                 peek: window.peek ?? [], zoom: zoom,
@@ -1005,6 +1048,8 @@ struct TerminalBody: View {
     /// The room under the title bar.
     let height: Double
     let dark: Bool
+    /// Its text drawn to be read; otherwise its rows as bars, as for a window too small or far to read.
+    let detailed: Bool
 
     /// A monospace character's width per point of size.
     static let advance: Double = {
@@ -1019,34 +1064,42 @@ struct TerminalBody: View {
             let size = RunStyle.fontSize(cols: screen.columns, width: width - 2 * inset, advance: Self.advance)
             let line = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
             let palette = dark ? TermPalette.dark : TermPalette.light
-            // The bottom rows that fit, each a line of styled text: what a terminal shows last.
-            let rows = slot.rows(dark: dark).suffix(max(0, Int((height - inset * 0.75) / line)))
-            VStack(alignment: .leading, spacing: 0) {
-                let cell = size * Self.advance
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    Text(row.text)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(height: line, alignment: .leading)
-                        .background(alignment: .leading) {
-                            if !row.fills.isEmpty {
-                                ZStack(alignment: .leading) {
-                                    ForEach(Array(row.fills.enumerated()), id: \.offset) { _, fill in
-                                        fill.color
-                                            .frame(width: Double(fill.width) * cell, height: line)
-                                            .offset(x: Double(fill.column) * cell)
-                                    }
-                                }
-                            }
+            // The bottom rows that fit: what a terminal shows last.
+            let shown = max(0, Int((height - inset * 0.75) / line))
+            let rows = Array(slot.rows(dark: dark).suffix(shown))
+            let text = detailed ? Array(slot.text(dark: dark).suffix(shown)) : []
+            let cell = size * Self.advance
+            let font = Font.system(size: size, design: .monospaced)
+            let fg = Color(palette.fg)
+            let detailed = detailed
+            // One drawing per window, never a view per row, so the board redraws quickly.
+            SwiftUI.Canvas { context, canvas in
+                let top = canvas.height - inset * 0.75 - Double(rows.count) * line
+                for (index, row) in rows.enumerated() {
+                    let y = top + Double(index) * line
+                    if detailed {
+                        for fill in row.fills {
+                            context.fill(
+                                Path(CGRect(x: inset + Double(fill.column) * cell, y: y, width: Double(fill.width) * cell, height: line)),
+                                with: .color(fill.color))
                         }
+                        context.draw(Text(text[index]).font(font).foregroundStyle(fg), at: CGPoint(x: inset, y: y), anchor: .topLeading)
+                    } else {
+                        for fill in row.fills {
+                            context.fill(
+                                Path(CGRect(x: inset + Double(fill.column) * cell, y: y, width: Double(fill.width) * cell, height: line)),
+                                with: .color(fill.color.opacity(0.7)))
+                        }
+                        for bar in row.bars {
+                            context.fill(
+                                Path(CGRect(
+                                    x: inset + Double(bar.column) * cell, y: y + line * 0.25, width: Double(bar.width) * cell,
+                                    height: line * 0.5)),
+                                with: .color(bar.color.opacity(0.45)))
+                        }
+                    }
                 }
             }
-            .font(.system(size: size, design: .monospaced))
-            .foregroundStyle(Color(palette.fg))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .padding(.horizontal, inset)
-            .padding(.bottom, inset * 0.75)
-            .clipped()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Terminal screen")
         } else if slot.screen?.unavailable != nil {
