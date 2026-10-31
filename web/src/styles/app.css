@@ -1204,6 +1204,12 @@ input[type="range"] {
   border-radius: 10px;
   transition: background-color var(--dur-micro) var(--ease-out);
 }
+/* A held press opens a chat's actions, so it is not also the browser's link preview. */
+.row,
+.overview__item,
+.canvas-window {
+  -webkit-touch-callout: none;
+}
 .row:hover {
   background: var(--color-hover);
 }
