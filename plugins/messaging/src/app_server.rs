@@ -1817,6 +1817,8 @@ fn canvas(value: &Value) -> wire::Canvas {
                     "ready" => wire::FrameState::Ready,
                     _ => wire::FrameState::Unknown,
                 },
+                color: size(&frame["color"]),
+                parent: frame["parent"].as_str().map(str::to_owned),
                 x: int(&frame["x"]),
                 y: int(&frame["y"]),
                 w: size(&frame["w"]),

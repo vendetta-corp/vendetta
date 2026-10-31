@@ -732,14 +732,20 @@ public enum WireFrameState: String, Codable, Equatable, Sendable {
 public struct WireCanvasFrame: Codable, Equatable, Sendable {
 	public let project: String
 	public let state: WireFrameState
+	/// The project's own color, 0 to 11: hue `45 + 30 × color` degrees.
+	public let color: UInt32
+	/// The project of the frame above it in the board's tree.
+	public let parent: String?
 	public let x: Int32
 	public let y: Int32
 	public let w: UInt32
 	public let h: UInt32
 
-	public init(project: String, state: WireFrameState, x: Int32, y: Int32, w: UInt32, h: UInt32) {
+	public init(project: String, state: WireFrameState, color: UInt32, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32) {
 		self.project = project
 		self.state = state
+		self.color = color
+		self.parent = parent
 		self.x = x
 		self.y = y
 		self.w = w

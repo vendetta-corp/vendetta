@@ -319,10 +319,19 @@ sizes in terminal cells. `{as_of_ms, windows, frames}`: windows
 `parent` the `key` of the window whose agent launched this one, `terminal`
 whether `screens` has its screen, read by its `topic` (without either, show
 `peek`, as in the overview);
-frames `{project,state,x,y,w,h}`, `state` the most urgent of its windows:
-`attention` (a question or approval), `running`, `ready`, or `unknown`. A
-frame is its windows' bounds widened by 2 columns on each side, 3 rows above
-for its header, and 1 below; recompute it the same way while dragging.
+frames `{project,state,color,parent?,x,y,w,h}`, `state` the most urgent of
+its windows, shown as a dot in its header: `attention` (a question or
+approval), `running`, `ready`, or `unknown`; `color` the project's own, 0 to
+11, hue `45 + 30 × color` degrees at the client's lightness for its theme,
+for the frame's border, header, and a faint fill; `parent` the project of the
+frame above it in the board's tree, joined to it by a line in the parent's
+color: down from the middle of the parent's bottom edge halfway to the
+child's top, across, and down into the middle of the child's top edge,
+beneath the windows and their launch lines. The worker lays the board out as
+that tree, the Master's project on top (`docs/protocol.md`). A frame is its
+windows' bounds widened by 2 columns on each side, 3 rows above for its
+header, and 1 below; recompute it, and its lines, the same way while
+dragging.
 `canvas_move {moves:[{key,x,y}]}` saves where windows were dropped (moving a
 frame moves all its windows) and `canvas_tidy` lays every window out again;
 both reply `{}`, ignoring keys no longer on the board. Clients reread
