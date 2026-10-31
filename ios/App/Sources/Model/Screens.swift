@@ -53,7 +53,7 @@ final class ScreenSlot {
             for run in line where !run.t.isEmpty {
                 var piece = AttributedString(run.t)
                 let style = palette.style(run)
-                let width = run.t.count
+                let width = TermWidth.columns(run.t)
                 if let fg = style.fg { piece.foregroundColor = Color(fg) }
                 if let bg = style.bg { fills.append(ScreenRow.Fill(column: column, width: width, color: Color(bg))) }
                 column += width

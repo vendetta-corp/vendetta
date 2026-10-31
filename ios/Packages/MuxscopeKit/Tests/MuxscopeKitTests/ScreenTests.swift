@@ -79,6 +79,22 @@ final class ScreenStyleTests: XCTestCase {
     }
 }
 
+final class TermWidthTests: XCTestCase {
+    func testWideCharactersTakeTwoColumns() {
+        XCTAssertEqual(TermWidth.columns("ab"), 2)
+        XCTAssertEqual(TermWidth.columns("日本"), 4)
+        XCTAssertEqual(TermWidth.columns("한글"), 4)
+        XCTAssertEqual(TermWidth.columns("🙂x"), 3)
+        XCTAssertEqual(TermWidth.columns("ＡＢ"), 4)
+        // Combined characters take one column; terminal symbols stay narrow.
+        XCTAssertEqual(TermWidth.columns("e\u{301}"), 1)
+        XCTAssertEqual(TermWidth.columns("⏺ ⎿ ─│╭"), 7)
+        // A screen without cols is as wide as its widest row, counted in columns.
+        let screen = Screen(topic: "t", hash: nil, cols: nil, rows: nil, lines: [[termRun("日本"), termRun("x")]], unavailable: nil)
+        XCTAssertEqual(screen.columns, 5)
+    }
+}
+
 final class ScreenStoreTests: XCTestCase {
     func testReadsAScreensReplyWithAndWithoutLines() throws {
         let screens = try XCTUnwrap(
