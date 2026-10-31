@@ -614,6 +614,21 @@ mod tests {
         command
     }
 
+    /// A spawned process's environment, once the kernel has finished its
+    /// exec: just after spawn returns it can still read as empty.
+    fn environment(child: &std::process::Child) -> Vec<u8> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match muxscope_protocol::process::environment(child.id()) {
+                Some(environment) if !environment.is_empty() => return environment,
+                _ => {
+                    assert!(std::time::Instant::now() < deadline, "the child never ran");
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+    }
+
     #[test]
     fn processes_marked_internal_are_recognized_by_their_environment() {
         let dir = crate::test_support::tempdir().unwrap();
@@ -622,9 +637,8 @@ mod tests {
             .spawn()
             .unwrap();
         let mut plain = idler(dir.path(), None).spawn().unwrap();
-        let environment = |pid| muxscope_protocol::process::environment(pid).unwrap();
-        assert!(internal(&environment(child.id())));
-        assert!(!internal(&environment(plain.id())));
+        assert!(internal(&environment(&child)));
+        assert!(!internal(&environment(&plain)));
         let _ = child.kill();
         let _ = plain.kill();
         let _ = child.wait();
@@ -639,10 +653,9 @@ mod tests {
             .spawn()
             .unwrap();
         let mut plain = idler(dir.path(), None).spawn().unwrap();
-        let environment = |pid| muxscope_protocol::process::environment(pid).unwrap();
         let state = muxscope_protocol::state_directory();
-        assert!(elsewhere(&environment(other.id()), &state));
-        assert!(!elsewhere(&environment(plain.id()), &state));
+        assert!(elsewhere(&environment(&other), &state));
+        assert!(!elsewhere(&environment(&plain), &state));
         // An environment that names no state directory is this worker's.
         assert!(!elsewhere(b"PATH=/bin\0", &state));
         let _ = other.kill();
