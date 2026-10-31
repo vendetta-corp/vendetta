@@ -443,7 +443,7 @@ new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confir
 quit = ["q"]
 abort = ["Ctrl+c"]
 # The overview's board only. These may reuse a tree-only key, never one the
-# overview also takes (arrows, Enter, Esc, Tab, g, S, x, s, Shift+Enter, ?).
+# overview also takes, such as arrows, Enter, Esc, Tab, g, S, x, s, or ?.
 pan_left = ["Shift+Left", "H"]
 pan_down = ["Shift+Down", "J"]
 pan_up = ["Shift+Up", "K"]
