@@ -291,9 +291,12 @@ struct ChatView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 6) {
                         Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                        if let topic, model.renaming.contains(topic) || model.stopping.contains(topic) {
+                        if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
+                            : model.interrupting.contains(topic) ? "Interrupting"
+                            : model.renaming.contains(topic) ? "Renaming" : nil
+                        {
                             Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
-                                .accessibilityLabel(model.stopping.contains(topic) ? "Stopping" : "Renaming")
+                                .accessibilityLabel(busy)
                         }
                     }
                     if let info, !typeSize.isAccessibilitySize {
