@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The overview's canvas on an owned tmux server: fixture agents' frames,
-windows with their live terminals, a keyboard move the owned worker saves,
-undo, and the compact list."""
+"""The overview's canvas on an owned tmux server: fixture agents' frames in a
+tree under the Master, windows with their live terminals, a keyboard move the
+owned worker saves, undo, and the compact list."""
 import contextlib
 import fcntl
 import json
@@ -9,13 +9,54 @@ import os
 from pathlib import Path
 import pty
 import select
+import socket as sockets
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
 
 import owned_worker
+
+# A plugin the owned worker supervises, so it may read the worker's board: it
+# passes each request the test sends to its socket on to the worker.
+RELAY = r'''
+import json, os, select, socket, sys
+worker = socket.socket(socket.AF_UNIX)
+worker.connect(os.environ['MUXSCOPE_CONTROL_SOCKET'])
+stream = worker.makefile('rw')
+calls = 0
+def call(method, params):
+    global calls
+    calls += 1
+    stream.write(json.dumps({'type': 'request', 'id': calls, 'method': method, 'params': params}) + '\n')
+    stream.flush()
+    while True:
+        frame = json.loads(stream.readline())
+        if frame.get('type') == 'response' and frame.get('id') == calls:
+            return frame
+hello = call('hello', {'plugin': 'canvas-relay', 'protocol': 1})
+if hello.get('error') is not None:
+    sys.exit(f'hello failed: {hello}')
+path = sys.argv[1]
+if os.path.exists(path):
+    os.unlink(path)
+server = socket.socket(socket.AF_UNIX)
+server.bind(path)
+server.listen()
+# The worker's pipe on stdin ends with the worker.
+while True:
+    ready = select.select([server, sys.stdin], [], [])[0]
+    if sys.stdin in ready and not os.read(sys.stdin.fileno(), 1):
+        break
+    if server in ready:
+        client, _ = server.accept()
+        with client, client.makefile('rw') as lines:
+            request = json.loads(lines.readline())
+            lines.write(json.dumps(call(request['method'], request['params'])) + '\n')
+            lines.flush()
+'''
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,6 +129,8 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         second = tmux('split-window', '-h', '-t', first, '-P', '-F', '#{pane_id}', live('second'))
         tmux('new-session', '-d', '-s', 'beta', '-n', 'agents', live('beta'))
         beta = tmux('display-message', '-p', '-t', 'beta:agents', '#{pane_id}')
+        tmux('new-session', '-d', '-s', 'mission', '-n', 'agents', live('master'))
+        mission = tmux('display-message', '-p', '-t', 'mission:agents', '#{pane_id}')
         tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'home', 'sleep 300')
         socket = tmux('display-message', '-p', '#{socket_path}')
 
@@ -104,8 +147,34 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         muxscope_state.mkdir(parents=True)
         muxscope_state.chmod(0o700)
         worker_config = Path(temp) / 'worker.toml'
-        worker_config.write_text(f'[master]\nsocket = {socket!r}\n')
-        stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, Path(temp) / 'worker.log'))
+        relay = Path(temp) / 'relay.sock'
+        (Path(temp) / 'relay.py').write_text(RELAY)
+        worker_config.write_text(f'[master]\nsocket = {json.dumps(socket)}\nproject = "mission"\n\n'
+                                 '[plugins.canvas-relay]\ncommand = '
+                                 f'{json.dumps([sys.executable, str(Path(temp) / "relay.py"), str(relay)])}\n')
+        worker_log = Path(temp) / 'worker.log'
+        stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, worker_log))
+
+        def worker_call(method, params=None):
+            """A worker method's result, through the relay plugin."""
+            deadline = time.monotonic() + 15
+            while True:
+                connection = sockets.socket(sockets.AF_UNIX)
+                try:
+                    connection.connect(str(relay))
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    connection.close()
+                    if time.monotonic() > deadline:
+                        raise AssertionError('the relay plugin did not start\n'
+                                             + worker_log.read_text(errors='replace')[-4000:])
+                    time.sleep(0.1)
+            with connection, connection.makefile('rw') as lines:
+                lines.write(json.dumps({'method': method, 'params': params or {}}) + '\n')
+                lines.flush()
+                frame = json.loads(lines.readline())
+            assert frame.get('error') is None, frame
+            return frame['result']
         server = tmux('display-message', '-p', '#{socket_path},#{pid}')
         server += ',' + stat_start(server.rsplit(',', 1)[1]) + ',' + BOOT
         now = int(time.time() * 1000)
@@ -113,6 +182,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
             (first, 'input', 'Canvas first', 'alpha', now),
             (second, 'running', 'Canvas second', 'alpha', now - 1000),
             (beta, 'idle', 'Canvas beta', 'beta', now - 2000),
+            (mission, 'running', 'Canvas master', 'mission', now - 3000),
         ]:
             pid = int(tmux('display-message', '-p', '-t', target, '#{pane_pid}'))
             tmux('select-pane', '-t', target, '-T', title)
@@ -136,19 +206,30 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
             wait_for(lambda: 'MUXSCOPE' in screen() or 'Sessions' in screen(), 'the chooser did not start')
 
         def layout():
-            path = muxscope_state / 'canvas.json'
-            return {key: (place['x'], place['y'])
-                    for key, place in json.loads(path.read_text()).items()} if path.exists() else {}
+            """Each window's place on the worker's board, by key."""
+            return {window['key']: (window['x'], window['y']) for window in worker_call('canvas')['windows']}
 
         open_chooser()
         key('w')
         # Fitted, every frame and window shows, the panel beside the board.
         board = wait_for(lambda: s if all(word in (s := screen()) for word in
-                         ('● alpha', '● beta', 'Canvas first', 'Canvas second', 'Canvas beta', 'Needs you'))
+                         ('● alpha', '● beta', '● mission', 'Canvas first', 'Canvas second', 'Canvas beta',
+                          'Master', 'Needs you'))
                          else None, 'the overview did not draw the canvas with its frames and windows')
         assert 'Coming up' in board and 'Recently ended' in board, board
-        placed = wait_for(lambda: (lambda now: now if len(now) == 3 else None)(layout()),
-                          'the worker did not place three windows')
+        placed = wait_for(lambda: (lambda now: now if len(now) == 4 else None)(layout()),
+                          'the worker did not place four windows')
+        # Each project has a color of its own, and hangs under the Master's.
+        frames = {frame['project']: frame for frame in worker_call('canvas')['frames']}
+        assert set(frames) == {'mission', 'alpha', 'beta'}, frames
+        assert all(frame['color'] in range(12) for frame in frames.values()), frames
+        assert len({frame['color'] for frame in frames.values()}) == 3, frames
+        assert 'parent' not in frames['mission'], frames
+        assert frames['alpha']['parent'] == frames['beta']['parent'] == 'mission', frames
+        top = frames['mission']['y'] + frames['mission']['h']
+        assert frames['alpha']['y'] > top and frames['beta']['y'] > top, frames
+        # The line from the Master's frame joins its bottom edge.
+        assert '┬' in board, board
         # z shows the selected window, the one with a question, at 100%: its live terminal.
         key('z')
         wait_for(lambda: '100%' in screen() and 'canvas-live-first' in screen(),
