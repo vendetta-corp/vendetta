@@ -23,8 +23,8 @@ use std::{
 };
 
 /// Zoom steps from real text to a glance at the whole board.
-const ZOOMS: [f64; 5] = [1.0, 0.5, 0.25, 0.125, 0.0625];
-const MIN_ZOOM: f64 = 0.0625;
+const ZOOMS: [f64; 4] = [1.0, 0.5, 0.25, 0.125];
+const MIN_ZOOM: f64 = 0.125;
 /// How long a dropped window keeps its place before the worker's layout
 /// must show it there.
 const PENDING: Duration = Duration::from_secs(5);
@@ -356,13 +356,12 @@ impl View {
 
     /// The view at `zoom` that keeps the board point `anchor` under the same
     /// screen cell.
-    fn zoomed(self, area: Rect, zoom: f64, anchor: (f64, f64)) -> Self {
+    fn zoomed(self, zoom: f64, anchor: (f64, f64)) -> Self {
         let zoom = zoom.clamp(MIN_ZOOM, 1.0);
         let (column, row) = (
             (anchor.0 - self.x) * self.zoom,
             (anchor.1 - self.y) * self.zoom,
         );
-        let _ = area;
         Self {
             x: (anchor.0 - column / zoom).round(),
             y: (anchor.1 - row / zoom).round(),
@@ -791,7 +790,7 @@ impl Canvas {
                     view.point(area, area.x + area.width / 2, area.y + area.height / 2)
                 }),
         };
-        self.view.set(view.zoomed(area, zoom, anchor));
+        self.view.set(view.zoomed(zoom, anchor));
         self.fitted.set(false);
     }
 
@@ -1023,10 +1022,36 @@ impl Canvas {
     fn header_at(&self, column: u16, row: u16) -> Option<&Group> {
         let (area, view) = (self.area.get(), self.view.get());
         self.frames.iter().find(|frame| {
-            let span = view.screen(area, frame.cells);
-            let header = ((3.0 * view.zoom).round() as i32).max(1);
-            span.contains(i32::from(column), i32::from(row)) && i32::from(row) < span.y0 + header
+            let span = self.frame_span(view, area, frame);
+            span.contains(i32::from(column), i32::from(row))
+                && i32::from(row) < span.y0 + margin(view, 3)
         })
+    }
+
+    /// Where a frame shows: around its windows as they show, with the
+    /// contract's margins at 100% and at least a cell of each below, so
+    /// rounding never lays a frame's border over a window's.
+    fn frame_span(&self, view: View, area: Rect, frame: &Group) -> Span2 {
+        let windows = self
+            .windows
+            .iter()
+            .filter(|window| window.project == frame.project)
+            .map(|window| view.screen(area, window.cells()))
+            .reduce(|a, b| Span2 {
+                x0: a.x0.min(b.x0),
+                y0: a.y0.min(b.y0),
+                x1: a.x1.max(b.x1),
+                y1: a.y1.max(b.y1),
+            });
+        match windows {
+            Some(inner) => Span2 {
+                x0: inner.x0 - margin(view, 2),
+                y0: inner.y0 - margin(view, 3),
+                x1: inner.x1 + margin(view, 2),
+                y1: inner.y1 + margin(view, 1),
+            },
+            None => view.screen(area, frame.cells),
+        }
     }
 
     fn center_on_map(&self, column: u16, row: u16) {
@@ -1172,9 +1197,9 @@ impl Canvas {
         let view = self.view.get();
         dots(buffer, area, view);
         for frame in &self.frames {
-            let span = view.screen(area, frame.cells);
+            let span = self.frame_span(view, area, frame);
             if span.meets(area) {
-                blit(&frame_tile(frame, span, view.zoom), buffer, span, area);
+                draw_frame(buffer, area, frame, span, view.zoom);
             }
         }
         let selected = self.selected().map(|window| window.key.clone());
@@ -1316,6 +1341,11 @@ impl Canvas {
     }
 }
 
+/// Board cells of margin on screen: at least one.
+fn margin(view: View, cells: i32) -> i32 {
+    ((f64::from(cells) * view.zoom).round() as i32).max(1)
+}
+
 /// The cell at a screen position when it lies within `area`.
 fn cell(
     buffer: &mut Buffer,
@@ -1419,40 +1449,61 @@ fn sized(span: Span2) -> Buffer {
 }
 
 /// A project's frame: a rounded box in its state's color over a tint of
-/// it, headed by a dot and the project's name.
-fn frame_tile(frame: &Group, span: Span2, zoom: f64) -> Buffer {
-    let mut buffer = sized(span);
-    let rect = buffer.area;
+/// it, headed by a dot and the project's name. Drawn straight into the
+/// board, only where it shows: a frame can be far larger than the screen.
+fn draw_frame(buffer: &mut Buffer, area: Rect, frame: &Group, span: Span2, zoom: f64) {
     let color = frame.tone.color();
-    let fill = Style::default().bg(tint(color, 0.1));
-    if rect.width < 4 || rect.height < 3 {
-        buffer.set_style(rect, Style::default().bg(tint(color, 0.35)));
-        return buffer;
+    let tiny = span.width() < 4 || span.height() < 3;
+    let fill = tint(color, if tiny { 0.35 } else { 0.1 });
+    let (x1, y1) = (span.x1 - 1, span.y1 - 1);
+    for row in span.y0.max(i32::from(area.y))..span.y1.min(i32::from(area.bottom())) {
+        for column in span.x0.max(i32::from(area.x))..span.x1.min(i32::from(area.right())) {
+            let symbol = match (column, row) {
+                _ if tiny => " ",
+                (x, y) if x == span.x0 && y == span.y0 => "╭",
+                (x, y) if x == x1 && y == span.y0 => "╮",
+                (x, y) if x == span.x0 && y == y1 => "╰",
+                (x, y) if x == x1 && y == y1 => "╯",
+                (_, y) if y == span.y0 || y == y1 => "─",
+                (x, _) if x == span.x0 || x == x1 => "│",
+                _ => " ",
+            };
+            if let Some(cell) = cell(buffer, area, column, row) {
+                cell.reset();
+                cell.set_symbol(symbol).set_fg(color).set_bg(fill);
+            }
+        }
     }
-    let header = |width: usize| {
-        Line::from(vec![
-            Span::styled(" ● ", Style::default().fg(color)),
-            Span::styled(
-                format!("{} ", dialog::head(&frame.project, width.saturating_sub(4))),
-                Style::default().fg(FG).bold(),
-            ),
-        ])
-    };
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(color))
-        .style(fill);
+    if tiny {
+        return;
+    }
     // Below full size the header rows shrink away: the name joins the border.
-    if zoom < 1.0 {
-        block = block.title(header(usize::from(rect.width.saturating_sub(4))));
+    let (x, y) = if zoom >= 1.0 {
+        (span.x0 + 1, span.y0 + 1)
+    } else {
+        (span.x0 + 1, span.y0)
+    };
+    let room = usize::try_from(span.width() - 4).unwrap_or_default();
+    let name = format!("{} ", dialog::head(&frame.project, room.saturating_sub(3)));
+    let header = [
+        (" ● ".to_owned(), Style::default().fg(color)),
+        (name, Style::default().fg(FG).bold()),
+    ];
+    let mut column = x;
+    for (text, style) in header {
+        for character in text.chars() {
+            let width =
+                i32::try_from(dialog::width(character.encode_utf8(&mut [0; 4]))).unwrap_or(1);
+            if column + width > x1 {
+                return;
+            }
+            if let Some(cell) = cell(buffer, area, column, y) {
+                cell.set_symbol(character.encode_utf8(&mut [0; 4]))
+                    .set_style(style);
+            }
+            column += width.max(1);
+        }
     }
-    block.render(rect, &mut buffer);
-    if zoom >= 1.0 {
-        let line = header(usize::from(rect.width.saturating_sub(4)));
-        buffer.set_line(1, 1, &line, rect.width.saturating_sub(2));
-    }
-    buffer
 }
 
 /// A drawn window: its tile, where its body is within it, and whether the
@@ -1481,25 +1532,26 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
         _ => SURFACE,
     };
     let tile = i32::from(rect.width) < TILE_WIDTH || i32::from(rect.height) < TILE_HEIGHT;
-    let mut title = vec![
-        Span::styled(
-            if tile {
-                format!("{icon} ")
-            } else {
-                format!(" {icon} ")
-            },
-            color(state),
-        ),
-        Span::styled(format!("{badge} "), badge_color),
-        Span::styled(
-            dialog::one_line(window.name()).into_owned(),
-            if chosen {
-                Style::default().fg(FG).bold()
-            } else {
-                Style::default().fg(FG)
-            },
-        ),
-    ];
+    let mut title = vec![Span::styled(
+        if tile {
+            format!("{icon} ")
+        } else {
+            format!(" {icon} ")
+        },
+        color(state),
+    )];
+    // A narrow tile keeps its room for the title.
+    if !tile || rect.width >= 20 {
+        title.push(Span::styled(format!("{badge} "), badge_color));
+    }
+    title.extend([Span::styled(
+        dialog::one_line(window.name()).into_owned(),
+        if chosen {
+            Style::default().fg(FG).bold()
+        } else {
+            Style::default().fg(FG)
+        },
+    )]);
     if typing {
         title.push(Span::styled(" · typing", Style::default().fg(GREEN)));
     }
@@ -1982,16 +2034,15 @@ mod tests {
         // Far out, windows are tiles with their titles.
         canvas.zoom_step(false);
         canvas.zoom_step(false);
-        canvas.zoom_step(false);
         assert_eq!(canvas.zoom(), MIN_ZOOM);
         canvas.zoom_step(false);
         assert_eq!(canvas.zoom(), MIN_ZOOM);
         let (buffer, drawn) = render(&canvas, 300, 70, &shots);
         assert!(drawn.panes.is_empty());
         let text = lines(&buffer).join("\n");
-        assert!(text.contains("? Co"), "{text}");
+        assert!(text.contains("? Web app"), "{text}");
         canvas.zoom_step(true);
-        assert_eq!(canvas.zoom(), 0.125);
+        assert_eq!(canvas.zoom(), 0.25);
     }
 
     #[test]
