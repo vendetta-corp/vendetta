@@ -127,6 +127,11 @@ final class AppModel {
     @ObservationIgnored let screens = ScreenFeed()
     /// Canvas windows' bodies kept as pictures while the board zooms.
     @ObservationIgnored let rasters = RasterCache()
+    /// Every recent ended agent on the board, not only those that started live
+    /// ones; kept on this device, off at first, and said with every canvas
+    /// read, move, and tidy.
+    private(set) var canvasExited = UserDefaults.standard.bool(forKey: AppModel.canvasExitedKey)
+    static let canvasExitedKey = "canvasExited"
     /// The heights, in rows, this device draws canvas windows at, by key; sent
     /// with every canvas read and move.
     @ObservationIgnored private(set) var canvasRows: [String: Int] = [:]
@@ -919,7 +924,8 @@ final class AppModel {
             guard let self else { return }
             repeat {
                 canvasStale = false
-                switch await request("agents", "canvas", sizesArgs(), timeout: 20) {
+                let args = canvasArgs(sizes: true)
+                switch await request("agents", "canvas", args.isEmpty ? .null : .object(args), timeout: 20) {
                 case .done(let value):
                     if let parsed = Board.parse(value) {
                         canvas = parsed
@@ -948,8 +954,8 @@ final class AppModel {
         for move in moves { heldMoves[move.key] = (CanvasCell(x: Int(move.x), y: Int(move.y)), drop) }
         return Task { [weak self] in
             guard let self else { return false }
-            var args: [String: JSON] = ["moves": .array(moves.map(\.json))]
-            if case .object(let sizes) = sizesArgs() { args.merge(sizes) { $1 } }
+            var args = canvasArgs(sizes: true)
+            args["moves"] = .array(moves.map(\.json))
             let outcome = await request("agents", "canvas_move", .object(args), timeout: 20)
             switch outcome {
             case .done: break
@@ -968,10 +974,22 @@ final class AppModel {
         }
     }
 
-    /// The `sizes` this device's windows are drawn at, or nothing while every one is a terminal's.
-    private func sizesArgs() -> JSON {
-        let sizes = WireCanvasSize.list(canvasRows)
-        return sizes.isEmpty ? .null : ["sizes": .array(sizes.map(\.json))]
+    /// What every canvas request says of this device: with `sizes`, the
+    /// heights its windows are drawn at, unless every one is a terminal's; and
+    /// whether it shows every recent ended agent.
+    private func canvasArgs(sizes: Bool) -> [String: JSON] {
+        var args: [String: JSON] = [:]
+        let rows = WireCanvasSize.list(canvasRows)
+        if sizes, !rows.isEmpty { args["sizes"] = .array(rows.map(\.json)) }
+        if canvasExited { args["exited"] = true }
+        return args
+    }
+
+    /// Shows every recent ended agent on the board, or only those that started live ones, then rereads it.
+    func setCanvasExited(_ on: Bool) async {
+        canvasExited = on
+        UserDefaults.standard.set(on, forKey: Self.canvasExitedKey)
+        await refreshCanvas()
     }
 
     /// The heights the board draws its windows at, as they settle: once they
@@ -1011,7 +1029,8 @@ final class AppModel {
     /// Lays every window out again, then rereads the board.
     @discardableResult
     func tidyCanvas() async -> Bool {
-        let outcome = await request("agents", "canvas_tidy", timeout: 20)
+        let args = canvasArgs(sizes: false)
+        let outcome = await request("agents", "canvas_tidy", args.isEmpty ? .null : .object(args), timeout: 20)
         switch outcome {
         case .done: Haptics.success()
         case .failed(let message):
