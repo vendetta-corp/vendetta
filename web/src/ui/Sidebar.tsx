@@ -104,8 +104,8 @@ export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionP
 
 /**
  * A chat's actions wherever it is listed: a voice note button, the actions
- * menu (also on right click), and the note being recorded, all as its row in
- * the chat list offers them.
+ * menu (also on a right-click or a held press), and the note being recorded,
+ * all as its row in the chat list offers them.
  */
 export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void, { interrupt = false }: { interrupt?: boolean } = {}) {
   const pinned = useApp((s) => s.pins.chats.includes(topic.id));
@@ -141,6 +141,10 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   ];
   return {
     onContextMenu: menu.fromContext,
+    /** Opens the menu on a press held on the row. */
+    onPointerDown: menu.fromHold,
+    /** Opens the menu at a point on screen. */
+    openAt: menu.openAt,
     voice: (className: string) => (
       <button type="button" className={cx(className, "icon-button")} onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
         <Mic size={16} />
@@ -184,7 +188,7 @@ export const TopicRow = memo(function TopicRow({
   const actions = useChatActions(topic, title, onConfirm);
   const subtitle = needsAttention(topic.state) || draft ? undefined : latest && topic.state !== "starting" ? preview(latest) : stateLabel[topic.state];
   return (
-    <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={actions.onContextMenu}>
+    <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={actions.onContextMenu} onPointerDown={actions.onPointerDown}>
       <a className="row__link" href={`#/topic/${encodeURIComponent(topic.id)}`} aria-current={selected ? "page" : undefined}>
         <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={44} />
         <span className="row__body">

@@ -2684,6 +2684,171 @@ test("double-clicking a window opens its chat, and a frame's header its project"
   await expect(page).toHaveURL(/#\/project\/acme-art\.shop$/);
 });
 
+/** The board with Checkout copy's window near the top left at half size, so a menu opened on it has room to show where it opened. */
+const nearTop = { canvasView: JSON.stringify({ x: 100, y: -178, zoom: 0.5 }) };
+const menuLayer = (page: Page) => page.locator(".menu-layer");
+const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+/** A menu opened where the pointer was: pointer events come in whole pixels. */
+async function expectMenuAt(page: Page, at: { x: number; y: number }) {
+  const layer = (await menuLayer(page).boundingBox())!;
+  expect(Math.abs(layer.x - at.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(layer.y - at.y)).toBeLessThanOrEqual(1);
+}
+
+test("right-clicking a window, its title bar or its screen, opens its actions menu at the pointer and selects it", async ({ page }) => {
+  await open(page, "#/", nearTop);
+  const window = canvasWindow(page, "Checkout copy");
+  const at = middle((await window.locator(".canvas-window__body").boundingBox())!);
+  await page.mouse.click(at.x, at.y, { button: "right" });
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expectMenuAt(page, at);
+  await expect(window).toHaveClass(/is-selected/);
+  // The ⋯ button's own menu: Interrupt first, waiting for a turn, and the chat's actions with their confirmations.
+  await expect(page.getByRole("menuitem").first()).toHaveText("Interrupt");
+  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Stop agent" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /Stop/ })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(window).toBeVisible();
+  // The title bar too, with the menu at the pointer.
+  const title = middle((await window.locator(".canvas-window__title").boundingBox())!);
+  await page.mouse.click(title.x, title.y, { button: "right" });
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expectMenuAt(page, title);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  // Another window's right-click selects that one, with its own menu.
+  const photos = canvasWindow(page, "Product photos");
+  const other = middle((await photos.locator(".canvas-window__body").boundingBox())!);
+  await page.mouse.click(other.x, other.y, { button: "right" });
+  await expect(photos).toHaveClass(/is-selected/);
+  await expect(window).not.toHaveClass(/is-selected/);
+  await expectMenuAt(page, other);
+  await expect(page.getByRole("menuitem", { name: "Delete agent and chat" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  // The empty board and a frame's header show nothing new.
+  const board = (await page.locator(".canvas__viewport").boundingBox())!;
+  await page.mouse.click(board.x + board.width - 400, board.y + 40, { button: "right" });
+  await page.getByRole("group", { name: "acme-art.shop: Ready" }).click({ button: "right" });
+  await page.waitForTimeout(300);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+test("holding a press on a window opens its menu there, and the press neither drags, selects by click, nor opens the chat", async ({ page }) => {
+  const moves = agentsSent(page, "canvas_move");
+  await open(page, "#/", nearTop);
+  const window = canvasWindow(page, "Checkout copy");
+  const was = (await window.boundingBox())!;
+  // Held on the title bar, which otherwise drags the window.
+  const at = middle((await window.locator(".canvas-window__title").boundingBox())!);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.waitForTimeout(250);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expectMenuAt(page, at);
+  await expect(window).toHaveClass(/is-selected/);
+  // Moving and letting go after the hold moves nothing; the menu stays.
+  await page.mouse.move(at.x + 160, at.y + 120, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  await expect(page.getByRole("menu")).toBeVisible();
+  expect(moves).toHaveLength(0);
+  expect((await window.boundingBox())!.y).toBeCloseTo(was.y, 0);
+  await page.keyboard.press("Escape");
+  // Held on its screen, as the second press of a double click, and let go on the window off the menu:
+  // the menu opens, the chat does not, and the board stays put.
+  const body = middle((await window.locator(".canvas-window__body").boundingBox())!);
+  await page.mouse.click(body.x, body.y);
+  await page.mouse.down({ clickCount: 2 });
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.mouse.move(body.x - 40, body.y - 20, { steps: 3 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(400);
+  await expect(page).not.toHaveURL(/#\/topic\//);
+  await expect(page.getByRole("menu")).toBeVisible();
+  expect((await window.boundingBox())!.x).toBeCloseTo(was.x, 0);
+});
+
+test("a press that moves before it is held still drags, and opens no menu", async ({ page }) => {
+  const moves = agentsSent(page, "canvas_move");
+  await open(page, "#/", nearTop);
+  const window = canvasWindow(page, "Checkout copy");
+  const at = middle((await window.locator(".canvas-window__title").boundingBox())!);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 40, at.y + 60, { steps: 4 });
+  // Kept down well past the hold, after it moved.
+  await page.waitForTimeout(800);
+  await page.mouse.up();
+  await expect.poll(() => moves.length).toBe(1);
+  expect(moves[0].moves[0]).toMatchObject({ key: "k-t4" });
+  expect(moves[0].moves[0].y).toBeGreaterThan(41);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  // Panning from a window's screen the same way moves the view, not the window, and opens nothing either.
+  const body = middle((await window.locator(".canvas-window__body").boundingBox())!);
+  const before = (await window.boundingBox())!;
+  await page.mouse.move(body.x, body.y);
+  await page.mouse.down();
+  await page.mouse.move(body.x + 80, body.y, { steps: 4 });
+  await page.waitForTimeout(800);
+  await page.mouse.up();
+  await expect.poll(async () => (await window.boundingBox())!.x).toBeGreaterThan(before.x + 60);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(moves).toHaveLength(1);
+});
+
+test("the menu key and Shift+F10 open the selected window's menu below its ⋯ button", async ({ page }) => {
+  await open(page, "#/", nearTop);
+  // With no window selected they open nothing.
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  const window = canvasWindow(page, "Checkout copy");
+  await window.locator(".canvas-window__body").click();
+  await expect(window).toHaveClass(/is-selected/);
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menu")).toBeVisible();
+  const more = (await window.getByRole("button", { name: "Actions for Checkout copy" }).boundingBox())!;
+  const layer = (await menuLayer(page).boundingBox())!;
+  expect(layer.y).toBeCloseTo(more.y + more.height + 6, 0);
+  expect(layer.x).toBeCloseTo(more.x + more.width - 220, 0);
+  // It takes the keyboard, as the ⋯ button's does.
+  await expect(page.getByRole("menuitem", { name: "Send voice note" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.keyboard.press("ContextMenu");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.getByRole("menuitem").first()).toHaveText("Interrupt");
+});
+
+test("holding a press on a chat row or an overview agent opens its actions without opening the chat", async ({ page }) => {
+  await open(page);
+  // Let go off the menu, back on the row's link.
+  const hold = async (target: ReturnType<Page["locator"]>) => {
+    const at = middle((await target.boundingBox())!);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.mouse.move(at.x - 20, at.y - 6, { steps: 3 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    return at;
+  };
+  await expectMenuAt(page, await hold(row(page, "Master").locator(".row__title")));
+  await expect(page.getByRole("menuitem", { name: "Send voice note" })).toBeVisible();
+  await expect(page).not.toHaveURL(/#\/topic\//);
+  await page.keyboard.press("Escape");
+  // A quick click still opens the chat.
+  await row(page, "Master").locator(".row__title").click();
+  await expect(page).toHaveURL(/#\/topic\/master$/);
+  await page.getByRole("button", { name: "Overview" }).click();
+  const needs = page.getByRole("complementary", { name: "Overview panel" }).getByRole("region", { name: "Needs you" });
+  await hold(needs.locator(".overview__link").first());
+  await expect(page.getByRole("menuitem", { name: "Send voice note" })).toBeVisible();
+  await expect(page).not.toHaveURL(/#\/topic\//);
+});
+
 test("shows the plan's limits for Master, then for the selected agent, and opens its usage", async ({ page }) => {
   await open(page);
   const usage = page.getByRole("button", { name: /^Usage of / });

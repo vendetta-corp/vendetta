@@ -44,6 +44,7 @@ import {
   zoomAt,
 } from "../kit/canvas";
 import { type Message, type Topic, stateLabel } from "../kit/models";
+import { belowButton, menuKey } from "../kit/press";
 import { PALETTES, type Screen, type TermPalette, fontFor, runStyle } from "../kit/screen";
 import { type AgentInfo, shortLimit } from "../kit/usage";
 import { useScreen, screens } from "../model/screens";
@@ -54,6 +55,7 @@ import { Composer } from "./Composer";
 import { DeliveryMark } from "./MessageRow";
 import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
 import { useChatActions } from "./Sidebar";
+import { press } from "./press";
 import { Meter, UsageDialog } from "./Usage";
 
 /** The overview: the canvas on a desktop, its lists alone on a phone. */
@@ -127,31 +129,6 @@ function CanvasScreen() {
  */
 const within = (event: React.SyntheticEvent) => event.currentTarget.contains(event.target as Node);
 
-/** Follows a pointer from a press until it is let go; a press that moves less than 4 pixels is a click. */
-function follow(event: React.PointerEvent, move: (dx: number, dy: number) => void, end: (dx: number, dy: number, moved: boolean) => void) {
-  const start = { x: event.clientX, y: event.clientY };
-  const id = event.pointerId;
-  let moved = false;
-  const onMove = (e: PointerEvent) => {
-    if (e.pointerId !== id) return;
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
-    if (!moved && Math.hypot(dx, dy) < 4) return;
-    moved = true;
-    move(dx, dy);
-  };
-  const onUp = (e: PointerEvent) => {
-    if (e.pointerId !== id) return;
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    window.removeEventListener("pointercancel", onUp);
-    end(e.clientX - start.x, e.clientY - start.y, moved);
-  };
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerup", onUp);
-  window.addEventListener("pointercancel", onUp);
-}
-
 function useSize(ref: React.RefObject<HTMLElement | null>): Size {
   const [size, setSize] = useState<Size>({ w: 0, h: 0 });
   useLayoutEffect(() => {
@@ -206,6 +183,11 @@ const LINE = 1.22;
 // MARK: The board
 
 type Drag = { keys: string[]; dx: number; dy: number };
+/** A window's actions menu asked to open at a point on screen, by a right-click, a held press, or the keyboard. */
+type MenuRequest = { key: string; at: Point };
+
+/** The ⋯ button of a window that has an actions menu. */
+const menuButton = (element: Element | null | undefined) => element?.closest("[data-window]")?.querySelector<HTMLElement>(".canvas-window__more") ?? undefined;
 
 function Board({ canvas }: { canvas: Canvas }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -220,6 +202,7 @@ function Board({ canvas }: { canvas: Canvas }) {
   const [drag, setDrag] = useState<Drag>();
   const [moves, setMoves] = useState<Moves>(NO_MOVES);
   const [confirm, setConfirm] = useState<Confirmation>();
+  const [menu, setMenu] = useState<MenuRequest>();
   const [tidying, setTidying] = useState(false);
   const latest = useRef({ canvas, view, size, selected, moves });
   latest.current = { canvas, view, size, selected, moves };
@@ -260,10 +243,11 @@ function Board({ canvas }: { canvas: Canvas }) {
     return withMoves(canvas, new Map(canvas.windows.filter((w) => keys.has(w.key)).map((w) => [w.key, { x: w.x + drag.dx, y: w.y + drag.dy }])));
   }, [canvas, drag]);
 
-  // A selected window that left the board is no longer selected.
+  // A selected window that left the board is no longer selected, nor is its menu still asked for.
   useEffect(() => {
     if (selected && !canvas.windows.some((w) => w.key === selected)) setSelected(undefined);
-  }, [canvas, selected]);
+    if (menu && !canvas.windows.some((w) => w.key === menu.key)) setMenu(undefined);
+  }, [canvas, selected, menu]);
 
   const live = useMemo(() => new Set(canvas.windows.map((w) => w.key)), [canvas]);
   const commit = useCallback((before: { key: string; x: number; y: number }[], dx: number, dy: number) => {
@@ -296,19 +280,26 @@ function Board({ canvas }: { canvas: Canvas }) {
     if (done) fitAll();
   };
 
-  /** Drags windows by their title bar, or a frame by its header: whole cells, saved on the drop. */
+  /** Selects a window and opens its actions menu at a point on screen, as its ⋯ button would. */
+  const openMenu = useCallback((key: string, at: Point) => {
+    setSelected(key);
+    setMenu({ key, at });
+  }, []);
+  const menuOpened = useCallback(() => setMenu(undefined), []);
+  /** Drags windows by their title bar, or a frame by its header: whole cells, saved on the drop; a title bar held still opens its window's menu. */
   const grab = useCallback(
     (event: React.PointerEvent, keys: string[], select?: string) => {
       if (event.button !== 0 || !within(event) || (event.target as HTMLElement).closest("button")) return;
       event.stopPropagation();
       const zoom = latest.current.view?.zoom ?? 1;
-      follow(
-        event,
-        (dx, dy) => {
+      // Held still on a window's title bar, the press opens its menu instead of moving it.
+      const menuFor = select && menuButton(event.currentTarget) ? select : undefined;
+      press(event, {
+        move: (dx, dy) => {
           const d = cellDelta(dx, dy, zoom);
           setDrag((current) => (current && current.dx === d.x && current.dy === d.y ? current : { keys, dx: d.x, dy: d.y }));
         },
-        (dx, dy, moved) => {
+        end: (dx, dy, moved) => {
           setDrag(undefined);
           if (select) setSelected(select);
           const d = cellDelta(dx, dy, zoom);
@@ -316,9 +307,10 @@ function Board({ canvas }: { canvas: Canvas }) {
           const set = new Set(keys);
           commit(positions(latest.current.canvas.windows.filter((w) => set.has(w.key))), d.x, d.y);
         },
-      );
+        hold: menuFor ? (at) => openMenu(menuFor, at) : undefined,
+      });
     },
-    [commit],
+    [commit, openMenu],
   );
   const grabWindow = useCallback((event: React.PointerEvent, key: string) => grab(event, [key], key), [grab]);
   const grabFrame = useCallback(
@@ -333,18 +325,21 @@ function Board({ canvas }: { canvas: Canvas }) {
     if (w.topic) store.show({ kind: "topic", topic: w.topic });
   }, []);
 
-  /** Pans by dragging the board, a frame, or a window's screen; a click there selects that window or none. */
+  /**
+   * Pans by dragging the board, a frame, or a window's screen; a click there
+   * selects that window or none, and a press held on a window opens its menu.
+   */
   const onPointerDown = (event: React.PointerEvent) => {
     if (event.button !== 0 || !view || !within(event)) return;
     const target = event.target as HTMLElement;
     if (target.closest(".canvas__overlay, [data-handle], button, a, textarea, input")) return;
     const key = target.closest<HTMLElement>("[data-window]")?.dataset.window;
     const from = view;
-    follow(
-      event,
-      (dx, dy) => setView({ ...from, x: from.x + dx, y: from.y + dy }),
-      (_dx, _dy, moved) => !moved && setSelected(key),
-    );
+    press(event, {
+      move: (dx, dy) => setView({ ...from, x: from.x + dx, y: from.y + dy }),
+      end: (_dx, _dy, moved) => !moved && setSelected(key),
+      hold: key && menuButton(target) ? (at) => openMenu(key, at) : undefined,
+    });
   };
 
   // The wheel or a trackpad pans; with Ctrl (or a pinch) it zooms around the pointer.
@@ -366,7 +361,7 @@ function Board({ canvas }: { canvas: Canvas }) {
     return () => el.removeEventListener("wheel", wheel);
   }, [setView]);
 
-  // Undo and redo the owner's moves; Escape lets go of the selection.
+  // Undo and redo the owner's moves; the menu key or Shift+F10 opens the selected window's menu; Escape lets go of it.
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
@@ -379,11 +374,17 @@ function Board({ canvas }: { canvas: Canvas }) {
       } else if (command && event.key.toLowerCase() === "y") {
         event.preventDefault();
         redoMove();
+      } else if (menuKey(event) && latest.current.selected) {
+        const selected = latest.current.selected;
+        const button = menuButton(viewport.current?.querySelector(`[data-window="${CSS.escape(selected)}"]`));
+        if (!button) return;
+        event.preventDefault();
+        openMenu(selected, belowButton(button.getBoundingClientRect()));
       } else if (event.key === "Escape" && latest.current.selected) setSelected(undefined);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [undoMove, redoMove]);
+  }, [undoMove, redoMove, openMenu]);
 
   // The screens of the windows in view, about once a second.
   useEffect(() => {
@@ -422,7 +423,20 @@ function Board({ canvas }: { canvas: Canvas }) {
         <Tree frames={shown.frames} dark={dark} />
         <Edges windows={shown.windows} selected={selected} />
         {shown.windows.map((w) => (
-          <WindowView key={w.key} window={w} selected={w.key === selected} ring={w.key === selected && view ? 2 / view.zoom : undefined} palette={palette} advance={advance} onGrab={grabWindow} onOpen={open} onConfirm={setConfirm} />
+          <WindowView
+            key={w.key}
+            window={w}
+            selected={w.key === selected}
+            ring={w.key === selected && view ? 2 / view.zoom : undefined}
+            palette={palette}
+            advance={advance}
+            menu={menu?.key === w.key ? menu : undefined}
+            onGrab={grabWindow}
+            onOpen={open}
+            onMenu={openMenu}
+            onMenuOpened={menuOpened}
+            onConfirm={setConfirm}
+          />
         ))}
         <Labels frames={shown.frames} zoom={view?.zoom ?? 1} dark={dark} onGrab={grabFrame} />
       </div>
@@ -534,12 +548,16 @@ type WindowProps = {
   ring?: number;
   palette: TermPalette;
   advance: number;
+  /** Its actions menu, asked to open. */
+  menu?: MenuRequest;
   onGrab: (event: React.PointerEvent, key: string) => void;
   onOpen: (window: CanvasWindow) => void;
+  onMenu: (key: string, at: Point) => void;
+  onMenuOpened: () => void;
   onConfirm: (confirmation: Confirmation) => void;
 };
 
-const WindowView = memo(function WindowView({ window: w, selected, ring, palette, advance, onGrab, onOpen, onConfirm }: WindowProps) {
+const WindowView = memo(function WindowView({ window: w, selected, ring, palette, advance, menu, onGrab, onOpen, onMenu, onMenuOpened, onConfirm }: WindowProps) {
   const topic = useApp((s) => (w.topic ? s.view.topics[w.topic] : undefined));
   const busy = useApp((s) => !!w.topic && (s.stopping.has(w.topic) || s.interrupting.has(w.topic)));
   const state = topic && topic.state !== "exited" ? topic.state : w.state;
@@ -556,24 +574,36 @@ const WindowView = memo(function WindowView({ window: w, selected, ring, palette
       onDoubleClick={(event) => {
         if (within(event) && !(event.target as HTMLElement).closest("button")) onOpen(w);
       }}
+      onContextMenu={(event) => {
+        // Anywhere on the window, its actions menu at the pointer, as its ⋯ button has it.
+        if (!topic || !within(event)) return;
+        event.preventDefault();
+        onMenu(w.key, { x: event.clientX, y: event.clientY });
+      }}
     >
       <div className="canvas-window__bar" data-handle onPointerDown={(event) => onGrab(event, w.key)} title={`${title} · ${stateLabel[state]}. Drag to move; double-click to open the chat.`}>
         <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} />
         <span className="canvas-window__title">{title}</span>
         {busy && <Spinner size={12} label={w.topic && store.stopping.has(w.topic) ? "Stopping" : "Interrupting"} />}
         <span className="canvas-window__provider">{PROVIDERS[w.provider] ?? w.provider}</span>
-        {topic && <WindowMenu topic={topic} title={title} onConfirm={onConfirm} />}
+        {topic && <WindowMenu topic={topic} title={title} request={menu} onOpened={onMenuOpened} onConfirm={onConfirm} />}
       </div>
       <div className="canvas-window__body">{w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}</div>
     </div>
   );
 });
 
-/** The chat's own actions, as its row in the chat list has them, with Interrupt first. */
-function WindowMenu({ topic, title, onConfirm }: { topic: Topic; title: string; onConfirm: (c: Confirmation) => void }) {
+/** The chat's own actions, as its row in the chat list has them, with Interrupt first; also opened where the board asks. */
+function WindowMenu({ topic, title, request, onOpened, onConfirm }: { topic: Topic; title: string; request?: MenuRequest; onOpened: () => void; onConfirm: (c: Confirmation) => void }) {
   const actions = useChatActions(topic, title, onConfirm, { interrupt: true });
+  const { openAt } = actions;
+  useEffect(() => {
+    if (!request) return;
+    openAt(request.at);
+    onOpened();
+  }, [request, openAt, onOpened]);
   return (
-    <span className="canvas-window__actions" onContextMenu={actions.onContextMenu}>
+    <span className="canvas-window__actions">
       {actions.more("canvas-window__more")}
       {actions.layers}
     </span>
@@ -748,11 +778,10 @@ function Minimap({ canvas, view, size, dark, onCentre }: { canvas: Canvas; view:
           const scale = map;
           setHeld(scale);
           centre(event, element, scale);
-          follow(
-            event,
-            (dx, dy) => centre({ clientX: event.clientX + dx, clientY: event.clientY + dy }, element, scale),
-            () => setHeld(undefined),
-          );
+          press(event, {
+            move: (dx, dy) => centre({ clientX: event.clientX + dx, clientY: event.clientY + dy }, element, scale),
+            end: () => setHeld(undefined),
+          });
         }}
       >
         {canvas.frames.map((f) => (

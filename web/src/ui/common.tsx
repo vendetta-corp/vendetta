@@ -1,11 +1,13 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
 import { Crown, Loader2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentState, Avatar as ChatAvatar } from "../kit/models";
 import { stateLabel } from "../kit/models";
+import { belowButton } from "../kit/press";
 import { fnv, initials } from "../kit/support";
 import { store } from "../model/store";
+import { holdFor } from "./press";
 
 export function cx(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(" ");
@@ -384,20 +386,22 @@ function Check() {
   );
 }
 
-/** Open state for a menu at a point, with handlers for buttons and right-clicks. */
+/** Open state for a menu at a point, with handlers for buttons, right-clicks, and held presses. */
 export function useMenu() {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const close = useCallback(() => setAt(null), []);
   const fromButton = useCallback((event: React.MouseEvent<HTMLElement>) => {
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
-    setAt((current) => (current ? null : { x: rect.right - 220, y: rect.bottom + 6 }));
+    setAt((current) => (current ? null : belowButton(rect)));
   }, []);
   const fromContext = useCallback((event: React.MouseEvent) => {
     event.preventDefault();
     setAt({ x: event.clientX, y: event.clientY });
   }, []);
-  return { at, close, fromButton, fromContext, open: !!at };
+  const openAt = useCallback((point: { x: number; y: number }) => setAt({ x: point.x, y: point.y }), []);
+  const fromHold = useMemo(() => holdFor(openAt), [openAt]);
+  return { at, close, fromButton, fromContext, fromHold, openAt, open: !!at };
 }
 
 /** An attachment's object URL, downloaded once and cached in this browser. */

@@ -48,7 +48,7 @@ type Confirm = (confirmation: Confirmation) => void;
 function LiveAgent({ topic, title, href, body, peek, onConfirm }: { topic: Topic; title: string; href: string; body: ReactNode; peek: ReactNode; onConfirm: Confirm }) {
   const actions = useChatActions(topic, title, onConfirm);
   return (
-    <li onContextMenu={actions.onContextMenu}>
+    <li onContextMenu={actions.onContextMenu} onPointerDown={actions.onPointerDown}>
       <div className="overview__item">
         <a className="overview__link" href={href}>
           {body}
