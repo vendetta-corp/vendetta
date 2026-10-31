@@ -5,7 +5,6 @@ import base64
 import re
 import fcntl
 import json
-import tomllib
 import os
 from pathlib import Path
 import pty
@@ -72,20 +71,6 @@ def key(*keys):
     tmux("send-keys", "-t", chooser, *keys)
     time.sleep(0.2)
     drain()
-
-
-def cycle_to_all():
-    """Escape returns to the configured view; only All lists plain terminals.
-    Press c exactly as often as the installed config's view needs: raw output
-    carries screen diffs, so the view label cannot be read back reliably."""
-    order = ["all", "agents", "codex", "omp", "claude", "opencode", "gemini", "aider"]
-    config = Path(ENV.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "muxscope" / "config.toml"
-    try:
-        view = tomllib.loads(config.read_text()).get("view", "agents")
-    except FileNotFoundError:
-        view = "agents"
-    for _ in range((len(order) - order.index(view)) % len(order)):
-        raw(b"c")
 
 
 def raw(data):
@@ -375,11 +360,10 @@ for count in range(900):
             wait_for(lambda: len(image_ids()) == 2, "popup swallowed a provider icon transmission")
         wire.clear()
         raw(b"\x1b")
-        # Escape keeps the configured view, so the non-agent fixture is reached
-        # by cycling views to All. Pause before typing: Escape and "/" in one
-        # read are Alt+/, and the search would then arrive as commands.
+        # Escape shows every project, the non-agent fixture's too. Pause before
+        # typing: Escape and "/" in one read are Alt+/, and the search would
+        # then arrive as commands.
         time.sleep(0.5)
-        cycle_to_all()
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
@@ -406,7 +390,6 @@ for count in range(900):
         wire.clear()
         raw(b"\x1b")
         time.sleep(0.5)  # Escape alone, not Alt+/ with the search that follows.
-        cycle_to_all()
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not start with history focus")
