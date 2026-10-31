@@ -30,7 +30,7 @@ public struct ScreenStore: Equatable, Sendable {
 
     /// The `screens` request for these chats, each with the hash last read.
     public func request(_ topics: [String]) -> JSON {
-        ["topics": .array(Array(topics.prefix(Canvas.screensPerPoll)).map { topic in
+        ["topics": .array(Array(topics.prefix(Board.screensPerPoll)).map { topic in
             var entry: [String: JSON] = ["topic": .string(topic)]
             if let hash = screens[topic]?.hash { entry["hash"] = .string(hash) }
             return .object(entry)
