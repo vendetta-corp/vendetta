@@ -26,6 +26,9 @@ use std::{
 /// Zoom steps from real text to a glance at the whole board.
 const ZOOMS: [f64; 4] = [1.0, 0.5, 0.25, 0.125];
 const MIN_ZOOM: f64 = 0.125;
+/// The farthest out the board goes: fitting a large board in view may go
+/// past the last step.
+const FLOOR: f64 = 0.01;
 /// How long a dropped window keeps its place before the worker's layout
 /// must show it there.
 const PENDING: Duration = Duration::from_secs(5);
@@ -454,7 +457,7 @@ impl View {
     /// The view at `zoom` that keeps the board point `anchor` under the same
     /// screen cell.
     fn zoomed(self, zoom: f64, anchor: (f64, f64)) -> Self {
-        let zoom = zoom.clamp(MIN_ZOOM, 1.0);
+        let zoom = zoom.clamp(FLOOR, 1.0);
         let (column, row) = (
             (anchor.0 - self.x) * self.zoom,
             (anchor.1 - self.y) * self.zoom,
@@ -470,7 +473,7 @@ impl View {
     pub(crate) fn fit(area: Rect, bounds: Cells) -> Self {
         let zoom = (f64::from(area.width) / f64::from(bounds.w + 2))
             .min(f64::from(area.height) / f64::from(bounds.h + 2))
-            .clamp(MIN_ZOOM, 1.0);
+            .clamp(FLOOR, 1.0);
         Self::centered(area, bounds.center(), zoom)
     }
 
@@ -566,6 +569,8 @@ pub(crate) struct Ctx<'a> {
     pub focused: bool,
     /// The owner types into the selected window's terminal.
     pub typing: bool,
+    /// Each jump hint shown, by its window's key.
+    pub hints: &'a HashMap<String, String>,
 }
 
 /// What a drawing showed.
@@ -817,10 +822,25 @@ impl Canvas {
         }
     }
 
-    fn select(&mut self, key: &str) {
+    /// Selects a window, leaving the view as it is.
+    pub(crate) fn select(&mut self, key: &str) {
         if let Some(window) = self.windows.iter().find(|window| window.key == key) {
             self.selected = Some((window.key.clone(), window.process_key.clone()));
         }
+    }
+
+    /// The windows in view, in reading order: the top row first, each row
+    /// from the left.
+    pub(crate) fn in_view(&self) -> Vec<String> {
+        let (area, view) = (self.area.get(), self.view.get());
+        let mut shown: Vec<(Span2, &str)> = self
+            .windows
+            .iter()
+            .map(|window| (view.screen(area, window.cells()), window.key.as_str()))
+            .filter(|(span, _)| span.meets(area))
+            .collect();
+        shown.sort_by_key(|(span, _)| (span.y0, span.x0));
+        shown.into_iter().map(|(_, key)| key.to_owned()).collect()
     }
 
     /// A mouse button holds the board, a window, or the minimap.
@@ -928,25 +948,52 @@ impl Canvas {
         self.fitted.set(false);
     }
 
-    /// One zoom step in or out, keeping the selected window, or the middle,
-    /// where it is.
+    /// The zoom steps, nearest first: the fixed ones, then the zoom that
+    /// fits the whole board when that is farther out.
+    fn steps(&self) -> Vec<f64> {
+        let mut steps = ZOOMS.to_vec();
+        let area = self.area.get();
+        if let Some(bounds) = self.bounds().filter(|_| !area.is_empty()) {
+            let fit = View::fit(area, bounds).zoom;
+            if fit < MIN_ZOOM - 1e-9 {
+                steps.push(fit);
+            }
+        }
+        steps
+    }
+
+    /// One zoom step: in, onto the selected window in the middle of the
+    /// board; out, keeping it, or the middle, where it is.
     pub(crate) fn zoom_step(&self, inward: bool) {
         let view = self.view.get();
-        let zoom = if inward {
-            ZOOMS
+        let steps = self.steps();
+        if inward {
+            let zoom = steps
                 .iter()
                 .rev()
                 .find(|zoom| **zoom > view.zoom + 1e-9)
                 .copied()
-                .unwrap_or(1.0)
+                .unwrap_or(1.0);
+            match self.selected() {
+                Some(window) => {
+                    self.view.set(View::centered(
+                        self.area.get(),
+                        window.cells().center(),
+                        zoom,
+                    ));
+                    self.reveal();
+                    self.fitted.set(false);
+                }
+                None => self.zoom_to(zoom, None),
+            }
         } else {
-            ZOOMS
+            let zoom = steps
                 .iter()
                 .find(|zoom| **zoom < view.zoom - 1e-9)
                 .copied()
-                .unwrap_or(MIN_ZOOM)
-        };
-        self.zoom_to(zoom, None);
+                .unwrap_or(view.zoom);
+            self.zoom_to(zoom, None);
+        }
     }
 
     fn zoom_to(&self, zoom: f64, at: Option<(u16, u16)>) {
@@ -1385,9 +1432,9 @@ impl Canvas {
                 if mouse.modifiers.contains(KeyModifiers::CONTROL) {
                     let view = self.view.get();
                     let zoom = if up { view.zoom * 2.0 } else { view.zoom / 2.0 };
-                    let zoom = ZOOMS
-                        .iter()
-                        .copied()
+                    let zoom = self
+                        .steps()
+                        .into_iter()
                         .min_by(|a, b| (a - zoom).abs().total_cmp(&(b - zoom).abs()))
                         .unwrap_or(1.0);
                     self.zoom_to(zoom, Some((column, row)));
@@ -1445,19 +1492,7 @@ impl Canvas {
     /// them, the lines from each agent to those it launched, the windows,
     /// and the minimap.
     pub(crate) fn draw(&self, buffer: &mut Buffer, area: Rect, ctx: &Ctx) -> Drawn {
-        self.area.set(area);
-        if !self.placed.get() && !self.windows.is_empty() && !area.is_empty() {
-            self.placed.set(true);
-            self.fit();
-            // Too many windows to read: the selected one's corner at a quarter.
-            if self.zoom() < 0.25
-                && let Some(window) = self.selected()
-            {
-                self.view
-                    .set(View::centered(area, window.cells().center(), 0.25));
-                self.fitted.set(false);
-            }
-        }
+        self.settle(area);
         let view = self.view.get();
         dots(buffer, area, view);
         for frame in &self.frames {
@@ -1527,7 +1562,35 @@ impl Canvas {
             }
         }
         self.map.set(self.minimap(buffer, area, view));
+        // Hints last, so nothing covers one, at each window's top-left
+        // corner in view.
+        for window in &self.windows {
+            let Some(hint) = ctx.hints.get(&window.key) else {
+                continue;
+            };
+            let span = places[window.key.as_str()];
+            let (x, y) = (
+                span.x0.max(i32::from(area.x)),
+                span.y0.max(i32::from(area.y)),
+            );
+            for (index, letter) in (0..).zip(hint.chars()) {
+                if let Some(cell) = cell(buffer, area, x + index, y) {
+                    cell.set_char(letter)
+                        .set_style(Style::default().fg(BG).bg(YELLOW).bold());
+                }
+            }
+        }
         drawn
+    }
+
+    /// Takes the board's area; the first time there are windows, every one
+    /// in view, however far out that takes.
+    pub(crate) fn settle(&self, area: Rect) {
+        self.area.set(area);
+        if !self.placed.get() && !self.windows.is_empty() && !area.is_empty() {
+            self.placed.set(true);
+            self.fit();
+        }
     }
 
     /// The board's frames in miniature, with the part in view outlined, in
@@ -1791,8 +1854,9 @@ struct Tile {
 }
 
 /// A window: a rounded box titled with its state, provider, and title,
-/// holding its terminal, cropped to the box at 100% and as colored blocks
-/// below; a tile when there is no room for a box.
+/// holding its terminal, cropped to the box at 100%; below, where letters
+/// cannot shrink, its newest messages, else its terminal's newest lines;
+/// a tile when there is no room for a box.
 fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx) -> Tile {
     let mut buffer = sized(span);
     let rect = buffer.area;
@@ -1865,7 +1929,15 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
         .style(Style::reset());
     let body = block.inner(rect);
     block.render(rect, &mut buffer);
-    // The body as it reads at 100%, then shrunk to the box.
+    if zoom < 1.0 && !ended && !window.peek.is_empty() {
+        contents(window, None, &mut buffer, body);
+        return Tile {
+            buffer,
+            body,
+            terminal: false,
+        };
+    }
+    // The body as it reads at 100%, then cropped to the box.
     let full = Rect::new(
         0,
         0,
@@ -1878,20 +1950,31 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
         .filter(|_| !ended && !window.pane.is_empty());
     let terminal = matches!(shot, Some(Ok(_)));
     let mut source = Buffer::empty(full);
-    contents(window, shot, &mut source);
+    contents(window, shot, &mut source, full);
     if ended {
         for cell in source.content.iter_mut() {
             cell.set_fg(MUTED);
         }
     }
-    if zoom >= 1.0 {
-        for row in 0..body.height.min(full.height) {
-            for column in 0..body.width.min(full.width) {
-                buffer[(body.x + column, body.y + row)] = source[(column, row)].clone();
-            }
-        }
+    // Smaller, the lines that end with the last one written.
+    let top = if zoom < 1.0 {
+        let written = (0..full.height)
+            .rev()
+            .find(|row| {
+                (0..full.width).any(|column| {
+                    let cell = &source[(column, *row)];
+                    !cell.symbol().trim().is_empty() || cell.bg != Color::Reset
+                })
+            })
+            .map_or(0, |row| row + 1);
+        written.saturating_sub(body.height)
     } else {
-        density(&source, &mut buffer, body, zoom);
+        0
+    };
+    for row in 0..body.height.min(full.height - top) {
+        for column in 0..body.width.min(full.width) {
+            buffer[(body.x + column, body.y + row)] = source[(column, top + row)].clone();
+        }
     }
     Tile {
         buffer,
@@ -1965,10 +2048,14 @@ fn note_tile(
     }
 }
 
-/// A window's body at 100%: its live terminal, cropped to the window as
-/// the preview crops, else its newest messages, else why neither shows.
-fn contents(window: &Window, shot: Option<&Result<Preview, String>>, buffer: &mut Buffer) {
-    let area = buffer.area;
+/// A window's body in `area`: its live terminal, cropped as the preview
+/// crops, else its newest messages, else why neither shows.
+fn contents(
+    window: &Window,
+    shot: Option<&Result<Preview, String>>,
+    buffer: &mut Buffer,
+    area: Rect,
+) {
     match shot {
         Some(Ok(preview)) => {
             let mut scroll = Scroll::default();
@@ -2021,82 +2108,6 @@ fn contents(window: &Window, shot: Option<&Result<Preview, String>>, buffer: &mu
     paragraph
         .scroll((scroll.min(usize::from(u16::MAX)) as u16, 0))
         .render(area, buffer);
-}
-
-/// What a stretch of cells shows from afar: the first written cell's color.
-fn ink(
-    source: &Buffer,
-    columns: std::ops::Range<u16>,
-    rows: std::ops::Range<u16>,
-) -> Option<Color> {
-    for row in rows {
-        for column in columns.clone() {
-            let cell = &source[(column, row)];
-            if !cell.symbol().trim().is_empty() {
-                return Some(match cell.fg {
-                    Color::Reset => MUTED,
-                    color => color,
-                });
-            }
-            if cell.bg != Color::Reset {
-                return Some(cell.bg);
-            }
-        }
-    }
-    None
-}
-
-/// `source` shrunk into `body`: each cell's top and bottom halves show
-/// whether the cells beneath them hold anything, in their colors.
-fn density(source: &Buffer, buffer: &mut Buffer, body: Rect, zoom: f64) {
-    let size = source.area;
-    let range = |from: f64, to: f64, limit: u16| {
-        let start = (from.floor() as u16).min(limit.saturating_sub(1));
-        let end = (to.floor() as u16).clamp(start + 1, limit.max(start + 1));
-        start..end.min(limit)
-    };
-    for row in 0..body.height {
-        for column in 0..body.width {
-            let columns = range(
-                f64::from(column) / zoom,
-                f64::from(column + 1) / zoom,
-                size.width,
-            );
-            let top = range(
-                f64::from(row) / zoom,
-                (f64::from(row) + 0.5) / zoom,
-                size.height,
-            );
-            let bottom = range(
-                (f64::from(row) + 0.5) / zoom,
-                f64::from(row + 1) / zoom,
-                size.height,
-            );
-            let beyond = f64::from(column) / zoom >= f64::from(size.width)
-                || f64::from(row) / zoom >= f64::from(size.height);
-            let (upper, lower) = if beyond {
-                (None, None)
-            } else {
-                (
-                    ink(source, columns.clone(), top),
-                    ink(source, columns, bottom),
-                )
-            };
-            let cell = &mut buffer[(body.x + column, body.y + row)];
-            cell.reset();
-            match (upper, lower) {
-                (None, None) => {}
-                (Some(upper), lower) => {
-                    cell.set_symbol("▀")
-                        .set_fg(upper)
-                        .set_bg(lower.unwrap_or(Color::Reset));
-                }
-                (None, Some(lower)) => {
-                    cell.set_symbol("▄").set_fg(lower);
-                }
-            }
-        }
-    }
 }
 
 /// The way a line leaves or enters a point.
@@ -2405,6 +2416,7 @@ mod tests {
             shots,
             focused: true,
             typing: false,
+            hints: &HashMap::new(),
         };
         let area = buffer.area;
         let drawn = canvas.draw(&mut buffer, area, &ctx);
@@ -2810,29 +2822,57 @@ mod tests {
     }
 
     #[test]
-    fn small_zooms_shrink_terminals_into_colored_blocks() {
-        let canvas = canvas();
+    fn small_zooms_show_newest_messages_or_lines_then_title_tiles() {
+        let mut board = Board::parse(&fixture()).unwrap();
+        board.windows[0].peek = vec![
+            Message {
+                owner: true,
+                response: false,
+                text: "Ship it".into(),
+            },
+            Message {
+                owner: false,
+                response: true,
+                text: "Shipped the release.".into(),
+            },
+        ];
+        let mut canvas = Canvas::new();
+        canvas.update(board);
+        let lines_of = |count: usize| {
+            (1..=count)
+                .map(|line| format!("\x1b[31mline {line:02}\x1b[0m\n"))
+                .collect::<String>()
+        };
         let mut shots = HashMap::new();
-        shots.insert(
-            "%2".to_owned(),
-            Ok(Preview::new(
-                "\x1b[31mERROR ERROR ERROR\n",
-                80,
-                24,
-                0,
-                1,
-                true,
-            )),
-        );
-        let (_, _) = render(&canvas, 300, 70, &shots);
+        for pane in ["%1", "%2"] {
+            shots.insert(
+                pane.to_owned(),
+                Ok(Preview::new(&lines_of(20), 80, 24, 0, 20, true)),
+            );
+        }
+        // At 100% each window shows its terminal.
+        let (_, drawn) = render(&canvas, 300, 70, &shots);
+        assert_eq!(canvas.zoom(), 1.0);
+        assert_eq!(drawn.panes.len(), 2);
         canvas.zoom_step(false);
         assert_eq!(canvas.zoom(), 0.5);
-        let (buffer, _) = render(&canvas, 300, 70, &shots);
+        let (buffer, drawn) = render(&canvas, 300, 70, &shots);
+        let text = lines(&buffer).join("\n");
+        // Smaller, a window with messages shows the newest, and needs no
+        // capture; a terminal shows its newest lines, in their colors.
+        assert!(text.contains("› Ship it"), "{text}");
+        assert!(text.contains("Shipped the"), "{text}");
+        assert_eq!(drawn.panes, vec![("%2".to_owned(), 12)]);
+        assert!(
+            text.contains("line 20") && !text.contains("line 01"),
+            "{text}"
+        );
         let red = buffer
             .content()
             .iter()
-            .any(|cell| cell.symbol() == "▀" && cell.fg == Color::Indexed(1));
-        assert!(red, "{}", lines(&buffer).join("\n"));
+            .any(|cell| cell.symbol() == "l" && cell.fg == Color::Indexed(1));
+        assert!(red, "{text}");
+        assert!(!text.contains('▀'), "{text}");
         // Far out, windows are tiles with their titles.
         canvas.zoom_step(false);
         canvas.zoom_step(false);
@@ -2845,6 +2885,103 @@ mod tests {
         assert!(text.contains("? Web app"), "{text}");
         canvas.zoom_step(true);
         assert_eq!(canvas.zoom(), 0.25);
+    }
+
+    #[test]
+    fn the_first_drawing_fits_every_window_however_far_out() {
+        let mut board = Board::parse(&tree()).unwrap();
+        // Two more projects far to the sides: no step fits the board.
+        for (key, x) in [("far-left", -1500), ("far-right", 1500)] {
+            let mut window = board.windows[1].clone();
+            (window.key, window.process_key, window.project, window.x) =
+                (key.into(), key.into(), key.into(), x);
+            board.windows.push(window);
+        }
+        let mut canvas = Canvas::new();
+        canvas.update(board);
+        let (buffer, _) = render(&canvas, 120, 40, &HashMap::new());
+        let fit = canvas.zoom();
+        assert!(fit < MIN_ZOOM, "{fit}");
+        let shown = canvas.view.get().visible(buffer.area);
+        let bounds = canvas.bounds().unwrap();
+        assert!(
+            shown.x <= bounds.x
+                && shown.right() >= bounds.right()
+                && shown.y <= bounds.y
+                && shown.bottom() >= bounds.bottom(),
+            "{shown:?} {bounds:?}"
+        );
+        // Every window is on screen.
+        assert_eq!(canvas.in_view().len(), canvas.windows().len());
+        // Out is as far as fitting goes; in, the steps, and out again, fit.
+        canvas.zoom_step(false);
+        assert_eq!(canvas.zoom(), fit);
+        canvas.zoom_step(true);
+        assert_eq!(canvas.zoom(), MIN_ZOOM);
+        canvas.zoom_step(false);
+        assert_eq!(canvas.zoom(), fit);
+    }
+
+    #[test]
+    fn zooming_in_centers_the_selected_window() {
+        let mut canvas = canvas();
+        let area = Rect::new(0, 0, 200, 60);
+        canvas.area.set(area);
+        canvas.fit();
+        canvas.select("b");
+        canvas.zoom_step(false);
+        // Looking elsewhere, zooming in still goes to the selected window.
+        canvas.pan(-200, -50);
+        canvas.zoom_step(true);
+        let view = canvas.view.get();
+        assert_eq!(view.zoom, 1.0);
+        let window = canvas.selected().unwrap().cells();
+        let (x, y) = window.center();
+        let middle = view.point(area, area.width / 2, area.height / 2);
+        assert!(
+            (middle.0 - x).abs() <= 1.0 && (middle.1 - y).abs() <= 1.0,
+            "{middle:?} {window:?}"
+        );
+    }
+
+    #[test]
+    fn hints_go_on_the_windows_in_view_in_reading_order() {
+        let mut board = Board::parse(&fixture()).unwrap();
+        let mut low = board.windows[1].clone();
+        (low.key, low.process_key, low.x, low.y) = ("c".into(), "pc".into(), 90, 30);
+        board.windows.push(low);
+        let mut canvas = Canvas::new();
+        canvas.update(board);
+        let icons = IconSet::detect(crate::config::Icons::Text);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 300, 80));
+        let area = buffer.area;
+        canvas.settle(area);
+        assert_eq!(canvas.in_view(), ["m", "a", "b", "c"]);
+        let hints = HashMap::from([
+            ("a".to_owned(), "1".to_owned()),
+            ("c".to_owned(), "ab".to_owned()),
+        ]);
+        let ctx = Ctx {
+            icons: &icons,
+            shots: &HashMap::new(),
+            focused: true,
+            typing: false,
+            hints: &hints,
+        };
+        canvas.draw(&mut buffer, area, &ctx);
+        let view = canvas.view.get();
+        for (key, hint) in [("a", "1"), ("c", "ab")] {
+            let window = canvas.windows().iter().find(|w| w.key == key).unwrap();
+            let span = view.screen(area, window.cells());
+            for (index, letter) in hint.chars().enumerate() {
+                let cell = &buffer[((span.x0 as u16) + index as u16, span.y0 as u16)];
+                assert_eq!(cell.symbol(), letter.to_string(), "{key}");
+                assert_eq!(cell.bg, YELLOW, "{key}");
+            }
+        }
+        // Panned past, a window has no hint.
+        canvas.pan(150, 0);
+        assert_eq!(canvas.in_view(), ["a", "b", "c"]);
     }
 
     #[test]

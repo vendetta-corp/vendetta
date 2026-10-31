@@ -242,6 +242,13 @@ struct Shown {
     list: Rect,
 }
 
+/// A jump hint being typed, against the hints shown as it began.
+struct Jump {
+    input: String,
+    /// Each window's key and its hint.
+    hints: Vec<(String, String)>,
+}
+
 pub(crate) struct Screen {
     results: mpsc::Receiver<Read>,
     refresh: mpsc::SyncSender<()>,
@@ -290,6 +297,9 @@ pub(crate) struct Screen {
     terminal: Cell<Rect>,
     /// The panes of the windows last drawn with a terminal.
     panes: RefCell<Vec<(String, u32)>>,
+    /// The jump hints last drawn on the board, each window's key and hint.
+    hints: RefCell<Vec<(String, String)>>,
+    jump: Option<Jump>,
 }
 
 impl Drop for Screen {
@@ -379,6 +389,8 @@ impl Screen {
             shown: Default::default(),
             terminal: Default::default(),
             panes: Default::default(),
+            hints: Default::default(),
+            jump: None,
         }
     }
 
@@ -1086,6 +1098,16 @@ impl Screen {
         if self.menu.is_some() {
             return self.menu_key(action);
         }
+        if self.jump.is_some() {
+            self.jump_key(key, action);
+            return Outcome::Stay;
+        }
+        if action.is_none()
+            && let Some(letter) = plain(key)
+            && self.start_jump(letter)
+        {
+            return Outcome::Stay;
+        }
         match action {
             Some(Action::Cancel | Action::Quit | Action::Overview) => return Outcome::Close,
             Some(Action::Help) => self.help = true,
@@ -1167,6 +1189,83 @@ impl Screen {
             },
             _ => {}
         }
+    }
+
+    /// Starts a jump hint with its first letter, when a hint on the board
+    /// starts with it.
+    fn start_jump(&mut self, letter: char) -> bool {
+        let hints = self.hints.borrow().clone();
+        if !hints.iter().any(|(_, hint)| hint.starts_with(letter)) {
+            return false;
+        }
+        self.jump = Some(Jump {
+            input: letter.to_string(),
+            hints,
+        });
+        self.finish_jump();
+        true
+    }
+
+    /// The rest of a hint; Backspace takes a letter back, and any other key
+    /// stops the jump.
+    fn jump_key(&mut self, key: KeyEvent, action: Option<Action>) {
+        let Some(jump) = &mut self.jump else {
+            return;
+        };
+        match plain(key) {
+            Some(letter) if letter.is_ascii_alphanumeric() => jump.input.push(letter),
+            _ if action == Some(Action::Backspace) && jump.input.len() > 1 => {
+                jump.input.pop();
+            }
+            _ => self.jump = None,
+        }
+        self.finish_jump();
+    }
+
+    /// A whole hint selects its window, and nothing else: the view stays and
+    /// Enter opens it. A hint none starts with ends the jump.
+    fn finish_jump(&mut self) {
+        let Some(jump) = &self.jump else {
+            return;
+        };
+        if let Some((key, _)) = jump.hints.iter().find(|(_, hint)| *hint == jump.input) {
+            let key = key.clone();
+            self.jump = None;
+            self.canvas.select(&key);
+        } else if !jump
+            .hints
+            .iter()
+            .any(|(_, hint)| hint.starts_with(jump.input.as_str()))
+        {
+            self.jump = None;
+        }
+    }
+
+    /// The board's jump hints: those a jump began with while one is typed,
+    /// else one for each window in view while the board has the keyboard.
+    fn board_hints(&self, keys: &Keys, typing: bool) -> Vec<(String, String)> {
+        if let Some(jump) = &self.jump {
+            return jump.hints.clone();
+        }
+        let quiet = typing
+            || self.listing()
+            || self.help
+            || self.tidy
+            || self.prompt.is_some()
+            || self.menu.is_some()
+            || self.picker.is_some()
+            || self.canvas.moving().is_some();
+        if quiet {
+            return Vec::new();
+        }
+        let windows = self.canvas.in_view();
+        let count = windows.len();
+        windows
+            .into_iter()
+            .enumerate()
+            .map(|(index, key)| (key, keys.board_hint(index, count)))
+            .filter(|(_, hint)| !hint.is_empty())
+            .collect()
     }
 
     /// Arrows move the windows a step, the pan keys five; Enter drops them
@@ -1391,6 +1490,10 @@ impl Screen {
             board,
             list,
         });
+        // The first drawing fits the board, before its zoom is shown.
+        if !board.is_empty() {
+            self.canvas.settle(board);
+        }
         let listing = self.listing();
         let now = Utc::now();
         // What needs the owner and what runs, then the board's zoom.
@@ -1409,7 +1512,9 @@ impl Screen {
         self.terminal.set(Rect::default());
         self.panes.borrow_mut().clear();
         if !board.is_empty() {
-            self.draw_board(frame, board, icons, typing, !listing);
+            self.draw_board(frame, board, keys, icons, typing, !listing);
+        } else {
+            self.hints.borrow_mut().clear();
         }
         if list.is_empty() {
             self.drawn.borrow_mut().clear();
@@ -1455,6 +1560,18 @@ impl Screen {
         let message = status
             .map(|(text, bad)| (text.to_owned(), bad))
             .or_else(|| self.status.clone())
+            .or_else(|| {
+                self.jump.as_ref().map(|jump| {
+                    (
+                        format!(
+                            "Jump: {}… · {} cancels",
+                            jump.input,
+                            keys.label(Action::Cancel)
+                        ),
+                        false,
+                    )
+                })
+            })
             .or_else(|| {
                 self.error
                     .as_ref()
@@ -1579,10 +1696,12 @@ impl Screen {
         &self,
         frame: &mut Frame,
         area: Rect,
+        keys: &Keys,
         icons: &IconSet,
         typing: bool,
         focused: bool,
     ) {
+        self.hints.borrow_mut().clear();
         if self.canvas.windows().is_empty() {
             let (text, tone) = match &self.canvas_error {
                 Some(error) => (
@@ -1600,11 +1719,20 @@ impl Screen {
             .shots
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let hints = self.board_hints(keys, typing);
+        let typed = self.jump.as_ref().map_or("", |jump| jump.input.as_str());
+        let shown: HashMap<String, String> = hints
+            .iter()
+            .filter(|(_, hint)| hint.starts_with(typed))
+            .cloned()
+            .collect();
+        *self.hints.borrow_mut() = hints;
         let ctx = canvas_ui::Ctx {
             icons,
             shots: &shots,
             focused,
             typing,
+            hints: &shown,
         };
         let drawn = self.canvas.draw(frame.buffer_mut(), area, &ctx);
         self.terminal.set(drawn.terminal);
@@ -2226,6 +2354,10 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
             "Next frame, or list section",
         ),
         (
+            "0-9, a-z".to_owned(),
+            "Type the hint on a window to select it, leaving the view; Enter opens it",
+        ),
+        (
             keys.label(Action::Confirm),
             "Open the selected agent's pane, restore an ended one, open a note's schedule, or the list's entry",
         ),
@@ -2288,6 +2420,20 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         (lines.len() as u16 + 5).min(screen.height),
     );
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
+/// A key's character when it is typed plainly, without Ctrl or Alt.
+fn plain(key: KeyEvent) -> Option<char> {
+    match key.code {
+        KeyCode::Char(letter)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            Some(letter)
+        }
+        _ => None,
+    }
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -2964,6 +3110,65 @@ mod tests {
         wait(&log, "canvas_tidy");
         // Escape leaves the overview.
         assert!(matches!(press(&mut screen, KeyCode::Esc), Outcome::Close));
+    }
+
+    #[test]
+    fn a_hint_selects_its_window_without_moving_the_view_and_enter_opens_it() {
+        let (mut screen, sender, _) = screen();
+        // Twelve windows, three to a row: ten digits, then letters.
+        let windows: Vec<Value> = (0..12)
+            .map(|index| {
+                json!({"key":format!("w{index}"),"title":format!("Agent {index}"),"provider":"codex",
+                    "project":"a","state":"idle","updated_ms":0,"pane":format!("%{index}"),
+                    "pid":100 + index,"process_key":format!("p{index}"),"conversation_key":format!("w{index}"),
+                    "x":index % 3 * 84,"y":index / 3 * 27,"w":80,"h":24})
+            })
+            .collect();
+        sender
+            .send(Read {
+                canvas: Ok(json!({"as_of_ms":0,"windows":windows,
+                    "frames":[{"project":"a","state":"ready","x":-2,"y":-3,"w":248,"h":109}]})),
+                overview: Ok(overview()),
+            })
+            .unwrap();
+        screen.poll();
+        let buffer = drawn(&screen, 140, 40, false);
+        let hinted = |buffer: &Buffer| {
+            buffer
+                .content()
+                .iter()
+                .filter(|cell| cell.bg == YELLOW)
+                .map(|cell| cell.symbol().to_owned())
+                .collect::<String>()
+        };
+        assert_eq!(hinted(&buffer), "0123456789babb");
+        let zoom = screen.canvas.zoom();
+        let place = |text: &str| text.find("Agent 7");
+        let before = place(&draw(&screen, 140, 40, false));
+        press(&mut screen, KeyCode::Char('4'));
+        assert_eq!(screen.canvas.selected().unwrap().key, "w4");
+        // Two letters: the first narrows the hints, the second selects.
+        press(&mut screen, KeyCode::Char('b'));
+        let text = draw(&screen, 140, 40, false);
+        assert!(text.contains("Jump: b…"), "{text}");
+        assert_eq!(hinted(&drawn(&screen, 140, 40, false)), "babb");
+        press(&mut screen, KeyCode::Char('b'));
+        assert_eq!(screen.canvas.selected().unwrap().key, "w11");
+        assert_eq!(screen.canvas.zoom(), zoom);
+        assert_eq!(place(&draw(&screen, 140, 40, false)), before);
+        assert!(before.is_some());
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Outcome::Open(Entry::Agent { pid: 111, .. })
+        ));
+        // Esc ends a jump half typed and leaves the overview open.
+        press(&mut screen, KeyCode::Char('b'));
+        assert!(matches!(press(&mut screen, KeyCode::Esc), Outcome::Stay));
+        assert!(screen.jump.is_none());
+        assert_eq!(screen.canvas.selected().unwrap().key, "w11");
+        // Board keys are never hints: m moves the selected window.
+        press(&mut screen, KeyCode::Char('m'));
+        assert_eq!(screen.canvas.moving(), Some(false));
     }
 
     #[test]

@@ -265,6 +265,36 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         assert frames['alpha']['y'] > top and frames['beta']['y'] > top, frames
         # The line from the Master's frame joins its bottom edge.
         assert '┬' in board, board
+        # Opened, the board fits every window.
+        fitted = re.search(r'(\d+)%', board).group(0)
+        assert fitted != '100%', board
+        # Below 100%, each window reads as text: its terminal's newest lines.
+        key('-')
+        wait_for(lambda: '50%' in screen() and all(f'canvas-live-{word}' in screen()
+                                                   for word in ('first', 'second', 'beta')),
+                 'the windows did not show their terminals as text at 50%')
+
+        def hint(title):
+            found = re.search(r'(\w+) \S (?:\w+ )?' + re.escape(title), screen())
+            return found and found.group(1)
+
+        def place(title):
+            return [row.find(title) for row in screen().splitlines() if title in row]
+
+        # Typing a window's hint selects it and leaves the view; i messages it.
+        for title in ('Canvas second', 'Canvas first'):
+            label = wait_for(lambda: hint(title), f'{title} has no hint')
+            before = place('Canvas beta')
+            key(label)
+            time.sleep(0.4)
+            assert place('Canvas beta') == before and '50%' in screen(), screen()
+            key('i')
+            wait_for(lambda: f'Message {title}' in screen(), f'the hint did not select {title}')
+            key('Escape')
+            wait_for(lambda: f'Message {title}' not in screen(), 'Esc did not close the message box')
+        key('z')
+        wait_for(lambda: fitted in screen(), 'z did not fit the board')
+        print('PASS smaller windows read as text, and a hint selects a window without moving the view')
         # z shows the selected window, the one with a question, at 100%: its live terminal.
         key('z')
         wait_for(lambda: '100%' in screen() and 'canvas-live-first' in screen(),
