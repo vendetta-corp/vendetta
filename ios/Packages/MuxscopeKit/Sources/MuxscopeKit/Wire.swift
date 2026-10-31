@@ -674,3 +674,152 @@ public struct WireOverview: Codable, Equatable, Sendable {
 		self.tasks = tasks
 	}
 }
+
+public struct WireCanvasWindow: Codable, Equatable, Sendable {
+	/// What `canvas_move` takes: the conversation, or the process before
+	/// its provider names one.
+	public let key: String
+	public let title: String
+	public let provider: String
+	public let project: String
+	public let state: WireTopicState
+	public let detail: String
+	public let updated_ms: Int64
+	/// Its app chat, when it has one.
+	public let topic: String?
+	public let conversation_key: String
+	/// The `key` of the window whose agent launched this one.
+	public let parent: String?
+	public let x: Int32
+	public let y: Int32
+	public let w: UInt32
+	public let h: UInt32
+	/// It runs in a terminal whose screen `screens` sends; otherwise show
+	/// its `peek`.
+	public let terminal: Bool
+	public let peek: [WireOverviewMessage]?
+
+	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, peek: [WireOverviewMessage]?) {
+		self.key = key
+		self.title = title
+		self.provider = provider
+		self.project = project
+		self.state = state
+		self.detail = detail
+		self.updated_ms = updated_ms
+		self.topic = topic
+		self.conversation_key = conversation_key
+		self.parent = parent
+		self.x = x
+		self.y = y
+		self.w = w
+		self.h = h
+		self.terminal = terminal
+		self.peek = peek
+	}
+}
+
+/// What a project's frame shows: its most urgent window.
+public enum WireFrameState: String, Codable, Equatable, Sendable {
+	/// A question or an approval.
+	case attention
+	case running
+	case ready
+	case unknown
+}
+
+/// A project's frame: its windows' bounds, with room for its header.
+public struct WireCanvasFrame: Codable, Equatable, Sendable {
+	public let project: String
+	public let state: WireFrameState
+	public let x: Int32
+	public let y: Int32
+	public let w: UInt32
+	public let h: UInt32
+
+	public init(project: String, state: WireFrameState, x: Int32, y: Int32, w: UInt32, h: UInt32) {
+		self.project = project
+		self.state = state
+		self.x = x
+		self.y = y
+		self.w = w
+		self.h = h
+	}
+}
+
+/// The canvas: every live agent as a window on a board, in one frame per
+/// project. Positions and sizes are in terminal cells.
+public struct WireCanvas: Codable, Equatable, Sendable {
+	public let as_of_ms: Int64
+	public let windows: [WireCanvasWindow]
+	public let frames: [WireCanvasFrame]
+
+	public init(as_of_ms: Int64, windows: [WireCanvasWindow], frames: [WireCanvasFrame]) {
+		self.as_of_ms = as_of_ms
+		self.windows = windows
+		self.frames = frames
+	}
+}
+
+public struct WireCanvasMove: Codable, Equatable, Sendable {
+	public let key: String
+	public let x: Int32
+	public let y: Int32
+
+	public init(key: String, x: Int32, y: Int32) {
+		self.key = key
+		self.x = x
+		self.y = y
+	}
+}
+
+/// Text in one style. A color is `"0"` to `"15"`, the client's terminal
+/// palette, or `"#rrggbb"`.
+public struct WireScreenRun: Codable, Equatable, Sendable {
+	public let t: String
+	public let fg: String?
+	public let bg: String?
+	/// Bold.
+	public let b: Bool?
+	/// Dim.
+	public let d: Bool?
+	/// Italic.
+	public let i: Bool?
+	/// Underlined.
+	public let u: Bool?
+	/// Inverse: foreground and background swapped.
+	public let v: Bool?
+
+	public init(t: String, fg: String?, bg: String?, b: Bool?, d: Bool?, i: Bool?, u: Bool?, v: Bool?) {
+		self.t = t
+		self.fg = fg
+		self.bg = bg
+		self.b = b
+		self.d = d
+		self.i = i
+		self.u = u
+		self.v = v
+	}
+}
+
+/// A chat's terminal screen, as `screens` sends it.
+public struct WireScreen: Codable, Equatable, Sendable {
+	public let topic: String
+	/// Changes whenever the screen does.
+	public let hash: String?
+	public let cols: UInt32?
+	public let rows: UInt32?
+	/// Absent when `hash` is the one the client sent.
+	public let lines: [[WireScreenRun]]?
+	/// `no_terminal`, `not_live`, or `error`, when there is no screen.
+	public let unavailable: String?
+
+	public init(topic: String, hash: String?, cols: UInt32?, rows: UInt32?, lines: [[WireScreenRun]]?, unavailable: String?) {
+		self.topic = topic
+		self.hash = hash
+		self.cols = cols
+		self.rows = rows
+		self.lines = lines
+		self.unavailable = unavailable
+	}
+}
