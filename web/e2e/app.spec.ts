@@ -2446,13 +2446,15 @@ async function dragBy(page: Page, target: ReturnType<Page["locator"]>, dx: numbe
 const frameBox = async (page: Page, project: string) => (await page.locator(`.canvas-frame[data-project="${project}"]`).boundingBox())!;
 const zoomText = (page: Page) => page.locator(".canvas__zoom");
 
-test("draws each project's frame by state with its agents' windows, live screens, and lines to the agents they launched", async ({ page }) => {
+test("draws each project's frame in its color with its agents' windows, live screens, and lines to the agents they launched", async ({ page }) => {
   await open(page);
   const overview = page.getByRole("main", { name: "Overview" });
   await expect(overview.locator(".canvas-frame")).toHaveCount(5);
   for (const label of ["hub: Ready", "muxscope: Needs you", "acme-art.shop: Ready", "dot: Working", "peak-coach: Ready"]) await expect(overview.getByRole("group", { name: label })).toBeVisible();
   await expect(overview.locator(".canvas-window")).toHaveCount(9);
-  await expect(overview.locator('.canvas-frame[data-project="muxscope"]')).toHaveClass(/is-attention/);
+  // Each project's state is the dot in its header.
+  await expect(overview.getByRole("group", { name: "muxscope: Needs you" }).locator(".canvas-label__dot")).toHaveClass(/is-attention/);
+  await expect(overview.getByRole("group", { name: "dot: Working" }).locator(".canvas-label__dot")).toHaveClass(/is-running/);
   // Master's lines run to the agents it launched in other frames, and one from an agent to its own.
   for (const edge of ["k-master>k-t1", "k-master>k-t4", "k-master>k-t7", "k-t1>k-t6", "k-t1>proc-b1-48211-7731"]) await expect(overview.locator(`[data-edge="${edge}"]`)).toHaveCount(1);
   // Each window's title bar names its agent and provider; its body is the terminal, in color.

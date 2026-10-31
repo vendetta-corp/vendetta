@@ -1,7 +1,8 @@
 // The canvas, the overview on a desktop: every live agent's terminal as a
-// window on a board, one frame per project, lines from each agent to those it
-// launched, and the overview's lists beside it. The owner pans, zooms, drags
-// windows and frames (saved on the server), and prompts the selected window.
+// window on a board, one frame per project in the project's color, the frames
+// a tree under the Master's, lines from each agent to those it launched, and
+// the overview's lists beside it. The owner pans, zooms, drags windows and
+// frames (saved on the server), and prompts the selected window.
 import { Maximize, Minus, PanelRightOpen, Plus, Redo2, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -31,9 +32,11 @@ import {
   pixels,
   pollOrder,
   positions,
+  projectColor,
   record,
   redo,
   toScreen,
+  treeLines,
   undo,
   visible,
   windowFrameState,
@@ -414,13 +417,14 @@ function Board({ canvas }: { canvas: Canvas }) {
 
   return (
     <div className="canvas__viewport" ref={viewport} style={style} onPointerDown={onPointerDown}>
-      <div className="canvas__board" ref={board} style={view ? { transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` } : { visibility: "hidden" }}>
-        <Frames frames={shown.frames} />
+      <div className="canvas__board" ref={board} style={view ? ({ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`, "--px": 1 / view.zoom } as React.CSSProperties) : { visibility: "hidden" }}>
+        <Frames frames={shown.frames} dark={dark} />
+        <Tree frames={shown.frames} dark={dark} />
         <Edges windows={shown.windows} selected={selected} />
         {shown.windows.map((w) => (
           <WindowView key={w.key} window={w} selected={w.key === selected} ring={w.key === selected && view ? 2 / view.zoom : undefined} palette={palette} advance={advance} onGrab={grabWindow} onOpen={open} onConfirm={setConfirm} />
         ))}
-        <Labels frames={shown.frames} zoom={view?.zoom ?? 1} onGrab={grabFrame} />
+        <Labels frames={shown.frames} zoom={view?.zoom ?? 1} dark={dark} onGrab={grabFrame} />
       </div>
       {!canvas.windows.length && (
         <div className="canvas__state">
@@ -431,7 +435,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       {view && (
         <>
           <Toolbar zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={tidy} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
-          <Minimap canvas={shown} view={view} size={size} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
+          <Minimap canvas={shown} view={view} size={size} dark={dark} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
         </>
       )}
       <UsageMeter topic={selectedWindow?.topic ?? masterTopic} />
@@ -444,27 +448,44 @@ function Board({ canvas }: { canvas: Canvas }) {
 
 const frameLabel: Record<CanvasFrame["state"], string> = { attention: "Needs you", running: "Working", ready: "Ready", unknown: "Unknown" };
 
-const Frames = memo(function Frames({ frames }: { frames: CanvasFrame[] }) {
+/** A project's color for CSS, in this theme. */
+const projectStyle = (color: number, dark: boolean) => ({ "--project": projectColor(color, dark) }) as React.CSSProperties;
+
+/** Each project's frame, in its own color. */
+const Frames = memo(function Frames({ frames, dark }: { frames: CanvasFrame[]; dark: boolean }) {
   return (
     <div className="canvas__frames" aria-hidden>
       {frames.map((f) => {
         const r = pixels(f);
-        return <div key={f.project} className={cx("canvas-frame", `is-${f.state}`)} data-project={f.project} style={{ left: r.x, top: r.y, width: r.w, height: r.h }} />;
+        return <div key={f.project} className="canvas-frame" data-project={f.project} style={{ left: r.x, top: r.y, width: r.w, height: r.h, ...projectStyle(f.color, dark) }} />;
       })}
     </div>
   );
 });
 
-/** Each frame's header: its state and project, readable at any zoom; dragging it moves the whole frame. */
-const Labels = memo(function Labels({ frames, zoom, onGrab }: { frames: CanvasFrame[]; zoom: number; onGrab: (event: React.PointerEvent, project: string) => void }) {
+/** The board's tree: a line from each frame to the frame above it, in that one's color, beneath the windows. */
+const Tree = memo(function Tree({ frames, dark }: { frames: CanvasFrame[]; dark: boolean }) {
+  const lines = treeLines(frames);
+  if (!lines.length) return null;
+  return (
+    <svg className="canvas__lines canvas__tree" aria-hidden>
+      {lines.map((line) => (
+        <path key={`${line.parent}>${line.child}`} className="canvas-tree" data-tree={`${line.parent}>${line.child}`} d={line.d} style={projectStyle(line.color, dark)} />
+      ))}
+    </svg>
+  );
+});
+
+/** Each frame's header: its project in its color and its state as a dot, readable at any zoom; dragging it moves the whole frame. */
+const Labels = memo(function Labels({ frames, zoom, dark, onGrab }: { frames: CanvasFrame[]; zoom: number; dark: boolean; onGrab: (event: React.PointerEvent, project: string) => void }) {
   return (
     <div className="canvas__labels" style={{ "--label-scale": Math.max(1, 0.8 / zoom) } as React.CSSProperties}>
       {frames.map((f) => {
         const r = pixels(f);
         return (
-          <div key={f.project} className="canvas-label" style={{ left: r.x + 2 * CELL_W, top: r.y + 3 * CELL_H }}>
+          <div key={f.project} className="canvas-label" style={{ left: r.x + 2 * CELL_W, top: r.y + 3 * CELL_H, ...projectStyle(f.color, dark) }}>
             <div
-              className={cx("canvas-label__pill", `is-${f.state}`)}
+              className="canvas-label__pill"
               data-handle
               data-frame={f.project}
               role="group"
@@ -488,7 +509,7 @@ const Edges = memo(function Edges({ windows, selected }: { windows: CanvasWindow
   const lines = edges(windows);
   if (!lines.length) return null;
   return (
-    <svg className="canvas__edges" aria-hidden>
+    <svg className="canvas__lines canvas__edges" aria-hidden>
       {lines.map((e) => {
         const route = edgeRoute(pixels(byKey.get(e.parent)!), pixels(byKey.get(e.child)!));
         const lit = !!selected && (e.parent === selected || e.child === selected);
@@ -704,8 +725,8 @@ function Toolbar(props: {
 
 const MAP: Size = { w: 216, h: 136 };
 
-/** The whole board small, by frame state, with the part in view; a click or drag there moves the view. */
-function Minimap({ canvas, view, size, onCentre }: { canvas: Canvas; view: View; size: Size; onCentre: (point: Point) => void }) {
+/** The whole board small, its frames in their projects' colors, with the part in view; a click or drag there moves the view. */
+function Minimap({ canvas, view, size, dark, onCentre }: { canvas: Canvas; view: View; size: Size; dark: boolean; onCentre: (point: Point) => void }) {
   const content = contentBounds(canvas);
   const shown = visible(view, size);
   const [held, setHeld] = useState<MapScale>();
@@ -735,7 +756,7 @@ function Minimap({ canvas, view, size, onCentre }: { canvas: Canvas; view: View;
         }}
       >
         {canvas.frames.map((f) => (
-          <rect key={f.project} className={cx("canvas-map__frame", `is-${f.state}`)} rx={2} {...box(pixels(f))} />
+          <rect key={f.project} className="canvas-map__frame" data-project={f.project} rx={2} style={projectStyle(f.color, dark)} {...box(pixels(f))} />
         ))}
         {canvas.windows.map((w) => (
           <rect key={w.key} className="canvas-map__window" {...box(pixels(w))} />
