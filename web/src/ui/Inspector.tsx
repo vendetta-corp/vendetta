@@ -68,7 +68,7 @@ export function InspectionDialog() {
   if (!inspection) return null;
   return (
     <Dialog
-      title={inspection.kind === "status" ? "status" : "terminal"}
+      title={inspection.kind === "status" ? "Status" : "Terminal"}
       onClose={() => store.closeInspection()}
       wide={inspection.kind === "terminal"}
       footer={
@@ -116,9 +116,9 @@ export function Inspector({ topic }: { topic?: string }) {
     return (
       <aside className="inspector" aria-label="Details">
         <div className="inspector__card">
-          <Avatar name="Muxscope" size={44} />
+          <Avatar name="Muxscope" size={36} />
           <div>
-            <h2>muxscope</h2>
+            <h2>Muxscope</h2>
             <p className="muted small">The root chat takes Muxscope’s own commands.</p>
           </div>
         </div>
@@ -128,7 +128,7 @@ export function Inspector({ topic }: { topic?: string }) {
   return (
     <aside className="inspector" aria-label={`About ${name}`}>
       <div className="inspector__card">
-        <Avatar name={name} master={info.master} state={info.state} avatar={info.avatar} size={48} />
+        <Avatar name={name} master={info.master} state={info.state} avatar={info.avatar} size={36} />
         <div className="inspector__who">
           <h2>{name}</h2>
           <p className="muted small">{project ?? (info.master ? "Your personal agent" : "No project")}</p>
@@ -186,7 +186,7 @@ export function Inspector({ topic }: { topic?: string }) {
       {mine && (
         <section className="inspector__section">
           <header>
-            <h3>{mine.kind === "status" ? "status" : "terminal"}</h3>
+            <h3>{mine.kind === "status" ? "Status" : "Terminal"}</h3>
             <Button variant="ghost" size="sm" label="Refresh" icon={<RotateCw size={14} />} onClick={() => store.inspect(mine.kind, topic)} disabled={!mine.reply && !mine.failed} />
             <Button variant="ghost" size="sm" label="Close" icon={<span aria-hidden>×</span>} onClick={() => store.closeInspection()} />
           </header>
@@ -196,7 +196,7 @@ export function Inspector({ topic }: { topic?: string }) {
       {plan && (
         <section className="inspector__section">
           <header>
-            <h3>plan</h3>
+            <h3>Plan</h3>
           </header>
           <PlanView plan={plan} />
         </section>
@@ -204,7 +204,7 @@ export function Inspector({ topic }: { topic?: string }) {
       {queue && (
         <section className="inspector__section">
           <header>
-            <h3>queue</h3>
+            <h3>Queue</h3>
             <Button variant="ghost" size="sm" icon={<ListOrdered size={14} />} onClick={() => setQueueOpen(true)}>
               Edit
             </Button>
@@ -222,7 +222,7 @@ export function Inspector({ topic }: { topic?: string }) {
       )}
       <section className="inspector__section">
         <header>
-          <h3>photos</h3>
+          <h3>Photos</h3>
           <span className="muted small num">{gallery.length || ""}</span>
         </header>
         {gallery.length ? (

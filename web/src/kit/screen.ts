@@ -18,13 +18,13 @@ export interface TermPalette {
 /** Lumen's terminals: a deep violet ground at night, a near-white sheet by day, both with the theme's hues. */
 export const PALETTES: Record<"dark" | "light", TermPalette> = {
   dark: {
-    bg: "#0c0a16",
-    fg: "#dedde6",
+    bg: "#0b0c0e",
+    fg: "#dcdde1",
     ansi: ["#2d2c37", "#ed7477", "#6fc884", "#e8be62", "#6fa7ee", "#ca91e3", "#5dcbd1", "#c4c3cd", "#71707d", "#ff8a8c", "#89e29d", "#f6d476", "#8dc1ff", "#e2acfa", "#82e0e5", "#f1f1f8"],
   },
   light: {
-    bg: "#fcfbfe",
-    fg: "#1a1923",
+    bg: "#fcfcfd",
+    fg: "#1a1b1f",
     ansi: ["#21202b", "#b63039", "#137738", "#9d6800", "#2a5fb7", "#843fa0", "#007984", "#71707d", "#555460", "#cb454a", "#2d8949", "#b37903", "#3f75ce", "#9a55b7", "#008b96", "#9896a4"],
   },
 };

@@ -1,21 +1,179 @@
+/*
+ * Muxscope's design tokens. The interface is monochrome: ink on paper, hairlines,
+ * square-ish corners. The only chroma on screen means something: an agent's state,
+ * a project's color on the board, or the app color the owner chose.
+ */
 :root {
   color-scheme: dark;
-  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
-  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
-  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
-  --color-error: oklch(72% 0.15 27); --color-success: oklch(76% 0.13 150);
-  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
-  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  --color-paper: oklch(12.5% 0.027 290); --color-paper-2: oklch(16% 0.03 290); --color-paper-3: oklch(20% 0.032 290);
-  --color-ink: oklch(96% 0.01 300); --color-ink-2: oklch(85% 0.017 298); --color-muted: oklch(69% 0.026 295);
-  --color-rule: oklch(27% 0.034 290); --color-rule-2: oklch(36% 0.04 292); --rule-blueprint: oklch(96% 0.01 300 / 0.05);
-  --color-accent: oklch(80% 0.15 62); --color-accent-2: oklch(72% 0.15 12); --color-accent-ink: oklch(14% 0.028 290);
-  --color-live: oklch(80% 0.13 155); --color-focus: oklch(80% 0.15 62);
-  --font-display: "Instrument Serif", ui-serif, Georgia, serif; --font-body: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-outlier: "Geist Mono", ui-monospace, monospace;
-  --radius-card: 10px; --radius-pill: 999px; --rule-hair: 1px;
-  --shadow-card: 0 28px 64px -30px oklch(4% 0.02 290 / 0.8);
-  --tracking-display: -0.015em; --display-weight: 400;
+
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+
+  --font-body: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-body: 0.9375rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.25rem;
+  --text-3xl: 1.5rem;
+  --line: 1.55;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 100ms;
+  --dur-short: 180ms;
+  --dur-long: 360ms;
+
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-modal: 400;
+  --z-toast: 500;
+
+  --radius-tag: 4px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-round: 999px;
+  --rule-hair: 1px;
+
+  --control: 32px;
+  --control-sm: 28px;
+  --sidebar: clamp(280px, 19vw, 340px);
+  --inspector: clamp(300px, 19vw, 380px);
+  --measure: 780px;
+
+  /* Night: neutral carbon. */
+  --color-paper: oklch(16.5% 0.004 264);
+  --color-paper-2: oklch(19.5% 0.005 264);
+  --color-paper-3: oklch(24% 0.006 264);
+  --color-ink: oklch(95% 0.003 264);
+  --color-ink-2: oklch(84% 0.005 264);
+  --color-muted: oklch(68% 0.008 264);
+  --color-rule: oklch(26.5% 0.006 264);
+  --color-rule-2: oklch(35% 0.008 264);
+
+  --color-accent: var(--color-ink);
+  --color-accent-ink: var(--color-paper);
+  --color-focus: var(--color-ink);
+
+  /* What the terminal chooser's status icons mean, in the same colors. */
+  --tone-live: oklch(78% 0.17 150);
+  --tone-ready: oklch(76% 0.11 245);
+  --tone-ask: oklch(84% 0.15 88);
+  --tone-alarm: oklch(70% 0.19 25);
+  --tone-quiet: var(--color-muted);
+  --color-accent-2: var(--tone-alarm);
+  --color-live: var(--tone-live);
+  --color-error: var(--tone-alarm);
+  --color-success: var(--tone-live);
+
+  --fill-low: var(--tone-live);
+  --fill-mid: var(--tone-ask);
+  --fill-high: var(--tone-alarm);
+
+  --color-owner: var(--color-paper-3);
+  --color-owner-edge: var(--color-rule-2);
+  --color-hover: color-mix(in oklab, var(--color-ink) 6%, transparent);
+  --color-press: color-mix(in oklab, var(--color-ink) 10%, transparent);
+  --color-selected: color-mix(in oklab, var(--color-ink) 10%, transparent);
+  --color-scrim: oklch(8% 0.004 264 / 0.66);
+  --color-code: oklch(13.5% 0.004 264);
+  --color-terminal: oklch(11% 0.004 264);
+  --color-terminal-ink: oklch(90% 0.004 264);
+
+  --tok-keyword: oklch(78% 0.1 310);
+  --tok-string: oklch(80% 0.1 150);
+  --tok-number: oklch(82% 0.1 75);
+  --tok-type: oklch(80% 0.08 225);
+  --tok-comment: var(--color-muted);
+
+  --color-photo-scrim: oklch(10% 0.004 264 / 0.6);
+  --color-photo-ink: oklch(97% 0.002 264);
+  --color-gallery: oklch(7% 0.004 264 / 0.96);
+  --color-gallery-ink: oklch(94% 0.003 264);
+  --color-gallery-hover: oklch(100% 0 0 / 0.08);
+
+  --shadow-card: 0 12px 32px -12px oklch(4% 0.004 264 / 0.7);
+
+  /* App colors (Settings > Color), as base hues; the theme sets the lightness. */
+  --accent-teal: oklch(70% 0.12 190);
+  --accent-blue: oklch(70% 0.17 250);
+  --accent-indigo: oklch(70% 0.18 275);
+  --accent-purple: oklch(70% 0.17 305);
+  --accent-pink: oklch(70% 0.16 350);
+  --accent-red: oklch(70% 0.18 25);
+  --accent-orange: oklch(70% 0.16 55);
+  --accent-green: oklch(70% 0.15 150);
+  --accent-graphite: oklch(70% 0.012 264);
+  --accent-theme: var(--color-ink);
+  --accent-l: 78%;
+  --owner-l: 25%;
+  --owner-edge-l: 34%;
+  --owner-c: 0.22;
+}
+
+/* Day: white paper, the same structure. */
+:root[data-mode="light"] {
+  color-scheme: light;
+  --color-paper: oklch(99% 0.001 264);
+  --color-paper-2: oklch(97% 0.002 264);
+  --color-paper-3: oklch(93.5% 0.003 264);
+  --color-ink: oklch(20% 0.006 264);
+  --color-ink-2: oklch(35% 0.008 264);
+  --color-muted: oklch(49% 0.01 264);
+  --color-rule: oklch(91% 0.003 264);
+  --color-rule-2: oklch(82% 0.005 264);
+  --tone-live: oklch(50% 0.15 150);
+  --tone-ready: oklch(50% 0.13 250);
+  --tone-ask: oklch(55% 0.13 75);
+  --tone-alarm: oklch(52% 0.2 27);
+  --color-scrim: oklch(25% 0.006 264 / 0.32);
+  --color-code: oklch(97% 0.002 264);
+  --tok-keyword: oklch(46% 0.16 310);
+  --tok-string: oklch(44% 0.12 150);
+  --tok-number: oklch(50% 0.13 60);
+  --tok-type: oklch(45% 0.12 245);
+  --shadow-card: 0 12px 32px -14px oklch(30% 0.006 264 / 0.28);
+  --accent-l: 48%;
+  --owner-l: 93%;
+  --owner-edge-l: 85%;
+  --owner-c: 0.14;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-mode]) {
+    color-scheme: light;
+    --color-paper: oklch(99% 0.001 264);
+    --color-paper-2: oklch(97% 0.002 264);
+    --color-paper-3: oklch(93.5% 0.003 264);
+    --color-ink: oklch(20% 0.006 264);
+    --color-ink-2: oklch(35% 0.008 264);
+    --color-muted: oklch(49% 0.01 264);
+    --color-rule: oklch(91% 0.003 264);
+    --color-rule-2: oklch(82% 0.005 264);
+    --tone-live: oklch(50% 0.15 150);
+    --tone-ready: oklch(50% 0.13 250);
+    --tone-ask: oklch(55% 0.13 75);
+    --tone-alarm: oklch(52% 0.2 27);
+    --color-scrim: oklch(25% 0.006 264 / 0.32);
+    --color-code: oklch(97% 0.002 264);
+    --tok-keyword: oklch(46% 0.16 310);
+    --tok-string: oklch(44% 0.12 150);
+    --tok-number: oklch(50% 0.13 60);
+    --tok-type: oklch(45% 0.12 245);
+    --shadow-card: 0 12px 32px -14px oklch(30% 0.006 264 / 0.28);
+    --accent-l: 48%;
+    --owner-l: 93%;
+    --owner-edge-l: 85%;
+    --owner-c: 0.14;
+  }
 }

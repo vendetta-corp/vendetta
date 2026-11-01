@@ -10,7 +10,7 @@ import { countIn } from "../kit/tasks";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -212,7 +212,7 @@ export const TopicRow = memo(function TopicRow({
   return (
     <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={actions.onContextMenu} onPointerDown={actions.onPointerDown}>
       <a className="row__link" href={`#/topic/${encodeURIComponent(topic.id)}`} aria-current={selected ? "page" : undefined}>
-        <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={44} />
+        <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(title, query)}</span>
@@ -250,7 +250,7 @@ export function LaunchRow({ launch }: { launch: Launch }) {
   return (
     <div className="row row--launch" aria-busy="true">
       <span className="row__link">
-        <Avatar name={title} state="starting" size={44} />
+        <Avatar name={title} state="starting" size={32} />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{title}</span>
@@ -343,7 +343,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   return (
     <div className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting")} aria-busy={deleting ? true : undefined}>
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
-        <Avatar name={entry.title} state={entry.state} avatar={avatar} size={40} dim={entry.exited} />
+        <Avatar name={entry.title} state={entry.state} avatar={avatar} size={32} dim={entry.exited} />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
@@ -528,7 +528,7 @@ export function NewAgentDialog({ project, onClose }: { project?: string; onClose
   }, [live]);
   const shown = (projects ?? []).filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase()));
   return (
-    <Dialog title="new agent" onClose={onClose}>
+    <Dialog title="New agent" onClose={onClose}>
       <label className="field">
         <span className="field__label">Provider</span>
         <Segmented
@@ -600,7 +600,7 @@ export function PinsDialog({ onClose }: { onClose: () => void }) {
   };
   const block = (kind: "projects" | "chats", label: (id: string) => string, empty: string) => (
     <section className="pins">
-      <h3>{kind}</h3>
+      <h3>{kind === "projects" ? "Projects" : "Chats"}</h3>
       {pins[kind].length === 0 && <p className="muted small">{empty}</p>}
       <ol>
         {pins[kind].map((id, index) => (
@@ -616,16 +616,31 @@ export function PinsDialog({ onClose }: { onClose: () => void }) {
     </section>
   );
   return (
-    <Dialog title="pinned" onClose={onClose}>
+    <Dialog title="Pinned" onClose={onClose}>
       {block("projects", (id) => id, "Pin a project from its menu.")}
       {block("chats", (id) => (state.topics[id] ? chat.displayName(state, id) : "A removed chat"), "Pin a chat from its menu.")}
     </Dialog>
   );
 }
 
+/** One of the screens beside the chats, named as well as drawn. */
+function NavItem({ label, icon, count, current, onClick }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="nav-item" aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
+      {icon}
+      <span>{label}</span>
+      {!!count && <span className="nav-item__count num">{count}</span>}
+    </button>
+  );
+}
+
 export function Sidebar() {
   const personalHub = useApp((s) => s.state.personalHub);
   const link = useApp((s) => s.link);
+  const route = useApp((s) => s.route);
+  const openTasks = useApp((s) => s.tasks?.tasks.filter((t) => t.status !== "done" && t.status !== "canceled").length ?? 0);
+  const schedules = useApp((s) => s.schedules?.schedules.length ?? 0);
+  const narrow = useApp(() => window.innerWidth < 900);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SearchScope>("all");
   const [tab, setTabState] = useState<Tab>(() => readLocal("homeTab", "chats"));
@@ -663,43 +678,20 @@ export function Sidebar() {
     <nav className="sidebar" aria-label="Chats">
       <header className="sidebar__head">
         <a className="wordmark" href="#/" aria-label="Muxscope home">
+          <Logo />
           muxscope
         </a>
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
         <div className="sidebar__actions">
-          <Button variant="ghost" label="Overview" icon={<LayoutGrid size={18} />} onClick={() => store.show({ kind: "overview" })} />
-          <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
-          {personalHub && (
-            <Button
-              variant="ghost"
-              label="Tasks"
-              icon={<ListChecks size={18} />}
-              onClick={() => {
-                writeLocal("tasksCalendar", false);
-                store.show({ kind: "tasks" });
-              }}
-            />
-          )}
-          {personalHub && (
-            <Button
-              variant="ghost"
-              label="Calendar"
-              icon={<CalendarDays size={18} />}
-              onClick={() => {
-                writeLocal("tasksCalendar", true);
-                store.show({ kind: "tasks" });
-              }}
-            />
-          )}
-          <Button variant="ghost" label="New agent" icon={<SquarePen size={18} />} onClick={() => setNewAgent({})} />
-          <Button variant="ghost" label="More" icon={<MoreHorizontal size={18} />} onClick={more.fromButton} />
+          <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
+          <Button variant="ghost" label="New agent" icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />
+          <Button variant="ghost" label="More" icon={<MoreHorizontal size={16} />} onClick={more.fromButton} />
         </div>
         {more.at && (
           <Menu
             at={more.at}
             onClose={more.close}
             items={[
-              { label: "Schedules", icon: <Clock size={15} />, onSelect: () => store.show({ kind: "schedules" }) },
               { label: "Show exited agents", icon: <Eye size={15} />, checked: showExited, onSelect: () => store.setShowExited(!showExited) },
               { label: "Edit pins", icon: <Pin size={15} />, onSelect: () => setPins(true) },
               separator,
@@ -708,6 +700,32 @@ export function Sidebar() {
           />
         )}
       </header>
+      <div className="sidebar__nav">
+        <NavItem label="Overview" icon={<LayoutGrid size={15} />} current={route.kind === "overview" || (route.kind === "home" && !narrow)} onClick={() => store.show({ kind: "overview" })} />
+        {personalHub && (
+          <NavItem
+            label="Tasks"
+            icon={<ListChecks size={15} />}
+            count={openTasks}
+            current={route.kind === "tasks" && !route.project}
+            onClick={() => {
+              writeLocal("tasksCalendar", false);
+              store.show({ kind: "tasks" });
+            }}
+          />
+        )}
+        {personalHub && (
+          <NavItem
+            label="Calendar"
+            icon={<CalendarDays size={15} />}
+            onClick={() => {
+              writeLocal("tasksCalendar", true);
+              store.show({ kind: "tasks" });
+            }}
+          />
+        )}
+        <NavItem label="Schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />
+      </div>
       <div className="sidebar__search">
         <span className="search">
           <Search size={15} aria-hidden />

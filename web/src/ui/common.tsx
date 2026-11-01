@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import type { AgentState, Avatar as ChatAvatar } from "../kit/models";
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
-import { fnv, initials } from "../kit/support";
+import { initials } from "../kit/support";
 import { store } from "../model/store";
 import { holdFor } from "./press";
 
@@ -60,7 +60,20 @@ export const stateTone: Record<AgentState, string> = {
   exited: "quiet",
 };
 
-/** A dot in the state's tone; a starting agent's spins. */
+/** Muxscope's mark: a terminal split into panes, with one of them live. */
+export function Logo({ size = 16 }: { size?: number }) {
+  return (
+    <svg className="logo" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <g fill="none" stroke="currentColor" strokeWidth="1.25">
+        <rect x="0.625" y="0.625" width="14.75" height="14.75" rx="2.5" />
+        <path d="M6.5 1v14M6.5 8H15" />
+      </g>
+      <rect x="8" y="2.25" width="5.75" height="4.25" rx="0.75" fill="var(--tone-live)" />
+    </svg>
+  );
+}
+
+/** A glyph in the state's tone: its shape says the state too. A starting agent's spins. */
 export function StateDot({ state, size = 10 }: { state: AgentState; size?: number }) {
   return (
     <span
@@ -74,15 +87,14 @@ export function StateDot({ state, size = 10 }: { state: AgentState; size?: numbe
 }
 
 /**
- * The chat's picture, or else its initials on a quiet tint chosen by a stable
- * hash of the name (Master's crown), with the state in a corner.
+ * The chat's picture, or else its initials on a neutral tile (Master's crown),
+ * with the state in a corner.
  */
 export function Avatar({ name, state, master, size = 40, dim, avatar }: { name: string; state?: AgentState; master?: boolean; size?: number; dim?: boolean; avatar?: ChatAvatar }) {
-  const hue = fnv(name) % 360;
   const emoji = avatar && "emoji" in avatar ? avatar.emoji : undefined;
   const fallback = master ? <Crown size={size * 0.44} strokeWidth={1.75} /> : <span style={{ fontSize: size * 0.36 }}>{initials(name)}</span>;
   return (
-    <span className={cx("avatar", master && "avatar--master", emoji && "avatar--emoji", dim && "is-dim")} style={{ width: size, height: size, "--hue": hue } as React.CSSProperties} aria-hidden>
+    <span className={cx("avatar", master && "avatar--master", emoji && "avatar--emoji", dim && "is-dim")} style={{ width: size, height: size }} aria-hidden>
       {emoji ? (
         <span className="avatar__emoji" style={{ fontSize: size * 0.55 }}>
           {emoji}
@@ -92,7 +104,7 @@ export function Avatar({ name, state, master, size = 40, dim, avatar }: { name: 
       ) : (
         fallback
       )}
-      {state && <StateDot state={state} size={Math.max(9, size * 0.3)} />}
+      {state && <StateDot state={state} size={Math.max(11, size * 0.38)} />}
     </span>
   );
 }

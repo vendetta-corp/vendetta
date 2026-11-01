@@ -48,7 +48,7 @@ function FoldedResponses({ run, active, open, onToggle }: { run: Message[]; acti
 /** A whole message, selectable, for text too long for its bubble. */
 export function Reader({ message, onClose }: { message: Message; onClose: () => void }) {
   return (
-    <Dialog title={message.format === "progress" ? "progress" : "message"} onClose={onClose} wide>
+    <Dialog title={message.format === "progress" ? "Progress" : "Message"} onClose={onClose} wide>
       <div className="reader">
         {message.format === "markdown" || message.format === "progress" ? (
           <Markdown text={message.text} dimQuotes={message.format === "progress"} />
@@ -318,7 +318,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       }}
     >
       <header className="chat__head">
-        <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={38} />
+        <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={30} />
         <div className="chat__title">
           <div className="chat__name">
             <h1>{name}</h1>

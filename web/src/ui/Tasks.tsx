@@ -188,7 +188,7 @@ export function TaskEditor({ task, project: filed, zone, onClose }: { task?: Per
   };
   return (
     <Dialog
-      title={task ? "edit task" : "new task"}
+      title={task ? "Edit task" : "New task"}
       onClose={onClose}
       dismissable={!saving}
       footer={
@@ -535,7 +535,7 @@ export function Tasks({ project, open }: { project?: string; open?: string }) {
   return (
     <main className="screen screen--tasks" aria-label="Tasks">
       <header className="screen__head">
-        <h1>{project ?? "tasks"}</h1>
+        <h1>{project ?? "Tasks"}</h1>
         {project !== undefined && (
           <Button variant="ghost" size="sm" onClick={() => store.show({ kind: "tasks" })}>
             All tasks
@@ -601,7 +601,7 @@ export function Tasks({ project, open }: { project?: string; open?: string }) {
                     </span>
                   </h2>
                 ) : (
-                  <h2 className={cx(section.title === "Overdue" && "is-late")}>{section.title.toLowerCase()}</h2>
+                  <h2 className={cx(section.title === "Overdue" && "is-late")}>{section.title}</h2>
                 )}
                 <ul>
                   {section.tasks.map((task) => (
@@ -612,7 +612,7 @@ export function Tasks({ project, open }: { project?: string; open?: string }) {
             ))}
             {finished.length > 0 && (
               <section className="task-section">
-                <h2>done</h2>
+                <h2>Done</h2>
                 <ul>
                   {finished.map((task) => (
                     <li key={task.id} className="task is-done">

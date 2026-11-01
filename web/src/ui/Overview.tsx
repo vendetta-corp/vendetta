@@ -76,7 +76,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
   const body = (
     <>
-      <Avatar name={agent.title} state={state} avatar={avatar} size={32} dim={state === "exited"} />
+      <Avatar name={agent.title} state={state} avatar={avatar} size={28} dim={state === "exited"} />
       <span className="overview__text">
         <strong>{agent.title}</strong>
         <span className="muted small">{agent.detail && state !== "exited" ? agent.detail : meta}</span>
