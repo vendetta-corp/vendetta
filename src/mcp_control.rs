@@ -2473,7 +2473,17 @@ impl Control {
                     ) {
                         Ok(()) => Ok(json!({"id":args.id,"submitted":true,"completed":false})),
                         Err(error) if crate::interactive::rejected(&error) => {
-                            Ok(json!({"id":args.id,"submitted":false,"rejected":true}))
+                            // Escape in its terminal: Claude itself dropped the prompt.
+                            let stopped = crate::interactive::inspect(&agent, start)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|inspection| inspection.stopped);
+                            let mut receipt =
+                                json!({"id":args.id,"submitted":false,"rejected":true});
+                            if stopped {
+                                receipt["reason"] = json!(InputBlockReason::Stopped);
+                            }
+                            Ok(receipt)
                         }
                         Err(error) => Err(error),
                     };

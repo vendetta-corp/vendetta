@@ -103,6 +103,7 @@ export const register = on => {
     void bridge.publish(api);
     try {
       const result = await next(e);
+      bridge.inputEntered(e, result);
       if (result.drop !== undefined) {
         if (before.epoch === bridge.epoch && bridge.activePrompts === 1 &&
             readiness.rejected(generation, before.waiting)) bridge.state = before.state;
@@ -152,6 +153,7 @@ export const register = on => {
     const generation = readiness.generation;
     try {
       const result = await next(e);
+      bridge.turnEnded(e);
       // Background subagents the turn started keep the session working.
       await bridge.refreshAgents(api);
       bridge.loopEnded(undefined);

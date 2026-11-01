@@ -801,6 +801,27 @@ test('usage: a measurement reads the limits as of now; a heartbeat the cost, and
     cost: { usd: -1 } }), { limits: [], cost_usd: null });
 });
 
+test('Escape in the terminal stands until the person types; Muxscope\'s own abort is not one', () => {
+  const bridge = new NativeBridge();
+  // Muxscope aborted this turn itself.
+  bridge.aborting = 'own';
+  bridge.turnEnded({ turnId: 'own', reason: 'aborted' });
+  assert.equal(bridge.stopped, false);
+  assert.equal(bridge.aborting, null);
+  bridge.turnEnded({ turnId: 'answered', reason: 'answer' });
+  assert.equal(bridge.stopped, false);
+  // The person's Escape.
+  bridge.turnEnded({ turnId: 'escaped', reason: 'aborted' });
+  assert.equal(bridge.stopped, true);
+  assert.equal(bridge.snapshot().stopped, true);
+  // A Mod's prompt, or a dropped one, is not the person's input.
+  bridge.inputEntered({ text: 'from muxscope', origin: { kind: 'plugin', name: 'muxscope', asUser: true } }, { text: 'from muxscope' });
+  bridge.inputEntered({ text: 'typed' }, { drop: 'blocked' });
+  assert.equal(bridge.stopped, true);
+  bridge.inputEntered({ text: 'typed' }, { text: 'typed' });
+  assert.equal(bridge.stopped, false);
+});
+
 test('a measurement reaches the helper with the snapshot', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   harness.$.clock.now = async () => 5000;

@@ -63,6 +63,10 @@ struct Snapshot {
     shown: Vec<ToolCall>,
     /// What Claude's status line reads, once the Mod has a reading.
     usage: Option<Usage>,
+    /// Escape in the terminal stopped the session, and nobody has typed
+    /// there since: Claude drops the Mod's prompts.
+    #[serde(default)]
+    stopped: bool,
 }
 /// The account's rate-limit windows as Claude's last response reported them,
 /// when the Mod read them as the newest, and what the session has cost so far.
@@ -1072,6 +1076,8 @@ impl Host {
                 } else {
                     Value::Null
                 };
+                response["stopped"] =
+                    json!(self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.stopped));
                 Ok(None)
             }
             Operation::Todos => {
@@ -1413,6 +1419,7 @@ mod tests {
                 tools: Vec::new(),
                 shown: Vec::new(),
                 usage: None,
+                stopped: false,
             }),
             healthy: Some(Instant::now()),
             pending: None,
@@ -1646,6 +1653,36 @@ mod tests {
         assert_eq!(usage(&host), read);
         host.healthy = None;
         assert_eq!(usage(&host), Value::Null, "stale");
+    }
+    #[test]
+    fn inspection_tells_a_stop_from_the_terminal() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        let stopped = |host: &Host| {
+            let request = External {
+                v: 1,
+                identity: host.identity.clone(),
+                op: Operation::Inspect,
+            };
+            let mut response = host.response();
+            assert_eq!(host.operation(request, &mut response).unwrap(), None);
+            response["stopped"].clone()
+        };
+        let state = |seq: u64, stopped: Option<bool>| {
+            let mut state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
+            if let Some(stopped) = stopped {
+                state["stopped"] = json!(stopped);
+            }
+            serde_json::to_vec(&state).unwrap()
+        };
+        host.control("/state", &state(2, Some(true))).unwrap();
+        assert_eq!(stopped(&host), json!(true));
+        host.control("/state", &state(3, None)).unwrap();
+        assert_eq!(stopped(&host), json!(false));
+        host.control("/state", &state(4, Some(true))).unwrap();
+        host.healthy = None;
+        assert_eq!(stopped(&host), json!(false), "stale");
     }
     #[test]
     fn malformed_state_is_atomic() {

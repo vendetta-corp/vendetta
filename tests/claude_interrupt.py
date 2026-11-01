@@ -4,7 +4,10 @@
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model. One turn is interrupted while the model is still
 answering, one while its tool runs; an idle session refuses the interrupt, and
-the next prompt runs as usual. Nothing touches the terminal.
+the next prompt runs as usual. Then Escape typed in the session's own terminal
+stops a running tool: Claude drops prompts from Mods until someone types there,
+so Muxscope's next prompt is refused with that reason, and once a prompt is
+typed in the terminal, Muxscope's runs again.
 """
 import http.server
 import json
@@ -27,6 +30,12 @@ WORKING = 'SYNTHETIC SLOW TOOL PROMPT for the owned fixture'
 AFTER = 'SYNTHETIC PROMPT after the interrupts'
 REPLY = 'SYNTHETIC REPLY after the interrupts'
 TOOL_ID = 'toolu_owned_slow'
+ESCAPED = 'SYNTHETIC SLOW TOOL PROMPT the owner stops with Escape'
+ESCAPED_ID = 'toolu_owned_escaped'
+LATER = 'SYNTHETIC PROMPT after the Escape'
+LATER_REPLY = 'SYNTHETIC REPLY after the Escape'
+TYPED = 'SYNTHETIC PROMPT typed after the Escape'
+TYPED_REPLY = 'SYNTHETIC REPLY to the typed prompt'
 MARKER = f'muxscope-interrupt-{os.getpid()}'
 SLOW_TOOL = f'python3 -c "import time; time.sleep(120)" {MARKER}'
 # The Mod's own title request, as integrations/claude/hooks/titles.js asks it.
@@ -76,6 +85,19 @@ class Model(http.server.BaseHTTPRequestHandler):
         if TITLE_ASK in text or 'Write the title' in text:
             kinds.append('title')
             answer = 'Synthetic interrupt fixture'
+        elif LATER in last:
+            kinds.append('later')
+            answer = LATER_REPLY
+        elif TYPED in last:
+            kinds.append('typed')
+            answer = TYPED_REPLY
+        elif ESCAPED_ID in last:
+            kinds.append('escaped-result')
+            answer = 'The slow tool finished, which Escape should have prevented.'
+        elif ESCAPED in last:
+            kinds.append('escaped')
+            tool = (ESCAPED_ID, 'Bash', {'command': SLOW_TOOL, 'description': 'Owned slow fixture'})
+            answer = ''
         elif AFTER in last:
             kinds.append('after')
             answer = REPLY
@@ -221,7 +243,30 @@ def main():
             receipt = call('send_message', {'id': agent['id'], 'text': AFTER})
             assert receipt.get('submitted') is True, receipt
             wait(lambda: REPLY in screen(), lambda: f'The next prompt did not run:\n{screen()}\n{kinds}', timeout=60)
-        print('PASS the session takes its next prompt after both interrupts')
+            print('PASS the session takes its next prompt after both interrupts')
+
+            receipt = call('send_message', {'id': agent['id'], 'text': ESCAPED})
+            assert receipt.get('submitted') is True, receipt
+            wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
+            wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
+            # The owner presses Escape in the session's own (owned) terminal.
+            tmux('send-keys', '-t', 'interrupt', 'Escape')
+            wait(lambda: not slow_tool_running(), lambda: f'Escape did not stop the tool:\n{screen()}')
+            agent = wait(lambda: claude('idle'), lambda: f'After Escape the session never read idle: {call("list_agents")}\n{screen()}')
+            assert 'escaped-result' not in kinds, f'The escaped tool turn went on: {kinds}'
+            # Claude's own rule: a person's Stop stands until they type.
+            receipt = call('send_message', {'id': agent['id'], 'text': LATER})
+            assert receipt == {'id': agent['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
+            assert 'later' not in kinds, kinds
+            tmux('send-keys', '-t', 'interrupt', '-l', TYPED)
+            wait(lambda: TYPED in screen(), lambda: f'The typed prompt did not show:\n{screen()}')
+            tmux('send-keys', '-t', 'interrupt', 'Enter')
+            wait(lambda: TYPED_REPLY in screen(), lambda: f'The typed prompt did not run:\n{screen()}\n{kinds}', timeout=60)
+            agent = wait(lambda: claude('idle'), lambda: f'After the typed prompt the session never read idle:\n{screen()}')
+            receipt = call('send_message', {'id': agent['id'], 'text': LATER})
+            assert receipt.get('submitted') is True, f'After typing, Muxscope\'s prompt was refused: {receipt}\n{screen()}'
+            wait(lambda: LATER_REPLY in screen(), lambda: f'Muxscope\'s prompt after typing did not run:\n{screen()}\n{kinds}', timeout=60)
+        print('PASS after Escape in the terminal, Muxscope says Claude holds its prompts, and sends again once one is typed there')
     finally:
         released.set()
         if rpc is not None:
