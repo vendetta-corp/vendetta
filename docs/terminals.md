@@ -70,8 +70,9 @@ muxscope notify stop; muxscope notify start
 include muxscope.conf
 ```
 
-Restart Kitty. The generated file sets `allow_remote_control socket-only` and
-`listen_on`, which the plugin needs.
+Restart Kitty. The generated file sets `allow_remote_control socket-only`. The plugin also
+needs a socket: uncomment its `listen_on` line unless your `kitty.conf` sets one. Include the
+file last, so its keys replace any earlier mapping of them.
 
 A project is a Kitty session, and its agents share an Agents tab in it. To show only the
 current project's tabs:
