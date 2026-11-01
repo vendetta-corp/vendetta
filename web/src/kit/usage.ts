@@ -200,6 +200,11 @@ export function recordedAgo(atMs: number, now = Date.now()): string {
   return days === 1 ? "1 day ago" : `${days} days ago`;
 }
 
+/** When the client read the figures it shows, to the second: "14:32:05". */
+export function readTime(atMs: number, zone?: string): string {
+  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: zone }).format(atMs);
+}
+
 /** A plan as a product name: "max 20x" reads "Max 20x", "pro" reads "Pro". */
 export function planName(plan: string): string {
   return plan

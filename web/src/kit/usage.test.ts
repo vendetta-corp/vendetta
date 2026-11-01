@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextLine, dollars, fill, limitLabel, modelProvider, parseAgentInfo, percentOf, planName, providerName, recordedAgo, resetsIn, shortLimit, tokens, whole } from "./usage";
+import { contextLine, dollars, fill, limitLabel, modelProvider, parseAgentInfo, percentOf, planName, providerName, readTime, recordedAgo, resetsIn, shortLimit, tokens, whole } from "./usage";
 
 const minute = 60_000;
 
@@ -60,6 +60,11 @@ describe("usage formatting", () => {
     expect(recordedAgo(now - 3 * 60 * minute, now)).toBe("3 hours ago");
     expect(recordedAgo(now - 24 * 60 * minute, now)).toBe("1 day ago");
     expect(recordedAgo(now - 3 * 24 * 60 * minute, now)).toBe("3 days ago");
+  });
+
+  it("says when figures were read, to the second", () => {
+    expect(readTime(Date.UTC(2026, 10, 1, 14, 32, 5), "UTC")).toBe("14:32:05");
+    expect(readTime(Date.UTC(2026, 10, 1, 9, 4, 0), "UTC")).toBe("09:04:00");
   });
 
   it("names plans, providers, limits, and amounts", () => {
