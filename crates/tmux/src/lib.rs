@@ -10,7 +10,8 @@ mod backend;
 pub mod input;
 mod managed;
 
-pub use managed::{WINDOW_OPTION, canonical_socket, queue};
+pub use managed::{WINDOW_OPTION, queue};
+pub use muxscope_host::canonical_socket;
 pub use muxscope_protocol::process::server_identity;
 
 pub use muxscope_host::{
@@ -198,7 +199,7 @@ impl Tmux {
         Ok(panes)
     }
 
-    pub fn screen(&self, pane: &str) -> Result<Screen> {
+    pub fn screen(&self, pane: &str, viewer_tty: Option<&str>) -> Result<Screen> {
         // One tmux command queue keeps metadata and screen capture together and
         // avoids a second process launch on every preview frame.
         let capture = self.call(&["display-message", "-p", "-t", pane,
@@ -209,9 +210,7 @@ impl Tmux {
             .context("Missing tmux preview metadata")?;
         let fields: Vec<_> = metadata.split('\x1f').collect();
         anyhow::ensure!(fields.len() == 6, "Invalid tmux preview metadata");
-        if muxscope_protocol::process::descriptor(std::process::id(), 0)
-            .is_some_and(|path| path.to_string_lossy() == fields[5])
-        {
+        if viewer_tty == Some(fields[5]) {
             bail!(
                 "This pane is running Muxscope.\nSelect another session, tab, or pane to preview it."
             );
@@ -571,10 +570,10 @@ pub fn exact_id(value: &str, prefix: char) -> bool {
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The tmux pane a hook process runs in: server, session, and pane.
-pub fn hook_placement() -> Option<(String, String, String)> {
-    let tmux = std::env::var("TMUX").ok()?;
-    let pane = std::env::var("TMUX_PANE").ok()?;
+/// The tmux pane process `pid` runs in: server, session, and pane.
+pub fn hook_placement(pid: u32) -> Option<(String, String, String)> {
+    let (tmux, pane) = pane_environment(pid)?;
+    let pane = pane?;
     let (server, session) = tmux.rsplit_once(',')?;
     let server = server_identity(server);
     (!server.is_empty()).then(|| (server, format!("${session}"), pane))

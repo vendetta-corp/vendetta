@@ -2023,6 +2023,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-host-tmux"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "muxscope-host",
+ "muxscope-protocol",
+ "muxscope-tmux",
+ "serde",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "muxscope-hud"
 version = "0.1.0"
 dependencies = [

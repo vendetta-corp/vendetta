@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 pub const WINDOW_OPTION: &str = "@muxscope_agents";
@@ -100,23 +100,6 @@ fn id(value: &str, prefix: char) -> bool {
 }
 pub(crate) fn nonce() -> Result<String> {
     muxscope_protocol::process::uuid()
-}
-
-pub fn canonical_socket(socket: &Path) -> Result<PathBuf> {
-    let absolute;
-    let socket = if socket.is_absolute() {
-        socket
-    } else {
-        absolute = std::env::current_dir()?.join(socket);
-        absolute.as_path()
-    };
-    if let Ok(path) = fs::canonicalize(socket) {
-        return Ok(path);
-    }
-    Ok(
-        fs::canonicalize(socket.parent().context("Missing socket parent")?)?
-            .join(socket.file_name().context("Missing socket filename")?),
-    )
 }
 
 fn launch_environment(

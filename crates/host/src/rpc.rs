@@ -16,8 +16,10 @@ use std::{
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
         net::{UnixListener, UnixStream},
+        process::CommandExt,
     },
     path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
     sync::Arc,
     time::Duration,
 };
@@ -41,6 +43,7 @@ pub enum Request {
     },
     Screen {
         pane: TerminalRef,
+        viewer_tty: Option<String>,
     },
     PaneViewers {
         pane: TerminalRef,
@@ -107,12 +110,24 @@ pub enum Request {
     AttachCommand {
         location: TerminalRef,
     },
+    Placement {
+        pid: u32,
+        start: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
 struct Hello {
     kind: String,
     persistent: bool,
+}
+
+/// Where a process keeps the host it started for itself: apart from the hosts
+/// [`Remote::discover`] finds, which every process shares.
+pub fn private_socket(kind: &str) -> Result<PathBuf> {
+    Ok(directory()?
+        .join("private")
+        .join(format!("{kind}-{}.sock", std::process::id())))
 }
 
 /// The directory host sockets live in for this user's state directory.
@@ -126,25 +141,30 @@ pub fn directory() -> Result<PathBuf> {
     Ok(root.join("hosts").join(name))
 }
 
-/// Serve `backend` on this user's socket for its kind until the process ends.
-/// Each connection runs on its own thread, so a slow popup holds up nothing.
+/// Serve `backend` on this user's socket for its kind until the process ends,
+/// where every Muxscope process of this user finds it.
 pub fn serve(backend: Arc<dyn Backend>) -> Result<PathBuf> {
-    let directory = directory()?;
+    let path = directory()?.join(format!("{}.sock", backend.kind()));
+    serve_at(&path, backend)?;
+    Ok(path)
+}
+
+/// Serve `backend` at `path`. Each connection runs on its own thread, so a slow
+/// popup holds up nothing.
+pub fn serve_at(path: &Path, backend: Arc<dyn Backend>) -> Result<()> {
+    let directory = path.parent().context("Invalid host socket")?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&directory)?;
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
-    let path = directory.join(format!("{}.sock", backend.kind()));
-    // Only a supervised plugin of this worker binds here; one still running
-    // answers, and a stale file refuses.
-    if UnixStream::connect(&path).is_ok() {
+        .create(directory)?;
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+    // One still running answers, and a stale file refuses.
+    if UnixStream::connect(path).is_ok() {
         bail!("Another {} host is running", backend.kind());
     }
-    let _ = fs::remove_file(&path);
-    let listener = UnixListener::bind(&path).context("Could not bind the host socket")?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let served = path.clone();
+    let _ = fs::remove_file(path);
+    let listener = UnixListener::bind(path).context("Could not bind the host socket")?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     std::thread::Builder::new()
         .name("host-accept".into())
         .spawn(move || {
@@ -155,7 +175,7 @@ pub fn serve(backend: Arc<dyn Backend>) -> Result<PathBuf> {
                     .spawn(move || connection(stream, backend.as_ref()));
             }
         })?;
-    Ok(served)
+    Ok(())
 }
 
 fn connection(stream: UnixStream, backend: &dyn Backend) -> Result<()> {
@@ -198,7 +218,7 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
         Request::Panes => json(backend.panes()?),
         Request::Sessions => json(backend.sessions()?),
         Request::Capture { pane, lines } => json(backend.capture(&pane, lines)?),
-        Request::Screen { pane } => json(backend.screen(&pane)?),
+        Request::Screen { pane, viewer_tty } => json(backend.screen(&pane, viewer_tty.as_deref())?),
         Request::PaneViewers { pane } => json(backend.pane_viewers(&pane)?),
         Request::InputRevision { server, pane } => json(backend.input_revision(&server, &pane)?),
         Request::InputRevisions => json(backend.input_revisions()),
@@ -235,6 +255,59 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
         Request::RecentPanes => json(backend.recent_panes()?),
         Request::Press { pane, key } => json(backend.press(&pane, &key)?),
         Request::AttachCommand { location } => json(backend.attach_command(&location)?),
+        Request::Placement { pid, start } => json(backend.placement(pid, &start)?),
+    }
+}
+
+/// A host a process starts for itself: the program serves until its stdin
+/// closes, which happens when this ends, whichever way.
+pub struct Started {
+    child: Child,
+    remote: Arc<Remote>,
+}
+
+impl Started {
+    /// Start `program` serving `arguments` at `path`, and wait for it to answer.
+    pub fn start(program: &Path, arguments: &[&std::ffi::OsStr], path: &Path) -> Result<Self> {
+        let directory = path.parent().context("Invalid host socket")?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(directory)?;
+        let mut child = Command::new(program)
+            .args(arguments)
+            .arg("--serve")
+            .arg(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // Not in the owner's foreground group: Ctrl+C belongs to the terminal.
+            .process_group(0)
+            .spawn()
+            .with_context(|| format!("Could not start {}", program.display()))?;
+        for _ in 0..200 {
+            if let Ok(remote) = Remote::connect(path) {
+                return Ok(Self {
+                    child,
+                    remote: Arc::new(remote),
+                });
+            }
+            if child.try_wait()?.is_some() {
+                bail!("{} ended at once", program.display());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("{} did not answer", program.display())
+    }
+
+    pub fn backend(&self) -> Arc<Remote> {
+        self.remote.clone()
+    }
+
+    pub fn running(&mut self) -> bool {
+        self.child.try_wait().is_ok_and(|status| status.is_none())
     }
 }
 
@@ -339,8 +412,11 @@ impl Backend for Remote {
         })
     }
 
-    fn screen(&self, pane: &TerminalRef) -> Result<Screen> {
-        self.call(&Request::Screen { pane: pane.clone() })
+    fn screen(&self, pane: &TerminalRef, viewer_tty: Option<&str>) -> Result<Screen> {
+        self.call(&Request::Screen {
+            pane: pane.clone(),
+            viewer_tty: viewer_tty.map(str::to_owned),
+        })
     }
 
     fn pane_viewers(&self, pane: &TerminalRef) -> Result<String> {
@@ -479,6 +555,13 @@ impl Backend for Remote {
     fn attach_command(&self, location: &TerminalRef) -> Result<Option<Vec<String>>> {
         self.call(&Request::AttachCommand {
             location: location.clone(),
+        })
+    }
+
+    fn placement(&self, pid: u32, start: &str) -> Result<Option<crate::Placement>> {
+        self.call(&Request::Placement {
+            pid,
+            start: start.to_owned(),
         })
     }
 }

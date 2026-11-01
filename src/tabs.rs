@@ -3,7 +3,7 @@
 //! option.
 use crate::{config::Config, plugins};
 use anyhow::Result;
-use muxscope_tmux::Tmux;
+use muxscope_ui_common::tmux::Tmux;
 use std::path::PathBuf;
 
 const ENABLED: &str = "@muxscope-tabs-enabled";
@@ -17,9 +17,7 @@ pub enum Command {
 }
 
 pub fn command(socket: &std::path::Path, path: Option<PathBuf>, command: Command) -> Result<()> {
-    let tmux = Tmux {
-        socket: socket.to_path_buf(),
-    };
+    let tmux = Tmux::new(socket);
     match command {
         Command::Stop => {
             tmux.call(&["set-option", "-g", ENABLED, "0"])?;

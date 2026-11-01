@@ -5,8 +5,8 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_host::{
-    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Root, Scope, Screen,
-    Session, TerminalRef, Viewport, split_target, validate_session,
+    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope,
+    Screen, Session, TerminalRef, Viewport, split_target, validate_session,
 };
 use muxscope_protocol::process::{process_start, server_identity};
 use serde_json::{Value, json};
@@ -309,7 +309,7 @@ impl Backend for Kitty {
         Ok(text.lines().skip(keep).collect::<Vec<_>>().join("\n"))
     }
 
-    fn screen(&self, pane: &TerminalRef) -> Result<Screen> {
+    fn screen(&self, pane: &TerminalRef, _viewer_tty: Option<&str>) -> Result<Screen> {
         let (instance, window) = self.window_of(pane)?;
         let matched = format!("id:{window}");
         let data = rc::call(
@@ -712,6 +712,27 @@ impl Backend for Kitty {
             }
         }
         bail!("That Kitty has closed")
+    }
+
+    fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>> {
+        for instance in self.instances() {
+            let server = instance.server();
+            let listing = instance.listing().unwrap_or_default();
+            for pane in tree::panes(&server, instance.pid, &listing) {
+                if crate::discover::descendant(pid, pane.pid) {
+                    let root = pane.pid == pid && !start.is_empty() && process_start(pid) == start;
+                    return Ok(Some(Placement {
+                        server,
+                        session: pane.session.clone(),
+                        pane: pane.id.clone(),
+                        project: pane.session_name.clone(),
+                        tab: pane.window_name.clone(),
+                        managed: root.then_some(pane.managed_project.is_some()),
+                    }));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn attach_command(&self, _location: &TerminalRef) -> Result<Option<Vec<String>>> {

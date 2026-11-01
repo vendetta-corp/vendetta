@@ -257,12 +257,32 @@ pub fn directory() -> PathBuf {
 
 pub(crate) use muxscope_host::{server_namespace, server_parts};
 
+/// Whether this hook's environment names a terminal host at all.
+fn in_a_host() -> bool {
+    ["TMUX", "KITTY_WINDOW_ID"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
 pub fn record_hook(signal: &HookState) -> Result<()> {
     if boot_id().is_empty() {
         return Ok(());
     }
-    // Inside a host, the hook also records where the agent is shown.
-    let (server, tmux_session, pane) = muxscope_tmux::hook_placement().unwrap_or_default();
+    // Inside a host, the hook also records where the agent is shown. Ask only
+    // when its environment says it runs in one: hooks run on every agent event.
+    let shown = in_a_host()
+        .then(|| {
+            crate::host::open(None)
+                .ok()?
+                .placement(signal.pid, &signal.process_start)
+        })
+        .flatten()
+        .unwrap_or_default();
+    let (server, tmux_session, pane) = (
+        shown.server.clone(),
+        shown.session.clone(),
+        shown.pane.clone(),
+    );
     let cwd = std::env::current_dir()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -297,16 +317,10 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
     };
     // A delayed hook may belong to a previous process or conversation in its
     // pane. Take the pane's project, tab, and ownership, never its OSC title.
-    if let Some(pane) = muxscope_tmux::hook_pane(
-        &entry.server,
-        &entry.tmux_session,
-        &entry.pane,
-        entry.pid,
-        &entry.process_start,
-    ) {
-        entry.project = pane.project;
-        entry.tab = pane.tab;
-        if let Some(managed) = pane.managed {
+    if !shown.project.is_empty() {
+        entry.project = shown.project;
+        entry.tab = shown.tab;
+        if let Some(managed) = shown.managed {
             entry.managed = managed;
         }
     }
