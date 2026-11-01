@@ -14,7 +14,9 @@ what its agents need most, in the board's own colors: red a question, an approva
 or a next prompt; yellow running; green ready; gray unknown. A window shows its tmux pane's live terminal; an agent
 outside tmux shows its newest prompts and replies. The minimap in the corner
 outlines the part in view. Moved windows and frames keep their place relative
-to the tree as agents come and go.
+to the tree as agents come and go. The selected window has a thick border and
+its title on a solid blue bar, green while you type into it; zoomed far out, its
+tile is solid blue.
 
 A note with a clock above agents names the schedule that started them, with a
 line to each; Enter or a click on it opens that schedule. An ended agent that

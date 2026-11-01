@@ -1910,7 +1910,7 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
     title.push(Span::raw(" "));
     if tile {
         let fill = if chosen {
-            tint(BLUE, 0.45)
+            edge
         } else if ended {
             tint(MUTED, 0.15)
         } else {
@@ -1918,6 +1918,9 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
         };
         buffer.set_style(rect, Style::default().bg(fill));
         buffer.set_line(0, 0, &Line::from(title), rect.width);
+        if chosen {
+            buffer.set_style(rect, Style::default().fg(BG));
+        }
         return Tile {
             buffer,
             body: Rect::default(),
@@ -1926,12 +1929,15 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
     }
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border(chosen))
         .border_style(Style::default().fg(edge))
         .title(Line::from(title))
         .style(Style::reset());
     let body = block.inner(rect);
     block.render(rect, &mut buffer);
+    if chosen {
+        title_bar(&mut buffer, edge);
+    }
     if zoom < 1.0 && !ended && !window.peek.is_empty() {
         contents(window, None, &mut buffer, body);
         return Tile {
@@ -2007,11 +2013,7 @@ fn note_tile(
     };
     let tile = i32::from(rect.width) < TILE_WIDTH || i32::from(rect.height) < TILE_HEIGHT;
     if tile {
-        let fill = if chosen {
-            tint(BLUE, 0.45)
-        } else {
-            tint(hue, 0.4)
-        };
+        let fill = if chosen { edge } else { tint(hue, 0.4) };
         buffer.set_style(rect, Style::default().bg(fill));
         buffer.set_line(
             0,
@@ -2022,6 +2024,9 @@ fn note_tile(
             ]),
             rect.width,
         );
+        if chosen {
+            buffer.set_style(rect, Style::default().fg(BG));
+        }
         return Tile {
             buffer,
             body: Rect::default(),
@@ -2030,7 +2035,7 @@ fn note_tile(
     }
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border(chosen))
         .border_style(Style::default().fg(edge))
         .title(Line::from(vec![
             Span::styled(format!(" {clock} "), Style::default().fg(hue)),
@@ -2040,6 +2045,9 @@ fn note_tile(
         .style(Style::reset().bg(tint(hue, 0.12)));
     let body = block.inner(rect);
     block.render(rect, &mut buffer);
+    if chosen {
+        title_bar(&mut buffer, edge);
+    }
     Paragraph::new(dialog::one_line(&note.detail).into_owned())
         .style(Style::default().fg(FG))
         .wrap(Wrap { trim: true })
@@ -2048,6 +2056,28 @@ fn note_tile(
         buffer,
         body,
         terminal: false,
+    }
+}
+
+/// The selected window's border is thick, to find it among the others.
+fn border(chosen: bool) -> BorderType {
+    if chosen {
+        BorderType::Thick
+    } else {
+        BorderType::Rounded
+    }
+}
+
+/// The selected window's top row as a solid bar in its border's color,
+/// its title dark on it.
+fn title_bar(buffer: &mut Buffer, color: Color) {
+    let area = buffer.area;
+    for column in area.left()..area.right() {
+        let cell = &mut buffer[(column, area.y)];
+        if matches!(cell.symbol(), "━" | "┏" | "┓") {
+            cell.set_symbol(" ");
+        }
+        cell.set_style(Style::default().fg(BG).bg(color).bold());
     }
 }
 
@@ -2491,8 +2521,9 @@ mod tests {
                 .any(|row| row.contains('┘')),
             "{text}"
         );
-        // Both children's arrowheads show, though one line runs on past the first.
-        assert!(text.contains("┼▶│") && text.contains("─▶│"), "{text}");
+        // Both children's arrowheads show, though one line runs on past the
+        // first, the selected one, whose border is thick.
+        assert!(text.contains("┼▶┃") && text.contains("─▶│"), "{text}");
         // The header's dot shows the frame's most urgent state, the shop's
         // question; its name and border are the project's own color.
         let header = rows.iter().position(|row| row.contains("● shop")).unwrap();
@@ -2521,6 +2552,22 @@ mod tests {
         // Selected first: the agent with a question, its terminal on screen.
         assert_eq!(canvas.selected().unwrap().key, "a");
         assert!(!drawn.terminal.is_empty());
+        // It stands out: its top row a solid bar, its title dark on it, the
+        // others' titles on their thin borders.
+        let bar = |title: &str| {
+            let row = rows.iter().position(|row| row.contains(title)).unwrap();
+            let column = rows[row][..rows[row].find(title).unwrap()].chars().count();
+            (
+                buffer[(column as u16, row as u16)].clone(),
+                rows[row].clone(),
+            )
+        };
+        let (cell, row) = bar("Web app");
+        assert_eq!((cell.fg, cell.bg), (BG, BLUE), "{row}");
+        assert!(!row.contains('━') && !row.contains('┏'), "{row}");
+        let (cell, row) = bar("API");
+        assert_ne!(cell.bg, BLUE, "{row}");
+        assert!(row.contains("╭ ○ pi API ─"), "{row}");
         canvas.step(1, 0);
         assert_eq!(canvas.selected().unwrap().key, "b");
     }
