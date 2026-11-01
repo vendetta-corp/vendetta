@@ -391,6 +391,37 @@ public struct CanvasCamera: Equatable, Sendable {
     /// Whether it is as close as the board goes.
     public var atMostZoom: Bool { zoom >= Self.maxZoom - 1e-9 }
 
+    /// How far, in board points, what the owner was looking at moved as the
+    /// worker laid the board out anew because a window came or went or
+    /// changed height: the selected window if it was in view, else the one
+    /// under the view's middle, else the one in view nearest it. None when
+    /// nothing in view moved, or only places changed, as by the owner's own
+    /// moves, which nothing moves back.
+    public func movement(from old: Board, to new: Board, viewport: CanvasSize, selected: String?) -> CanvasPoint? {
+        let heights = { (board: Board) in Dictionary(board.windows.map { ($0.key, $0.h) }, uniquingKeysWith: { a, _ in a }) }
+        guard heights(old) != heights(new) else { return nil }
+        let view = visible(viewport)
+        let middle = view.mid
+        // How far the view's middle is from a window: none from one under it.
+        let distance = { (rect: CanvasRect) in
+            hypot(max(rect.x - middle.x, 0, middle.x - rect.maxX), max(rect.y - middle.y, 0, middle.y - rect.maxY))
+        }
+        let shown = old.windows.filter { $0.cells.points.intersects(view) }
+        guard
+            let anchor = shown.first(where: { $0.key == selected })
+                ?? shown.min(by: { distance($0.cells.points) < distance($1.cells.points) }),
+            let moved = new.cells(anchor.key)?.points
+        else { return nil }
+        let was = anchor.cells.points
+        return moved.x == was.x && moved.y == was.y ? nil : CanvasPoint(x: moved.x - was.x, y: moved.y - was.y)
+    }
+
+    /// This camera moved with the board's content, so what moved by
+    /// `movement` (board points) stays where it was on screen.
+    public func following(_ movement: CanvasPoint) -> CanvasCamera {
+        panned(dx: -movement.x * zoom, dy: -movement.y * zoom)
+    }
+
     /// The camera `progress` (0 to 1) of the way from one to another, as an
     /// animation shows it: the zoom changes evenly in scale, and the board
     /// point under `anchor` goes straight from where it was to where it

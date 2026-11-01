@@ -4,12 +4,12 @@ import XCTest
 
 func window(
     _ key: String, _ project: String, _ x: Int32, _ y: Int32, state: WireTopicState = .idle, topic: String? = "",
-    parent: String? = nil, terminal: Bool = true, exited: Bool = false
+    parent: String? = nil, terminal: Bool = true, exited: Bool = false, h: Int = 24
 ) -> WireCanvasWindow {
     var fields: [String: JSON] = [
         "key": .string(key), "title": .string(key), "provider": "claude", "project": .string(project),
         "state": .string(state.rawValue), "detail": "", "updated_ms": 0, "conversation_key": .string(key),
-        "x": .number(Double(x)), "y": .number(Double(y)), "w": 80, "h": 24, "terminal": .bool(terminal),
+        "x": .number(Double(x)), "y": .number(Double(y)), "w": 80, "h": .number(Double(h)), "terminal": .bool(terminal),
     ]
     if let topic = topic == "" ? "t-\(key)" : topic { fields["topic"] = .string(topic) }
     if let parent { fields["parent"] = .string(parent) }
@@ -435,6 +435,35 @@ final class CanvasCameraTests: XCTestCase {
         XCTAssertEqual(wide.toScreen(short).w, CanvasLayout.readingWidth * CanvasCamera.readingMost, accuracy: 1e-9)
         // Never beyond the zoom limits.
         XCTAssertEqual(CanvasCamera.reading(CanvasRect(x: 0, y: 0, w: 8, h: 16), in: area).zoom, CanvasCamera.maxZoom)
+    }
+
+    func testANewLayoutKeepsTheWindowInViewWhereItWas() {
+        let viewport = CanvasSize(w: 393, h: 600)
+        let before = board([window("a", "p", 0, 0), window("b", "p", 0, 30), window("c", "p", 100, 0)])
+        // The first window's exchange grew, so the worker moved the one under it down.
+        let after = board([window("a", "p", 0, 0, h: 40), window("b", "p", 0, 46), window("c", "p", 100, 0)])
+        let b = { (board: Board) in board.cells("b")!.points }
+        let camera = CanvasCamera.centre(on: b(before).mid, viewport: viewport, zoom: 0.5)
+        // The window under the view's middle stays where it was on screen, at any zoom.
+        let moved = camera.movement(from: before, to: after, viewport: viewport, selected: nil)
+        XCTAssertEqual(moved, CanvasPoint(x: 0, y: 16 * Board.cellHeight))
+        XCTAssertEqual(camera.following(moved!).toScreen(b(after)), camera.toScreen(b(before)))
+        let closer = camera.zoomed(at: CanvasPoint(x: 100, y: 100), to: 1.5)
+        XCTAssertEqual(closer.following(moved!).toScreen(b(after)), closer.toScreen(b(before)))
+        // The selected window, when in view, stays instead: here it did not move.
+        XCTAssertNil(camera.movement(from: before, to: after, viewport: viewport, selected: "a"))
+        // One out of view does not count.
+        XCTAssertEqual(camera.movement(from: before, to: after, viewport: viewport, selected: "c"), moved)
+        // Away from every window, the one in view nearest the middle.
+        XCTAssertEqual(camera.panned(dx: 0, dy: -300).movement(from: before, to: after, viewport: viewport, selected: nil), moved)
+        // A window coming moves the view as well.
+        let grown = board([window("a", "p", 0, 0), window("b", "p", 0, 46), window("c", "p", 100, 0), window("d", "q", 0, 200)])
+        XCTAssertEqual(camera.movement(from: before, to: grown, viewport: viewport, selected: nil), moved)
+        // The owner's own move changes only places: nothing moves back.
+        let dragged = board([window("a", "p", 0, 0), window("b", "p", 0, 60), window("c", "p", 100, 0)])
+        XCTAssertNil(camera.movement(from: before, to: dragged, viewport: viewport, selected: nil))
+        // With nothing in view, nothing to keep.
+        XCTAssertNil(CanvasCamera(x: 5000, y: 5000, zoom: 0.5).movement(from: before, to: after, viewport: viewport, selected: nil))
     }
 
     func testAnAnimatedZoomKeepsItsAnchorStillAndLandsExactly() {
