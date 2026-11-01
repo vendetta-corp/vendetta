@@ -92,6 +92,13 @@ impl Kitty {
         known.1.clone()
     }
 
+    /// The running Kitty whose IDs carry `pid`.
+    pub fn instance_with_pid(&self, pid: u32) -> Option<Instance> {
+        self.instances()
+            .into_iter()
+            .find(|instance| instance.pid == pid)
+    }
+
     fn instance_of(&self, server: &str) -> Result<Instance> {
         self.instances()
             .into_iter()
@@ -421,16 +428,15 @@ impl Backend for Kitty {
             LaunchDestination::New { .. } => self.launching_instance()?,
         };
         let listing = instance.listing()?;
-        // An owned window of this project marks its Agents tab.
+        // An owned window of this project marks its Agents tab, whatever a
+        // tab label calls it.
         let agents_tab = listing
             .iter()
             .flat_map(|os| &os.tabs)
             .find(|tab| {
-                tab.title == AGENTS_TAB
-                    && tab.windows.iter().any(|window| {
-                        window.user_vars.get(PROJECT_VAR).map(String::as_str)
-                            == Some(project.as_str())
-                    })
+                tab.windows.iter().any(|window| {
+                    window.user_vars.get(PROJECT_VAR).map(String::as_str) == Some(project.as_str())
+                })
             })
             .map(|tab| tab.id);
         // The core's commands may begin with VARIABLE=value; `env` reads those.

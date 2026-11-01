@@ -51,6 +51,14 @@ fn still_on_tty(record: &Record, tty: &str) -> bool {
 /// chooser. A vanished/moved chooser fails closed rather than sending to a shell.
 pub(crate) fn forward_master(hosts: &Hosts, viewport: &str) -> Result<bool> {
     let current = hosts.viewports();
+    // A terminal routes the key itself; only a multiplexer's panes have choosers
+    // that its bindings would otherwise take the key from.
+    if current
+        .iter()
+        .any(|candidate| candidate.id == viewport && candidate.pane_tty.is_empty())
+    {
+        return Ok(false);
+    }
     let (pane, tty) = active_pane(&current, viewport)?;
     let records = live_records(&runtime_file(hosts.socket(), "display.choosers")?);
     let Some(record) = chooser_for_tty(&records, tty) else {
