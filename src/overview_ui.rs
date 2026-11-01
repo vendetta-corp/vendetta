@@ -3143,7 +3143,14 @@ mod tests {
         };
         assert_eq!(hinted(&buffer), "0123456789babb");
         let zoom = screen.canvas.zoom();
-        let place = |text: &str| text.find("Agent 7");
+        // Where it shows, in cells: the selection's title bar changes the
+        // text's length, not its places.
+        let place = |text: &str| {
+            text.lines().enumerate().find_map(|(row, line)| {
+                line.find("Agent 7")
+                    .map(|at| (row, line[..at].chars().count()))
+            })
+        };
         let before = place(&draw(&screen, 140, 40, false));
         press(&mut screen, KeyCode::Char('4'));
         assert_eq!(screen.canvas.selected().unwrap().key, "w4");
