@@ -294,7 +294,7 @@ fn main() -> Result<()> {
         return notifications::command(cli.config, command);
     }
     if let Some(Action::Keys { host }) = &cli.command {
-        return global_keys::command(host, &config, cli.config.as_deref());
+        return global_keys::command(host, cli.config.as_deref());
     }
     // Outside tmux, the worker's own tmux socket, whether or not it runs.
     let socket = cli.socket.clone().or_else(|| {

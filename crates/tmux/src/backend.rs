@@ -2,8 +2,8 @@
 use crate::{Tmux, exact_id, input};
 use anyhow::{Context, Result, ensure};
 use muxscope_host::{
-    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Root, Scope, Screen,
-    Session, TMUX, TerminalRef, Viewport,
+    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope,
+    Screen, Session, TMUX, TerminalRef, Viewport,
 };
 
 /// Pane IDs, newest first, recorded by the focus hooks in `integrations/tmux.conf`.
@@ -69,8 +69,8 @@ impl Backend for Tmux {
         Tmux::capture(self, pane, lines)
     }
 
-    fn screen(&self, pane: &TerminalRef) -> Result<Screen> {
-        Tmux::at(pane)?.screen(&pane.target)
+    fn screen(&self, pane: &TerminalRef, viewer_tty: Option<&str>) -> Result<Screen> {
+        Tmux::at(pane)?.screen(&pane.target, viewer_tty)
     }
 
     fn pane_viewers(&self, pane: &TerminalRef) -> Result<String> {
@@ -207,6 +207,27 @@ impl Backend for Tmux {
         args.extend(keys.split_whitespace());
         self.call(&args)?;
         Ok(())
+    }
+
+    fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>> {
+        let Some((server, session, pane)) = crate::hook_placement(pid) else {
+            return Ok(None);
+        };
+        let shown = crate::hook_pane(&server, &session, &pane, pid, start);
+        Ok(Some(Placement {
+            server,
+            session,
+            pane,
+            project: shown
+                .as_ref()
+                .map(|shown| shown.project.clone())
+                .unwrap_or_default(),
+            tab: shown
+                .as_ref()
+                .map(|shown| shown.tab.clone())
+                .unwrap_or_default(),
+            managed: shown.and_then(|shown| shown.managed),
+        }))
     }
 
     fn attach_command(&self, location: &TerminalRef) -> Result<Option<Vec<String>>> {

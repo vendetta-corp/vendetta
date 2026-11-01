@@ -15,13 +15,15 @@ use anyhow::{Context, Result, ensure};
 use crossterm::event::KeyEvent;
 use muxscope_host::Backend;
 use muxscope_protocol::Provider;
-use muxscope_tmux::Tmux;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
+
+#[cfg(not(test))]
+use std::sync::LazyLock;
 
 /// Bring the desktop window of a pane forward where its host cannot; on
 /// Wayland a terminal may not raise itself. Best effort: focus moved inside it.
@@ -79,9 +81,81 @@ pub(crate) fn pinned(pane: &Pane) -> Result<Pin> {
     })
 }
 
+/// The tmux socket Muxscope names: the one given, else the server this process
+/// runs in, else tmux's default, which need not be running.
+pub(crate) fn resolve_socket(socket: Option<PathBuf>) -> Result<PathBuf> {
+    let socket = socket
+        .or_else(|| {
+            let tmux = std::env::var("TMUX").ok()?;
+            let socket = tmux.rsplitn(3, ',').nth(2)?;
+            (!socket.is_empty()).then(|| PathBuf::from(socket))
+        })
+        .unwrap_or_else(muxscope_protocol::default_tmux_socket);
+    muxscope_host::canonical_socket(&socket)
+}
+
 /// The hosts of `socket`, or of the tmux server this process runs in.
 pub(crate) fn open(socket: Option<PathBuf>) -> Result<Arc<Hosts>> {
-    Ok(Arc::new(Hosts::new(Tmux::new(socket)?.socket)))
+    Ok(Arc::new(Hosts::new(resolve_socket(socket)?)))
+}
+
+/// The tmux hosts this process started, one per socket.
+#[cfg(not(test))]
+static STARTED: LazyLock<Mutex<HashMap<PathBuf, muxscope_host::rpc::Started>>> =
+    LazyLock::new(Mutex::default);
+
+/// This process's tmux host for `socket`; `None` without the program, which
+/// is what a machine with no tmux looks like.
+#[cfg(not(test))]
+fn tmux_host(socket: &Path) -> Option<Arc<dyn Backend>> {
+    let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(host) = started.get_mut(socket) {
+        if host.running() {
+            return Some(host.backend());
+        }
+        started.remove(socket);
+    }
+    let program = sibling_program("muxscope-host-tmux")?;
+    let path =
+        muxscope_host::rpc::private_socket(&format!("tmux-{:x}", socket_hash(socket))).ok()?;
+    let host = muxscope_host::rpc::Started::start(
+        &program,
+        &[std::ffi::OsStr::new("--socket"), socket.as_os_str()],
+        &path,
+    )
+    .ok()?;
+    let backend: Arc<dyn Backend> = host.backend();
+    started.insert(socket.to_owned(), host);
+    Some(backend)
+}
+
+#[cfg(test)]
+fn tmux_host(socket: &Path) -> Option<Arc<dyn Backend>> {
+    Some(Arc::new(muxscope_tmux::Tmux {
+        socket: socket.to_owned(),
+    }))
+}
+
+#[cfg(not(test))]
+fn socket_hash(socket: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    socket.hash(&mut hash);
+    hash.finish()
+}
+
+/// A program installed beside this one, else on the PATH.
+#[cfg(not(test))]
+fn sibling_program(name: &str) -> Option<PathBuf> {
+    let beside = std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name(name))
+        .filter(|path| path.is_file());
+    beside.or_else(|| {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|directory| directory.join(name))
+            .find(|path| path.is_file())
+    })
 }
 
 /// The hosts of an already resolved `socket`.
@@ -95,7 +169,6 @@ pub(crate) fn at(socket: &Path) -> Arc<Hosts> {
 #[derive(Clone)]
 pub(crate) struct Hosts {
     socket: PathBuf,
-    tmux: Arc<dyn Backend>,
     inventory: Arc<Mutex<Inventory>>,
     /// Where a launch with no place to follow goes, if not `[launch] host`.
     preferred: Option<String>,
@@ -117,12 +190,8 @@ const PANES_OUTLIVE: Duration = Duration::from_secs(30);
 
 impl Hosts {
     pub(crate) fn new(socket: PathBuf) -> Self {
-        let tmux = Tmux {
-            socket: socket.clone(),
-        };
         Self {
             socket,
-            tmux: Arc::new(tmux),
             inventory: Arc::default(),
             preferred: None,
         }
@@ -149,7 +218,7 @@ impl Hosts {
                 .collect();
             inventory.checked = Some(Instant::now());
         }
-        let mut backends = vec![self.tmux.clone()];
+        let mut backends: Vec<Arc<dyn Backend>> = tmux_host(&self.socket).into_iter().collect();
         backends.extend(
             inventory
                 .remotes
@@ -188,7 +257,19 @@ impl Hosts {
     }
 
     pub(crate) fn screen_at(&self, location: &TerminalRef) -> Result<Screen> {
-        self.host_of(&location.server)?.screen(location)
+        // A chooser previewing its own pane would mirror itself.
+        let own = muxscope_protocol::process::descriptor(std::process::id(), 0)
+            .map(|path| path.to_string_lossy().into_owned());
+        self.host_of(&location.server)?
+            .screen(location, own.as_deref())
+    }
+
+    /// Where process `pid` is shown, for its hook's record; a process in no
+    /// terminal host asks nothing of them.
+    pub(crate) fn placement(&self, pid: u32, start: &str) -> Option<muxscope_host::Placement> {
+        self.backends()
+            .iter()
+            .find_map(|backend| backend.placement(pid, start).ok().flatten())
     }
 
     pub(crate) fn type_into(&self, pin: &Pin, what: &Typed) -> Result<()> {
@@ -557,7 +638,11 @@ impl Host for Hosts {
     }
 
     fn server_key(&self) -> Result<String> {
-        self.default_host()?.server_key()
+        match self.default_host() {
+            Ok(host) => host.server_key(),
+            // No host to launch into is no reason to stop listing agents.
+            Err(_) => Ok(self.socket.to_string_lossy().into_owned()),
+        }
     }
 
     fn panes(&self) -> Result<Vec<Pane>> {
@@ -605,11 +690,15 @@ impl Host for Hosts {
     /// Every host's sessions, with the default host's lifetime; an unreachable
     /// host has none to offer. Each session names its own lifetime.
     fn sessions(&self) -> Result<(String, Vec<Session>)> {
-        let default = self.default_host()?;
-        let (server, mut sessions) = default.sessions()?;
-        let kind = default.kind();
+        let server = self.server_key()?;
+        let default = self.default_host().ok();
+        let kind = default.as_ref().map(|host| host.kind());
+        let mut sessions = match default {
+            Some(host) => host.sessions()?.1,
+            None => Vec::new(),
+        };
         for backend in self.backends() {
-            if backend.kind() != kind
+            if Some(backend.kind()) != kind
                 && let Ok((_, found)) = backend.sessions()
             {
                 sessions.extend(found);

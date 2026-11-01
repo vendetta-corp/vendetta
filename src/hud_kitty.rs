@@ -2,8 +2,7 @@
 //! The plugin runs under the notification worker and watches this option.
 use crate::{config::Config, plugins};
 use anyhow::Result;
-use muxscope_tmux::Tmux;
-use muxscope_ui_common::{desktop, runtime::runtime_file, tmux::Tmux as Server};
+use muxscope_ui_common::{desktop, runtime::runtime_file, tmux::Tmux};
 use std::{fs::File, path::PathBuf};
 
 const ENABLED: &str = "@muxscope-hud-kitty-enabled";
@@ -19,9 +18,7 @@ pub enum Command {
 }
 
 pub fn command(socket: &std::path::Path, path: Option<PathBuf>, command: Command) -> Result<()> {
-    let tmux = Tmux {
-        socket: socket.to_path_buf(),
-    };
+    let tmux = Tmux::new(socket);
     match command {
         Command::Stop => {
             tmux.call(&["set-option", "-g", ENABLED, "0"])?;
@@ -35,7 +32,7 @@ pub fn command(socket: &std::path::Path, path: Option<PathBuf>, command: Command
 fn start(tmux: &Tmux, path: Option<PathBuf>) -> Result<()> {
     let config = Config::load(path)?;
     plugins::require(&config, plugins::HUD_KITTY, &tmux.socket)?;
-    let server = Server::new(tmux.socket.clone());
+    let server = tmux.clone();
     // A live panel already owns its desktop connection. In particular, an SSH
     // client must not need desktop credentials to start it again.
     if enabled(tmux)? && monitor_live(&server)? {
@@ -54,7 +51,7 @@ fn enabled(tmux: &Tmux) -> Result<bool> {
 }
 
 /// The plugin holds this lock while it shows the panel for the current server.
-fn monitor_live(server: &Server) -> Result<bool> {
+fn monitor_live(server: &Tmux) -> Result<bool> {
     let lock = File::options()
         .read(true)
         .write(true)

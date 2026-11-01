@@ -316,8 +316,9 @@ pub trait Backend: Send + Sync {
     /// The last `lines` lines of a pane's screen and scrollback.
     fn capture(&self, pane: &TerminalRef, lines: u32) -> Result<String>;
 
-    /// A pane's visible screen with its text attributes.
-    fn screen(&self, pane: &TerminalRef) -> Result<Screen>;
+    /// A pane's visible screen with its text attributes; refused when
+    /// `viewer_tty` is that pane's own terminal, a mirror of itself.
+    fn screen(&self, pane: &TerminalRef, viewer_tty: Option<&str>) -> Result<Screen>;
 
     /// An opaque record of who shows the pane; empty when none does.
     fn pane_viewers(&self, pane: &TerminalRef) -> Result<String>;
@@ -386,6 +387,39 @@ pub trait Backend: Send + Sync {
     /// A command showing `location` from inside another terminal; `None` when
     /// this host's panes cannot be shown elsewhere.
     fn attach_command(&self, location: &TerminalRef) -> Result<Option<Vec<String>>>;
+
+    /// Where process `pid`, started at `start`, is shown, for its hook's record.
+    fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>>;
+}
+
+/// Where a hook's process runs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Placement {
+    pub server: String,
+    pub session: String,
+    pub pane: String,
+    pub project: String,
+    pub tab: String,
+    /// Whether Muxscope launched it, when its pane's root is exactly that process.
+    pub managed: Option<bool>,
+}
+
+/// An absolute socket path with its links resolved, whether or not it exists yet.
+pub fn canonical_socket(socket: &Path) -> Result<std::path::PathBuf> {
+    let absolute;
+    let socket = if socket.is_absolute() {
+        socket
+    } else {
+        absolute = std::env::current_dir()?.join(socket);
+        absolute.as_path()
+    };
+    if let Ok(path) = std::fs::canonicalize(socket) {
+        return Ok(path);
+    }
+    Ok(
+        std::fs::canonicalize(socket.parent().context("Missing socket parent")?)?
+            .join(socket.file_name().context("Missing socket filename")?),
+    )
 }
 
 pub fn validate_session(name: &str, cwd: &str) -> Result<()> {
