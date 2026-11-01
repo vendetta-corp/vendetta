@@ -176,12 +176,17 @@ def main():
 
             sent = rpc.call('send_message', {'id': agent['id'], 'text': 'must not be typed'})
             assert sent['submitted'] is False and sent['reason'] == 'no_terminal', sent
-            rpc.call('read_agent', {'id': agent['id']}, error=True)
+            unread = rpc.call('read_agent', {'id': agent['id']}, error=True)
+            assert 'no terminal' in json.dumps(unread['content']), unread
+            # A readiness check answers from native state, with no terminal text.
+            checked = rpc.call('read_agent', {'id': agent['id'], 'lines': 1, 'check_input': True})
+            assert checked == {'id': agent['id'], 'text': '', 'truncated': False, 'untrusted': True,
+                               'input_ready': False, 'input_blocked_reason': 'no_terminal'}, checked
             interrupted = rpc.call('interrupt_agent', {'id': agent['id']})
             assert interrupted['interrupt_sent'] is False and interrupted['rejected'] is True, interrupted
             time.sleep(.2)
             assert not received.exists() or received.read_bytes() == b'', 'terminal input reached the agent'
-            print('PASS terminal input, capture, and interrupt reject without a host')
+            print('PASS terminal input, capture, and interrupt reject without a host; readiness checks answer')
 
             # The chooser renders in an owned tmux used only as a screen; its
             # own --socket names a server that is not running. It lists agents
@@ -267,7 +272,8 @@ def main():
             assert record['tmux'] is None and record['pane'] is None, record
             print('PASS create_agent opens a configured terminal outside tmux')
 
-            closed = rpc.call('close_agent', {'id': agent['id']})
+            # Guarded, as a chat's /stop asks.
+            closed = rpc.call('close_agent', {'id': agent['id'], 'guard_state': True})
             assert closed == {'id': agent['id'], 'terminated': True}, closed
             assert not Path(f'/proc/{pid}').exists() or \
                 Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z'

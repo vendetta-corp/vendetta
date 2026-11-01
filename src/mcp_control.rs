@@ -2265,9 +2265,17 @@ impl Control {
                     "lines must be between 1 and 2000"
                 );
                 let (pane, _) = self.resolve(&args.id)?;
-                let pane = pane.context(InputBlockReason::NoTerminal)?;
-                let text = self.host.capture(&pane, lines)?;
-                self.resolve(&args.id)?;
+                // An agent outside tmux has no terminal to read, but its
+                // readiness is still known from its native state.
+                let text = match pane {
+                    Some(pane) => {
+                        let text = self.host.capture(&pane, lines)?;
+                        self.resolve(&args.id)?;
+                        text
+                    }
+                    None if args.check_input => String::new(),
+                    None => bail!(InputBlockReason::NoTerminal),
+                };
                 // Limit both history lines and unusually wide terminal output.
                 let mut text = text.lines().rev().take(lines as usize).collect::<Vec<_>>();
                 text.reverse();
