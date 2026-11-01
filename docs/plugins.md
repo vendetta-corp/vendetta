@@ -342,5 +342,3 @@ The rules:
   know any other.
 - `keys` as a subcommand prints the bindings for `muxscope keys NAME`. Its table is
   `[global_keys]`; forward a key only to a connection to another machine or to an open chooser.
-  A terminal also binds `[terminal_keys]` for its own tabs and panes, and forwards those to a
-  multiplexer in front of it too.
