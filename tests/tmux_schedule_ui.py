@@ -106,7 +106,8 @@ def main():
             text('missing-job')
             key('Enter')
             wait(lambda: 'cron missing-job' in screen() and 'cron alpha-job' not in screen(), 'cron search did not filter IDs')
-            key('Escape')  # Clear search, back to the configured agents view; keep ESC separate from text keys.
+            key('Escape')  # Clear search and show every project; keep ESC separate from text keys.
+            key('c')  # Agents.
             key('c')  # Codex.
             wait(lambda: 'cron alpha-job' in screen(), 'provider filter lost matching cron')
             key('c')  # OMP: both schedules are Codex.
