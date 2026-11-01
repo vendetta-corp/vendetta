@@ -459,6 +459,9 @@ final class CanvasCameraTests: XCTestCase {
         // A window coming moves the view as well.
         let grown = board([window("a", "p", 0, 0), window("b", "p", 0, 46), window("c", "p", 100, 0), window("d", "q", 0, 200)])
         XCTAssertEqual(camera.movement(from: before, to: grown, viewport: viewport, selected: nil), moved)
+        // The window under the middle gone, the nearest still there.
+        let gone = board([window("a", "p", 0, 10), window("c", "p", 100, 0)])
+        XCTAssertEqual(camera.movement(from: before, to: gone, viewport: viewport, selected: "b"), CanvasPoint(x: 0, y: 10 * Board.cellHeight))
         // The owner's own move changes only places: nothing moves back.
         let dragged = board([window("a", "p", 0, 0), window("b", "p", 0, 60), window("c", "p", 100, 0)])
         XCTAssertNil(camera.movement(from: before, to: dragged, viewport: viewport, selected: nil))

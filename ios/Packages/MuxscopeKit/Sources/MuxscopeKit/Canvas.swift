@@ -394,7 +394,8 @@ public struct CanvasCamera: Equatable, Sendable {
     /// How far, in board points, what the owner was looking at moved as the
     /// worker laid the board out anew because a window came or went or
     /// changed height: the selected window if it was in view, else the one
-    /// under the view's middle, else the one in view nearest it. None when
+    /// under the view's middle, else the one in view nearest it, of those
+    /// still on the board. None when
     /// nothing in view moved, or only places changed, as by the owner's own
     /// moves, which nothing moves back.
     public func movement(from old: Board, to new: Board, viewport: CanvasSize, selected: String?) -> CanvasPoint? {
@@ -406,7 +407,7 @@ public struct CanvasCamera: Equatable, Sendable {
         let distance = { (rect: CanvasRect) in
             hypot(max(rect.x - middle.x, 0, middle.x - rect.maxX), max(rect.y - middle.y, 0, middle.y - rect.maxY))
         }
-        let shown = old.windows.filter { $0.cells.points.intersects(view) }
+        let shown = old.windows.filter { new.cells($0.key) != nil && $0.cells.points.intersects(view) }
         guard
             let anchor = shown.first(where: { $0.key == selected })
                 ?? shown.min(by: { distance($0.cells.points) < distance($1.cells.points) }),
