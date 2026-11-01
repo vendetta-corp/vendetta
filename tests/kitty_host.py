@@ -116,7 +116,7 @@ class Host:
 
 def host_socket(env):
     control = owned_worker.control_socket(env)
-    return control.parent.parent / 'hosts' / control.stem / 'kitty.sock'
+    return control.parent.parent / 'hosts' / f'{control.stem}-kitty.sock'
 
 
 def muxscope(env, socket, config, *args, check=True):

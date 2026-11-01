@@ -399,6 +399,8 @@ messaging smokes run the plugin crate's ignored tests as the supervised plugin o
 owned worker, so build the test binary first with `cargo test --workspace --locked --no-run`.
 Agent discovery or control changes also run `python3 tests/hostless_mcp.py`, which
 controls an owned agent in a plain terminal outside every tmux server.
+Host changes also run `python3 tests/no_tmux.py`, a worker on a machine with no tmux,
+whose folder for its socket has never existed.
 Host, viewport, global key, or chooser changes also run `python3 tests/kitty_host.py`,
 which runs Kitty alone and with tmux on an owned `--start-as=hidden` Kitty, with no window
 and no focus change. It needs a Wayland or X11 display, not a lit monitor.

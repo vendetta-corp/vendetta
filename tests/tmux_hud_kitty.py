@@ -177,6 +177,8 @@ while True:
         worker_binary = temp / 'muxscope'
         plugin_binary = temp / 'muxscope-hud-kitty'
         shutil.copy2(BINARY, worker_binary)
+        # The worker reaches tmux through the host program installed beside it.
+        shutil.copy2(BINARY.with_name('muxscope-host-tmux'), temp / 'muxscope-host-tmux')
         shutil.copy2(PLUGIN, plugin_binary)
         worker_command = [str(worker_binary), *notify[1:]]
 

@@ -297,7 +297,6 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 | Stuck on `starting` | It never called `report_health`, or a wrapper forked it instead of using `exec`. |
 | `report_health is only available to supervised plugins` | The process that connected is not the one the worker started: `exec` it, or run it from the worker rather than by hand. |
 | `unavailable` | It exited. The worker's log says why. |
-| The connection closes right after `hello` | The directory of the tmux socket does not exist, as when tmux has never run. Start tmux once, or set `[master] socket` to a path in a folder that exists. |
 | The connection closes with no response | A malformed frame, a field the protocol does not have, or an unknown `subscribe` topic. |
 | `muxscope` refuses the config | A bad plugin name, an empty `command`, or no `command` for a plugin Muxscope does not ship. |
 
@@ -318,7 +317,7 @@ them, launches in them, and shows them. Name the program `muxscope-host-NAME` an
 beside `muxscope`.
 
 A host is a plugin that serves a Unix socket at
-`$XDG_RUNTIME_DIR/muxscope/hosts/<control socket's name>/NAME.sock`, mode 0600 in a 0700
+`$XDG_RUNTIME_DIR/muxscope/hosts/<control socket's name>-NAME.sock`, mode 0600 in a 0700
 directory, with one JSON line per request and per response:
 
 ```json

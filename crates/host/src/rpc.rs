@@ -123,28 +123,47 @@ struct Hello {
 }
 
 /// Where a process keeps the host it started for itself: apart from the hosts
-/// [`Remote::discover`] finds, which every process shares.
+/// [`Remote::discover`] finds, which every process shares. As short as the
+/// control socket's path: a socket's path has a tight length limit.
 pub fn private_socket(kind: &str) -> Result<PathBuf> {
-    Ok(directory()?
-        .join("private")
-        .join(format!("{kind}-{}.sock", std::process::id())))
-}
-
-/// The directory host sockets live in for this user's state directory.
-pub fn directory() -> Result<PathBuf> {
     let control = muxscope_protocol::socket_path()?;
-    let name = control.file_stem().context("Invalid control socket")?;
     let root = control
         .parent()
         .and_then(Path::parent)
         .context("Invalid control socket")?;
-    Ok(root.join("hosts").join(name))
+    let name = format!("{kind}-{}", std::process::id());
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in name
+        .bytes()
+        .chain(control.as_os_str().as_encoded_bytes().iter().copied())
+    {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Ok(root.join("private").join(format!("{hash:016x}.sock")))
+}
+
+/// The directory host sockets live in, for every state directory of this user.
+fn hosts_directory() -> Result<PathBuf> {
+    let control = muxscope_protocol::socket_path()?;
+    let root = control
+        .parent()
+        .and_then(Path::parent)
+        .context("Invalid control socket")?;
+    Ok(root.join("hosts"))
+}
+
+/// A shared host's socket: as short as the control socket's path, beside the
+/// others of its state directory.
+pub fn shared_socket(kind: &str) -> Result<PathBuf> {
+    let control = muxscope_protocol::socket_path()?;
+    let name = control.file_stem().context("Invalid control socket")?;
+    Ok(hosts_directory()?.join(format!("{}-{kind}.sock", name.to_string_lossy())))
 }
 
 /// Serve `backend` on this user's socket for its kind until the process ends,
 /// where every Muxscope process of this user finds it.
 pub fn serve(backend: Arc<dyn Backend>) -> Result<PathBuf> {
-    let path = directory()?.join(format!("{}.sock", backend.kind()));
+    let path = shared_socket(&backend.kind())?;
     serve_at(&path, backend)?;
     Ok(path)
 }
@@ -330,14 +349,20 @@ impl Remote {
     /// The hosts serving this user's directory. A socket no one answers is a
     /// host that is not running.
     pub fn discover() -> Vec<Self> {
-        let Ok(directory) = directory() else {
+        let (Ok(directory), Ok(control)) = (hosts_directory(), muxscope_protocol::socket_path())
+        else {
             return Vec::new();
         };
+        let prefix = control
+            .file_stem()
+            .map(|name| format!("{}-", name.to_string_lossy()))
+            .unwrap_or_default();
         let Ok(entries) = fs::read_dir(directory) else {
             return Vec::new();
         };
         let mut hosts: Vec<_> = entries
             .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
             .map(|entry| entry.path())
             .filter(|path| {
                 path.extension()
