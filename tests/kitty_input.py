@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import time
 
+import owned_worker
+
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -53,7 +55,7 @@ def wait_for(predicate, description):
 
 
 before = active_windows()
-window = popup = client = None
+window = popup = client = worker = None
 owned = False
 other_session = None
 with tempfile.TemporaryDirectory(prefix='muxscope-kitty-input-') as temporary:
@@ -126,6 +128,11 @@ min_width = 60
         wait_for(lambda: session in clients().values(), 'Kitty tmux client did not attach')
         client = next(tty for tty, target in clients().items() if target == session)
         original = tmux('display-message', '-p', '-t', pane, '#{pane_width}x#{pane_height}:#{pane_pid}')
+        # The chooser gets its agents and history from a worker on this state.
+        env['XDG_STATE_HOME'] = str(state)
+        config.write_text(config.read_text() + f'[master]\nsocket = {json.dumps(socket)}\n')
+        worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
+        worker.__enter__()
         popup = subprocess.Popen([str(args.binary), '--socket', socket, '--client', client,
                                   '--config', str(config), 'popup'], env=env,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -195,7 +202,7 @@ min_width = 60
         print('PASS Kitty Alt+Shift+S retains the existing last-session binding')
         if not args.socket:
             with config.open('a') as settings:
-                settings.write(f'\n[master]\nproject = "{other_session}"\n')
+                settings.write(f'project = "{other_session}"\n')
             tmux('bind-key', '-n', 'M-A', 'run-shell', '-b',
                  shlex.join([str(args.binary), '--config', str(config)])
                  + ' --socket #{q:socket_path} --client #{q:client_name} master-focus')
@@ -245,6 +252,8 @@ min_width = 60
             except subprocess.TimeoutExpired:
                 popup.terminate()
                 popup.wait(timeout=3)
+        if worker:
+            worker.__exit__(None, None, None)
         if owned:
             subprocess.run([*prefix, 'kill-session', '-t', name], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
