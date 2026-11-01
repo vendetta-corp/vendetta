@@ -1,0 +1,145 @@
+# Configuration
+
+## Configuration
+
+`~/.config/muxscope/config.toml` is read each time the chooser opens; workers read
+it when they start. Missing fields use defaults. [config.example.toml](../config.example.toml)
+lists the settings. Use `--config PATH`, before any subcommand, for another file.
+`XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state directories.
+
+```toml
+view = "agents"        # all, agents, codex, omp, claude, opencode, gemini, aider
+focus = "tree"         # tree or history (--focus overrides)
+expand = "tabs"        # sessions, tabs, panes
+sort = "activity"      # activity, name, status
+confirm_jumps = true   # hints select; Enter opens
+relative_jumps = true  # hints count from the selection
+icons = "auto"         # auto, nerd, text
+large_openai_icon = true  # two-column badges via Kitty graphics
+large_pi_icon = true
+refresh_ms = 1000
+
+[compact]
+mode = "auto"          # auto, always, never
+width_threshold = 100
+height_threshold = 24
+
+[preview]
+enabled = true
+fps = 30               # 1–60
+min_width = 120
+width_percent = 40
+```
+
+`icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when
+your terminal runs on another machine.
+
+### Custom shortcuts
+
+Every action can be rebound under `[keys]`. A binding replaces that action's whole
+list, and `[]` unbinds it, except that `preview_exit` must keep a key. A key already
+bound to another tree action is refused. Help and the footer show your bindings. The
+overview board's own keys may reuse a key only the tree takes, never one the overview
+also takes.
+
+Key names:
+
+- literal characters;
+- `Space`, `Enter`, `Esc`, `Tab`, `Backspace`, `Delete`, `Insert`, `Menu`;
+- arrows, `Home`, `End`, `PageUp`, `PageDown`, `F1`–`F24`;
+- any of these with `Ctrl+`, `Alt+`, or `Shift+`.
+
+```toml
+[keys]
+jump_digits = "0123456789"
+jump_alphabet = "abcdefghijklmnopqrstuvwxyz"
+down = ["Down", "j"]
+up = ["Up", "k"]
+collapse = ["Left", "h"]
+expand = ["Right", "l"]
+confirm = ["Enter"]
+cancel = ["Esc"]
+backspace = ["Backspace"]
+next_project = ["Tab"]
+previous_project = ["Shift+Tab"]
+page_down = ["PageDown"]
+page_up = ["PageUp"]
+first = ["Home"]
+last = ["End", "G"]
+focus_history = ["g"]
+expand_all = ["+", "="]
+collapse_all = ["-"]
+toggle_branch = ["Space"]
+search = ["/"]
+jump = ["f"]
+help = ["?"]
+preview = ["v"]
+preview_enter = ["Shift+Enter"]
+preview_exit = ["Alt+q"]
+preview_up = ["Alt+Up"]
+preview_down = ["Alt+Down"]
+preview_left = ["Alt+Left"]
+preview_right = ["Alt+Right"]
+preview_follow = ["V"]
+cycle_view = ["c"]
+attention = ["!"]
+exited = ["e"]
+sort = ["O"]
+reverse = ["r"]
+tag = ["t"]
+tag_all = ["T"]
+clear_tags = ["Ctrl+t"]
+clear_input = ["Ctrl+u"]
+overview = ["w", "Alt+w"]
+close = ["x"]
+close_tagged = ["X"]
+stop = ["S"]
+rename = ["R"]
+native = ["b"]
+schedule = ["s"]
+tasks = ["p"]
+calendar = ["C"]
+new_agent = ["n"]
+new_session = ["N"]
+focus_master = ["Alt+A"]
+quit = ["q"]
+abort = ["Ctrl+c"]
+# The overview's board
+pan_left = ["Shift+Left", "H"]
+pan_down = ["Shift+Down", "J"]
+pan_up = ["Shift+Up", "K"]
+pan_right = ["Shift+Right", "L"]
+zoom_in = ["+", "="]
+zoom_out = ["-"]
+zoom_fit = ["z"]
+move_window = ["m"]
+move_frame = ["M"]
+tidy = ["T"]
+undo = ["u"]
+redo = ["U", "Ctrl+r"]
+panel = ["o"]
+prompt = ["i"]
+project_color = ["c"]
+actions = ["a", "Menu", "Shift+F10"]
+interrupt = []
+```
+
+## How status is detected
+
+- **Discovery:** agents are found among your processes by provider. Process ancestry
+  places each in its tmux pane; agents outside tmux are grouped by git project,
+  unless their `XDG_STATE_HOME` or `HOME` names another Muxscope state directory.
+- **Status:** integrations write small status records to `~/.local/state/muxscope`.
+  A record counts only while its process is alive with the same provider and start
+  time, so a reused PID never inherits stale state.
+- **Codex fallback:** without hooks, Codex status comes from its rollout files.
+- **Quiet agents:** an agent never becomes idle just because it has gone quiet.
+
+`muxscope snapshot` prints the tmux panes and their agents as JSON. Its `source` field
+shows where each state came from: `hook`, `extension`, `plugin`, `transcript`, or
+`process`.
+
+If an agent stays unknown, check that its hooks are trusted or its extension or
+plugin is loaded. If a title looks wrong, compare it with
+`tmux list-panes -a -F '#{pane_id} #{pane_title}'`. Agents outside tmux take their
+title from the conversation, or else their project name.

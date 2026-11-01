@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="64" height="64" role="img" aria-label="Muxscope">
+  <style>
+    .frame { stroke: #1a1b1f; }
+    .pane { fill: #1f9d4d; }
+    @media (prefers-color-scheme: dark) {
+      .frame { stroke: #edeef0; }
+      .pane { fill: #56d552; }
+    }
+  </style>
+  <g class="frame" fill="none" stroke-width="1">
+    <rect x="0.5" y="0.5" width="15" height="15" rx="2.5"/>
+    <path d="M6.5 1v14M6.5 8H15"/>
+  </g>
+  <rect class="pane" x="8" y="2.25" width="5.75" height="4.25" rx="0.75"/>
+</svg>

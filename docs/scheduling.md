@@ -1,0 +1,98 @@
+# Scheduling
+
+Muxscope can send a prompt on a cron schedule or once at a set time, without
+crontab or systemd timers. Each occurrence either targets **an existing
+conversation** or starts **a new agent**.
+
+```sh
+# Weekdays 09:30 Berlin time, new Claude agent each time.
+muxscope schedule add --id review --cron '30 9 * * 1-5' \
+  --timezone Europe/Berlin --new --provider claude \
+  --cwd /abs/project --tmux-session project \
+  --prompt 'Review this project without changing files.'
+
+# Resume this exact conversation (`muxscope snapshot` lists those in tmux) every day at 09:00 UTC.
+muxscope schedule add --id daily --cron '0 9 * * *' \
+  --provider omp --session-id CONVERSATION-ID \
+  --cwd /abs/project --tmux-session project --prompt 'Report the next useful step.'
+
+# Once.
+muxscope schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
+  --provider omp --session-id CONVERSATION-ID \
+  --cwd /abs/project --tmux-session project --prompt 'Remind me to review my todos.'
+
+muxscope schedule start    # detached worker
+muxscope schedule status
+muxscope schedule list
+muxscope schedule history --id review
+muxscope schedule run-now --id review   # a real run, not a dry run
+muxscope schedule disable --id review   # also: enable, remove
+# `schedule update` takes the same options as `add`.
+```
+
+**Timing**
+
+- Cron has five numeric fields (minute, hour, day, month, weekday) with lists,
+  ranges, and steps. Sunday is 0 or 7. When both day fields are restricted, either
+  one matching is enough.
+- `--timezone` takes an IANA zone; without it, schedules use UTC. A new schedule in
+  the chooser starts in this machine's zone. A zoned schedule follows local clock
+  time through daylight saving:
+  - a local time that repeats when clocks go back runs once;
+  - a time skipped when clocks go forward runs right after the jump.
+- `--at` takes an RFC 3339 time with whole seconds and an explicit offset. A
+  one-time job missed while the worker was down runs once when it returns. Missed
+  cron minutes are not caught up.
+
+**Targets**
+
+- An existing conversation receives the prompt in place if it is running.
+  Otherwise its exact conversation is resumed (omp, Codex, and Claude Code).
+- `--new` starts a fresh agent (Codex, omp, Claude Code, or OpenCode) in
+  the Agents tab of `--tmux-session`.
+- A resume that can't be verified, or a startup that hits a dialog or question,
+  fails visibly. It never falls back to a new agent.
+
+**Failures never repeat.** Each occurrence is recorded before dispatch. A failed
+or uncertain run disables that schedule until you check `schedule history` and the
+agent, then run:
+
+```sh
+muxscope schedule enable --id ID --acknowledge-uncertain
+```
+
+History keeps the latest 1,000 runs. A successful run means the prompt was
+submitted, not that the task is done.
+
+**Worker:**
+
+- `install.sh` runs it at login: through
+  [integrations/muxscope-schedule.service](../integrations/muxscope-schedule.service)
+  on Linux with a systemd user manager, and through launchd on macOS. Those restart it,
+  so stop it with `systemctl --user` or `launchctl`; `schedule stop` and the screen's
+  **w** only last a few seconds.
+- Without a service, `schedule start` runs it as its own systemd transient unit, or a
+  detached process, so closing the pane that started it doesn't stop it.
+- `schedule tick` processes the current minute once; `schedule run` runs in the
+  foreground.
+
+**In the chooser:**
+
+- **`s`** starts a new schedule for the selection; **Esc** from the editor shows
+  every schedule.
+- Schedules appear as `cron` or `once` rows under their project; **Enter** or
+  **`s`** on one opens the schedules screen with it selected. It groups schedules
+  by needs-your-check, active, paused, and finished, and shows timing in words,
+  the next run, recent runs, and the prompt. **Enter** lists the actions that
+  apply; their letters work directly: **e** edit, **r** run now, **p** pause or
+  enable, **a** acknowledge a run that needs your check, **d** delete, **n** new,
+  **w** start or stop the worker. Personal hub reminders only accept acknowledgement.
+- Completed one-time schedules, and paused ones past their time, fold under a
+  **Past schedules** row; **Enter** or **Right** expands it, **Enter** or **Left**
+  folds it again (Left works from any schedule inside), and search opens it.
+  The scheduler keeps the newest `[schedules] keep_finished` completed ones
+  (default 20) and removes older ones; their history stays.
+- The editor's **When** field takes `0 9 * * * Europe/Berlin` or
+  `at 2027-01-15T09:00:00+02:00` and shows how it reads and when it next runs.
+  **Left/Right** change the provider and whether each run starts a new agent or
+  resumes one exact conversation.

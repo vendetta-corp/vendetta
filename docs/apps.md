@@ -1,0 +1,107 @@
+# iOS and web apps
+
+The iOS app and the web client show Master and each project's agents as chats:
+live state, replies as they stream, questions as native cards, voice notes and
+read-aloud replies, photos and pages, a message queue for after the agent's
+turn, tasks, schedules, the [overview board](overview.md#in-the-apps), and search. Both talk to the messaging plugin over one
+private WebSocket, the same one for every client.
+
+Listen and voice mode read replies through `[plugins.messaging.narration]`, or the
+device's own voice without it.
+
+**Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
+does in its terminal; the agent keeps running, and your queued messages go on.
+
+Final replies are outlined. Settings can collapse what agents write between your
+prompt and their final reply into one row, which still shows the newest line
+while the agent works. A prompt the agent got elsewhere, from the Master, its
+terminal, or a schedule, shows in its chat too.
+
+Replying to a message, an in-between response included, works as in
+[Talking to agents](messaging.md#talking-to-agents): the agent gets its text as quoted context.
+
+Pages an agent links (see the `muxscope-pages` skill) open inside the chat. A
+page can send the agent a message, which the chat shows with the page's title,
+and keep its state in `<page>.state.json` beside it, which the agent can read
+and edit too. Pin a page you reuse, such as a release checklist: the chat keeps up
+to ten pinned pages above its messages, and a page the agent rewrites stays
+pinned with its new content. Agents link a page by its web link, which
+`muxscope page link FILE` prints: `https://<public_url's host>/?page=<name>`.
+In a terminal it opens the page in the web client, sending and saving
+included; in the apps it shows the page in the chat. Without a `public_url` it prints a
+`file://` link. `muxscope page check FILE` reports, one fixable line each, what would
+keep a page from working: a file outside the pages folder or over 1 MiB, network loads,
+browser storage, or a missing viewport, title, or dark colours.
+
+Agents can sound an alert, such as "back to work in 20 minutes", with
+`muxscope alert TEXT [--in 90s | --at 14:30] [--sound ping|chime|bell|alarm]`,
+or start a timer, such as a break between tasks, with `muxscope timer 90s
+[TEXT]` (see the `muxscope-alerts` skill). It arrives in the agent's chat, or the
+root chat outside an agent, and plays its sound even with notifications muted:
+live on a device in the foreground, and as a time-sensitive push on the others when
+`[plugins.messaging.app.apns]` is set up. One
+set ten seconds or more ahead shows in the chat at once as a countdown, which
+you can cancel there; `muxscope alert --cancel ID` cancels it too. Pending
+alerts live in the worker's memory; restarting it drops them.
+
+Typing `/` in a chat suggests the commands that chat can run: its agent's own,
+as the running Claude Code or OMP lists them (skills, plugins, and MCP prompts
+included), or as its provider's release defines them, and Muxscope's. Other providers
+list only Muxscope's. Commands that open a terminal picker or quit the agent are left
+out.
+
+## Connecting
+
+The plugin serves the app protocol on a loopback port. Publish that port
+privately, for example on your tailnet, and pair each device once:
+
+```toml
+[plugins.messaging.app]
+public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
+```
+
+```sh
+tailscale serve --bg --https=8743 http://127.0.0.1:8743
+muxscope-messaging app pair      # scan the QR in the app (with qrencode, or the printed link); the code works once, within 10 minutes
+muxscope-messaging app devices   # list paired devices
+muxscope-messaging app revoke ID # disconnect a device
+```
+
+Every connection needs a paired device token. Messages and media stay in the
+plugin's memory, apart from the private cache of files handed to agents; each device
+keeps its own history. Pins and chat pictures persist.
+
+## Web client
+
+The same port serves the web client: open
+`https://workstation.your-tailnet.ts.net:8743/` and enter the server and code from
+`muxscope-messaging app pair`. `install.sh` builds it (with Bun) into
+`~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
+Each browser is its own paired device and, once you enable them in Settings, shows
+desktop notifications while its tab is in the background.
+
+## iOS app
+
+The app lives in `ios/`: a SwiftUI app and `MuxscopeKit`, its protocol state. There is
+no App Store build yet. Build an unsigned IPA on a Mac, and sign it on the device (for
+example with Feather) or with your own account:
+
+```sh
+cd ios
+make project                                   # regenerate the Xcode project (XcodeGen)
+make mobile-build-ipa IPA_OUTPUT=$PWD/Muxscope.ipa
+```
+
+## One protocol
+
+[app-protocol.md](app-protocol.md) describes the protocol. The server
+does the work clients would otherwise repeat: it cleans titles, turns question
+menus and todo lists into data, splits a running turn into responses, marks
+buttons, extracts links and the prose to read aloud, sorts history, checks
+schedule times, expands @-mentions, and tells clients which transcript history
+repeats a live message. The clients only render.
+
+The message types are Rust structs in `plugins/messaging/src/app_wire.rs`;
+typeshare generates `web/src/kit/wire.ts` and the iOS kit's `Wire.swift` from
+them. `fixtures/app/` holds frame sequences the server builds, with the state a
+client must reach; both clients' tests replay them.
