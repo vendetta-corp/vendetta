@@ -118,6 +118,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         agents = [agent for pane in snapshot for agent in pane["agents"]]
         if agents:
             def ready():
+                # The Master's project is first; a live list can fill the screen around
+                # the owned session the chooser opens on with exited rows.
+                key("Home")
                 rows = [line.split("││")[0] for line in screen().splitlines() if "▸" in line or "\ueab6" in line]
                 return rows if any(any(badge in row for badge in BADGES) for row in rows) else None
             rows = wait_for(ready, "live agent rows missing")
