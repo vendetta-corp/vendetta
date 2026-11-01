@@ -4875,7 +4875,7 @@ html.on-canvas body,
 }
 .canvas-map__view {
   fill: color-mix(in oklab, var(--color-ink) 10%, transparent);
-  stroke: var(--color-ink);
+  stroke: var(--color-muted);
   stroke-width: 1;
 }
 .canvas__usage {
