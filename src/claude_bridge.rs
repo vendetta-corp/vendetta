@@ -1,6 +1,7 @@
 //! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
 use crate::{
-    codex::State, hooks::HookState, interactive::TodoSnapshot, providers::commands::Reported,
+    codex::State, hooks::HookState, interactive::TodoSnapshot, mcp_messages::ToolCall,
+    providers::commands::Reported,
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::{Answer, Provider, Question};
@@ -55,6 +56,38 @@ struct Snapshot {
     question: Option<Question>,
     todos: Option<TodoSnapshot>,
     todos_supported: bool,
+    /// Its subagents' calls in flight, as the Mod sends them.
+    tools: Vec<Call>,
+    /// The same calls as shown; their input is dropped on arrival.
+    #[serde(skip)]
+    shown: Vec<ToolCall>,
+}
+/// A subagent's call as the Mod sends it: the tool and the first line of each
+/// string field of its input, which the shown line picks from.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Call {
+    tool: String,
+    input: serde_json::Map<String, Value>,
+    done: bool,
+}
+impl Call {
+    fn valid(&self) -> bool {
+        !self.tool.is_empty()
+            && self.tool.len() <= 256
+            && self.input.len() <= 16
+            && self.input.iter().all(|(key, value)| {
+                key.len() <= 64 && value.as_str().is_some_and(|text| text.len() <= 1024)
+            })
+    }
+    fn shown(self) -> ToolCall {
+        let (name, detail) = crate::providers::tool_call(&self.tool, &Value::Object(self.input));
+        ToolCall {
+            name,
+            detail,
+            done: self.done,
+        }
+    }
 }
 /// The session's slash commands as the Mod reads them from `$.command.list()`.
 #[derive(Deserialize)]
@@ -97,6 +130,7 @@ struct External {
 enum Operation {
     Inspect,
     Todos,
+    Tools,
     Commands,
     Submit {
         text: String,
@@ -837,7 +871,7 @@ impl Host {
         }
         match path {
             "/state" => {
-                let snapshot: Snapshot = serde_json::from_slice(bytes)?;
+                let mut snapshot: Snapshot = serde_json::from_slice(bytes)?;
                 ensure!(
                     snapshot.v == 1
                         && snapshot.seq > self.seq
@@ -852,6 +886,14 @@ impl Host {
                     ensure!(snapshot.todos_supported, "Unsupported todos");
                     todos.validate()?;
                 }
+                ensure!(
+                    snapshot.tools.len() <= 4 && snapshot.tools.iter().all(Call::valid),
+                    "Invalid subagent calls"
+                );
+                snapshot.shown = std::mem::take(&mut snapshot.tools)
+                    .into_iter()
+                    .map(Call::shown)
+                    .collect();
                 if snapshot.session_id != self.identity.session_id {
                     self.invalidate();
                     self.settled = None;
@@ -999,6 +1041,15 @@ impl Host {
                 } else {
                     Value::Null
                 };
+                Ok(None)
+            }
+            Operation::Tools => {
+                response["tools"] = json!(
+                    self.snapshot
+                        .as_ref()
+                        .filter(|_| self.fresh())
+                        .map_or(&[][..], |s| s.shown.as_slice())
+                );
                 Ok(None)
             }
             Operation::Commands => {
@@ -1298,6 +1349,8 @@ mod tests {
                 question: None,
                 todos: None,
                 todos_supported: false,
+                tools: Vec::new(),
+                shown: Vec::new(),
             }),
             healthy: Some(Instant::now()),
             pending: None,
@@ -1345,7 +1398,7 @@ mod tests {
         assert_eq!(read(&host)["supported"], false);
         // A new session drops the old one's list.
         host.healthy = Some(Instant::now());
-        host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false}"#).unwrap();
+        host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
         assert_eq!(read(&host)["supported"], false);
         host.control("/commands", list("replacement").as_bytes())
             .unwrap();
@@ -1436,16 +1489,62 @@ mod tests {
         let dir = crate::test_support::tempdir().unwrap();
         let mut host = host();
         host.hook = dir.path().join("claude-native.json");
-        host.control("/state", br#"{"v":1,"seq":2,"session_id":"session","cwd":"/tmp","state":"approval","can_submit":false,"question":null,"todos":null,"todos_supported":false}"#).unwrap();
+        host.control("/state", br#"{"v":1,"seq":2,"session_id":"session","cwd":"/tmp","state":"approval","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
         assert!(!host.ready());
         let record: HookState = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
         assert_eq!(record.state, State::Approval);
         assert_eq!(record.detail, "claude-native-approval");
     }
     #[test]
+    fn subagent_calls_are_served_as_shown_lines_without_their_input() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        let tools = |host: &Host| {
+            let request = External {
+                v: 1,
+                identity: host.identity.clone(),
+                op: Operation::Tools,
+            };
+            let mut response = host.response();
+            assert_eq!(host.operation(request, &mut response).unwrap(), None);
+            response["tools"].clone()
+        };
+        host.control("/state", br#"{"v":1,"seq":2,"session_id":"session","cwd":"/tmp","state":"running","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[{"tool":"Bash","input":{"command":"cargo test","description":"Run the tests"},"done":false},{"tool":"Read","input":{"file_path":"/tmp/notes.md"},"done":false}]}"#).unwrap();
+        assert_eq!(
+            tools(&host),
+            json!([{"name":"Bash","detail":"cargo test"},{"name":"Read","detail":"/tmp/notes.md"}])
+        );
+        assert!(
+            host.snapshot.as_ref().unwrap().tools.is_empty(),
+            "inputs are dropped"
+        );
+        host.control("/state", br#"{"v":1,"seq":3,"session_id":"session","cwd":"/tmp","state":"running","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[{"tool":"Bash","input":{"command":"cargo test"},"done":true}]}"#).unwrap();
+        assert_eq!(
+            tools(&host),
+            json!([{"name":"Bash","detail":"cargo test","done":true}])
+        );
+        // Only strings, bounded, at most four calls.
+        assert!(host.control("/state", br#"{"v":1,"seq":4,"session_id":"session","cwd":"/tmp","state":"running","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[{"tool":"Bash","input":{"timeout":5},"done":false}]}"#).is_err());
+        let five = (0..5)
+            .map(|_| json!({"tool":"Read","input":{},"done":false}))
+            .collect::<Vec<_>>();
+        let state = json!({"v":1,"seq":5,"session_id":"session","cwd":"/tmp","state":"running","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":five});
+        assert!(
+            host.control("/state", &serde_json::to_vec(&state).unwrap())
+                .is_err()
+        );
+        assert_eq!(
+            tools(&host),
+            json!([{"name":"Bash","detail":"cargo test","done":true}])
+        );
+        host.healthy = None;
+        assert_eq!(tools(&host), json!([]), "stale");
+    }
+    #[test]
     fn malformed_state_is_atomic() {
         let mut host = host();
-        assert!(host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"relative","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false}"#).is_err());
+        assert!(host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"relative","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).is_err());
         assert_eq!(host.identity.session_id, "session");
         assert_eq!(host.seq, 0);
         assert!(host.ready());
@@ -1530,7 +1629,7 @@ mod tests {
             },
         };
         assert!(host.operation(request, &mut host.response()).is_err());
-        assert!(host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false}"#).is_err());
+        assert!(host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).is_err());
         assert_eq!(host.identity.session_id, "session");
         assert!(host.pending.is_none());
         assert!(host.ready());

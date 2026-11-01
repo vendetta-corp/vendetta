@@ -2309,12 +2309,22 @@ impl Control {
                 if let Some(path) = result.path {
                     self.transcript_paths.insert(args.id.clone(), path);
                 }
+                let mut tools = result.tools;
+                // A Claude session's subagents run apart from its transcript; its
+                // Mod tells their calls. Progress never waits on them.
+                if Provider::parse(&provider) == Some(Provider::Claude)
+                    && let Ok((_, agent)) = self.resolve(&args.id)
+                    && let Some(identity) = self.agents.get(&args.id)
+                {
+                    let subagents = crate::interactive::read_tools(&agent, &identity.start);
+                    tools = mcp_messages::with_subagent_tools(tools, subagents.unwrap_or_default());
+                }
                 Ok(json!({
                     "id": args.id,
                     "supported": result.supported,
                     "cursor": result.cursor,
                     "text": result.text,
-                    "tools": result.tools,
+                    "tools": tools,
                     "turn_id": result.turn_id,
                     "reminder_key": result.reminder_key,
                     "reset": result.reset,

@@ -6,6 +6,12 @@ import { generateTitle } from './titles.js';
 const MAX_HELD = 16;
 // Permission asks awaiting their dialog or their call's end.
 const MAX_ASKS = 64;
+// Subagents' calls in flight, of which the snapshot shows the newest few.
+const MAX_CALLS = 64;
+const MAX_SHOWN = 4;
+// Where Claude lists a subagent that the session still waits on.
+const WORKING = new Set(['pending', 'running', 'waiting']);
+const RESERVED = new Set(['tool', 'tool_use_id', 'agentId', 'consent', 'requestMeta']);
 const INTERRUPTED = 'The owner interrupted this turn from Muxscope.';
 const steering = text => `The user sent a new message while you were working:\n${text}`;
 const MAX_COMMANDS = 512;
@@ -18,6 +24,21 @@ const clip = (text, limit) => {
   const chars = [...line];
   return chars.length <= limit ? line : chars.slice(0, limit - 1).join('').trimEnd() + '\u2026';
 };
+
+/** What a call shows of its input: each string field's first line, which
+ * Muxscope's tool line picks from; the rest never leaves the session. */
+export function shownInput(e) {
+  const input = {};
+  for (const [key, value] of Object.entries(e)) {
+    if (RESERVED.has(key) || key.length > 64 || Object.keys(input).length >= 16) continue;
+    const text = typeof value === 'string' ? value
+      : Array.isArray(value) && value.length && value.every(item => typeof item === 'string') ? value.join(' ') : null;
+    if (text === null) continue;
+    const line = text.split('\n').map(part => part.trim()).find(Boolean) ?? '';
+    input[key] = [...line].slice(0, 200).join('');
+  }
+  return input;
+}
 
 /** The native command list as the helper takes it: bounded, and only names a
  * message can run (one word, no aliases; the native list has none). */
@@ -48,6 +69,10 @@ export class NativeBridge {
     this.state = 'unknown';
     this.tools = new Map();
     this.asks = new Map();
+    // Subagents Claude lists as working, and their calls in flight.
+    this.working = new Set();
+    this.calls = new Map();
+    this.lastCall = null;
     this.tasks = new TaskSnapshots();
     this.socket = null;
     this.child = null;
@@ -92,6 +117,9 @@ export class NativeBridge {
     for (const entry of this.tools.values()) entry.race?.claim('stale');
     this.tools.clear();
     this.asks.clear();
+    this.working.clear();
+    this.calls.clear();
+    this.lastCall = null;
     this.tasks.reset();
     this.pending = null;
   }
@@ -146,10 +174,49 @@ export class NativeBridge {
     ask.shown = true;
     return true;
   }
+  // A subagent's call ending closes its ask; true when what is shown changed.
   callEnded(id) {
     const shown = this.asks.get(id)?.shown === true;
     this.asks.delete(id);
-    return shown;
+    const call = this.calls.get(id);
+    if (call) this.lastCall = call;
+    return this.calls.delete(id) || shown;
+  }
+  callStarted(e) {
+    if (typeof e.tool_use_id !== 'string' || typeof e.agentId !== 'string') return;
+    if (this.calls.size >= MAX_CALLS) this.calls.delete(this.calls.keys().next().value);
+    this.calls.set(e.tool_use_id, { agent: e.agentId, tool: e.tool, input: shownInput(e) });
+  }
+  // The session waits on its subagents while Claude lists them as working, so
+  // it reads running though the main loop is idle. Claude's own forks
+  // (compaction, memory) are in no list and never count. True when it changed.
+  async refreshAgents(api) {
+    const epoch = this.epoch;
+    let list;
+    try { list = await api.agent.list(); } catch { return false; }
+    if (epoch !== this.epoch || !Array.isArray(list)) return false;
+    const working = new Set(list.filter(agent => typeof agent?.id === 'string' && WORKING.has(agent.status))
+      .slice(0, 256).map(agent => agent.id));
+    const changed = working.size !== this.working.size || [...working].some(id => !this.working.has(id));
+    this.working = working;
+    return changed;
+  }
+  async agentsChanged(api) {
+    if (await this.refreshAgents(api)) await this.publish(api);
+  }
+  // The working subagents' calls in flight, oldest first, or with none open
+  // the newest one, done, as the main loop's own are shown.
+  subagentTools() {
+    const open = [...this.calls.values()].filter(call => this.working.has(call.agent));
+    if (open.length) return open.slice(-MAX_SHOWN).map(({ tool, input }) => ({ tool, input, done: false }));
+    const last = this.lastCall;
+    return last && this.working.has(last.agent) ? [{ tool: last.tool, input: last.input, done: true }] : [];
+  }
+  shownState() {
+    if (this.suspended) return 'unknown';
+    if (this.question()) return 'input';
+    if (this.asking()) return 'approval';
+    return this.state === 'idle' && this.working.size ? 'running' : this.state;
   }
   loopEnded(agentId) {
     let shown = false;
@@ -169,9 +236,9 @@ export class NativeBridge {
   }
   snapshot() {
     const question = this.question();
-    return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd,
-      state: this.suspended ? 'unknown' : question ? 'input' : this.asking() ? 'approval' : this.state,
-      can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true };
+    return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state: this.shownState(),
+      can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
+      tools: this.suspended ? [] : this.subagentTools() };
   }
   async post(api, socket, path, body) {
     const response = await api.http.fetch(`http://localhost/${path}`, {
@@ -202,7 +269,10 @@ export class NativeBridge {
     if (this.heartbeatBusy || !this.enabled) return;
     this.heartbeatBusy = true;
     try {
-      if (!this.suspended) await this.refresh(api);
+      if (!this.suspended) {
+        await this.refresh(api);
+        await this.refreshAgents(api);
+      }
       if (!this.child && this.session && !this.suspended) this.spawn(api);
       await this.publish(api);
       await this.syncCommands(api);
@@ -294,7 +364,7 @@ export class NativeBridge {
       void this.publish(api);
       return;
     }
-    if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.state !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
+    if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
     // Conversation reset is local-only; never turn reset commands into model text.
     if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
     const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(command.text.trim());
@@ -308,7 +378,7 @@ export class NativeBridge {
       try { fresh = await api.session.turns() === 0; } catch { /* Unknown is not fresh. */ }
       if (this.pending === command) this.pending = null;
       // The guards above, again after the wait.
-      if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit() || (command.require_idle && this.state !== 'idle')) return this.settle(api, command, 'rejected', socket);
+      if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle')) return this.settle(api, command, 'rejected', socket);
       if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
       if (fresh) return this.nameFirst(api, command, socket);
     }

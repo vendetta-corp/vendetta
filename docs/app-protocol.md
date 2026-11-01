@@ -65,10 +65,12 @@ Events (`type`):
   overview agents use the same states. `avatar`, the chat's picture, holds
   exactly one of `emoji`, shown in place of the chat's initials, or `image`, a
   blob ID `fetch` returns: a square JPEG, PNG, or WebP. `tools`, only while
-  `state` is `running`, lists the tool calls the agent has started and not yet
-  finished, oldest first, each `{name,detail?}` as in `⏺ Bash(cargo test)`.
-  With none open, it holds the turn's newest call with `done: true` until
-  another starts or the turn ends, as a terminal keeps showing it while the
+  `state` is `running`, lists the tool calls the agent and its subagents have
+  started and not yet finished, oldest first, each `{name,detail?}` as in
+  `⏺ Bash(cargo test)`; an agent waiting on subagents that still work is
+  `running`, its own turn over.
+  With none open, it holds the newest call with `done: true` until another
+  starts or the agent stops running, as a terminal keeps showing it while the
   agent thinks. A `topic` event follows each change. It is live state, never history, for
   each device to show or hide. `pins` lists the pages pinned to the chat in the
   order they were pinned, each `{page,title,blob}`: `page` is the page's file

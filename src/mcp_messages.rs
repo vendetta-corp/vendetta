@@ -863,6 +863,21 @@ pub(crate) struct ToolCall {
 /// newest, so the cursor stays within its bound.
 const MAX_OPEN_CALLS: usize = 4;
 
+/// An agent's calls in flight with its subagents', the newest few, oldest
+/// first; with none open, its own last call, else its subagents'.
+pub(crate) fn with_subagent_tools(own: Vec<ToolCall>, subagents: Vec<ToolCall>) -> Vec<ToolCall> {
+    let open: Vec<ToolCall> = own
+        .iter()
+        .chain(&subagents)
+        .filter(|call| !call.done)
+        .cloned()
+        .collect();
+    if !open.is_empty() {
+        return open[open.len().saturating_sub(MAX_OPEN_CALLS)..].to_vec();
+    }
+    own.into_iter().chain(subagents).take(1).collect()
+}
+
 pub(crate) fn read_progress(
     provider: &str,
     session_id: &str,
@@ -4005,6 +4020,50 @@ mod tests {
             read(&path, "claude", CLAUDE_SESSION, Some(&running.cursor)).tools,
             [done("Bash", "cargo build")]
         );
+    }
+
+    #[test]
+    fn subagents_calls_join_the_agents_own_newest_last() {
+        let call = |name: &str, done: bool| ToolCall {
+            name: name.into(),
+            detail: Some("x".into()),
+            done,
+        };
+        let done = |name: &str, _: &str| call(name, true);
+        let calls = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| call(name, false))
+                .collect::<Vec<_>>()
+        };
+        // Open calls: the agent's, then its subagents', the newest four.
+        assert_eq!(
+            with_subagent_tools(calls(&["Agent"]), calls(&["Bash", "Read"])),
+            calls(&["Agent", "Bash", "Read"])
+        );
+        assert_eq!(
+            with_subagent_tools(calls(&["A", "B"]), calls(&["C", "D", "E"])),
+            calls(&["B", "C", "D", "E"])
+        );
+        // An open call outranks any done one.
+        assert_eq!(
+            with_subagent_tools(vec![done("Edit", "x")], calls(&["Bash"])),
+            calls(&["Bash"])
+        );
+        assert_eq!(
+            with_subagent_tools(calls(&["Bash"]), vec![done("Read", "x")]),
+            calls(&["Bash"])
+        );
+        // With none open, the agent's own last call, else a subagent's.
+        assert_eq!(
+            with_subagent_tools(vec![done("Edit", "x")], vec![done("Read", "x")]),
+            [done("Edit", "x")]
+        );
+        assert_eq!(
+            with_subagent_tools(Vec::new(), vec![done("Read", "x")]),
+            [done("Read", "x")]
+        );
+        assert!(with_subagent_tools(Vec::new(), Vec::new()).is_empty());
     }
 
     #[test]

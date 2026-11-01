@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
-import { NativeBridge, ComposerReadiness, commandList } from '../hooks/bridge.js';
+import { NativeBridge, ComposerReadiness, commandList, shownInput } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
@@ -272,6 +272,7 @@ async function nativeHookHarness() {
   const ready = deferred();
   const stopped = deferred();
   const settled = deferred();
+  const settles = [];
   const store = new Map();
   let queued = null;
   register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
@@ -296,7 +297,7 @@ async function nativeHookHarness() {
       } else if (url.endsWith('/poll')) {
         response = { v: 1, command: queued };
         queued = null;
-      } else if (url.endsWith('/settle')) settled.resolve(body);
+      } else if (url.endsWith('/settle')) { settles.push(body); settled.resolve(body); }
       return { ok: true, text: JSON.stringify(response) };
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
@@ -319,8 +320,9 @@ async function nativeHookHarness() {
   await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' }, async () => ({ cwd: '/project' }));
   await ready.promise;
   return {
-    $, invoke, states, settled, store, pauses,
+    $, invoke, states, settled, settles, store, pauses,
     poll(command) { queued = command; timers.get(250)(); },
+    heartbeat() { timers.get(500)(); },
     stateWhere(matches) {
       if (states.length && matches(states.at(-1))) return Promise.resolve(states.at(-1));
       return new Promise(resolve => waiters.push({ matches, resolve }));
@@ -687,6 +689,92 @@ test('asks no dialog follows read no approval: a settings hook decided, or no pe
     await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
     assert.equal(harness.states.some(state => state.state === 'approval'), false);
   } finally { await harness.close(); }
+});
+
+const settledWhere = async (harness, count) => {
+  while (harness.settles.length < count) await new Promise(resolve => setTimeout(resolve, 5));
+  return harness.settles.at(count - 1);
+};
+
+test('a session waiting on a background subagent reads running, shows its calls, and takes prompts', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  let agents = [];
+  harness.$.agent = { list: async () => agents };
+  const submitted = [];
+  harness.$.prompt.submit = async args => { submitted.push(args.text); return { text: args.text }; };
+  const local = deferred();
+  let call;
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'render' }, async () => ({ turnId: 'turn' }));
+    agents = [{ id: 'child', status: 'running', description: 'sheets', type: 'general-purpose' }];
+    await harness.invoke('turn.start', { turnId: 'child-turn', text: 'sheets', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'launched' }));
+    const waiting = harness.states.at(-1);
+    assert.equal(waiting.state, 'running');
+    assert.equal(waiting.can_submit, true);
+    assert.deepEqual(waiting.tools, []);
+    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'child-bash', agentId: 'child',
+      command: 'sleep 30\necho done', description: 'Wait', timeout: 60000 }, () => local.promise);
+    const busy = await harness.stateWhere(state => state.tools.length === 1);
+    assert.deepEqual(busy.tools, [{ tool: 'Bash', input: { command: 'sleep 30', description: 'Wait' }, done: false }]);
+    assert.equal(busy.state, 'running');
+    // Idle only as shown: a prompt that must find the session idle waits.
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'only if idle', require_idle: true });
+    assert.equal((await settledWhere(harness, 1)).status, 'rejected');
+    // The main loop is idle, so a prompt runs at once, as one typed now would.
+    harness.poll({ id: 'c'.repeat(32), session_id: 'session', op: 'submit', text: 'next', require_idle: false });
+    assert.equal((await settledWhere(harness, 2)).status, 'accepted');
+    assert.deepEqual(submitted, ['next']);
+    assert.deepEqual(harness.store.get('held')?.value ?? [], []);
+    await harness.invoke('turn.start', { turnId: 'turn-2', text: 'next' }, async () => ({ turnId: 'turn-2' }));
+    await harness.invoke('turn.complete', { turnId: 'turn-2', reason: 'answer', isAborted: false }, async () => ({ text: 'ok' }));
+    assert.equal(harness.states.at(-1).state, 'running', 'the subagent still works');
+    local.resolve({ result: 'done' });
+    await call;
+    const thinking = await harness.stateWhere(state => state.tools[0]?.done === true);
+    assert.deepEqual(thinking.tools, [{ tool: 'Bash', input: { command: 'sleep 30', description: 'Wait' }, done: true }]);
+    agents = [{ id: 'child', status: 'completed', description: 'sheets', type: 'general-purpose' }];
+    await harness.invoke('turn.complete', { turnId: 'child-turn', agentId: 'child', reason: 'answer', isAborted: false }, async () => ({ text: 'report' }));
+    const done = await harness.stateWhere(state => state.state === 'idle');
+    assert.deepEqual(done.tools, []);
+  } finally {
+    local.resolve({ result: 'done' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('a subagent Claude stops, or one it never lists, leaves the session idle', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  let agents = [{ id: 'child', status: 'running' }];
+  harness.$.agent = { list: async () => agents };
+  const local = deferred();
+  let call;
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'render' }, async () => ({ turnId: 'turn' }));
+    // Claude's own forks (compaction, memory) run loops no list names.
+    await harness.invoke('turn.start', { turnId: 'fork-turn', text: '', agentId: 'fork' }, async () => ({ turnId: 'fork-turn' }));
+    call = harness.invoke('tool.call', { tool: 'Write', tool_use_id: 'fork-write', agentId: 'fork', file_path: '/memory/notes.md' }, () => local.promise);
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'done' }));
+    assert.equal(harness.states.at(-1).state, 'running');
+    assert.deepEqual(harness.states.at(-1).tools, []);
+    // Stopped from Claude's own task list: its turn may never complete.
+    agents = [{ id: 'child', status: 'killed' }];
+    harness.heartbeat();
+    assert.deepEqual((await harness.stateWhere(state => state.state !== 'running')).state, 'idle');
+  } finally {
+    local.resolve({ result: 'done' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('a call shows only the first line of its input\'s string fields', () => {
+  const long = 'x'.repeat(300);
+  assert.deepEqual(shownInput({ tool: 'Bash', tool_use_id: 'id', agentId: 'child', consent: 'yes', requestMeta: { a: 'b' },
+    command: '\n  git status\n  git diff', paths: ['a', 'b'], mixed: ['a', 1], timeout: 5, nested: { command: 'no' },
+    empty: '  ', [`k${'y'.repeat(64)}`]: 'dropped', file_path: long }),
+  { command: 'git status', paths: 'a b', empty: '', file_path: 'x'.repeat(200) });
 });
 
 test('native answers match regardless of key order', () => {
