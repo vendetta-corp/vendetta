@@ -121,6 +121,11 @@ export class NativeBridge {
     // the newest, and the session's cost; null before the first reading.
     this.usage = null;
     this.usageTicks = 0;
+    // Escape in the terminal ended a turn: Claude drops prompts from Mods,
+    // Muxscope's too, until the person sends input there. Told, never worked
+    // around; the turn Muxscope itself aborted is not one.
+    this.stopped = false;
+    this.aborting = null;
   }
   cleared(id) {
     if (this.named === id) this.namedNext = true;
@@ -251,6 +256,13 @@ export class NativeBridge {
     this.usageTicks = 0;
     try { await this.measured(api, await api.session.usage(), false); } catch {}
   }
+  turnEnded(e) {
+    if (e.reason === 'aborted' && this.aborting !== e.turnId) this.stopped = true;
+    if (this.aborting === e.turnId) this.aborting = null;
+  }
+  inputEntered(e, result) {
+    if (result?.drop === undefined && e.origin === undefined) this.stopped = false;
+  }
   shownState() {
     if (this.suspended) return 'unknown';
     if (this.question()) return 'input';
@@ -277,7 +289,7 @@ export class NativeBridge {
     const question = this.question();
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state: this.shownState(),
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
-      tools: this.suspended ? [] : this.subagentTools(), usage: this.usage };
+      tools: this.suspended ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped };
   }
   async post(api, socket, path, body) {
     const response = await api.http.fetch(`http://localhost/${path}`, {
@@ -431,6 +443,7 @@ export class NativeBridge {
     try {
       const result = await api.prompt.submit({ text: command.text, asUser: true });
       status = typeof result?.drop === 'string' ? 'rejected' : typeof result?.text === 'string' ? 'accepted' : 'uncertain';
+      if (status === 'accepted') this.stopped = false;
       if (status === 'rejected' && before.epoch === this.epoch && before.activity === this.activity &&
           this.activePrompts === 0 && this.tools.size === 0 && !this.suspended) this.state = before.state;
     } catch { this.state = 'unknown'; }
@@ -462,6 +475,7 @@ export class NativeBridge {
         status = await ended ? 'accepted' : 'uncertain';
         timer.cancel();
       } else {
+        this.aborting = turnId;
         await api.turn.abort({ turnId });
         status = 'accepted';
       }

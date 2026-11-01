@@ -32,6 +32,10 @@ pub(crate) struct Inspection {
     /// The bridge queues text prompts itself (omp and OpenCode).
     #[serde(default)]
     pub text_supported: bool,
+    /// Claude drops the bridge's prompts after Escape in the terminal until
+    /// someone types there.
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 // Native plans remain memory-only, including their serializable transport form.
@@ -121,6 +125,8 @@ struct Response {
     tools: Option<Vec<ToolCall>>,
     #[serde(default)]
     usage: Option<crate::claude_bridge::Usage>,
+    #[serde(default)]
+    stopped: bool,
     #[serde(default)]
     config: Option<std::path::PathBuf>,
 }
@@ -449,6 +455,7 @@ impl Client {
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             text_supported: response.text_supported,
+            stopped: response.stopped,
         }))
     }
 

@@ -190,6 +190,8 @@ messaging is explicitly configured.
   that started them ended included, the session reads running and still takes
   prompts as its idle main loop does; their calls in flight join its tool
   calls, as a shown line only. Claude's own forks never count.
+  After Escape in its terminal Claude drops the Mod's prompts until someone
+  types there; Muxscope refuses with that reason and never works around it.
   A live session's cost and its account's limits come from its Mod's reading
   of what Claude's status line shows, figures only.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
@@ -439,7 +441,8 @@ session's agent_info shows its cost mid-turn and the limits its synthetic
 subscription's responses reported.
 Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
 turn is interrupted while its model answers and while its tool runs (the command
-stops, as with Escape), and the session takes its next prompt.
+stops, as with Escape), and the session takes its next prompt; and after Escape in
+its terminal, a prompt is refused as Claude holds it, then runs once one is typed there.
 Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the rendered
 status bar on isolated servers without requiring a desktop.
 Chooser tests run an owned worker (`tests/owned_worker.py`) on their isolated
