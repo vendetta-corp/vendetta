@@ -4,7 +4,7 @@
 
 ![A tmux status bar with agent titles and status icons in its tabs](images/tabs.png)
 
-These are plugins of the notification worker (`muxscope notify start`). They follow
+These are [plugins](plugins.md) of the notification worker (`muxscope notify start`). They follow
 the tmux server in `[master] socket`, or tmux's default server.
 
 ## Kitty HUD (Hyprland)

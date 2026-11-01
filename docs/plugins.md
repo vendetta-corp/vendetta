@@ -1,0 +1,311 @@
+# Plugins
+
+A plugin is a separate program that the [worker](notifications.md) starts, keeps
+running, and stops with itself. It can be written in any language. It reaches
+Muxscope only through the worker's private control socket, where it reads what
+agents are doing and asks the worker to act. The worker makes every check, so a
+plugin can ask but never decide.
+
+## Plugins that ship with Muxscope
+
+| Plugin | What it does | Turn it on with | Guide |
+|---|---|---|---|
+| `messaging` | Telegram, Discord, and the endpoint the iPhone and web apps connect to | `[plugins.messaging]` and a `telegram`, `discord`, or `app` table | [Messaging](messaging.md), [apps](apps.md) |
+| `hud` | Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Muxscope app | `[plugins.hud]` | [Desktop HUD](hud.md#desktop-hud) |
+| `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `muxscope hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
+| `tabs` | Agent titles and status icons in tmux tabs | `[plugins.tabs]`, then `muxscope tabs start` | [Tab labels](hud.md#agent-titles-in-tmux-tabs) |
+| `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]` and a shortcut that runs `muxscope-dictation toggle` | [Dictation](voice.md#dictation) |
+
+`./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
+and gtk4-layer-shell are installed.
+
+Two more programs in `plugins/` belong to dictation, and the worker does not supervise
+them: `muxscope-dictation-hyprland`, which the dictation plugin starts for each
+session, and [the macOS app](../plugins/dictation-macos/README.md), which you start
+yourself.
+
+Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
+different thing: they run inside an agent to report its status. See
+[Install](install.md#provider-integrations).
+
+## Turning one on
+
+Each plugin is a table in `~/.config/muxscope/config.toml`:
+
+```toml
+[plugins.tabs]            # enough for a plugin that ships with Muxscope
+
+[plugins.alert-log]
+command = ["/home/you/bin/alert-log", "--verbose"]  # argv, not a shell line
+enabled = true            # the default; false keeps the table but does not run it
+path = "~/alerts.log"     # every other key belongs to the plugin
+```
+
+Names start with a lowercase letter and hold lowercase letters, digits, and hyphens, up
+to 64 characters. `command` is required for a plugin Muxscope does not ship.
+
+The worker reads the config when it starts, so restart it after a change (through
+`systemctl --user` if a service manager runs it), then check the plugin's state:
+
+```sh
+muxscope notify stop; muxscope notify start
+muxscope notify status
+```
+
+| State | Meaning |
+|---|---|
+| `starting` | It has not reported yet. |
+| `running` | It reported that it is ready. |
+| `unavailable` | It exited and is waiting to restart, could not start, or reported this itself. |
+
+A plugin's stderr goes to the worker's log,
+`~/.local/state/muxscope/notifications/worker.log`, which each `notify start` empties,
+or to the journal under a service manager.
+
+Plugins run as you, with your permissions and no sandbox. Enable only programs you
+trust.
+
+## Do you need a plugin?
+
+Often something smaller will do:
+
+| To | Use |
+|---|---|
+| Show your own data in the HUD | A [command section](hud-sections.md): a program that prints JSON |
+| Support dictation on another desktop | A [dictation frontend](voice.md#other-desktops) |
+| Let an agent see and drive other agents | [MCP](master.md) |
+| Run a prompt later or on a schedule | [`muxscope schedule`](scheduling.md) |
+| Sound an alert on your apps from a script | [`muxscope alert`](apps.md) |
+
+Write a plugin for something that should keep running with the worker and react to
+your agents, such as a new chat platform or a status light.
+
+## Write one
+
+This plugin writes a line to a file for each alert. It needs Python 3.11 or newer and
+nothing else. Save it as `alert-log.py`:
+
+```python
+#!/usr/bin/env python3
+"""A Muxscope plugin that writes a line to a file for each alert."""
+import json, os, socket, sys, threading, tomllib
+
+# The worker names its config file; this table is the plugin's own to read.
+with open(os.environ["MUXSCOPE_CONFIG"], "rb") as file:
+    settings = tomllib.load(file)["plugins"]["alert-log"]
+path = os.path.expanduser(settings["path"])
+
+
+# The worker holds the other end of stdin. End of file means it is gone.
+def exit_with_worker():
+    sys.stdin.read()
+    os._exit(0)
+
+
+threading.Thread(target=exit_with_worker, daemon=True).start()
+
+control = socket.socket(socket.AF_UNIX)
+control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+stream = control.makefile(encoding="utf-8")
+last_request = 0
+events = []  # Events that arrived while waiting for a response.
+
+
+def read_frame():
+    line = stream.readline()
+    if not line:
+        sys.exit("The worker closed the connection")
+    return json.loads(line)
+
+
+def call(method, params=None):
+    global last_request
+    last_request += 1
+    request = {"type": "request", "id": last_request, "method": method, "params": params or {}}
+    control.sendall(json.dumps(request).encode() + b"\n")
+    while True:
+        frame = read_frame()
+        if frame["type"] == "event":
+            events.append(frame["event"])
+        elif "error" in frame:
+            sys.exit(f"{method}: {frame['error']}")
+        else:
+            return frame.get("result")
+
+
+def alerts():
+    return call("notifications")["notifications"]  # Newest first.
+
+
+call("hello", {"plugin": "alert-log", "protocol": 1})
+call("subscribe", {"topics": ["notifications"]})  # Before the first read, so nothing slips by.
+seen = max((alert["id"] for alert in alerts()), default=0)  # Earlier alerts stay unlogged.
+call("report_health", {"state": "running"})
+
+while True:
+    if not events:
+        read_frame()  # Blocks until the next event, which says only that something changed.
+    events.clear()
+    for alert in reversed(alerts()):
+        if alert["id"] > seen:
+            seen = alert["id"]
+            with open(path, "a") as log:
+                print(alert["at_ms"], alert["agent"], alert["event"], file=log)
+```
+
+Try it on a throwaway worker, which leaves your own setup alone. In a new shell, from
+the file's folder:
+
+```sh
+root=$(mktemp -d)
+mkdir -p "$root/config/muxscope" "$root/state" "$root/run"
+cat > "$root/config/muxscope/config.toml" <<EOF
+[master]
+socket = "$root/tmux.sock"
+
+[plugins.alert-log]
+command = ["python3", "$PWD/alert-log.py"]
+path = "$root/alerts.log"
+EOF
+export XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/run"
+
+muxscope notify start
+sleep 2
+muxscope notify status   # plugins: alert-log=running
+muxscope notify test
+sleep 1
+cat "$root/alerts.log"   # 1793... Muxscope test
+muxscope notify stop
+```
+
+To keep it, add the `[plugins.alert-log]` table to your own config and restart your
+worker.
+
+A throwaway worker still lists agents you run outside tmux, since it finds agents among
+your processes. Read them if you like, but test anything that sends input against an
+agent you started for the test. [tests/plugin_supervision.py](../tests/plugin_supervision.py)
+runs this example, and is a starting point for a test of your own.
+
+## What the worker does
+
+- **Starts it** with the `command` argv, and no shell parsing, once for each enabled
+  plugin. Write logs to stderr, since `notify start` discards stdout. The working
+  directory is whatever the worker's was, so don't rely on it.
+- **Gives it** `MUXSCOPE_CONTROL_SOCKET`, the socket to connect to; `MUXSCOPE_CONFIG`,
+  the config file it loaded; and stdin, a pipe that stays open for as long as the worker
+  lives.
+- **Trusts it** by pid and start time, as the kernel reports them for the connection.
+  The `plugin` name in `hello` is only a label. Only the exact process the worker
+  started is *supervised*: a wrapper script must `exec` the plugin, because a child it
+  forks is not.
+- **Restarts it** when it exits: after 1 second, doubling up to 60, and back to 1 second
+  once it has stayed up for a minute.
+- **Stops it** by closing stdin and sending SIGTERM, then SIGKILL after 20 seconds. If
+  the worker dies no signal comes, only stdin and the connection closing, so exit on
+  end of file.
+
+## What a plugin can call
+
+| Caller | Can call |
+|---|---|
+| Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
+| Supervised plugins and your chooser | The overview, the board, live terminal screens, schedule snapshots, confirmed deletions, Personal Hub tasks |
+| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, hub reminders |
+
+Being supervised keeps other clients from these methods by accident. It is not a
+security boundary, since anything running as you can do what you can.
+[The protocol](protocol.md) has every method and event.
+
+## Rules for a plugin
+
+Muxscope's own plugins follow these.
+
+- **Subscribe, then read.** Events say what changed, never the new data. Subscribe
+  before your first read and reread on each event; `resync` means events were lost, so
+  reread everything.
+- **Start from a baseline.** A plugin restarts whenever the worker does. Treat what
+  exists when it starts as already handled, and never replay it.
+- **Never repeat an uncertain request.** If the connection ends or times out after you
+  wrote a request, the worker may have acted, and a retry could send a prompt twice.
+  Report it instead. An error response is a definite answer; these are not.
+- **Tie handles to their connection.** An `id` from `list_agents` works only on the
+  connection that listed it. To recognize an agent across restarts, use its
+  `conversation_key`.
+- **Give slow calls their own connection.** A connection answers one request at a time,
+  so `wait_for_agent` or `transcribe` would hold up everything behind it.
+- **Exit instead of hanging.** Put a limit on anything that can block, and exit when
+  stuck or when the connection ends, so the worker restarts you.
+- **Treat agent text as untrusted.** Transcripts and terminal screens can contain
+  anything. Never run them, or render them as markup.
+- **Leave decisions to the person.** No method answers a provider's permission dialog.
+  `close_agent` and `delete_history` act at once, so show what they will do and get
+  confirmation first.
+- **Keep what agents say private.** Alerts and transcripts hold your agents' words. Keep
+  them out of logs and files unless that is the plugin's job, as the example does by
+  writing only who and what.
+
+## Writing one in Rust
+
+`muxscope-protocol` has the client and the wire types, and `muxscope-ui-common` adds
+the rest of what a plugin's main loop needs. They are not on crates.io, so depend on a
+checkout:
+
+```toml
+[dependencies]
+anyhow = "1"
+muxscope-protocol = { path = "../muxscope/crates/protocol" }
+muxscope-ui-common = { path = "../muxscope/crates/ui-common" }
+```
+
+```rust
+use anyhow::{Result, ensure};
+use muxscope_protocol::{Heartbeat, State, exit_on_panic};
+use muxscope_ui_common::plugin::{Feed, terminating, watch_termination};
+use std::time::Duration;
+
+fn main() -> Result<()> {
+    exit_on_panic();
+    watch_termination()?;
+    // Connects, subscribes to agent changes, and reports `running`.
+    let mut feed = Feed::connect("agent-count")?;
+    // Exits the process if the loop stops beating, so the worker restarts it.
+    let heartbeat = Heartbeat::new("agent-count", Duration::from_secs(120));
+    while !terminating() {
+        heartbeat.beat();
+        feed.wait(Duration::from_millis(200))?;
+        ensure!(!feed.closed(), "The worker closed the connection");
+        if feed.dirty() {
+            let agents = feed.agents()?;
+            let running = agents.iter().filter(|agent| agent.state == State::Running).count();
+            eprintln!("{running} of {} agents running", agents.len());
+        }
+    }
+    Ok(())
+}
+```
+
+For other methods, `muxscope_protocol::Client` has `call`, `call_timeout`, `subscribe`,
+and `next_event`, and `uncertain(&error)` tells you when a request must not be repeated.
+`muxscope_ui_common::plugin::load_config` parses the config file the worker named.
+[plugins/tabs](../plugins/tabs/src/main.rs) is the smallest real plugin to read.
+
+## Troubleshooting
+
+| What you see | Why |
+|---|---|
+| Stuck on `starting` | It never called `report_health`, or a wrapper forked it instead of using `exec`. |
+| `report_health is only available to supervised plugins` | The process that connected is not the one the worker started: `exec` it, or run it from the worker rather than by hand. |
+| `unavailable` | It exited. The worker's log says why. |
+| The connection closes right after `hello` | The directory of the tmux socket does not exist, as when tmux has never run. Start tmux once, or set `[master] socket` to a path in a folder that exists. |
+| The connection closes with no response | A malformed frame, a field the protocol does not have, or an unknown `subscribe` topic. |
+| `muxscope` refuses the config | A bad plugin name, an empty `command`, or no `command` for a plugin Muxscope does not ship. |
+
+## Adding one to Muxscope
+
+1. Put the crate in `plugins/<name>`, with a binary named `muxscope-<name>`. Add it to
+   `default-members` in `Cargo.toml` unless it needs system libraries.
+2. Add the name to `BUILTIN` in `src/plugins.rs`, so that it needs no `command`.
+3. Install the binary from `install.sh`.
+4. Have its config reject unknown keys while accepting `command` and `enabled`, as
+   [the tabs plugin's](../plugins/tabs/src/config.rs) does.
+5. Test it on owned state, and add it to this page and `config.example.toml`.
