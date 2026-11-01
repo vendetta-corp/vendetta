@@ -235,7 +235,7 @@ if provider == 'claude':
         while True:
             sequence += 1
             body = json.dumps(dict(v=1, seq=sequence, session_id='fixture-claude', cwd=os.getcwd(), state='idle',
-                                   can_submit=True, question=None, todos=None, todos_supported=False)).encode()
+                                   can_submit=True, question=None, todos=None, todos_supported=False, tools=[])).encode()
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                     connection.settimeout(2)
