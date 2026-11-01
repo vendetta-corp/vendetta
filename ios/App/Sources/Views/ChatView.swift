@@ -1536,14 +1536,27 @@ struct FindBar: View {
 
 /// What a chat's agent records about itself: its model and reasoning effort,
 /// how much of its context window is in use, the session's tokens, and plan
-/// limits, each read from the agent's own files.
+/// limits, each read from the agent's own files. While it shows it reads them
+/// again every 10 seconds, as the board does its canvas, and on returning to
+/// the app; its title says when the figures shown were read.
 struct AgentInfoSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     let topic: String
     @State private var info: AgentInfo?
     @State private var failure: String?
-    @State private var loading = false
+    /// When the figures shown arrived.
+    @State private var readAt: Date?
+    /// The last read failed, so the figures shown are older than it.
+    @State private var stale = false
+    /// The read that is out, which another joins rather than doubles.
+    @State private var reading: Task<Void, Never>?
+    /// The owner asked for the read that is out: it shows, and its failure says so.
+    @State private var asked = false
+
+    static let rereadNanoseconds: UInt64 = 10_000_000_000
 
     var body: some View {
         NavigationStack {
@@ -1557,30 +1570,103 @@ struct AgentInfoSheet: View {
                     ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
                 }
             }
+            // Below the bar, clear of its buttons; the app's own toasts are under this sheet.
+            .overlay(alignment: .top) { ToastView() }
             .navigationTitle(model.state.displayName(topic))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) { title }
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
-                        .disabled(loading)
-                        .accessibilityLabel("Refresh")
+                    // A tap while a read is out waits for that read.
+                    Button {
+                        Haptics.select()
+                        Task { await read(asked: true) }
+                    } label: {
+                        if asked {
+                            Spinner(color: .app).frame(width: 15, height: 15)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .accessibilityLabel(asked ? "Refreshing" : "Refresh")
+                    .accessibilityIdentifier("usage-refresh")
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .refreshable { await load() }
-            .task { await load() }
+            .refreshable { await read(asked: true) }
+            // At once, then every 10 seconds while the sheet shows and the app is
+            // active; again on coming back to the app or back online.
+            .task(id: scenePhase == .active && model.link == .online) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    await read(asked: false)
+                    try? await Task.sleep(nanoseconds: Self.rereadNanoseconds)
+                }
+            }
         }
     }
 
-    private func load() async {
-        loading = true
-        defer { loading = false }
-        switch await model.agentInfo(topic: topic) {
+    /// The agent's name, and when its figures were read or that they are being read again.
+    private var title: some View {
+        VStack(spacing: 0) {
+            Text(model.state.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+            if !typeSize.isAccessibilitySize {
+                Group {
+                    if asked && info != nil {
+                        Text("Refreshing…")
+                    } else if let readAt {
+                        let time = readAt.formatted(.dateTime.hour().minute().second())
+                        Text(stale ? "Not updated since \(time)" : "Updated \(time)").monospacedDigit()
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .contentTransition(.numericText())
+                .accessibilityIdentifier("usage-updated")
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Reads the agent's figures, or waits for the read already out. A failed
+    /// read keeps the figures shown and the title says since when; one the owner
+    /// asked for also shows for at least a moment, and its failure is a toast.
+    private func read(asked: Bool) async {
+        let tapped = Date()
+        if asked { self.asked = true }
+        if let reading {
+            await reading.value
+        } else {
+            let task = Task { await fetch() }
+            reading = task
+            await task.value
+            reading = nil
+        }
+        guard asked else { return }
+        let left = 0.4 - Date().timeIntervalSince(tapped)
+        if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+        self.asked = false
+    }
+
+    private func fetch() async {
+        let result = await model.agentInfo(topic: topic)
+        switch result {
         case .success(let value):
             info = value
             failure = nil
+            readAt = Date()
+            stale = false
         case .failure(let error):
-            if info == nil { failure = error.message } else { model.toast = .init(text: error.message, isError: true) }
+            if info == nil {
+                failure = error.message
+                return
+            }
+            stale = true
+            if asked {
+                Haptics.error()
+                model.toast = .init(text: error.message, isError: true)
+            }
         }
     }
 
