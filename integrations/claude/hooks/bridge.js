@@ -121,6 +121,8 @@ export class NativeBridge {
     // the newest, and the session's cost; null before the first reading.
     this.usage = null;
     this.usageTicks = 0;
+    // When the session last had a response: its limits are as of then.
+    this.respondedAt = null;
     // Escape in the terminal ended a turn: Claude drops prompts from Mods,
     // Muxscope's too, until the person sends input there. Told, never worked
     // around; the turn Muxscope itself aborted is not one.
@@ -237,9 +239,10 @@ export class NativeBridge {
     const last = this.lastCall;
     return last && this.working.has(last.agent) ? [{ tool: last.tool, input: last.input, done: true }] : [];
   }
-  // A measurement follows each main-loop turn and any limit's move, so its
-  // windows are the newest reading; a heartbeat's read takes them as new only
-  // when they moved since an earlier one. True when the reading changed.
+  // Claude reads the limits from each response. A measurement follows each
+  // main-loop turn and any limit's move, so its windows are as of now; other
+  // reads are as of the last response seen, or now when they moved since an
+  // earlier read. True when the reading changed.
   async measured(api, usage, fresh) {
     const { limits, cost_usd } = shownUsage(usage);
     const before = this.usage;
@@ -248,8 +251,15 @@ export class NativeBridge {
     if (limits.length && (fresh || (moved && before))) {
       try { at = Math.floor(await api.clock.now()); } catch { at = null; }
     }
+    if (limits.length && this.respondedAt !== null && !(at >= this.respondedAt)) at = this.respondedAt;
     this.usage = { limits, limits_at_ms: Number.isFinite(at) && at >= 0 ? at : null, cost_usd };
     return moved || this.usage.limits_at_ms !== (before?.limits_at_ms ?? null) || cost_usd !== (before?.cost_usd ?? null);
+  }
+  // A response arrived: its limits are the newest, read at once.
+  async responded(api) {
+    try { this.respondedAt = Math.floor(await api.clock.now()); } catch { return; }
+    this.usageTicks = 0;
+    try { if (await this.measured(api, await api.session.usage(), false)) await this.publish(api); } catch {}
   }
   async readUsage(api) {
     if (++this.usageTicks < USAGE_TICKS && this.usage) return;

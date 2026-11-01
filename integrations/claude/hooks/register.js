@@ -198,7 +198,9 @@ export const register = on => {
   // An interrupted turn ends at its next step, with no request sent.
   on('turn.step', async function* ($, e, next) {
     if (bridge.interruptsStep(e)) return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null };
-    return yield* next(e);
+    const result = yield* next(e);
+    void bridge.responded(nativeApi($));
+    return result;
   });
 
   // Registration order is nesting order in 2.1.296: this generic observer is

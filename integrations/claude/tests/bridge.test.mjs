@@ -822,6 +822,27 @@ test('Escape in the terminal stands until the person types; Muxscope\'s own abor
   assert.equal(bridge.stopped, false);
 });
 
+test('usage: limits Claude had before the Mod loaded are as of the next response, not unknown', async () => {
+  const bridge = new NativeBridge();
+  let now = 1000;
+  const usage = { rateLimits: [{ kind: 'seven_day', percentUsed: 63 }], cost: { usd: 1 } };
+  const api = { clock: { now: async () => now }, session: { usage: async () => usage } };
+  // Loaded after earlier responses: the windows are of an unknown time.
+  await bridge.readUsage(api);
+  assert.equal(bridge.usage.limits_at_ms, null);
+  // A response arrives, the windows unchanged: they are as of it.
+  now = 2000;
+  await bridge.responded(api);
+  assert.equal(bridge.usage.limits_at_ms, 2000);
+  // Later reads keep that time until the next response.
+  now = 3000;
+  for (let tick = 0; tick < 10; tick++) await bridge.readUsage(api);
+  assert.equal(bridge.usage.limits_at_ms, 2000);
+  now = 4000;
+  await bridge.responded(api);
+  assert.equal(bridge.usage.limits_at_ms, 4000);
+});
+
 test('a measurement reaches the helper with the snapshot', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   harness.$.clock.now = async () => 5000;
