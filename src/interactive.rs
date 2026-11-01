@@ -119,6 +119,10 @@ struct Response {
     commands: Option<Vec<Reported>>,
     #[serde(default)]
     tools: Option<Vec<ToolCall>>,
+    #[serde(default)]
+    usage: Option<crate::claude_bridge::Usage>,
+    #[serde(default)]
+    config: Option<std::path::PathBuf>,
 }
 
 fn deserialize_todos<'de, D: serde::Deserializer<'de>>(
@@ -141,6 +145,7 @@ enum Operation<'a> {
     Inspect,
     Todos,
     Tools,
+    Usage,
     Commands,
     Submit {
         text: &'a str,
@@ -241,6 +246,30 @@ pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<Tod
 
 /// The calls a Claude session's subagents have in flight, as shown, or with
 /// none open the newest one, done. Read-only.
+/// A Claude session's reading of its account's limits and its cost, with the
+/// Claude configuration whose account it is; none before the Mod read one.
+pub(crate) fn read_usage(
+    agent: &Agent,
+    start: &str,
+) -> Result<Option<(crate::claude_bridge::Usage, Option<std::path::PathBuf>)>> {
+    if agent.provider != Provider::Claude {
+        return Ok(None);
+    }
+    let client = Client::new(agent, start, directory()?)?;
+    let Some(response) = client.exchange(Operation::Usage)? else {
+        return Ok(None);
+    };
+    ensure!(
+        response.submitted.is_none() && response.question.is_none(),
+        "Unexpected native usage acknowledgement"
+    );
+    let Some(usage) = response.usage else {
+        return Ok(None);
+    };
+    ensure!(usage.valid(), "Invalid native usage");
+    Ok(Some((usage, response.config)))
+}
+
 pub(crate) fn read_tools(agent: &Agent, start: &str) -> Result<Vec<ToolCall>> {
     if agent.provider != Provider::Claude {
         return Ok(Vec::new());

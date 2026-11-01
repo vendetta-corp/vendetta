@@ -7,10 +7,14 @@ import { Continuation, isContinuation } from './continuation.js';
 // these explicitly declared operations, never the native SDK object.
 function nativeApi($) {
   return {
-    session: { id: () => $.session.id(), cwd: () => $.session.cwd(), turns: () => $.session.turns() },
+    session: {
+      id: () => $.session.id(), cwd: () => $.session.cwd(), turns: () => $.session.turns(),
+      usage: () => $.session.usage(),
+    },
     http: { fetch: (url, init) => $.http.fetch(url, init) },
     process: { spawn: request => $.process.spawn(request) },
     clock: {
+      now: () => $.clock.now(),
       every: (ms, callback) => $.clock.every(ms, callback),
       after: (ms, callback) => $.clock.after(ms, callback),
     },
@@ -172,6 +176,14 @@ export const register = on => {
     if (e.traits.includes('bare') || e.traits.includes('teammate') ||
         result.sections.some(section => section.id === 'muxscope:owner')) return result;
     return { sections: [...result.sections, { id: 'muxscope:owner', text: OWNER_NOTE, scope: 'session' }] };
+  });
+
+  // Observed: what the status line reads, after each turn and as a limit moves.
+  on('session.measure', async ($, e, next) => {
+    const result = await next(e);
+    const api = nativeApi($);
+    if (await bridge.measured(api, e, true)) void bridge.publish(api);
+    return result;
   });
 
   on('classic.StopFailure', async ($, e, next) => {

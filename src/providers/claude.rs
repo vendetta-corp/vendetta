@@ -811,6 +811,39 @@ fn account(config: &Path) -> Option<Account> {
     Some(Account { plan, limits })
 }
 
+/// The limits a live session's Mod read as Claude's last response reported
+/// them, as the cached ones read: a window already reset is left out.
+pub(crate) fn live_limits(usage: &crate::claude_bridge::Usage) -> Vec<Limit> {
+    let now = chrono::Utc::now().timestamp_millis();
+    usage
+        .limits
+        .iter()
+        .filter_map(|limit| {
+            let resets = limit
+                .resets_at
+                .as_deref()
+                .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+                .map(|stamp| stamp.timestamp_millis());
+            if resets.is_some_and(|resets| resets <= now) {
+                return None;
+            }
+            let minutes = match limit.kind.as_str() {
+                "five_hour" => Some(300),
+                "seven_day" => Some(10080),
+                _ => None,
+            };
+            Some(Limit {
+                name: minutes.map_or_else(|| limit.kind.replace('_', " "), info::window_name),
+                scope: None,
+                used_percent: limit.used_percent,
+                window_minutes: minutes,
+                resets_at_ms: resets,
+                as_of_ms: usage.limits_at_ms,
+            })
+        })
+        .collect()
+}
+
 /// `claude_max` with tier `default_claude_max_20x` is `max 20x`.
 fn plan_name(kind: &str, tier: &str) -> String {
     let kind = kind.strip_prefix("claude_").unwrap_or(kind);
@@ -831,6 +864,39 @@ fn plan_name(kind: &str, tier: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn live_limits_read_as_the_cached_ones_and_leave_out_reset_windows() {
+        let later = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+        let usage: crate::claude_bridge::Usage = serde_json::from_value(serde_json::json!({
+            "limits":[
+                {"kind":"five_hour","used_percent":12.5,"resets_at":later},
+                {"kind":"seven_day","used_percent":60.0,"resets_at":"2020-01-01T00:00:00Z"},
+                {"kind":"spend_limit","used_percent":101.0,"resets_at":null},
+            ],
+            "limits_at_ms":1793556969290_i64,"cost_usd":null,
+        }))
+        .unwrap();
+        let limits = live_limits(&usage);
+        let shown: Vec<_> = limits
+            .iter()
+            .map(|limit| {
+                (
+                    limit.name.as_str(),
+                    limit.used_percent,
+                    limit.window_minutes,
+                    limit.as_of_ms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("5-hour", 12.5, Some(300), Some(1793556969290)),
+                ("spend limit", 101.0, None, Some(1793556969290)),
+            ]
+        );
+        assert!(limits[0].resets_at_ms.is_some() && limits[1].resets_at_ms.is_none());
+    }
     #[test]
     fn plans_read_as_claude_code_names_them() {
         assert_eq!(plan_name("claude_max", "default_claude_max_20x"), "max 20x");

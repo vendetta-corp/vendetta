@@ -190,6 +190,8 @@ messaging is explicitly configured.
   that started them ended included, the session reads running and still takes
   prompts as its idle main loop does; their calls in flight join its tool
   calls, as a shown line only. Claude's own forks never count.
+  A live session's cost and its account's limits come from its Mod's reading
+  of what Claude's status line shows, figures only.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
   tool result exactly once, and fall back to Claude's own queue at turn end or reload.
   Commands expire without replay; reloads, session changes, and process replacement
@@ -432,6 +434,9 @@ reads as an approval that refuses Muxscope input, and idle once declined in the 
 and `python3 tests/claude_background.py`, which checks a session waiting on a background
 subagent reads running with the subagent's command among its calls, runs a prompt sent
 meanwhile, and reads idle once the subagent's report has run.
+Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
+session's agent_info shows its cost mid-turn and the limits its synthetic
+subscription's responses reported.
 Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
 turn is interrupted while its model answers and while its tool runs (the command
 stops, as with Escape), and the session takes its next prompt.

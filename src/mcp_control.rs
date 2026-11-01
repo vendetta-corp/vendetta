@@ -771,6 +771,53 @@ impl Control {
     }
 
     /// The agent and the pane that shows it, if any.
+    /// A live Claude session's own cost, and its account's limits as the newest
+    /// reading of any of the account's live sessions has them, when newer than
+    /// what Claude Code cached on disk: each Mod reads them from every response,
+    /// Claude Code refreshes its cache only now and then. Best effort.
+    fn live_usage(&mut self, id: &str, info: &mut crate::providers::info::Info) {
+        let Ok((_, agent)) = self.resolve(id) else {
+            return;
+        };
+        let Some(start) = self.agents.get(id).map(|identity| identity.start.clone()) else {
+            return;
+        };
+        let Ok(Some((own, config))) = crate::interactive::read_usage(&agent, &start) else {
+            return;
+        };
+        if let (Some(session), Some(cost)) = (info.session.as_mut(), own.cost_usd) {
+            session.cost_usd = Some(cost);
+        }
+        let mut newest = Some(own).filter(|usage| !usage.limits.is_empty());
+        if let Some(config) = config
+            && let Ok((server, panes)) = self.snapshot()
+        {
+            let others = panes
+                .iter()
+                .filter(|pane| !pane.dead)
+                .flat_map(|pane| pane.agents.iter().map(move |other| (Some(pane), other)))
+                .chain(self.unplaced.iter().map(|found| (None, &found.agent)))
+                .filter(|(_, other)| other.provider == Provider::Claude && other.pid != agent.pid);
+            for (pane, other) in others {
+                let start = Self::identity(&server, pane, other).start;
+                if let Ok(Some((usage, Some(theirs)))) =
+                    crate::interactive::read_usage(other, &start)
+                    && theirs == config
+                    && !usage.limits.is_empty()
+                    && usage.limits_at_ms > newest.as_ref().and_then(|newest| newest.limits_at_ms)
+                {
+                    newest = Some(usage);
+                }
+            }
+        }
+        let cached = info.limits.iter().filter_map(|limit| limit.as_of_ms).max();
+        if let Some(newest) =
+            newest.filter(|newest| newest.limits_at_ms > cached || info.limits.is_empty())
+        {
+            info.limits = crate::providers::claude::live_limits(&newest);
+        }
+    }
+
     fn resolve(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
         let expected = self
             .agents
@@ -2503,10 +2550,15 @@ impl Control {
                         }
                         _ => bail!("Give either id or conversation_key"),
                     };
-                let (info, path) =
+                let (mut info, path) =
                     crate::providers::info::read(&provider, &session_id, hint.as_deref())?;
                 if let (Some(id), Some(path)) = (&args.id, path) {
                     self.transcript_paths.insert(id.clone(), path);
+                }
+                if Provider::parse(&provider) == Some(Provider::Claude)
+                    && let Some(id) = &args.id
+                {
+                    self.live_usage(id, &mut info);
                 }
                 let mut value = serde_json::to_value(info)?;
                 value["id"] = json!(args.id);
