@@ -22,7 +22,7 @@ on an ended agent selects it in the history, where Enter restores it.
 
 | Key | Action |
 |---|---|
-| ↑/↓/←/→, hjkl | Select the nearest window that way |
+| ↑/↓/←/→, hjkl | Select the nearest window that way; with nothing below, down goes right, and with nothing above, up goes left |
 | Tab / Shift+Tab | Next / previous frame |
 | Shift+arrows, HJKL | Pan |
 | 0–9, letters | Type the hint on a window to select it; the view stays, and Enter opens it |
