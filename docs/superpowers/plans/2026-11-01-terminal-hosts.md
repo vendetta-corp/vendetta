@@ -83,6 +83,8 @@ Not done:
 - `muxscope-hud-kitty` and `muxscope-tabs` still read tmux directly, so they need it;
   `[plugins.hud]` and `tab_labels` serve Kitty.
 - Previous-agent recency is per host, not merged, since tmux records no times.
+- `tests/tmux_live.py` and `tests/kitty_input.py` need the installed binary and have not run
+  against this build.
 
 ## Phases
 

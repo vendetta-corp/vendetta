@@ -105,35 +105,36 @@ static STARTED: LazyLock<Mutex<HashMap<PathBuf, muxscope_host::rpc::Started>>> =
     LazyLock::new(Mutex::default);
 
 /// This process's tmux host for `socket`; `None` without the program, which
-/// is what a machine with no tmux looks like.
+/// is what a machine with no tmux looks like. A host that will not start is
+/// an error, never a server with no panes.
 #[cfg(not(test))]
-fn tmux_host(socket: &Path) -> Option<Arc<dyn Backend>> {
+fn tmux_host(socket: &Path) -> Result<Option<Arc<dyn Backend>>> {
     let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(host) = started.get_mut(socket) {
         if host.running() {
-            return Some(host.backend());
+            return Ok(Some(host.backend()));
         }
         started.remove(socket);
     }
-    let program = sibling_program("muxscope-host-tmux")?;
-    let path =
-        muxscope_host::rpc::private_socket(&format!("tmux-{:x}", socket_hash(socket))).ok()?;
+    let Some(program) = sibling_program("muxscope-host-tmux") else {
+        return Ok(None);
+    };
+    let path = muxscope_host::rpc::private_socket(&format!("tmux-{:x}", socket_hash(socket)))?;
     let host = muxscope_host::rpc::Started::start(
         &program,
         &[std::ffi::OsStr::new("--socket"), socket.as_os_str()],
         &path,
-    )
-    .ok()?;
+    )?;
     let backend: Arc<dyn Backend> = host.backend();
     started.insert(socket.to_owned(), host);
-    Some(backend)
+    Ok(Some(backend))
 }
 
 #[cfg(test)]
-fn tmux_host(socket: &Path) -> Option<Arc<dyn Backend>> {
-    Some(Arc::new(muxscope_tmux::Tmux {
+fn tmux_host(socket: &Path) -> Result<Option<Arc<dyn Backend>>> {
+    Ok(Some(Arc::new(muxscope_tmux::Tmux {
         socket: socket.to_owned(),
-    }))
+    })))
 }
 
 #[cfg(not(test))]
@@ -218,7 +219,8 @@ impl Hosts {
                 .collect();
             inventory.checked = Some(Instant::now());
         }
-        let mut backends: Vec<Arc<dyn Backend>> = tmux_host(&self.socket).into_iter().collect();
+        let mut backends: Vec<Arc<dyn Backend>> =
+            tmux_host(&self.socket).ok().flatten().into_iter().collect();
         backends.extend(
             inventory
                 .remotes
@@ -649,6 +651,7 @@ impl Host for Hosts {
     }
 
     fn panes(&self) -> Result<Vec<Pane>> {
+        tmux_host(&self.socket).context("The tmux host would not start")?;
         let backends = self.backends();
         let mut panes = Vec::new();
         let mut viewports = Vec::new();
