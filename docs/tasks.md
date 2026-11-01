@@ -1,5 +1,7 @@
 # Tasks and Personal Hub
 
+![The web client's tasks, grouped by project](images/web-tasks.png)
+
 [Personal Hub](https://git.example.com/gngeorgiev/personal-hub), a separate optional
 project, keeps personal tasks in an Obsidian vault. The scheduler worker watches the vault,
 and the Master receives reminders and clarification requests.

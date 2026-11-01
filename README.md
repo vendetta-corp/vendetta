@@ -300,9 +300,9 @@ which the chooser can reach over SSH.
 **Does a Master agent have to run?**
 No. It is optional, and nothing else depends on it.
 
-**Which agent gets a message I send while it's busy?**
-The exact one in that chat, as a normal prompt. Muxscope doesn't interrupt it, and a
-refused message is never replayed later.
+**What happens if I message an agent while it's working?**
+It gets your message as a normal prompt, the same as typing it. Muxscope doesn't interrupt
+the turn, and a refused message is never replayed later.
 
 ## Development
 

@@ -1,5 +1,15 @@
 # iOS and web apps
 
+<p align="center">
+  <img src="images/ios-list.png" width="240" alt="iPhone chat list with Master, projects, and agent states">
+  <img src="images/ios-chat.png" width="240" alt="iPhone chat with an agent's responses and its working bar">
+  <img src="images/ios-question.png" width="240" alt="iPhone question card with a recommended option">
+</p>
+
+![The web client: a transcript of a running agent with its working line and the chat list](images/web-chat.png)
+
+![A question card in the web client, with a recommended option](images/web-question.png)
+
 The iOS app and the web client show Master and each project's agents as chats:
 live state, replies as they stream, questions as native cards, voice notes and
 read-aloud replies, photos and pages, a message queue for after the agent's

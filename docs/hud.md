@@ -1,9 +1,15 @@
 # Floating panels and tab labels
 
+<p align="center"><img src="images/hud.png" width="360" alt="The desktop HUD: agent and notification cards"></p>
+
+![A tmux status bar with agent titles and status icons in its tabs](images/tabs.png)
+
 These are plugins of the notification worker (`muxscope notify start`). They follow
 the tmux server in `[master] socket`, or tmux's default server.
 
 ## Kitty HUD (Hyprland)
+
+<img align="right" width="420" src="images/hud-kitty.png" alt="The Kitty panel's agent list">
 
 A small non-focusable panel in the top-right corner of your active terminal lists
 running agents first, then recent ones. It hides while the chooser is open, when
@@ -41,7 +47,7 @@ runs.
 Cards stack in one column in the top-right corner of the focused monitor, above
 normal windows (`layer = "overlay"` also covers fullscreen ones), in Noctalia's
 colors. Each card is a section: **agents**, running
-first, your [Personal Hub](tasks.md#personal-hub) **to-dos**, overdue first, the worker's
+first, your [Personal Hub](tasks.md) **to-dos**, overdue first, the worker's
 **notifications**, and anything a program of yours prints. A notification names the
 project and the agent in bold, says what happened, and shows what the agent said or
 asks, its Markdown formatted, up to a few lines; click it to open that agent. It shows in its card for a few

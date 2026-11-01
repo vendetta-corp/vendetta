@@ -1,5 +1,7 @@
 # Overview
 
+![The overview in the terminal: project frames with live agent terminals, launch lines, a minimap, and a side panel](images/overview.png)
+
 The overview shows every agent's terminal at once. Press **w** in the chooser,
 or **Alt+w** in tmux to open it in a popup. It opens with every window in view.
 
@@ -58,6 +60,10 @@ deletes an ended conversation. A compact terminal shows that list alone, with
 running and ready agents too.
 
 ## In the apps
+
+![The web client's overview board](images/web-board.png)
+
+<p align="center"><img src="images/ios-board.png" width="280" alt="The overview board on an iPhone"></p>
 
 The web client shows the same board with no chat open, sharing its layout,
 once its windows are laid out at their chats' heights: each window shows its

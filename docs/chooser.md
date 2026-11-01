@@ -1,5 +1,7 @@
 # The chooser
 
+![The chooser: projects and agents with status icons on the left, activity history below, and a live preview on the right](images/chooser.png)
+
 ## Using the chooser
 
 Press **Alt+s**, or run `muxscope` in any terminal. Agents outside tmux are listed
