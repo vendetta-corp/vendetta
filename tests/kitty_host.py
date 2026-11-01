@@ -379,6 +379,28 @@ def with_tmux(kitty, env, socket, config, temp):
     assert kitty.focused() == client_window
     print('PASS a Kitty viewport opens a tmux agent through its client, with no extra tab')
 
+    # Agents of both hosts together: each names its own, and a schedule still dispatches.
+    rpc = Rpc(socket, env, config)
+    rpc.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
+                               'clientInfo': {'name': 'kitty-host-test', 'version': '1'}})
+    rpc.notify('notifications/initialized')
+    agents = wait_for(lambda: (found := rpc.call('list_agents')['agents']) and
+                      any(a['pane'] == target for a in found) and any(a['pane'].startswith('%k') for a in found) and found,
+                      'Agents of both hosts were not listed')
+    for agent in agents:
+        kind = 'kitty:' if agent['pane'].startswith('%k') else '/'
+        assert agent['server_key'].startswith(kind), agent
+    in_tmux = next(a for a in agents if a['pane'] == target)
+    schedule = [str(BINARY), '--socket', socket, '--config', str(config), 'schedule']
+    subprocess.run([*schedule, 'add', '--id', 'across-hosts', '--cron', '0 0 1 1 *', '--provider', 'codex',
+                    '--session-id', in_tmux['session_id'], '--cwd', '/tmp', '--tmux-session', 'both',
+                    '--prompt', 'scheduled-across-hosts'], env=env, check=True, capture_output=True, timeout=30)
+    ran = subprocess.run([*schedule, 'run-now', '--id', 'across-hosts'], env=env, capture_output=True, text=True, timeout=60)
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    log = Path(env['FIXTURE_LOG'])
+    wait_for(lambda: b'scheduled-across-hosts' in log.read_bytes(), f'The schedule did not arrive: {ran.stdout}')
+    print('PASS agents of both hosts name their own, and a schedule dispatches past them')
+
 
 # Presses keys through Kitty's own key table, as its window system does, in a Kitty
 # with no window to type in. A key nothing takes reaches the window, as a typed one.

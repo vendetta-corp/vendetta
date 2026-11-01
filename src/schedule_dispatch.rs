@@ -705,7 +705,8 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("Transcript header does not match")
+                .contains("Transcript header does not match"),
+            "{error:#}"
         );
         assert!(!socket.exists());
         std::fs::remove_file(saved).unwrap();

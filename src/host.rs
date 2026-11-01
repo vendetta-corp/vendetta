@@ -213,7 +213,10 @@ impl Hosts {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if inventory.checked.is_none_or(|at| at.elapsed() >= DISCOVERY) {
-            inventory.remotes = muxscope_host::rpc::Remote::discover()
+            // A unit test must never reach the hosts the owner is running.
+            inventory.remotes = (!cfg!(test))
+                .then(muxscope_host::rpc::Remote::discover)
+                .unwrap_or_default()
                 .into_iter()
                 .map(|remote| Arc::new(remote) as Arc<dyn Backend>)
                 .collect();

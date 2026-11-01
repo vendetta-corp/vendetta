@@ -25,7 +25,7 @@ pub(crate) use muxscope_protocol::{
 #[derive(Clone, PartialEq, Eq)]
 struct Identity {
     boot: String,
-    /// The tmux server that shows the agent, empty outside tmux.
+    /// The host that shows the agent, empty outside every host.
     server: String,
     pane: String,
     pane_pid: u32,
@@ -556,10 +556,10 @@ impl Control {
         Ok(current)
     }
 
-    fn identity(server: &str, pane: Option<&Pane>, agent: &Agent) -> Identity {
+    fn identity(pane: Option<&Pane>, agent: &Agent) -> Identity {
         Identity {
             boot: muxscope_ui_common::process::boot_id().to_owned(),
-            server: pane.map(|_| server.to_owned()).unwrap_or_default(),
+            server: pane.map(|pane| pane.server.clone()).unwrap_or_default(),
             pane: pane.map(|pane| pane.id.clone()).unwrap_or_default(),
             pane_pid: pane.map_or(0, |pane| pane.pid),
             pane_start: pane
@@ -801,7 +801,7 @@ impl Control {
             crate::providers::claude::merge_limits(&mut info.limits, cached);
         }
         if let Some(config) = config
-            && let Ok((server, panes)) = self.snapshot()
+            && let Ok((_, panes)) = self.snapshot()
         {
             let others = panes
                 .iter()
@@ -810,7 +810,7 @@ impl Control {
                 .chain(self.unplaced.iter().map(|found| (None, &found.agent)))
                 .filter(|(_, other)| other.provider == Provider::Claude && other.pid != agent.pid);
             for (pane, other) in others {
-                let start = Self::identity(&server, pane, other).start;
+                let start = Self::identity(pane, other).start;
                 if let Ok(Some((usage, Some(theirs)))) =
                     crate::interactive::read_usage(other, &start)
                     && theirs == config
@@ -833,7 +833,7 @@ impl Control {
             .get(id)
             .context("Unknown agent handle; call list_agents first")?
             .clone();
-        let (server, panes) = self.snapshot()?;
+        let (_, panes) = self.snapshot()?;
         for pane in panes {
             if pane.dead {
                 continue;
@@ -841,7 +841,7 @@ impl Control {
             if let Some(agent) = pane
                 .agents
                 .iter()
-                .find(|agent| Self::identity(&server, Some(&pane), agent) == expected)
+                .find(|agent| Self::identity(Some(&pane), agent) == expected)
                 .cloned()
             {
                 ensure!(
@@ -854,7 +854,7 @@ impl Control {
         if let Some(found) = self
             .unplaced
             .iter()
-            .find(|found| Self::identity(&server, None, &found.agent) == expected)
+            .find(|found| Self::identity(None, &found.agent) == expected)
         {
             ensure!(
                 !expected.start.is_empty(),
@@ -1620,7 +1620,7 @@ impl Control {
                 .filter(|other| other.server != pane.server || other.id != pane.id),
             &processes,
         )?;
-        let identity = Self::identity(&pane.server, Some(pane), agent);
+        let identity = Self::identity(Some(pane), agent);
         ensure!(
             !identity.start.is_empty() && !identity.pane_start.is_empty(),
             "Master process identity unavailable"
@@ -2209,7 +2209,7 @@ impl Control {
             }
             "list_agents" => {
                 empty(&arguments)?;
-                let (server, panes) = self.snapshot()?;
+                let (_, panes) = self.snapshot()?;
                 let mut agents = Vec::new();
                 let mut seen = std::collections::HashSet::new();
                 // A linked window shows one pane in several sessions.
@@ -2232,7 +2232,7 @@ impl Control {
                         if !seen.insert((pane.server.clone(), pane.id.clone(), agent.pid)) {
                             continue;
                         }
-                        let identity = Self::identity(&server, Some(pane), agent);
+                        let identity = Self::identity(Some(pane), agent);
                         if identity.start.is_empty() || identity.pane_start.is_empty() {
                             continue;
                         }
@@ -2252,7 +2252,7 @@ impl Control {
                     }
                 }
                 for found in std::mem::take(&mut self.unplaced) {
-                    let identity = Self::identity(&server, None, &found.agent);
+                    let identity = Self::identity(None, &found.agent);
                     if identity.start.is_empty() {
                         continue;
                     }
