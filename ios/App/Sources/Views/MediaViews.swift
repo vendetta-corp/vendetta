@@ -7,6 +7,7 @@ import UIKit
 /// ready once its thumbnail of that many pixels is too (see `Thumbnails`).
 struct BlobLoader<Content: View>: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.staticMessages) private var staticMessages
     let blob: Blob
     var thumbnail: Int? = nil
     @ViewBuilder var content: (URL?, Bool) -> Content
@@ -18,7 +19,9 @@ struct BlobLoader<Content: View>: View {
     static var retries: [UInt64] { [0, 1, 3] }
 
     var body: some View {
-        content(url, finished)
+        // Drawn as a picture, as on the board, no task runs first: what the cache has, at once.
+        let cached = staticMessages && url == nil ? model.blobs.url(blob.id) : nil
+        content(url ?? cached, finished || cached != nil)
             .task(id: "\(blob.id) \(model.isOnline)") {
                 if let cached = model.blobs.url(blob.id) {
                     if let thumbnail { _ = await Thumbnails.load(cached, pixels: thumbnail) }
@@ -59,6 +62,7 @@ extension EnvironmentValues {
 /// box, so a long run of photos never takes more room than a few.
 struct ImageGrid: View {
     @Environment(\.chatImages) private var chatImages
+    @Environment(\.staticMessages) private var staticMessages
     let blobs: [Blob]
     @State private var viewing: GalleryStart?
     static let width: CGFloat = 280
@@ -137,9 +141,12 @@ struct ImageGrid: View {
             Color(uiColor: .secondarySystemBackground)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
-                    if let url, let image = Thumbnails.image(url, pixels: Thumbnails.tile) {
+                    // Drawn as a picture, as on the board, only a thumbnail already made: nothing decodes there.
+                    if let url, let image = staticMessages ? Thumbnails.cached(url, pixels: Thumbnails.tile) : Thumbnails.image(url, pixels: Thumbnails.tile) {
                         Image(uiImage: image).resizable().scaledToFill()
                             .transition(.opacity)
+                    } else if staticMessages {
+                        Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
                     } else if finished {
                         Label("Unavailable", systemImage: "photo.badge.exclamationmark")
                             .font(.caption).foregroundStyle(.secondary)
@@ -442,6 +449,7 @@ struct ZoomableImage: UIViewRepresentable {
 
 struct AudioBubble: View {
     @Environment(AudioPlayback.self) private var playback
+    @Environment(\.staticMessages) private var staticMessages
     let blob: Blob
     var owner: Bool
     @ScaledMetric(relativeTo: .body) private var button: CGFloat = 40
@@ -459,7 +467,8 @@ struct AudioBubble: View {
                 } label: {
                     ZStack {
                         Circle().fill(owner ? Color.white : Color.app)
-                        if url == nil && !finished {
+                        // Drawn as a picture, as on the board, never loading: it only shows.
+                        if url == nil && !finished && !staticMessages {
                             ProgressView().controlSize(.small).tint(owner ? .app : .white)
                         } else {
                             Image(systemName: playing ? "pause.fill" : "play.fill")
@@ -538,6 +547,7 @@ struct VoiceWaveform: View {
 }
 
 struct DocumentBubble: View {
+    @Environment(\.staticMessages) private var staticMessages
     let blob: Blob
     @State private var preview: URL?
 
@@ -553,7 +563,7 @@ struct DocumentBubble: View {
                         Text(ByteCountFormatter.string(fromByteCount: Int64(blob.size), countStyle: .file))
                             .font(.caption).opacity(0.7)
                     }
-                    if url == nil && !finished { ProgressView().controlSize(.small) }
+                    if url == nil && !finished && !staticMessages { ProgressView().controlSize(.small) }
                 }
             }
             .buttonStyle(.plain)
