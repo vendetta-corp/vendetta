@@ -46,20 +46,22 @@ with open(log, "ab", buffering=0) as output:
 
 
 class Kitty:
-    def __init__(self, directory, env):
-        self.socket = str(directory / 'k.sock')
-        self.log = open(directory / 'kitty.log', 'wb')
+    def __init__(self, directory, env, name='k', config='NONE', layouts='stack,tall'):
+        self.socket = str(directory / f'{name}.sock')
+        self.log = open(directory / f'{name}.log', 'wb')
         # Detached, so this test's own agent is no ancestor of its fixture agents.
         subprocess.run(
-            ['kitty', '--detach', '--config', 'NONE', '--start-as=hidden', '--listen-on', f'unix:{self.socket}',
+            ['kitty', '--detach', '--config', str(config), '--start-as=hidden', '--listen-on', f'unix:{self.socket}',
              '-o', 'allow_remote_control=socket-only', '-o', 'confirm_os_window_close=0',
-             '-o', 'enabled_layouts=stack,tall', '-o', 'remember_window_size=no',
+             '-o', f'enabled_layouts={layouts}', '-o', 'remember_window_size=no',
              '-o', 'initial_window_width=170c', '-o', 'initial_window_height=45c', 'sleep', '3600'],
             env=env, stdout=self.log, stderr=self.log, check=True, timeout=15)
-        wait_for(lambda: Path(self.socket).exists(), 'Kitty did not listen')
-        with sockets.socket(sockets.AF_UNIX) as stream:
-            stream.connect(self.socket)
-            self.pid = struct.unpack('3i', stream.getsockopt(sockets.SOL_SOCKET, sockets.SO_PEERCRED, 12))[0]
+        def peer():
+            # The socket's file appears a moment before Kitty listens on it.
+            with sockets.socket(sockets.AF_UNIX) as stream, contextlib.suppress(OSError):
+                stream.connect(self.socket)
+                return struct.unpack('3i', stream.getsockopt(sockets.SOL_SOCKET, sockets.SO_PEERCRED, 12))[0]
+        self.pid = wait_for(peer, 'Kitty did not listen')
 
     def run(self, *args, check=True):
         result = subprocess.run(['kitten', '@', '--to', f'unix:{self.socket}', *args],
@@ -81,6 +83,9 @@ class Kitty:
 
     def text(self, window):
         return self.run('get-text', '--match', f'id:{window}')
+
+    def active_tab(self):
+        return next(tab['id'] for tab in self.tabs() if tab['is_active'])
 
     def tab(self, env, *command, cwd='/tmp', title='owned'):
         passed = [f'--env={name}={env[name]}' for name in ('XDG_STATE_HOME', 'FIXTURE_LOG', 'PATH') if name in env]
@@ -343,6 +348,9 @@ def with_tmux(kitty, env, socket, config, temp):
     assert answer == {'popup': 'overlay'}, answer
     overlay = wait_for(lambda: next((w['id'] for w in kitty.windows()
                                      if w['user_vars'].get('muxscope_chooser')), None), 'No overlay opened')
+    # With agents listed, a project with none shows only once Esc asks for every project.
+    wait_for(lambda: 'MUXSCOPE' in kitty.text(overlay), 'The chooser over tmux drew nothing')
+    kitty.run('send-key', '--match', f'id:{overlay}', 'escape')
     wait_for(lambda: 'both' in kitty.text(overlay), 'The chooser over tmux does not list its project')
     kitty.run('send-text', '--match', f'id:{overlay}', 'q')
     wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'Chooser over tmux did not close')
@@ -370,6 +378,165 @@ def with_tmux(kitty, env, socket, config, temp):
     wait_for(lambda: active() == target, 'The tmux client did not switch from its own window')
     assert kitty.focused() == client_window
     print('PASS a Kitty viewport opens a tmux agent through its client, with no extra tab')
+
+
+# Presses keys through Kitty's own key table, as its window system does, in a Kitty
+# with no window to type in. A key nothing takes reaches the window, as a typed one.
+PRESS = '''
+from kittens.tui.handler import result_handler
+from kitty.fast_data_types import KeyEvent
+from kitty.options.utils import parse_shortcut
+
+def main(args):
+    pass
+
+@result_handler(no_ui=True)
+def handle_result(args, answer, target_window_id, boss):
+    for key in args[1:]:
+        parsed = parse_shortcut(key)
+        if not boss.dispatch_possible_special_key(KeyEvent(key=parsed.key, mods=parsed.mods, action=1)):
+            boss.active_window.send_key(key)
+'''
+
+
+def terminal_keys(env, socket, config, short, temp):
+    press_kitten = temp / 'press.py'
+    press_kitten.write_text(PRESS)
+    conf = temp / 'owner-kitty.conf'
+    conf.write_text(muxscope(env, socket, config, 'keys', 'kitty').stdout)
+    kitty = Kitty(short, env, name='t', config=conf, layouts='tall,splits,stack')
+    try:
+        wait_for(lambda: kitty.windows(), 'The keyed Kitty listed nothing')
+        def press(*keys):
+            # One call a key: Kitty's event loop runs between keys, as between real presses.
+            for key in keys:
+                kitty.run('kitten', str(press_kitten), key)
+        first_tab = kitty.active_tab()
+        first_window = kitty.focused()
+        typed = temp / 'typed'
+        # Kitty alone: a tab with an Agents window has Alt+A, so Alt+1 is the first beside it.
+        agents = int(kitty.run('launch', '--type=tab', '--keep-focus', '--var=muxscope_project=site', 'sleep', '600'))
+        catcher = int(kitty.run('launch', '--type=tab', '--keep-focus', 'sh', '-c', f'stty raw -echo; exec cat > {typed}'))
+        wait_for(typed.exists, 'The typing window did not start')
+        wait_for(lambda: subprocess.run(['pgrep', '-f', f'cat$'], capture_output=True).returncode == 0, 'cat did not start')
+        catcher_tab = next(tab['id'] for tab in kitty.tabs() if any(w['id'] == catcher for w in tab['windows']))
+        press('alt+2')
+        wait_for(lambda: kitty.active_tab() == catcher_tab, 'Alt+2 did not count beside the Agents tab')
+        press('alt+1')
+        wait_for(lambda: kitty.active_tab() == first_tab, 'Alt+1 did not reach the first tab')
+        press('alt+9')
+        assert kitty.active_tab() == first_tab, 'A missing tab number moved'
+        press('alt+l')
+        wait_for(lambda: kitty.active_tab() != first_tab, 'Alt+L did not go to the next tab')
+        press('alt+h')
+        wait_for(lambda: kitty.active_tab() == first_tab, 'Alt+H did not go back')
+        print('PASS Kitty alone: Alt+number, Alt+H, and Alt+L move between tabs')
+
+        # The prefix table: splits, panes, repeats, and a tab in this folder.
+        before = len(kitty.windows())
+        press('ctrl+a', 'minus')
+        wait_for(lambda: len(kitty.windows()) == before + 1, 'Prefix - did not split')
+        tab = next(tab for tab in kitty.tabs() if tab['id'] == first_tab)
+        assert tab['layout'] == 'splits', tab['layout']
+        lower = kitty.focused()
+        assert lower != first_window
+        press('alt+shift+k')
+        wait_for(lambda: kitty.focused() == first_window, 'Alt+Shift+K did not go up')
+        press('ctrl+a', 'j')
+        wait_for(lambda: kitty.focused() == lower, 'Prefix j did not go down')
+        # Within tmux's repeat time, the same key needs no prefix.
+        press('k')
+        wait_for(lambda: kitty.focused() == first_window, 'A repeated k did not go up')
+        press('ctrl+a', 'backslash')
+        wait_for(lambda: len(kitty.windows()) == before + 2, 'Prefix backslash did not split')
+        press('ctrl+a', 'x')
+        wait_for(lambda: len(kitty.windows()) == before + 1, 'Prefix x did not close the pane')
+        tabs = len(kitty.tabs())
+        press('ctrl+a', 'n')
+        wait_for(lambda: len(kitty.tabs()) == tabs + 1, 'Prefix n did not open a tab')
+        press('ctrl+a', 'w')
+        wait_for(lambda: len(kitty.tabs()) == tabs, 'Prefix w did not close the tab')
+        print('PASS Kitty alone: the prefix table splits, moves, repeats, opens, and closes')
+
+        # An unbound key after the prefix goes nowhere; the prefix twice sends it.
+        kitty.run('focus-window', '--match', f'id:{catcher}')
+        wait_for(lambda: kitty.focused() == catcher, 'The typing window did not come forward')
+        press('ctrl+a', 'y', 'ctrl+a', 'ctrl+a', 'b')
+        wait_for(lambda: typed.read_bytes() == b'\x01b', f'Prefix typing wrong: {typed.read_bytes()!r}')
+        # Past the repeat time, the key is just typed.
+        press('ctrl+a', '1')
+        wait_for(lambda: kitty.active_tab() == first_tab, 'Prefix 1 did not reach the first tab')
+        kitty.run('focus-window', '--match', f'id:{catcher}')
+        time.sleep(2.2)
+        press('k')
+        wait_for(lambda: typed.read_bytes() == b'\x01bk', f'A late repeat key: {typed.read_bytes()!r}')
+        print('PASS Kitty alone: unbound keys, the prefix itself, and the repeat time act as tmux does')
+
+        # Sessions: named by Alt+T, and Alt+Shift+S goes back and forth.
+        kitty.run('focus-window', '--match', f'id:{first_window}')
+        wait_for(lambda: kitty.focused() == first_window, 'The first window did not come forward')
+        known = {window['id'] for window in kitty.windows()}
+        press('alt+t')
+        prompt = wait_for(lambda: next((window['id'] for window in kitty.windows() if window['id'] not in known), None),
+                          'Alt+T did not ask for a name')
+        wait_for(lambda: 'New session name' in kitty.text(prompt), 'The prompt did not draw')
+        kitty.run('send-text', '--match', f'id:{prompt}', 'notes')
+        wait_for(lambda: 'notes' in kitty.text(prompt), 'The prompt did not take the name')
+        kitty.run('send-key', '--match', f'id:{prompt}', 'enter')
+        session_tab = wait_for(lambda: next((tab['id'] for tab in kitty.tabs() if tab['id'] not in
+                                             {first_tab} and any(w['id'] not in known | {prompt} for w in tab['windows'])), None),
+                               'Alt+T opened no tab')
+        wait_for(lambda: kitty.active_tab() == session_tab, 'The new session did not come forward')
+        press('alt+shift+s')
+        wait_for(lambda: kitty.active_tab() == first_tab, 'Alt+Shift+S did not leave the session')
+        press('alt+shift+s')
+        wait_for(lambda: kitty.active_tab() == session_tab, 'Alt+Shift+S did not go back')
+        print('PASS Kitty alone: Alt+T names a session, and Alt+Shift+S goes back and forth')
+
+        # Over a connection, every key is the other machine's, the prefix at once.
+        fake_ssh = temp / 'ssh'
+        received = temp / 'ssh.keys'
+        remote = kitty.tab(env, 'sh', '-c', f'stty raw -echo; exec {fake_ssh} > {received}')
+        kitty.run('focus-window', '--match', f'id:{remote}')
+        wait_for(lambda: kitty.focused() == remote, 'The stand-in ssh did not come forward')
+        wait_for(lambda: received.exists() and subprocess.run(['pgrep', '-f', str(fake_ssh)], capture_output=True).returncode == 0,
+                 'The stand-in ssh did not start')
+        press('alt+h', 'alt+shift+l', 'alt+3', 'alt+t', 'ctrl+a', 'n', 'alt+s', 'alt+shift+a', 'alt+shift+d')
+        expected = b'\x1bh\x1bL\x1b3\x1bt\x01n\x1bs\x1bA\x1bD'
+        wait_for(lambda: received.read_bytes() == expected, f'Over ssh: {received.read_bytes()!r}')
+        assert kitty.focused() == remote
+        print('PASS over ssh: terminal keys and the prefix reach the other machine')
+
+        # With tmux in front, tabs and panes are tmux's own, on the owner's prefix.
+        server = str(short / 'keys.sock')
+        tmux = ['tmux', '-S', server, '-f', '/dev/null']
+        subprocess.run([*tmux, 'new-session', '-d', '-s', 'keys', '-x', '120', '-y', '40', 'sleep', '600'], env=env, check=True)
+        subprocess.run([*tmux, 'new-window', '-t', 'keys', 'sleep', '600'], env=env, check=True)
+        subprocess.run([*tmux, 'set', '-g', 'prefix', 'C-a'], env=env, check=True)
+        for key, command in (('M-h', 'previous-window'), ('M-l', 'next-window')):
+            subprocess.run([*tmux, 'bind-key', '-n', key, command], env=env, check=True)
+        client = kitty.tab(env, *tmux, 'attach', '-t', 'keys')
+        kitty.run('focus-window', '--match', f'id:{client}')
+        wait_for(lambda: subprocess.run([*tmux, 'list-clients', '-F', '#{client_name}'], env=env,
+                                        capture_output=True, text=True).stdout.strip(), 'tmux client did not attach')
+        wait_for(lambda: kitty.focused() == client, 'The tmux window did not come forward')
+        window_index = lambda: subprocess.run([*tmux, 'display', '-p', '-t', 'keys', '#{window_index}'], env=env,
+                                              capture_output=True, text=True).stdout.strip()
+        windows = lambda: subprocess.run([*tmux, 'list-windows', '-t', 'keys'], env=env,
+                                         capture_output=True, text=True).stdout.count('\n')
+        tabs = len(kitty.tabs())
+        start = window_index()
+        press('alt+h')
+        wait_for(lambda: window_index() != start, 'Alt+H did not reach tmux')
+        press('alt+l')
+        wait_for(lambda: window_index() == start, 'Alt+L did not reach tmux')
+        press('ctrl+a', 'c')
+        wait_for(lambda: windows() == 3, 'The prefix did not reach tmux')
+        assert len(kitty.tabs()) == tabs and kitty.focused() == client, 'Kitty acted on a key tmux owns'
+        subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
+        print('PASS with tmux in front: tabs, panes, and the prefix are tmux\'s')
+    finally:
+        kitty.close()
 
 
 def fixture_agent(socket, env, tmux, pane):
@@ -423,6 +590,7 @@ def main():
                 kitty_only(kitty, host, env, socket, config, temp, project)
                 key_routing(kitty, env, socket, config, temp)
                 with_tmux(kitty, env, socket, config, temp)
+                terminal_keys(env, socket, config, Path(short), temp)
         except BaseException:
             for name in ('worker.log',):
                 with contextlib.suppress(OSError):

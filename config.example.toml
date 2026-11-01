@@ -51,6 +51,12 @@ keep_finished = 20
 # previous = "alt+shift+d"
 # agents = "alt+a"
 
+# [terminal_keys]
+# A terminal's own tabs, panes, and sessions, on tmux-style keys. See docs/terminals.md.
+# prefix = "ctrl+a"
+# direct = { "alt+h" = "tab-previous", "alt+l" = "tab-next" }
+# prefixed = { n = "tab-new", minus = "split-down" }
+
 # [plugins.host-kitty]
 # Kitty as a terminal host. See docs/terminals.md.
 # tab_labels = false   # title tabs after the agents in them

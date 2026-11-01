@@ -31,6 +31,8 @@ pub struct Config {
     pub(crate) launch: crate::terminal::Settings,
     /// The shortcuts each terminal and multiplexer binds; see `muxscope keys`.
     pub(crate) global_keys: muxscope_host::keys::GlobalKeys,
+    /// A terminal's own tabs, panes, and sessions; its host binds them.
+    pub(crate) terminal_keys: muxscope_host::keys::TerminalKeys,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
@@ -251,6 +253,7 @@ impl Default for Config {
             harnesses: crate::harnesses::Settings::default(),
             launch: crate::terminal::Settings::default(),
             global_keys: muxscope_host::keys::GlobalKeys::default(),
+            terminal_keys: muxscope_host::keys::TerminalKeys::default(),
         }
     }
 }

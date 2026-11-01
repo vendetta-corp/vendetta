@@ -28,6 +28,8 @@ The outermost local terminal with a plugin handles a key. It forwards only to a 
 | Alt+Shift+D | Previous agent |
 | Alt+A | This project's Agents |
 
+`[terminal_keys]` give a terminal tmux's way of moving among its own tabs, panes, and sessions. A multiplexer keeps its own bindings; the terminal forwards these keys to it.
+
 ## Host contract
 
 Hosts declare capabilities; the chooser hides what a host lacks.

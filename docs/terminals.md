@@ -33,6 +33,41 @@ chooser = "alt+s"
 agents = ""         # empty leaves it unbound
 ```
 
+A terminal also gets tmux's way of moving around, for its own tabs, panes, and sessions. With
+a multiplexer or another machine in front, these keys go to it instead.
+
+| Key | Action | | Key after the prefix (Ctrl+A) | Action |
+|---|---|---|---|---|
+| Alt+1 to Alt+9 | Tab by number, beside Agents | | `1` to `9` | Tab by number |
+| Alt+H, Alt+L | Previous, next tab | | `n`, `c` | New tab here |
+| Alt+Shift+H/J/K/L | Pane left, down, up, right | | `w`, `x` | Close tab, pane |
+| Alt+Shift+S | Previous session | | `-`, `\` | Split down, right |
+| Alt+T | New session | | `h` `j` `k` `l` | Pane left, down, up, right |
+| | | | Shift+`H` `J` `K` `L` | Resize |
+| | | | `p`, `;`, `o` | Last tab, last pane, next pane |
+| | | | `z`, `,` | Zoom, rename tab |
+| | | | Shift+`C`, `s` | Close session, list sessions |
+| | | | `v`, `[` | Scrollback |
+| | | | Shift+`R` | Reload the terminal's config |
+| | | | Ctrl+A | Send Ctrl+A |
+
+Number, pane, resize, and `p` keys repeat without the prefix for two seconds, as with
+tmux's `bind -r`. tmux keeps its own bindings, so match them here if yours differ. Each table
+replaces the default whole:
+
+```toml
+[terminal_keys]
+prefix = "ctrl+a"       # empty leaves the prefix table out
+direct = { "alt+h" = "tab-previous", "alt+l" = "tab-next" }
+prefixed = { n = "tab-new", minus = "split-down" }
+```
+
+The actions are `tab-1` to `tab-9`, `tab-previous`, `tab-next`, `tab-last`, `tab-new`,
+`tab-close`, `tab-rename`, `pane-left`, `pane-down`, `pane-up`, `pane-right`, `pane-next`,
+`pane-last`, `pane-close`, `pane-zoom`, `resize-left`, `resize-down`, `resize-up`,
+`resize-right`, `split-down`, `split-right`, `session-previous`, `session-new`,
+`session-close`, `session-list`, `scrollback`, and `reload`.
+
 ## tmux
 
 ```sh
@@ -83,6 +118,9 @@ tab_bar_filter session:~ or session:^$
 
 What differs from tmux:
 
+- **Splits need Kitty's `splits` layout.** A split changes the tab to it, so if you set
+  `enabled_layouts`, include `splits`. Include `stack` to zoom.
+- **Detaching has no equivalent,** nor do tmux plugins' keys such as tmux-jump and floax.
 - **Agents end when Kitty closes.** [History](chooser.md#activity-history) can restore
   their conversations, but not the processes. Nothing can detach from or attach to a
   Kitty window.
@@ -111,6 +149,7 @@ Generate both sets of bindings. Then:
 
 - **On the desktop,** Kitty handles the keys, whether a window shows a shell, an agent, or
   tmux. The chooser floats over it without switching tabs.
+- **Tabs, panes, and the prefix** go to tmux in a window showing it, and to Kitty elsewhere.
 - **Enter** shows the agent wherever it runs: through the tmux client in that window, else
   through another window's client, which comes forward, else in a new tab attached to tmux.
 - **In an SSH session,** Kitty passes the keys through to the remote machine.
