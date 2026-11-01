@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
-import { NativeBridge, ComposerReadiness, commandList, shownInput } from '../hooks/bridge.js';
+import { NativeBridge, ComposerReadiness, commandList, shownInput, shownUsage } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
@@ -765,6 +765,52 @@ test('a subagent Claude stops, or one it never lists, leaves the session idle', 
   } finally {
     local.resolve({ result: 'done' });
     if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('usage: a measurement reads the limits as of now; a heartbeat the cost, and limits only once they moved', async () => {
+  const bridge = new NativeBridge();
+  let now = 1000;
+  let usage = { rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-11-01T22:00:00Z' }, { kind: 'bad', percentUsed: NaN }],
+    cost: { usd: 1.5 } };
+  const api = { clock: { now: async () => now }, session: { usage: async () => usage } };
+  // Read before any measurement, the windows may be an old response's: no time.
+  await bridge.readUsage(api);
+  assert.deepEqual(bridge.usage, { limits: [{ kind: 'five_hour', used_percent: 12, resets_at: '2026-11-01T22:00:00Z' }],
+    limits_at_ms: null, cost_usd: 1.5 });
+  now = 2000;
+  assert.equal(await bridge.measured(api, { ...usage, cost: { usd: 2 } }, true), true);
+  assert.deepEqual([bridge.usage.limits_at_ms, bridge.usage.cost_usd], [2000, 2]);
+  // Heartbeats read the cost every few seconds; unchanged windows keep their time.
+  now = 3000;
+  usage = { ...usage, cost: { usd: 2.5 } };
+  for (let tick = 0; tick < 9; tick++) await bridge.readUsage(api);
+  assert.equal(bridge.usage.cost_usd, 2);
+  await bridge.readUsage(api);
+  assert.deepEqual([bridge.usage.limits_at_ms, bridge.usage.cost_usd], [2000, 2.5]);
+  // Windows that moved are a newer response's.
+  now = 4000;
+  usage = { ...usage, rateLimits: [{ kind: 'five_hour', percentUsed: 13 }] };
+  for (let tick = 0; tick < 10; tick++) await bridge.readUsage(api);
+  assert.deepEqual(bridge.usage, { limits: [{ kind: 'five_hour', used_percent: 13, resets_at: null }], limits_at_ms: 4000, cost_usd: 2.5 });
+  // Off a subscription: no windows, so no time.
+  assert.equal(await bridge.measured(api, { rateLimits: [], cost: { usd: 3 } }, true), true);
+  assert.deepEqual(bridge.usage, { limits: [], limits_at_ms: null, cost_usd: 3 });
+  assert.deepEqual(shownUsage({ rateLimits: [{ kind: 'x'.repeat(65), percentUsed: 1 }, { kind: 'spend_limit', percentUsed: 1001 }],
+    cost: { usd: -1 } }), { limits: [], cost_usd: null });
+});
+
+test('a measurement reaches the helper with the snapshot', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  harness.$.clock.now = async () => 5000;
+  try {
+    const measured = { context: {}, rateLimits: [{ kind: 'seven_day', percentUsed: 60, resetsAt: '2026-11-03T08:00:00Z' }],
+      cost: { usd: 4.25 }, changed: ['rateLimits', 'cost'] };
+    assert.deepEqual(await harness.invoke('session.measure', measured, async e => ({ changed: e.changed })), { changed: ['rateLimits', 'cost'] });
+    assert.deepEqual((await harness.stateWhere(state => state.usage)).usage,
+      { limits: [{ kind: 'seven_day', used_percent: 60, resets_at: '2026-11-03T08:00:00Z' }], limits_at_ms: 5000, cost_usd: 4.25 });
+  } finally {
     await harness.close();
   }
 });

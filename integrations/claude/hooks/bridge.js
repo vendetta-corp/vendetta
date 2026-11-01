@@ -19,6 +19,9 @@ const MAX_COMMAND_BYTES = 200000;
 const COMMAND_SOURCES = new Set(['builtin', 'plugin', 'user', 'mcp']);
 // Heartbeats between rereads of an unchanged session's commands.
 const COMMAND_TICKS = 30;
+// Heartbeats between reads of what the session has cost.
+const USAGE_TICKS = 10;
+const MAX_LIMITS = 8;
 const clip = (text, limit) => {
   const line = (typeof text === 'string' ? text : '').split(/\s+/).filter(Boolean).join(' ');
   const chars = [...line];
@@ -38,6 +41,19 @@ export function shownInput(e) {
     input[key] = [...line].slice(0, 200).join('');
   }
   return input;
+}
+
+/** The rate-limit windows and cost of `$.session.usage()` or a measurement,
+ * as the helper takes them. */
+export function shownUsage(usage) {
+  const limits = (Array.isArray(usage?.rateLimits) ? usage.rateLimits : [])
+    .filter(limit => typeof limit?.kind === 'string' && limit.kind && limit.kind.length <= 64 &&
+      Number.isFinite(limit.percentUsed) && limit.percentUsed >= 0 && limit.percentUsed <= 1000)
+    .slice(0, MAX_LIMITS)
+    .map(limit => ({ kind: limit.kind, used_percent: limit.percentUsed,
+      resets_at: typeof limit.resetsAt === 'string' && limit.resetsAt.length <= 64 ? limit.resetsAt : null }));
+  const usd = usage?.cost?.usd;
+  return { limits, cost_usd: Number.isFinite(usd) && usd >= 0 ? usd : null };
 }
 
 /** The native command list as the helper takes it: bounded, and only names a
@@ -101,6 +117,10 @@ export class NativeBridge {
     this.commandsFor = null;
     this.commandTicks = 0;
     this.commandsStale = true;
+    // The account's limits as the last reading had them, as of when it was
+    // the newest, and the session's cost; null before the first reading.
+    this.usage = null;
+    this.usageTicks = 0;
   }
   cleared(id) {
     if (this.named === id) this.namedNext = true;
@@ -212,6 +232,25 @@ export class NativeBridge {
     const last = this.lastCall;
     return last && this.working.has(last.agent) ? [{ tool: last.tool, input: last.input, done: true }] : [];
   }
+  // A measurement follows each main-loop turn and any limit's move, so its
+  // windows are the newest reading; a heartbeat's read takes them as new only
+  // when they moved since an earlier one. True when the reading changed.
+  async measured(api, usage, fresh) {
+    const { limits, cost_usd } = shownUsage(usage);
+    const before = this.usage;
+    const moved = JSON.stringify(limits) !== JSON.stringify(before?.limits ?? []);
+    let at = limits.length ? before?.limits_at_ms ?? null : null;
+    if (limits.length && (fresh || (moved && before))) {
+      try { at = Math.floor(await api.clock.now()); } catch { at = null; }
+    }
+    this.usage = { limits, limits_at_ms: Number.isFinite(at) && at >= 0 ? at : null, cost_usd };
+    return moved || this.usage.limits_at_ms !== (before?.limits_at_ms ?? null) || cost_usd !== (before?.cost_usd ?? null);
+  }
+  async readUsage(api) {
+    if (++this.usageTicks < USAGE_TICKS && this.usage) return;
+    this.usageTicks = 0;
+    try { await this.measured(api, await api.session.usage(), false); } catch {}
+  }
   shownState() {
     if (this.suspended) return 'unknown';
     if (this.question()) return 'input';
@@ -238,7 +277,7 @@ export class NativeBridge {
     const question = this.question();
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state: this.shownState(),
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
-      tools: this.suspended ? [] : this.subagentTools() };
+      tools: this.suspended ? [] : this.subagentTools(), usage: this.usage };
   }
   async post(api, socket, path, body) {
     const response = await api.http.fetch(`http://localhost/${path}`, {
@@ -272,6 +311,7 @@ export class NativeBridge {
       if (!this.suspended) {
         await this.refresh(api);
         await this.refreshAgents(api);
+        await this.readUsage(api);
       }
       if (!this.child && this.session && !this.suspended) this.spawn(api);
       await this.publish(api);

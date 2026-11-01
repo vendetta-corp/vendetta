@@ -61,6 +61,43 @@ struct Snapshot {
     /// The same calls as shown; their input is dropped on arrival.
     #[serde(skip)]
     shown: Vec<ToolCall>,
+    /// What Claude's status line reads, once the Mod has a reading.
+    usage: Option<Usage>,
+}
+/// The account's rate-limit windows as Claude's last response reported them,
+/// when the Mod read them as the newest, and what the session has cost so far.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Usage {
+    pub(crate) limits: Vec<RateLimit>,
+    pub(crate) limits_at_ms: Option<i64>,
+    pub(crate) cost_usd: Option<f64>,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RateLimit {
+    /// `five_hour`, `seven_day`, or a gateway's `spend_limit`.
+    pub(crate) kind: String,
+    /// Past 100 on an exceeded spend limit.
+    pub(crate) used_percent: f64,
+    /// ISO 8601.
+    pub(crate) resets_at: Option<String>,
+}
+impl Usage {
+    pub(crate) fn valid(&self) -> bool {
+        self.limits.len() <= 8
+            && self.limits.iter().all(|limit| {
+                !limit.kind.is_empty()
+                    && limit.kind.len() <= 64
+                    && limit.used_percent.is_finite()
+                    && (0.0..=1000.0).contains(&limit.used_percent)
+                    && limit.resets_at.as_ref().is_none_or(|at| at.len() <= 64)
+            })
+            && self.limits_at_ms.is_none_or(|at| at >= 0)
+            && self
+                .cost_usd
+                .is_none_or(|cost| cost.is_finite() && cost >= 0.0)
+    }
 }
 /// A subagent's call as the Mod sends it: the tool and the first line of each
 /// string field of its input, which the shown line picks from.
@@ -131,6 +168,7 @@ enum Operation {
     Inspect,
     Todos,
     Tools,
+    Usage,
     Commands,
     Submit {
         text: String,
@@ -890,6 +928,10 @@ impl Host {
                     snapshot.tools.len() <= 4 && snapshot.tools.iter().all(Call::valid),
                     "Invalid subagent calls"
                 );
+                ensure!(
+                    snapshot.usage.as_ref().is_none_or(Usage::valid),
+                    "Invalid usage"
+                );
                 snapshot.shown = std::mem::take(&mut snapshot.tools)
                     .into_iter()
                     .map(Call::shown)
@@ -1049,6 +1091,25 @@ impl Host {
                         .as_ref()
                         .filter(|_| self.fresh())
                         .map_or(&[][..], |s| s.shown.as_slice())
+                );
+                Ok(None)
+            }
+            Operation::Usage => {
+                // With the Claude configuration it counts for: one account's
+                // sessions share their limits.
+                response["usage"] = json!(
+                    self.snapshot
+                        .as_ref()
+                        .filter(|_| self.fresh())
+                        .and_then(|s| s.usage.as_ref())
+                );
+                response["config"] = json!(
+                    std::env::var_os("CLAUDE_CONFIG_DIR")
+                        .filter(|dir| !dir.is_empty())
+                        .map(PathBuf::from)
+                        .or_else(|| std::env::var_os("HOME")
+                            .map(|home| PathBuf::from(home).join(".claude")))
+                        .and_then(|dir| fs::canonicalize(dir).ok())
                 );
                 Ok(None)
             }
@@ -1351,6 +1412,7 @@ mod tests {
                 todos_supported: false,
                 tools: Vec::new(),
                 shown: Vec::new(),
+                usage: None,
             }),
             healthy: Some(Instant::now()),
             pending: None,
@@ -1540,6 +1602,50 @@ mod tests {
         );
         host.healthy = None;
         assert_eq!(tools(&host), json!([]), "stale");
+    }
+    #[test]
+    fn usage_is_served_with_the_claude_configuration_it_counts_for() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        let usage = |host: &Host| {
+            let request = External {
+                v: 1,
+                identity: host.identity.clone(),
+                op: Operation::Usage,
+            };
+            let mut response = host.response();
+            assert_eq!(host.operation(request, &mut response).unwrap(), None);
+            assert!(
+                response["config"].is_null()
+                    || response["config"]
+                        .as_str()
+                        .is_some_and(|config| config.starts_with('/'))
+            );
+            response["usage"].clone()
+        };
+        let state = |seq: u64, usage: Value| {
+            serde_json::to_vec(&json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"usage":usage})).unwrap()
+        };
+        // Before the Mod's first reading there is none.
+        host.control("/state", &state(2, Value::Null)).unwrap();
+        assert_eq!(usage(&host), Value::Null);
+        let read = json!({"limits":[{"kind":"five_hour","used_percent":12.5,"resets_at":"2026-11-01T22:00:00Z"},{"kind":"seven_day","used_percent":60.0,"resets_at":null}],"limits_at_ms":1793556969290_i64,"cost_usd":4.25});
+        host.control("/state", &state(3, read.clone())).unwrap();
+        assert_eq!(usage(&host), read);
+        // Bounded and finite; a refused update keeps the last reading.
+        for bad in [
+            json!({"limits":[{"kind":"","used_percent":1.0,"resets_at":null}],"limits_at_ms":null,"cost_usd":null}),
+            json!({"limits":[{"kind":"five_hour","used_percent":1001.0,"resets_at":null}],"limits_at_ms":null,"cost_usd":null}),
+            json!({"limits":[],"limits_at_ms":-1,"cost_usd":null}),
+            json!({"limits":[],"limits_at_ms":null,"cost_usd":-0.5}),
+            json!({"limits":(0..9).map(|_| json!({"kind":"five_hour","used_percent":1.0,"resets_at":null})).collect::<Vec<_>>(),"limits_at_ms":null,"cost_usd":null}),
+        ] {
+            assert!(host.control("/state", &state(4, bad)).is_err());
+        }
+        assert_eq!(usage(&host), read);
+        host.healthy = None;
+        assert_eq!(usage(&host), Value::Null, "stale");
     }
     #[test]
     fn malformed_state_is_atomic() {
