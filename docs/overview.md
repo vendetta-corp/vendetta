@@ -83,4 +83,5 @@ color. The board appears once its windows are laid out at their chats' heights. 
 tidies, fits, zooms, and switches between chats and terminals, and the minimap
 moves the view. The lists open from their own button, beside
 the board where there is room; an ended conversation resumes there after a
-confirmation.
+confirmation. On both, when a chat grows or an agent comes or goes and the
+board is laid out anew, the window you're looking at stays where it is.

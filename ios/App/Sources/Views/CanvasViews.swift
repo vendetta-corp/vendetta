@@ -400,6 +400,8 @@ struct BoardSurface: View {
             }
         }
         .onChange(of: canvas.contentBounds) { if fitting { fitAll() } }
+        // Laid out anew, the board keeps what the owner looks at where it is.
+        .onChange(of: canvas) { old, new in keepInView(old, new) }
         .onChange(of: canvas.windows.map(\.key)) { _, keys in
             if let selected, !keys.contains(selected) { self.selected = nil }
         }
@@ -683,6 +685,29 @@ struct BoardSurface: View {
     private func settle() {
         if let live { camera = live }
         live = nil
+    }
+
+    /// Keeps what the owner looks at where it is on screen as the worker lays
+    /// the board out anew (`CanvasCamera.movement`), under a gesture too. A
+    /// glide stops where it is, and an animated move lands, first.
+    private func keepInView(_ old: Board, _ new: Board) {
+        guard !fitting, let base = current, size.width > 0,
+            let moved = base.movement(from: old, to: new, viewport: CanvasSize(w: size.width, h: size.height), selected: selected)
+        else { return }
+        if gliding {
+            halt()
+            settle()
+        } else if let target = landing {
+            land()
+            camera = target
+        }
+        camera = camera?.following(moved)
+        live = live?.following(moved)
+        switch start {
+        case .pan(let from): start = .pan(from.following(moved))
+        case .pinch(let from, let at): start = .pinch(from.following(moved), at: at)
+        case .windows, nil: break
+        }
     }
 
     // MARK: Touches
