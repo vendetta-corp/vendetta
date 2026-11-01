@@ -597,7 +597,7 @@ export function Tasks({ project, open }: { project?: string; open?: string }) {
                 ) : section.personal ? (
                   <h2 className="task-section__project">
                     <span>
-                      <User size={15} aria-hidden /> personal
+                      <User size={15} aria-hidden /> Personal
                     </span>
                   </h2>
                 ) : (

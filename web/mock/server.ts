@@ -2,6 +2,8 @@
 // testing the web client without touching real agents.
 //   bun mock/server.ts [--port 8797]
 // Pair with code MOCKMOCKMOCKMOCKMOCK, or reuse token "mock-token".
+// MOCK_DEMO=1 replaces the test fixtures with the demo world in the README's
+// screenshots; add MOCK_QUIET=1 so its running agents keep running.
 
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
 const TOKEN = "mock-token";
@@ -366,7 +368,7 @@ function pageTitleOf(blobId: string): string | undefined {
   return /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() || name.replace(/^\d{4}-\d{2}-\d{2}-/, "").replace(/-/g, " ");
 }
 
-const tasksZone = "Europe/Athens";
+const tasksZone = process.env.MOCK_DEMO ? "Europe/Berlin" : "Europe/Athens";
 const day = (offset: number) => new Date(now + offset * 86_400_000).toLocaleDateString("en-CA", { timeZone: tasksZone });
 let tasks: J[] = [
   { id: "task-1", hash: "h1", title: "Renew the domain", status: "open", priority: "high", project_ids: ["acme-art.shop"], deadline: { date: day(-1), zone: tasksZone } },
@@ -402,7 +404,7 @@ function later(fn: () => void, ms: number) {
 /** The scheduler's next run and cron in words, as its status reports them. */
 function timing(record: J): J {
   const s = record.schedule;
-  const words: Record<string, string> = { "0 9 * * *": "Every day at 09:00", "30 7 * * 1-5": "Weekdays at 07:30" };
+  const words: Record<string, string> = { "0 9 * * *": "Every day at 09:00", "30 7 * * 1-5": "Weekdays at 07:30", "0 3 * * *": "Every day at 03:00", "0 9 * * 1": "Mondays at 09:00" };
   const next = s.enabled && !record.recovery_needed ? (s.cron ? new Date(now + 3 * 3_600_000).toISOString() : record.last_claimed_at === s.at ? null : s.at) : null;
   return { ...record, next_run: next, description: s.cron ? words[s.cron] ?? null : null };
 }
@@ -438,13 +440,19 @@ function reset() {
 /** The fixture chats' providers; others take turns. */
 const providers: Record<string, string> = { master: "claude", t1: "claude", t2: "codex", t3: "omp", t4: "claude", t5: "opencode", t6: "omp" };
 
+/** Exited conversations in the demo world. */
+const demoEnded: J[] = [
+  { id: "history-seed", provider: "claude", project: "atlas-api", title: "Seed staging data", state: "exited", updated_ms: now - 5 * 3_600_000, conversation_key: "k-seed" },
+  { id: "history-a11y", provider: "codex", project: "atlas-web", title: "Accessibility pass", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-a11y" },
+];
+
 /** History as the server lists it: live first, running leading, then by activity; one entry per conversation. */
 const historyEntries = (): J[] => {
   const live = Object.values(topics)
     .filter((t) => !t.master)
     .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id }))
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
-  const ended = [
+  const ended = process.env.MOCK_DEMO ? demoEnded : [
     // An agent still starting: no activity yet.
     { id: "history-starting", provider: "claude", project: "muxscope", title: "Claude", state: "starting", updated_ms: 0, conversation_key: "k-starting" },
     { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
@@ -617,7 +625,7 @@ function overview(): J {
     attention: pick(["question", "approval"]).sort((a, b) => a.updated_ms - b.updated_ms),
     running: pick(["running", "starting"]),
     ready: pick(["idle", "unknown"]),
-    ended: entries.filter((e) => e.id === "history-coach").map((e) => ({ ...agent(e), updated_ms: now - 3 * 3_600_000 })),
+    ended: entries.filter((e) => e.id === "history-coach" || e.id === "history-seed").map((e) => ({ ...agent(e), updated_ms: now - 3 * 3_600_000 })),
     projects: [...new Set(live.map((e) => e.project))].map((name) => ({ name, attention: count(name, ["question", "approval"]), running: count(name, ["running", "starting"]), ready: count(name, ["idle", "unknown"]) })),
     schedules: {
       available: true,
@@ -1363,7 +1371,7 @@ function handle(ws: any, frame: J) {
         case "history":
           return ok({
             history: [
-              { id: args.id, occurrence: "minute:1", status: "succeeded", started_ms: now - 30 * 3_600_000, finished_ms: now - 30 * 3_600_000 + 4000, receipt: { tmux_session: "muxscope" }, topic: "t4" },
+              { id: args.id, occurrence: "minute:1", status: "succeeded", started_ms: now - 30 * 3_600_000, finished_ms: now - 30 * 3_600_000 + 4000, receipt: { tmux_session: schedules.find((r) => r.schedule.id === args.id)?.schedule.tmux_session ?? "muxscope" }, topic: "t4" },
               { id: args.id, occurrence: "manual-1", status: "failed", started_ms: now - 6 * 3_600_000, finished_ms: now - 6 * 3_600_000 + 2000, error: "The project session is gone" },
             ],
           });
@@ -1534,12 +1542,14 @@ function handle(ws: any, frame: J) {
         }
         case "projects":
           return ok({
-            sessions: [
-              { name: "acme-art.shop", cwd: "/home/me/projects/acme-art.shop" },
-              { name: "dot", cwd: "/home/me/projects/dot" },
-              { name: "muxscope", cwd: "/home/me/projects/muxscope" },
-              { name: "peak-coach", cwd: "/home/me/projects/peak-coach" },
-            ],
+            sessions: process.env.MOCK_DEMO
+              ? groups.map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` }))
+              : [
+                  { name: "acme-art.shop", cwd: "/home/me/projects/acme-art.shop" },
+                  { name: "dot", cwd: "/home/me/projects/dot" },
+                  { name: "muxscope", cwd: "/home/me/projects/muxscope" },
+                  { name: "peak-coach", cwd: "/home/me/projects/peak-coach" },
+                ],
           });
         case "history":
           return ok({ entries: historyEntries() });
@@ -1697,6 +1707,145 @@ function handle(ws: any, frame: J) {
     default:
       return out(ws, JSON.stringify({ type: "error", code: "request", request: frame.type, id: frame.request ?? null, message: "Unsupported request" }));
   }
+}
+
+// MARK: The demo world
+
+if (process.env.MOCK_DEMO) {
+  Object.assign(details, { question: "Which limiter backend?", approval: "Run git push origin checkout-v2", running: "Running the tests" });
+  groups.splice(0, groups.length, { id: "g-api", name: "atlas-api" }, { id: "g-web", name: "atlas-web" }, { id: "g-infra", name: "infra" });
+  for (const k of Object.keys(topics)) delete topics[k];
+  const agent = (id: string, title: string, state: string, group: string, tools?: J[]) => {
+    topics[id] = { id, title, state, group, master: false, read: "0", created_ms: now - 120 * minute, ...(tools && { tools }) };
+  };
+  topics.master = { id: "master", title: "Master", state: "idle", master: true, read: "0", created_ms: now - 600 * minute };
+  agent("t1", "Fix flaky auth tests", "running", "g-api", [{ name: "Bash", detail: "cargo test auth:: -- --test-threads=1" }]);
+  agent("t2", "Add rate limiting", "question", "g-api");
+  agent("t4", "Review open PRs", "idle", "g-api");
+  agent("t3", "Checkout redesign", "approval", "g-web");
+  agent("t5", "Upgrade to React 19", "running", "g-web", [{ name: "Edit", detail: "src/routes/checkout.tsx" }]);
+  agent("t6", "Postgres 17 upgrade", "running", "g-infra", [{ name: "Bash", detail: "pg_upgrade --check" }]);
+  agent("t7", "Nightly dependency audit", "idle", "g-infra");
+  Object.assign(providers, { master: "claude", t1: "claude", t2: "omp", t4: "codex", t3: "claude", t5: "codex", t6: "omp", t7: "claude" });
+  for (const k of Object.keys(parents)) delete parents[k];
+  Object.assign(parents, { "k-t1": "k-master", "k-t3": "k-master", "k-t6": "k-master", "k-t2": "k-t1", "k-t4": "k-t1", "k-t5": "k-t3", "k-t7": "note:nightly-audit:infra" });
+  chatless.length = 0;
+  outsideTmux.clear();
+  for (const k of Object.keys(endedPeeks)) delete endedPeeks[k];
+
+  messages.length = 0;
+  const said = (topic: string, ago: number, from: "owner" | "agent", text: string, extra: J = {}) => add({ topic, from, ts: now - ago * minute, text, format: from === "owner" ? "plain" : "markdown", ...(from === "owner" && { outcome: "accepted" }), ...extra });
+
+  said("master", 34, "owner", "What needs me this morning?");
+  said("master", 33, "agent", "Two things:\n\n1. **Add rate limiting** is waiting on a question about the limiter backend.\n2. **Checkout redesign** needs your approval to push.\n\nThe others are moving. The nightly audit found one advisory; the details are in its chat.");
+
+  said("t1", 48, "owner", "The auth suite fails about one run in five on CI. Find out why and fix it.");
+  add({
+    topic: "t1",
+    from: "agent",
+    ts: now - 2 * minute,
+    format: "progress",
+    text:
+      "I'll reproduce it first by running the auth tests in a loop. " +
+      "A failure this rare with no code change points at timing, not logic. The session expiry test is the only one that sleeps, so that's where to look first. " +
+      "It fails about one run in five: `session_expires` races the lease timer. The test sleeps for the lease's exact length, so whichever wakes first wins.\n\n⏺ Bash(cargo test auth:: --no-fail-fast)\n⏺ Read(src/auth/lease.rs)\n⏺ Edit(tests/auth/session.rs)",
+    thinking: [1],
+    plan: plan([
+      ["Reproduce the failure", "done"],
+      ["Find the race", "done"],
+      ["Fix the race", "active"],
+      ["Run the suite 50 times", "pending"],
+    ]),
+  });
+
+  said("t2", 21, "owner", "Rate limit the public API. Per key, with sensible defaults.");
+  said("t2", 20, "agent", "The router is ready for a limiter layer in `src/http/middleware.rs`. The backend decides how it behaves with several instances, so I'd like your call before I write it.");
+  const options = [
+    { label: "Redis", detail: "Shared across instances", recommended: true },
+    { label: "In-memory", detail: "Simplest, per process", recommended: false },
+    { label: "Token bucket in Postgres", detail: "No new infrastructure", recommended: false },
+  ];
+  messages.push(derive({
+    id: newId(),
+    topic: "t2",
+    from: "agent",
+    ts: now - 19 * minute,
+    kind: "text",
+    format: "question",
+    text: "Which limiter backend?",
+    question: {
+      step: 1,
+      steps: 1,
+      review: false,
+      prompt: "Which limiter backend?",
+      multi: false,
+      freeform: false,
+      options: options.map((o, i) => ({ number: i + 1, ...o, selected: false, data: `q:rate:0:pick-0:${i}` })),
+      actions: [
+        { text: "Other / custom", data: "q:rate:0:custom-0" },
+        { text: "Cancel", data: "q:rate:0:cancel-0", role: "cancel" },
+      ],
+      extras: [],
+      submits_on_pick: true,
+    },
+    buttons: [...options.map((_, i) => [{ text: String(i + 1), data: `q:rate:0:pick-0:${i}` }]), [{ text: "Other / custom", data: "q:rate:0:custom-0" }], [{ text: "Cancel", data: "q:rate:0:cancel-0" }]],
+  }));
+
+  said("t4", 95, "owner", "Review the open PRs and tell me which are safe to merge.");
+  said("t4", 90, "agent", "I reviewed the four open PRs:\n\n| PR | Verdict | Why |\n| --- | --- | --- |\n| #412 Retry budget | Merge | Tests cover the new limit |\n| #415 Tracing spans | Merge | No behavior change |\n| #418 Token refresh | Changes | Refresh races on expiry |\n| #421 Bulk import | Hold | Needs the new index first |\n\nI left comments on #418 and #421.");
+
+  said("t3", 16, "owner", "Ship the new checkout behind the flag.");
+  said("t3", 12, "agent", "The redesign is ready behind `checkout_v2`, and the suite passes. I need to run `git push origin checkout-v2`; it's waiting for your approval in the terminal.");
+
+  said("t5", 30, "owner", "Upgrade to React 19 and fix whatever breaks.");
+  add({
+    topic: "t5",
+    from: "agent",
+    ts: now - 4 * minute,
+    format: "progress",
+    text: "The upgrade itself was clean. Two components still pass `ref` through `forwardRef` in a way 19 warns about, so I'm moving them to plain props.\n\n⏺ Bash(pnpm test)\n⏺ Edit(src/ui/Field.tsx)",
+    plan: plan([
+      ["Bump React and types", "done"],
+      ["Fix ref warnings", "active"],
+      ["Run the browser tests", "pending"],
+    ]),
+  });
+
+  said("t6", 40, "owner", "Plan the Postgres 17 upgrade and rehearse it on staging.");
+  add({
+    topic: "t6",
+    from: "agent",
+    ts: now - 6 * minute,
+    format: "progress",
+    text: "Staging is restored from last night's backup. Running the compatibility check before the rehearsal.\n\n⏺ Bash(pg_upgrade --check)",
+    plan: plan([
+      ["Restore staging", "done"],
+      ["Compatibility check", "active"],
+      ["Rehearse the upgrade", "pending"],
+      ["Write the runbook", "pending"],
+    ]),
+  });
+
+  said("t7", 300, "owner", "Run the dependency audit and report anything new.", { history: true });
+  said("t7", 295, "agent", "One new advisory since yesterday: `tar` 7.4 has a path traversal fix in 7.4.3. It only runs at build time, so the risk is low. I opened #427 with the bump.");
+
+  // The owner's own to-dos, and how they sit on a calendar.
+  const task = (id: string, title: string, fields: J) => ({ id, hash: `h-${id}`, title, status: "open", priority: "normal", ...fields });
+  const hourFromNow = (hours: number) => new Date(Math.ceil(now / 3_600_000) * 3_600_000 + hours * 3_600_000).toISOString();
+  tasks = [
+    task("task-1", "Renew the TLS certificate", { priority: "high", project_ids: ["infra"], deadline: { date: day(-1), zone: tasksZone } }),
+    task("task-2", "Review the Q4 roadmap", { scheduled: { instant: hourFromNow(2), zone: tasksZone } }),
+    task("task-3", "Approve the checkout copy", { status: "in_progress", project_ids: ["atlas-web"], scheduled: { date: day(0), zone: tasksZone } }),
+    task("task-4", "Rotate the staging API keys", { priority: "urgent", project_ids: ["atlas-api"], deadline: { instant: new Date(now + 2 * 86_400_000).toISOString(), zone: tasksZone } }),
+    task("task-5", "Read the Postgres 17 release notes", { priority: "low", project_ids: ["infra"] }),
+    task("task-6", "Plan the team offsite", { details: "- Pick dates in March\n- Shortlist two venues", snoozed_until: new Date(now + 3 * 86_400_000).toISOString() }),
+  ];
+  const job = (id: string, project: string, prompt: string, fields: J) => ({ id, new: true, provider: "claude", cwd: `/home/me/projects/${project}`, tmux_session: project, prompt, enabled: true, timezone: tasksZone, ...fields });
+  schedules = [
+    { schedule: job("nightly-audit", "infra", "Run the dependency audit and report anything new.", { cron: "0 3 * * *" }), last_outcome: { status: "submitted", at_ms: now - 5 * 60 * minute, occurrence: "minute:1" } },
+    { schedule: job("weekly-pr-sweep", "atlas-api", "Review the open PRs and tell me which are safe to merge.", { cron: "0 9 * * 1", provider: "codex" }), last_outcome: { status: "submitted", at_ms: now - 26 * 60 * minute, occurrence: "minute:2" } },
+    { schedule: job("staging-smoke", "atlas-web", "Run the smoke tests against staging.", { cron: "30 7 * * 1-5" }), recovery_needed: true, last_outcome: { status: "uncertain", at_ms: now - 26 * 60 * minute, occurrence: "minute:3" } },
+  ];
 }
 
 Bun.serve({
