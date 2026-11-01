@@ -854,7 +854,8 @@ impl Canvas {
     }
 
     /// Selects the nearest window in a direction: `(1, 0)` right, `(0, 1)`
-    /// down. Rows are about twice as tall as columns are wide.
+    /// down. Rows are about twice as tall as columns are wide. With nothing
+    /// below, down goes right, and with nothing above, up goes left.
     pub(crate) fn step(&mut self, dx: i32, dy: i32) {
         let Some(from) = self.selected().map(Window::cells) else {
             self.selected = self.first();
@@ -865,21 +866,23 @@ impl Canvas {
             (x, y * 2.0)
         };
         let (fx, fy) = visual(from);
-        let best = self
-            .windows
-            .iter()
-            .filter(|window| window.cells() != from)
-            .filter_map(|window| {
-                let (x, y) = visual(window.cells());
-                let (along, across) = if dx != 0 {
-                    ((x - fx) * f64::from(dx), (y - fy).abs())
-                } else {
-                    ((y - fy) * f64::from(dy), (x - fx).abs())
-                };
-                (along > 0.5).then_some((along + 2.0 * across, window))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, window)| (window.key.clone(), window.process_key.clone()));
+        let toward = |dx: i32, dy: i32| {
+            self.windows
+                .iter()
+                .filter(|window| window.cells() != from)
+                .filter_map(|window| {
+                    let (x, y) = visual(window.cells());
+                    let (along, across) = if dx != 0 {
+                        ((x - fx) * f64::from(dx), (y - fy).abs())
+                    } else {
+                        ((y - fy) * f64::from(dy), (x - fx).abs())
+                    };
+                    (along > 0.5).then_some((along + 2.0 * across, window))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, window)| (window.key.clone(), window.process_key.clone()))
+        };
+        let best = toward(dx, dy).or_else(|| (dy != 0).then(|| toward(dy, 0)).flatten());
         if let Some(selected) = best {
             self.selected = Some(selected);
             self.reveal();
@@ -3045,11 +3048,20 @@ mod tests {
         assert_eq!(canvas.selected().unwrap().key, "a");
         canvas.step(1, 0);
         assert_eq!(canvas.selected().unwrap().key, "b");
+        // With nothing below, down goes right, and with nothing above, up
+        // goes left.
+        canvas.step(0, 1);
+        assert_eq!(canvas.selected().unwrap().key, "c");
+        canvas.step(0, 1);
+        assert_eq!(canvas.selected().unwrap().key, "b");
+        canvas.select("a");
+        canvas.step(0, -1);
+        assert_eq!(canvas.selected().unwrap().key, "m");
         // Tab goes frame to frame.
         canvas.next_frame(false);
-        assert_eq!(canvas.selected().unwrap().key, "m");
-        canvas.next_frame(true);
         assert_eq!(canvas.selected().unwrap().key, "a");
+        canvas.next_frame(true);
+        assert_eq!(canvas.selected().unwrap().key, "m");
     }
 
     #[test]
