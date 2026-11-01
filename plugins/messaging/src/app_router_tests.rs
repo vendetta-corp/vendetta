@@ -693,13 +693,14 @@ fn app_progress_continues_below_a_full_message_and_never_drops_a_response() {
 #[test]
 fn app_chats_show_the_tool_calls_in_flight_or_the_newest_done() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
-    let progress = |tools: Value| {
+    let progress_in = |turn: Option<&str>, tools: Value| {
         let mut harness = harness.lock();
         let cursor = format!("progress-{}", harness.calls.len());
         harness.commentary.push_back(json!({
-            "supported":true,"cursor":cursor,"turn_id":"turn-1","text":"","reset":false,"tools":tools,
+            "supported":true,"cursor":cursor,"turn_id":turn,"text":"","reset":false,"tools":tools,
         }));
     };
+    let progress = |tools: Value| progress_in(Some("turn-1"), tools);
     progress(json!([]));
     router.tick().unwrap();
     assert!(app_topic(&hub).get("tools").is_none());
@@ -732,6 +733,10 @@ fn app_chats_show_the_tool_calls_in_flight_or_the_newest_done() {
     progress(build.clone());
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["tools"], build);
+    // Its turn over, the agent still runs while its subagents work: their calls.
+    progress_in(None, both.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["tools"], both);
     harness.lock().agents = vec![agent("idle")];
     router.tick().unwrap();
     assert!(app_topic(&hub).get("tools").is_none(), "a chat not running has none");

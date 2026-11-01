@@ -2242,13 +2242,9 @@ impl Router {
             None
         };
         if let Some(batch) = batch {
+            // Outside a turn only subagents' calls are in flight.
             if let Some(destination) = &self.state.topics[index].destination {
-                let tools = if batch.turn_id.is_some() {
-                    batch.tools.as_slice()
-                } else {
-                    &[]
-                };
-                self.transport.show_tools(destination, tools);
+                self.transport.show_tools(destination, &batch.tools);
             }
             if batch.reset || live.turn_id != batch.turn_id {
                 live.text.clear();

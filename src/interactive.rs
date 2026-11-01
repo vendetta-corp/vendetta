@@ -1,4 +1,4 @@
-use crate::{codex::Agent, media::Image, providers::commands::Reported};
+use crate::{codex::Agent, mcp_messages::ToolCall, media::Image, providers::commands::Reported};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
 use muxscope_protocol::{
@@ -117,6 +117,8 @@ struct Response {
     todos: Option<Option<TodoSnapshot>>,
     #[serde(default)]
     commands: Option<Vec<Reported>>,
+    #[serde(default)]
+    tools: Option<Vec<ToolCall>>,
 }
 
 fn deserialize_todos<'de, D: serde::Deserializer<'de>>(
@@ -138,6 +140,7 @@ struct Request<'a> {
 enum Operation<'a> {
     Inspect,
     Todos,
+    Tools,
     Commands,
     Submit {
         text: &'a str,
@@ -234,6 +237,36 @@ pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<Tod
         todos.validate()?;
     }
     Ok((supported, todos))
+}
+
+/// The calls a Claude session's subagents have in flight, as shown, or with
+/// none open the newest one, done. Read-only.
+pub(crate) fn read_tools(agent: &Agent, start: &str) -> Result<Vec<ToolCall>> {
+    if agent.provider != Provider::Claude {
+        return Ok(Vec::new());
+    }
+    let client = Client::new(agent, start, directory()?)?;
+    let Some(response) = client.exchange(Operation::Tools)? else {
+        return Ok(Vec::new());
+    };
+    ensure!(
+        response.submitted.is_none() && response.question.is_none(),
+        "Unexpected native tools acknowledgement"
+    );
+    let tools = response.tools.context("Missing native tools")?;
+    ensure!(
+        tools.len() <= 4
+            && tools.iter().all(|tool| {
+                !tool.name.is_empty()
+                    && tool.name.len() <= 256
+                    && tool
+                        .detail
+                        .as_ref()
+                        .is_none_or(|detail| detail.len() <= 1024)
+            }),
+        "Invalid native tools"
+    );
+    Ok(tools)
 }
 
 /// The slash commands the running agent reports, `None` when its bridge

@@ -19,6 +19,7 @@ function nativeApi($) {
     mcp: { call: (server, tool, args) => $.mcp.call(server, tool, args) },
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     model: { complete: request => $.model.complete(request) },
+    agent: { list: () => $.agent.list() },
     held: {
       get: () => $.state.get({ plugin: 'muxscope', key: 'held' }),
       set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'held' }, value, { ifVersion: version }),
@@ -111,8 +112,13 @@ export const register = on => {
     finally { bridge.activePrompts--; }
   });
   on('turn.start', async ($, e, next) => {
-    // A subagent's run is not the main loop's turn, which its end must close.
-    if (e.agentId !== undefined) return next(e);
+    // A subagent's run is not the main loop's turn, which its end must close;
+    // the session waits on it.
+    if (e.agentId !== undefined) {
+      const result = await next(e);
+      void bridge.agentsChanged(nativeApi($));
+      return result;
+    }
     const api = nativeApi($);
     readiness.activity();
     bridge.activity++;
@@ -128,7 +134,11 @@ export const register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId !== undefined) {
       try { return await next(e); }
-      finally { if (bridge.loopEnded(e.agentId)) void bridge.publish(nativeApi($)); }
+      finally {
+        const api = nativeApi($);
+        if (bridge.loopEnded(e.agentId)) void bridge.publish(api);
+        void bridge.agentsChanged(api);
+      }
     }
     const api = nativeApi($);
     readiness.activity();
@@ -138,6 +148,8 @@ export const register = on => {
     const generation = readiness.generation;
     try {
       const result = await next(e);
+      // Background subagents the turn started keep the session working.
+      await bridge.refreshAgents(api);
       bridge.loopEnded(undefined);
       if (epoch === bridge.epoch && generation === readiness.generation && (turn === null || turn === e.turnId)) {
         bridge.state = bridge.tools.size ? 'unknown' : 'idle';
@@ -180,6 +192,8 @@ export const register = on => {
   // next has settled the native validated result, never from the inner race.
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined) {
+      bridge.callStarted(e);
+      void bridge.publish(nativeApi($));
       try { return await next(e); }
       finally { if (bridge.callEnded(e.tool_use_id)) void bridge.publish(nativeApi($)); }
     }

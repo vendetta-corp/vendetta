@@ -185,6 +185,10 @@ messaging is explicitly configured.
   An open permission dialog, the root's or any subagent's, background ones
   included, reads as an approval from Claude's PermissionRequest until the call
   it asks about ends or its loop's turn does; it is observed, never answered.
+  While subagents Claude lists as working run, background ones after the turn
+  that started them ended included, the session reads running and still takes
+  prompts as its idle main loop does; their calls in flight join its tool
+  calls, as a shown line only. Claude's own forks never count.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
   tool result exactly once, and fall back to Claude's own queue at turn end or reload.
   Commands expire without replay; reloads, session changes, and process replacement
@@ -422,7 +426,10 @@ Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.p
 which checks Claude lists the `muxscope` skill and its system prompt points at it once.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
 which checks an open permission dialog, the session's or a background subagent's,
-reads as an approval that refuses Muxscope input, and idle once declined in the terminal.
+reads as an approval that refuses Muxscope input, and idle once declined in the terminal,
+and `python3 tests/claude_background.py`, which checks a session waiting on a background
+subagent reads running with the subagent's command among its calls, runs a prompt sent
+meanwhile, and reads idle once the subagent's report has run.
 Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
 turn is interrupted while its model answers and while its tool runs (the command
 stops, as with Escape), and the session takes its next prompt.

@@ -93,7 +93,10 @@ Notes:
   followed it. Permission
   dialogs always stay local; while one is open, the session's own or a
   subagent's, the agent needs approval and takes no remote input, until the
-  call it asks about ends. Installation does not change authentication,
+  call it asks about ends. While subagents Claude lists as working run, a
+  background one after the turn that started it ended included, the agent
+  reads running, their calls in flight among its tool calls, and still takes
+  prompts. Installation does not change authentication,
   permissions, trust, or other plugins.
 - **omp** native questions need omp 18.1.14+, and permission dialogs need a release
   with `tool_approval_requested`. **OpenCode** questions need its v2 SDK APIs.
