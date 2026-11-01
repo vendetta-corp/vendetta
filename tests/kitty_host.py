@@ -432,6 +432,9 @@ def main():
             with contextlib.suppress(Exception):
                 subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True, timeout=10)
             kitty.close()
+            # The worker ended its plugin; this state directory's socket is gone with the test.
+            with contextlib.suppress(OSError):
+                host_socket(env).unlink()
 
 
 if __name__ == '__main__':
