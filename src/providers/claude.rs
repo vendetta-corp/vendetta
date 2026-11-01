@@ -844,6 +844,34 @@ pub(crate) fn live_limits(usage: &crate::claude_bridge::Usage) -> Vec<Limit> {
         .collect()
 }
 
+/// Adds readings of the account's limits to those already read. Within one
+/// window, until it resets, use only grows, so of two readings of the same
+/// window the higher is the nearer, as of the newer one's time: a response's
+/// headers round down to whole percents, Claude Code's cache comes from the
+/// usage endpoint `/usage` reads. Of two windows of a kind, the later one's.
+pub(crate) fn merge_limits(limits: &mut Vec<Limit>, readings: Vec<Limit>) {
+    // Resets stamped a fraction of a second apart are the same window's.
+    const SAME: i64 = 60_000;
+    for reading in readings {
+        let Some(known) = limits
+            .iter_mut()
+            .find(|limit| limit.name == reading.name && limit.scope == reading.scope)
+        else {
+            limits.push(reading);
+            continue;
+        };
+        match (known.resets_at_ms, reading.resets_at_ms) {
+            (Some(a), Some(b)) if b > a + SAME => *known = reading,
+            (Some(a), Some(b)) if a > b + SAME => {}
+            _ => {
+                known.used_percent = known.used_percent.max(reading.used_percent);
+                known.as_of_ms = known.as_of_ms.max(reading.as_of_ms);
+                known.resets_at_ms = known.resets_at_ms.or(reading.resets_at_ms);
+            }
+        }
+    }
+}
+
 /// `claude_max` with tier `default_claude_max_20x` is `max 20x`.
 fn plan_name(kind: &str, tier: &str) -> String {
     let kind = kind.strip_prefix("claude_").unwrap_or(kind);
@@ -896,6 +924,60 @@ mod tests {
             ]
         );
         assert!(limits[0].resets_at_ms.is_some() && limits[1].resets_at_ms.is_none());
+    }
+    #[test]
+    fn limits_merge_by_window_keeping_the_higher_reading_as_of_the_newer() {
+        let limit = |name: &str, used: f64, resets: i64, at: Option<i64>| Limit {
+            name: name.into(),
+            scope: None,
+            used_percent: used,
+            window_minutes: None,
+            resets_at_ms: Some(resets),
+            as_of_ms: at,
+        };
+        // The cache: /usage's 63%, four minutes old.
+        let mut limits = vec![
+            limit("5-hour", 10.0, 1_000_000, Some(100)),
+            limit("weekly", 63.0, 9_000_000, Some(100)),
+        ];
+        // A response a minute ago: its headers round down; a reset a fraction
+        // of a second apart is the same window.
+        merge_limits(
+            &mut limits,
+            vec![
+                limit("5-hour", 9.0, 1_000_182, Some(400)),
+                limit("weekly", 62.0, 9_000_182, Some(400)),
+            ],
+        );
+        // An undated reading still bounds the use from below.
+        merge_limits(&mut limits, vec![limit("weekly", 64.0, 9_000_000, None)]);
+        // The 5-hour window reset: the new one's reading replaces the old's.
+        merge_limits(
+            &mut limits,
+            vec![limit("5-hour", 1.0, 1_000_000 + 18_000_000, Some(500))],
+        );
+        // A reading of the window before that changes nothing.
+        merge_limits(
+            &mut limits,
+            vec![limit("5-hour", 30.0, 1_000_000, Some(600))],
+        );
+        // A window the cache lacks joins.
+        merge_limits(
+            &mut limits,
+            vec![limit("spend limit", 5.0, 9_000_000, Some(400))],
+        );
+        let shown: Vec<_> = limits
+            .iter()
+            .map(|limit| (limit.name.as_str(), limit.used_percent, limit.as_of_ms))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("5-hour", 1.0, Some(500)),
+                ("weekly", 64.0, Some(400)),
+                ("spend limit", 5.0, Some(400)),
+            ]
+        );
     }
     #[test]
     fn plans_read_as_claude_code_names_them() {

@@ -773,10 +773,10 @@ impl Control {
     }
 
     /// The agent and the pane that shows it, if any.
-    /// A live Claude session's own cost, and its account's limits as the newest
-    /// reading of any of the account's live sessions has them, when newer than
-    /// what Claude Code cached on disk: each Mod reads them from every response,
-    /// Claude Code refreshes its cache only now and then. Best effort.
+    /// A live Claude session's own cost, and its account's limits from every
+    /// reading there is: Claude Code's cache on disk, which it refreshes only now
+    /// and then, and each of the account's live sessions' Mod, which reads them
+    /// from every response. Best effort.
     fn live_usage(&mut self, id: &str, info: &mut crate::providers::info::Info) {
         let Ok((_, agent)) = self.resolve(id) else {
             return;
@@ -790,7 +790,7 @@ impl Control {
         if let (Some(session), Some(cost)) = (info.session.as_mut(), own.cost_usd) {
             session.cost_usd = Some(cost);
         }
-        let mut newest = Some(own).filter(|usage| !usage.limits.is_empty());
+        let mut readings = vec![own];
         if let Some(config) = config
             && let Ok((server, panes)) = self.snapshot()
         {
@@ -805,18 +805,16 @@ impl Control {
                 if let Ok(Some((usage, Some(theirs)))) =
                     crate::interactive::read_usage(other, &start)
                     && theirs == config
-                    && !usage.limits.is_empty()
-                    && usage.limits_at_ms > newest.as_ref().and_then(|newest| newest.limits_at_ms)
                 {
-                    newest = Some(usage);
+                    readings.push(usage);
                 }
             }
         }
-        let cached = info.limits.iter().filter_map(|limit| limit.as_of_ms).max();
-        if let Some(newest) =
-            newest.filter(|newest| newest.limits_at_ms > cached || info.limits.is_empty())
-        {
-            info.limits = crate::providers::claude::live_limits(&newest);
+        for reading in &readings {
+            crate::providers::claude::merge_limits(
+                &mut info.limits,
+                crate::providers::claude::live_limits(reading),
+            );
         }
     }
 
