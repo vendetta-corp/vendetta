@@ -169,12 +169,12 @@ main() {
         install -m 644 integrations/master-prompt.md "$prompt_path"
     fi
     "$HOME/.local/bin/muxscope" install-master-mcp
-    "$HOME/.local/bin/muxscope" install-hooks
-    "$HOME/.local/bin/muxscope" install-omp
-    "$HOME/.local/bin/muxscope" install-claude
-    "$HOME/.local/bin/muxscope" install-opencode
-    "$HOME/.local/bin/muxscope" install-gemini
-    printf 'Installed muxscope. Add the binding from %s/integrations/tmux.conf to your tmux config.\n' "$project_dir"
+    # Providers are optional: one that is missing or too old must not stop the rest.
+    local integration
+    for integration in install-hooks install-omp install-claude install-opencode install-gemini; do
+        "$HOME/.local/bin/muxscope" "$integration" || printf 'Skipped %s; rerun `muxscope %s` once that provider is installed.\n' "$integration" "$integration" >&2
+    done
+    printf 'Installed muxscope. Start its worker with `muxscope notify start`, and add the binding from %s/integrations/tmux.conf to your tmux config.\n' "$project_dir"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
