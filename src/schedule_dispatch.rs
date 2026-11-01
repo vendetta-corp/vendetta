@@ -187,7 +187,7 @@ fn launch_hub_master(
         settings.cwd == Path::new(&schedule.cwd),
         "Configured master cwd changed; refusing stale resume"
     );
-    let (server, sessions) = host.sessions()?;
+    let (_, sessions) = host.sessions()?;
     let destination = sessions
         .iter()
         .find(|session| session.name == schedule.tmux_session)
@@ -196,7 +196,7 @@ fn launch_hub_master(
                 name: &schedule.tmux_session,
             },
             |session| LaunchDestination::Existing {
-                server: &server,
+                server: &session.server,
                 session_id: &session.id,
             },
         );

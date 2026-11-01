@@ -243,6 +243,8 @@ struct Create {
     session_profile: Option<crate::session_profiles::Profile>,
     #[serde(default)]
     placement: Placement,
+    /// The terminal host, when not `[launch] host`.
+    host: Option<String>,
     name: Option<String>,
 }
 
@@ -1237,6 +1239,11 @@ impl Control {
         }
         let mut sessions = Vec::new();
         for session in found {
+            let server = if session.server.is_empty() {
+                server.clone()
+            } else {
+                session.server.clone()
+            };
             let identity = SessionIdentity {
                 server: server.clone(),
                 session_id: session.id.clone(),
@@ -1259,7 +1266,7 @@ impl Control {
                 tmux_session_name: session.name,
                 cwd: session.cwd,
                 attached_clients: session.attached_clients,
-                server: server.clone(),
+                server,
                 activity: session.activity,
             });
         }
@@ -2658,12 +2665,11 @@ impl Control {
                     name: &args.project,
                 };
                 let launcher = self.launcher();
+                let hosts = self.host.preferring(args.host.clone());
                 let receipt = if let Some(profile) = &args.session_profile {
-                    self.host
-                        .launch_profile(provider, &args.cwd, destination, profile, &named)?
+                    hosts.launch_profile(provider, &args.cwd, destination, profile, &named)?
                 } else {
-                    self.host
-                        .launch_agent(provider, &args.cwd, destination, &named)?
+                    hosts.launch_agent(provider, &args.cwd, destination, &named)?
                 };
                 // The canvas's line to its launcher is not worth failing a launch.
                 if let Some(launcher) = launcher {

@@ -1,0 +1,762 @@
+//! Kitty as a host: every Kitty process of this user that listens on a socket.
+use crate::{
+    rc,
+    tree::{self, CHOOSER_VAR, OsWindow, PROJECT_VAR},
+};
+use anyhow::{Context, Result, bail, ensure};
+use muxscope_host::{
+    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Root, Scope, Screen,
+    Session, TerminalRef, Viewport, split_target, validate_session,
+};
+use muxscope_protocol::process::{process_start, server_identity};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+pub const KIND: &str = "kitty";
+const AGENTS_TAB: &str = "Agents";
+const INSTANCES_FRESH: Duration = Duration::from_secs(2);
+const START_WAIT: Duration = Duration::from_secs(5);
+
+/// One running Kitty.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Instance {
+    pub socket: String,
+    pub pid: u32,
+}
+
+impl Instance {
+    fn server(&self) -> String {
+        server_identity(&format!("{KIND}:{},{}", self.socket, self.pid))
+    }
+
+    fn listing(&self) -> Result<Vec<OsWindow>> {
+        let data = rc::call(&self.socket, "ls", json!({}))?;
+        Ok(serde_json::from_str(
+            data.as_str().context("Kitty sent no listing")?,
+        )?)
+    }
+}
+
+pub struct Kitty {
+    /// The sockets of `[plugins.host-kitty] sockets`; empty finds them.
+    sockets: Vec<String>,
+    /// `auto`, `panel`, or `overlay`.
+    popup: String,
+    kitten: PathBuf,
+    instances: Mutex<(Option<Instant>, Vec<Instance>)>,
+    revisions: Mutex<HashMap<String, u64>>,
+    next_revision: AtomicU64,
+}
+
+impl Kitty {
+    pub fn new(sockets: Vec<String>, popup: String, kitten: PathBuf) -> Self {
+        Self {
+            sockets,
+            popup,
+            kitten,
+            instances: Mutex::new((None, Vec::new())),
+            revisions: Mutex::new(HashMap::new()),
+            next_revision: AtomicU64::new(0),
+        }
+    }
+
+    fn kitten(&self) -> Result<&str> {
+        self.kitten.to_str().context("Non-UTF8 kitten path")
+    }
+
+    fn instances(&self) -> Vec<Instance> {
+        let mut known = self
+            .instances
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if known.0.is_none_or(|at| at.elapsed() >= INSTANCES_FRESH) {
+            known.1 = if self.sockets.is_empty() {
+                crate::discover::instances()
+            } else {
+                self.sockets
+                    .iter()
+                    .filter_map(|socket| crate::discover::at(socket))
+                    .collect()
+            };
+            known.0 = Some(Instant::now());
+        }
+        known.1.clone()
+    }
+
+    fn instance_of(&self, server: &str) -> Result<Instance> {
+        self.instances()
+            .into_iter()
+            .find(|instance| instance.server() == server)
+            .context("That Kitty has closed")
+    }
+
+    /// Where a launch with no place to follow goes: the most recently focused.
+    fn first_instance(&self) -> Result<Instance> {
+        let instances = self.instances();
+        let focused = instances.iter().max_by(|left, right| {
+            let last = |instance: &Instance| {
+                instance
+                    .listing()
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|os| os.tabs)
+                    .flat_map(|tab| tab.windows)
+                    .map(|window| window.last_focused_at)
+                    .fold(0.0, f64::max)
+            };
+            last(left).total_cmp(&last(right))
+        });
+        focused
+            .cloned()
+            .context("No Kitty with remote control is running; see docs/terminals.md")
+    }
+
+    /// The Kitty a launch goes to, started when none runs and a display is up:
+    /// a schedule or the Master has nowhere else to be.
+    fn launching_instance(&self) -> Result<Instance> {
+        if let Ok(instance) = self.first_instance() {
+            return Ok(instance);
+        }
+        if !self.sockets.is_empty() {
+            bail!("The configured Kitty is not running");
+        }
+        let started = Command::new("kitty")
+            .arg("--detach")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        ensure!(
+            started.is_ok_and(|status| status.success()),
+            "No Kitty is running and one could not start; it needs a desktop"
+        );
+        let deadline = Instant::now() + START_WAIT;
+        while Instant::now() < deadline {
+            self.instances
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0 = None;
+            if let Ok(instance) = self.first_instance() {
+                return Ok(instance);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        bail!("Kitty started but offers no socket; set allow_remote_control and listen_on")
+    }
+
+    /// The Kitty IDs a pane location names, checked against its lifetime.
+    fn window_of(&self, location: &TerminalRef) -> Result<(Instance, u64)> {
+        let instance = self.instance_of(&location.server)?;
+        let pane = location.pane().unwrap_or(&location.target);
+        let window = tree::kitty_id(pane, instance.pid)?;
+        Ok((instance, window))
+    }
+
+    fn typed(&self, pin: &Pin, kind: &str, payload: &str) -> Result<()> {
+        let (instance, window) = self.window_of(&pin.location)?;
+        let answer = rc::call(
+            &instance.socket,
+            "kitten",
+            json!({
+                "kitten": self.kitten()?,
+                "args": ["typed", pin.pid.to_string(), pin.start, kind, payload],
+                "match": format!("id:{window}"),
+            }),
+        )?;
+        kitten_answer(&answer)?;
+        let mut revisions = self
+            .revisions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        revisions.insert(
+            pin.location.pane().unwrap_or_default().to_owned(),
+            self.next_revision.fetch_add(1, Ordering::Relaxed) + 1,
+        );
+        Ok(())
+    }
+
+    fn launch(&self, instance: &Instance, payload: Value) -> Result<u64> {
+        let data = rc::call(&instance.socket, "launch", payload)?;
+        data.as_str()
+            .and_then(|id| id.trim().parse().ok())
+            .or_else(|| data.as_u64())
+            .context("Kitty sent no window; inspect it before retrying")
+    }
+
+    /// The location of a window a launch just made.
+    fn located(&self, instance: &Instance, window: u64) -> Result<TerminalRef> {
+        let server = instance.server();
+        tree::panes(&server, instance.pid, &instance.listing()?)
+            .into_iter()
+            .find(|pane| pane.id == tree::pane_id(instance.pid, window))
+            .map(|pane| pane.location())
+            .context("The new window closed at once")
+    }
+
+    fn all_panes(&self) -> Vec<Pane> {
+        self.instances()
+            .iter()
+            .flat_map(|instance| {
+                let listing = instance.listing().unwrap_or_default();
+                tree::panes(&instance.server(), instance.pid, &listing)
+            })
+            .collect()
+    }
+}
+
+/// What the kitten said, as a result.
+fn kitten_answer(data: &Value) -> Result<Value> {
+    let answer: Value = serde_json::from_str(data.as_str().context("The kitten said nothing")?)?;
+    if let Some(error) = answer["error"].as_str() {
+        bail!("{error}");
+    }
+    Ok(answer)
+}
+
+/// Kitty's name for a key.
+fn key_name(key: &KeyPress) -> String {
+    let name = match key.key.as_str() {
+        "backtab" => "shift+tab",
+        "null" => "ctrl+space",
+        other => other,
+    };
+    let mut parts = Vec::new();
+    if key.ctrl {
+        parts.push("ctrl");
+    }
+    if key.alt {
+        parts.push("alt");
+    }
+    if key.shift && key.key != "backtab" {
+        parts.push("shift");
+    }
+    parts.push(name);
+    parts.join("+")
+}
+
+/// `kitty:SOCKET:WINDOW` as its socket and window.
+fn parse_viewport(viewport: &str) -> Result<(&str, u64)> {
+    let rest = viewport
+        .strip_prefix("kitty:")
+        .context("Not a Kitty viewport")?;
+    let (socket, window) = rest.rsplit_once(':').context("Invalid Kitty viewport")?;
+    Ok((socket, window.parse()?))
+}
+
+impl Backend for Kitty {
+    fn kind(&self) -> String {
+        KIND.into()
+    }
+
+    fn persistent(&self) -> bool {
+        false
+    }
+
+    fn server_key(&self) -> Result<String> {
+        Ok(self
+            .first_instance()
+            .map(|instance| instance.server())
+            .unwrap_or_else(|_| format!("{KIND}:")))
+    }
+
+    fn panes(&self) -> Result<Vec<Pane>> {
+        Ok(self.all_panes())
+    }
+
+    fn sessions(&self) -> Result<(String, Vec<Session>)> {
+        let mut sessions: Vec<Session> = Vec::new();
+        for pane in self.all_panes() {
+            match sessions
+                .iter_mut()
+                .find(|session| session.id == pane.session)
+            {
+                Some(session) => {
+                    session.activity = session.activity.max(pane.activity);
+                    session.attached_clients += u32::from(pane.attached && pane.active);
+                }
+                None => sessions.push(Session {
+                    server: pane.server.clone(),
+                    id: pane.session.clone(),
+                    name: pane.session_name.clone(),
+                    cwd: pane.cwd.clone(),
+                    attached_clients: u32::from(pane.attached && pane.active),
+                    activity: pane.activity,
+                }),
+            }
+        }
+        Ok((self.server_key()?, sessions))
+    }
+
+    fn capture(&self, pane: &TerminalRef, lines: u32) -> Result<String> {
+        let (instance, window) = self.window_of(pane)?;
+        let data = rc::call(
+            &instance.socket,
+            "get-text",
+            json!({"match": format!("id:{window}"), "extent": "all"}),
+        )?;
+        let text = data.as_str().context("Kitty sent no text")?;
+        let keep = text.lines().count().saturating_sub(lines as usize);
+        Ok(text.lines().skip(keep).collect::<Vec<_>>().join("\n"))
+    }
+
+    fn screen(&self, pane: &TerminalRef) -> Result<Screen> {
+        let (instance, window) = self.window_of(pane)?;
+        let matched = format!("id:{window}");
+        let data = rc::call(
+            &instance.socket,
+            "get-text",
+            json!({"match": matched, "extent": "screen", "ansi": true, "cursor": true}),
+        )?;
+        let listing = rc::call(&instance.socket, "ls", json!({"match": matched}))?;
+        let listing: Vec<OsWindow> =
+            serde_json::from_str(listing.as_str().context("Kitty sent no listing")?)?;
+        let found = listing
+            .iter()
+            .flat_map(|os| &os.tabs)
+            .flat_map(|tab| &tab.windows)
+            .find(|candidate| candidate.id == window)
+            .context("The preview pane has closed.")?;
+        let (text, cursor_x, cursor_y, cursor_visible) =
+            tree::split_cursor(data.as_str().context("Kitty sent no text")?);
+        Ok(Screen {
+            text: text.to_owned(),
+            width: found.columns,
+            height: found.lines,
+            cursor_x,
+            cursor_y,
+            cursor_visible,
+        })
+    }
+
+    fn pane_viewers(&self, pane: &TerminalRef) -> Result<String> {
+        let (instance, window) = self.window_of(pane)?;
+        // Kitty reports no typing; focus is the most it can say someone is there.
+        let viewed = instance.listing()?.iter().any(|os| {
+            os.is_focused
+                && os.tabs.iter().any(|tab| {
+                    tab.is_active
+                        && tab
+                            .windows
+                            .iter()
+                            .any(|found| found.id == window && found.is_focused)
+                })
+        });
+        Ok(if viewed {
+            format!("focused {window}")
+        } else {
+            String::new()
+        })
+    }
+
+    fn input_revision(&self, _server: &str, pane: &str) -> Result<String> {
+        let revisions = self
+            .revisions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Ok(revisions.get(pane).map(u64::to_string).unwrap_or_default())
+    }
+
+    fn input_revisions(&self) -> String {
+        let revisions = self
+            .revisions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut lines: Vec<_> = revisions
+            .iter()
+            .map(|(pane, revision)| format!("{pane} {revision}\n"))
+            .collect();
+        lines.sort();
+        lines.concat()
+    }
+
+    fn input(&self, pin: &Pin, input: &Input) -> Result<()> {
+        ensure!(!pin.start.is_empty(), "The preview pane has closed.");
+        match input {
+            Input::Key(key) => self.typed(pin, "key", &key_name(key)),
+            Input::Paste(text) => self.typed(pin, "paste", text),
+            Input::Submit(text) => self.typed(pin, "submit", text),
+        }
+    }
+
+    fn launch_project(&self, destination: &LaunchDestination<'_>) -> Result<String> {
+        match destination {
+            LaunchDestination::New { name } => {
+                ensure!(
+                    !name.is_empty() && !name.chars().any(char::is_control) && !name.contains(':'),
+                    "Invalid project session name"
+                );
+                Ok((*name).to_owned())
+            }
+            LaunchDestination::Existing { server, session_id } => {
+                let instance = self.instance_of(server)?;
+                tree::panes(server, instance.pid, &instance.listing()?)
+                    .into_iter()
+                    .find(|pane| pane.session == *session_id)
+                    .map(|pane| pane.session_name)
+                    .context("Selected session disappeared; refresh session discovery")
+            }
+        }
+    }
+
+    fn place(
+        &self,
+        cwd: &str,
+        destination: LaunchDestination<'_>,
+        command: &[&str],
+    ) -> Result<LaunchReceipt> {
+        ensure!(!command.is_empty(), "Missing agent command");
+        let project = self.launch_project(&destination)?;
+        let instance = match &destination {
+            LaunchDestination::Existing { server, .. } => self.instance_of(server)?,
+            LaunchDestination::New { .. } => self.launching_instance()?,
+        };
+        let listing = instance.listing()?;
+        // An owned window of this project marks its Agents tab.
+        let agents_tab = listing
+            .iter()
+            .flat_map(|os| &os.tabs)
+            .find(|tab| {
+                tab.title == AGENTS_TAB
+                    && tab.windows.iter().any(|window| {
+                        window.user_vars.get(PROJECT_VAR).map(String::as_str)
+                            == Some(project.as_str())
+                    })
+            })
+            .map(|tab| tab.id);
+        // The core's commands may begin with VARIABLE=value; `env` reads those.
+        let mut args: Vec<String> = command.iter().map(|part| (*part).to_owned()).collect();
+        if command[0].contains('=') {
+            args.insert(0, "env".to_owned());
+        }
+        let mut payload = json!({
+            "args": args,
+            "cwd": cwd,
+            "keep_focus": true,
+            "add_to_session": project,
+            "var": [format!("{PROJECT_VAR}={project}")],
+            "env": passed_environment(),
+        });
+        match agents_tab {
+            Some(tab) => {
+                payload["type"] = json!("window");
+                payload["match"] = json!(format!("id:{tab}"));
+            }
+            None => {
+                payload["type"] = json!("tab");
+                payload["tab_title"] = json!(AGENTS_TAB);
+            }
+        }
+        let window = self.launch(&instance, payload)?;
+        let location = self.located(&instance, window)?;
+        Ok(LaunchReceipt {
+            target: location.target,
+            server_key: location.server,
+            launch_token: None,
+        })
+    }
+
+    fn root(&self, location: &TerminalRef) -> Result<Root> {
+        let (instance, window) = self.window_of(location)?;
+        let id = tree::pane_id(instance.pid, window);
+        let pane = tree::panes(&location.server, instance.pid, &instance.listing()?)
+            .into_iter()
+            .find(|pane| pane.id == id)
+            .context("Master launch target disappeared; startup is uncertain")?;
+        let pane_start = process_start(pane.pid);
+        ensure!(
+            !pane_start.is_empty(),
+            "Master pane process identity unavailable"
+        );
+        Ok(Root {
+            target: location.target.clone(),
+            server: location.server.clone(),
+            pane_pid: pane.pid,
+            pane_start,
+        })
+    }
+
+    fn viewports(&self) -> Result<Vec<Viewport>> {
+        let mut viewports = Vec::new();
+        for instance in self.instances() {
+            let listing = instance.listing().unwrap_or_default();
+            for os in &listing {
+                for tab in &os.tabs {
+                    for window in &tab.windows {
+                        if window.user_vars.contains_key(CHOOSER_VAR) {
+                            continue;
+                        }
+                        let project = window.project();
+                        viewports.push(Viewport {
+                            id: format!("{KIND}:{}:{}", instance.socket, window.id),
+                            pid: window.pid,
+                            pane: tree::pane_id(instance.pid, window.id),
+                            session: tree::session_id(&project),
+                            session_name: project,
+                            window: tree::tab_id(instance.pid, tab.id),
+                            activity: window.last_focused_at as u64,
+                            width: window.columns,
+                            height: window.lines,
+                            terminal: "xterm-kitty".into(),
+                            pane_tty: String::new(),
+                        });
+                    }
+                }
+            }
+        }
+        viewports.sort_by_key(|viewport| std::cmp::Reverse(viewport.activity));
+        Ok(viewports)
+    }
+
+    fn current_viewport(&self, viewport: Option<&str>, pid: u32) -> Result<Option<String>> {
+        if let Some(viewport) = viewport {
+            return Ok(Some(viewport.to_owned()));
+        }
+        Ok(self
+            .viewports()?
+            .into_iter()
+            .find(|candidate| crate::discover::descendant(pid, candidate.pid))
+            .map(|viewport| viewport.id))
+    }
+
+    fn current_pane(&self, pid: u32) -> Result<Option<String>> {
+        Ok(self
+            .viewports()?
+            .into_iter()
+            .find(|candidate| crate::discover::descendant(pid, candidate.pid))
+            .map(|viewport| viewport.pane))
+    }
+
+    fn graphics_pass(&self) -> Result<bool> {
+        Ok(true)
+    }
+
+    fn open(&self, _viewport: Option<&str>, location: &TerminalRef) -> Result<()> {
+        let instance = self.instance_of(&location.server)?;
+        let (_, tab, pane) = split_target(&location.target)?;
+        let server = location.server.as_str();
+        let panes = tree::panes(server, instance.pid, &instance.listing()?);
+        // A session or tab shows its active window, as tmux would.
+        let found = panes
+            .iter()
+            .filter(|found| {
+                pane.is_none_or(|pane| found.id == pane)
+                    && tab.is_none_or(|tab| found.window == tab)
+                    && (tab.is_some() || found.session == location.target)
+            })
+            .max_by_key(|found| (found.active, found.activity))
+            .context("That terminal has closed")?;
+        let window = tree::kitty_id(&found.id, instance.pid)?;
+        if found.managed_project.is_some() {
+            let tab = tree::kitty_id(&found.window, instance.pid)?;
+            // A layout the owner disabled leaves the window unzoomed, not unfocused.
+            let _ = rc::call(
+                &instance.socket,
+                "goto-layout",
+                json!({"layout": "stack", "match": format!("id:{tab}")}),
+            );
+        }
+        rc::call(
+            &instance.socket,
+            "focus-window",
+            json!({"match": format!("id:{window}")}),
+        )?;
+        Ok(())
+    }
+
+    fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
+        validate_session(name, cwd)?;
+        let instance = self.launching_instance()?;
+        let (_, sessions) = self.sessions()?;
+        ensure!(
+            !sessions.iter().any(|session| session.name == name),
+            "A session named {name} already exists; choose another name."
+        );
+        let window = self.launch(
+            &instance,
+            json!({
+                "type": "tab",
+                "cwd": cwd,
+                "keep_focus": true,
+                "add_to_session": name,
+                "tab_title": name,
+            }),
+        )?;
+        let location = self.located(&instance, window)?;
+        Ok(TerminalRef::new(location.server, tree::session_id(name)))
+    }
+
+    fn rename(&self, scope: Scope, location: &TerminalRef, name: &str) -> Result<()> {
+        let instance = self.instance_of(&location.server)?;
+        let (_, tab, pane) = split_target(&location.target)?;
+        match scope {
+            Scope::Session => bail!("Kitty sessions keep their name"),
+            Scope::Window => {
+                let tab = tree::kitty_id(tab.context("Invalid tab")?, instance.pid)?;
+                rc::call(
+                    &instance.socket,
+                    "set-tab-title",
+                    json!({"title": name, "match": format!("id:{tab}")}),
+                )?;
+            }
+            Scope::Pane => {
+                let window = tree::kitty_id(pane.context("Invalid pane")?, instance.pid)?;
+                rc::call(
+                    &instance.socket,
+                    "set-window-title",
+                    json!({"title": name, "match": format!("id:{window}")}),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn close(&self, scope: Scope, location: &TerminalRef) -> Result<()> {
+        let instance = self.instance_of(&location.server)?;
+        let (session, tab, pane) = split_target(&location.target)?;
+        match scope {
+            Scope::Pane => {
+                let window = tree::kitty_id(pane.context("Invalid pane")?, instance.pid)?;
+                rc::call(
+                    &instance.socket,
+                    "close-window",
+                    json!({"match": format!("id:{window}")}),
+                )?;
+            }
+            Scope::Window => {
+                let tab = tree::kitty_id(tab.context("Invalid tab")?, instance.pid)?;
+                rc::call(
+                    &instance.socket,
+                    "close-tab",
+                    json!({"match": format!("id:{tab}")}),
+                )?;
+            }
+            Scope::Session => {
+                // Windows of other projects in a tab it shares stay open.
+                let panes = tree::panes(&location.server, instance.pid, &instance.listing()?);
+                for found in panes.iter().filter(|found| found.session == session) {
+                    let window = tree::kitty_id(&found.id, instance.pid)?;
+                    rc::call(
+                        &instance.socket,
+                        "close-window",
+                        json!({"match": format!("id:{window}")}),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn popup(&self, viewport: &str, _title: &str, command: &[&str]) -> Result<()> {
+        let (socket, window) = parse_viewport(viewport)?;
+        let mut args: Vec<String> = vec!["popup".into(), self.popup.clone()];
+        args.extend(command.iter().map(|part| (*part).to_owned()));
+        let answer = rc::call(
+            socket,
+            "kitten",
+            json!({
+                "kitten": self.kitten()?,
+                "args": args,
+                "match": format!("id:{window}"),
+            }),
+        )?;
+        kitten_answer(&answer)?;
+        Ok(())
+    }
+
+    fn native_chooser(&self, viewport: Option<&str>) -> Result<()> {
+        let socket = match viewport {
+            Some(viewport) => parse_viewport(viewport)?.0.to_owned(),
+            None => self.first_instance()?.socket,
+        };
+        rc::call(&socket, "action", json!({"action": "select_tab"}))?;
+        Ok(())
+    }
+
+    fn recent_panes(&self) -> Result<Vec<String>> {
+        let mut recent: Vec<(f64, String)> = Vec::new();
+        for instance in self.instances() {
+            for os in instance.listing().unwrap_or_default() {
+                for tab in os.tabs {
+                    for window in tab.windows {
+                        recent.push((
+                            window.last_focused_at,
+                            tree::pane_id(instance.pid, window.id),
+                        ));
+                    }
+                }
+            }
+        }
+        recent.sort_by(|left, right| right.0.total_cmp(&left.0));
+        Ok(recent.into_iter().map(|(_, pane)| pane).collect())
+    }
+
+    fn press(&self, pane: &str, key: &KeyPress) -> Result<()> {
+        for instance in self.instances() {
+            if let Ok(window) = tree::kitty_id(pane, instance.pid) {
+                rc::call(
+                    &instance.socket,
+                    "send-key",
+                    json!({"keys": [key_name(key)], "match": format!("id:{window}")}),
+                )?;
+                return Ok(());
+            }
+        }
+        bail!("That Kitty has closed")
+    }
+
+    fn attach_command(&self, _location: &TerminalRef) -> Result<Option<Vec<String>>> {
+        // A Kitty window can only be shown by that Kitty.
+        Ok(None)
+    }
+}
+
+/// What a launched agent must inherit from this worker rather than from
+/// whatever environment Kitty started with.
+fn passed_environment() -> Vec<String> {
+    ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "MUXSCOPE_CONFIG"]
+        .iter()
+        .filter_map(|name| Some(format!("{name}={}", std::env::var(name).ok()?)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewports_name_their_socket_and_window() {
+        assert_eq!(
+            parse_viewport("kitty:/tmp/k.sock-12:7").unwrap(),
+            ("/tmp/k.sock-12", 7)
+        );
+        assert!(parse_viewport("/dev/pts/1").is_err());
+        assert!(parse_viewport("kitty:/tmp/k.sock").is_err());
+    }
+
+    #[test]
+    fn keys_use_kitty_names() {
+        let press = |key: &str, ctrl, alt, shift| KeyPress {
+            key: key.into(),
+            ctrl,
+            alt,
+            shift,
+        };
+        assert_eq!(key_name(&press("a", true, false, false)), "ctrl+a");
+        assert_eq!(key_name(&press("left", false, true, false)), "alt+left");
+        assert_eq!(
+            key_name(&press("page_up", false, false, true)),
+            "shift+page_up"
+        );
+        assert_eq!(key_name(&press("backtab", false, false, true)), "shift+tab");
+    }
+}

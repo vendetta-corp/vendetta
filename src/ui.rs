@@ -648,7 +648,7 @@ fn titles<'a>(agents: impl Iterator<Item = &'a crate::codex::Agent>) -> String {
 }
 
 /// Raise the Hyprland window of the terminal that runs `pid`.
-fn focus_desktop(pid: u32) -> Result<()> {
+pub(crate) fn focus_desktop(pid: u32) -> Result<()> {
     use muxscope_ui_common::desktop;
     let windows: Vec<desktop::Window> = desktop::query(None, &["-j", "clients"])
         .context("Only a Hyprland desktop can switch to it")?;
@@ -3915,6 +3915,12 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     // An explicit popup client takes precedence over inherited pane variables.
     // The origin is its session name plus the exact active pane, which selects
     // the current agent when its row is visible.
+    // Launches started here follow the host the owner is looking through.
+    let viewport = hosts.current_viewport(client.as_deref()).ok().flatten();
+    let launch_host = viewport
+        .as_deref()
+        .and_then(|viewport| hosts.innermost_kind(viewport));
+    let hosts = hosts.preferring(launch_host.clone());
     let mut initial_project = (|| {
         let pane = match client.as_deref() {
             Some(client) => {
@@ -4968,8 +4974,10 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         app.config.master.sessions.profiles.clone(),
                     );
                     // Started from a plain terminal, new agents open beside it.
-                    if std::env::var_os("TMUX").is_none() && crate::terminal::configured() {
-                        dialog = dialog.in_terminal();
+                    match &launch_host {
+                        Some(host) => dialog = dialog.in_host(host.clone()),
+                        None if crate::terminal::configured() => dialog = dialog.in_terminal(),
+                        None => {}
                     }
                     dialog.seed_provider(provider);
                     app.launch_dialog = Some(dialog);

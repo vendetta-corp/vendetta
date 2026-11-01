@@ -17,9 +17,38 @@ use muxscope_host::Backend;
 use muxscope_protocol::Provider;
 use muxscope_tmux::Tmux;
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
+
+/// Bring the desktop window of a pane forward where its host cannot; on
+/// Wayland a terminal may not raise itself. Best effort: focus moved inside it.
+fn raise(backend: &dyn Backend, location: &TerminalRef) {
+    if backend.persistent() || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return;
+    }
+    let pid = backend
+        .panes()
+        .ok()
+        .into_iter()
+        .flatten()
+        .find(|pane| Some(pane.id.as_str()) == location.pane())
+        .map(|pane| pane.pid);
+    if let Some(pid) = pid {
+        let _ = crate::ui::focus_desktop(pid);
+    }
+}
+
+/// Whether a terminal process serves a connection from another machine.
+fn remote_terminal(pid: u32) -> bool {
+    muxscope_protocol::process::environment(pid).is_some_and(|environment| {
+        environment
+            .split(|byte| *byte == 0)
+            .any(|entry| entry.starts_with(b"SSH_CONNECTION=") || entry.starts_with(b"SSH_TTY="))
+    })
+}
 
 pub(crate) use muxscope_host::{
     Input as Typed, KeyPress, LaunchDestination, LaunchReceipt, Pin, Scope, Screen, Session,
@@ -61,12 +90,30 @@ pub(crate) fn at(socket: &Path) -> Arc<Hosts> {
 }
 
 /// Every host of this user. `socket` scopes the Master, Personal Hub, and the
-/// launches the scheduler makes; a launch with no project yet goes to the first.
+/// launches the scheduler makes. tmux runs in this process; other hosts are
+/// plugins found by their sockets, rechecked at most once a second.
 #[derive(Clone)]
 pub(crate) struct Hosts {
     socket: PathBuf,
-    backends: Vec<Arc<dyn Backend>>,
+    tmux: Arc<dyn Backend>,
+    inventory: Arc<Mutex<Inventory>>,
+    /// Where a launch with no place to follow goes, if not `[launch] host`.
+    preferred: Option<String>,
 }
+
+#[derive(Default)]
+struct Inventory {
+    checked: Option<Instant>,
+    remotes: Vec<Arc<dyn Backend>>,
+    /// Each host's last panes, so a host restarting reads as unavailable,
+    /// not as its agents having moved or ended.
+    panes: HashMap<String, (Instant, Vec<muxscope_host::Pane>)>,
+}
+
+/// How often the host sockets are rechecked.
+const DISCOVERY: Duration = Duration::from_secs(1);
+/// How long a host's panes outlast the host before they count as gone.
+const PANES_OUTLIVE: Duration = Duration::from_secs(30);
 
 impl Hosts {
     pub(crate) fn new(socket: PathBuf) -> Self {
@@ -75,27 +122,64 @@ impl Hosts {
         };
         Self {
             socket,
-            backends: vec![Arc::new(tmux)],
+            tmux: Arc::new(tmux),
+            inventory: Arc::default(),
+            preferred: None,
         }
     }
 
-    /// The first host, where a launch goes without a place to follow.
-    pub(crate) fn default_host(&self) -> Result<&Arc<dyn Backend>> {
-        self.backends.first().context("No terminal host is running")
+    /// These hosts, sending launches with no place to follow to `kind`.
+    pub(crate) fn preferring(&self, kind: Option<String>) -> Self {
+        Self {
+            preferred: kind.or_else(|| self.preferred.clone()),
+            ..self.clone()
+        }
+    }
+
+    /// Every running host.
+    pub(crate) fn backends(&self) -> Vec<Arc<dyn Backend>> {
+        let mut inventory = self
+            .inventory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if inventory.checked.is_none_or(|at| at.elapsed() >= DISCOVERY) {
+            inventory.remotes = muxscope_host::rpc::Remote::discover()
+                .into_iter()
+                .map(|remote| Arc::new(remote) as Arc<dyn Backend>)
+                .collect();
+            inventory.checked = Some(Instant::now());
+        }
+        let mut backends = vec![self.tmux.clone()];
+        backends.extend(
+            inventory
+                .remotes
+                .iter()
+                .filter(|remote| remote.kind() != muxscope_host::TMUX)
+                .cloned(),
+        );
+        backends
+    }
+
+    /// Where a launch goes without a place to follow: `[launch] host`, else tmux.
+    pub(crate) fn default_host(&self) -> Result<Arc<dyn Backend>> {
+        let kind = match &self.preferred {
+            Some(kind) => kind.as_str(),
+            None => crate::terminal::default_host(),
+        };
+        let found = self
+            .backends()
+            .into_iter()
+            .find(|backend| backend.kind() == kind);
+        found.with_context(|| format!("The {kind} host is not running"))
     }
 
     /// The host of a server identity; identities of no running host are refused.
-    pub(crate) fn host_of(&self, server: &str) -> Result<&Arc<dyn Backend>> {
+    pub(crate) fn host_of(&self, server: &str) -> Result<Arc<dyn Backend>> {
         let kind = muxscope_host::server_kind(server).context("This has no terminal to act on")?;
-        self.backends
-            .iter()
+        self.backends()
+            .into_iter()
             .find(|backend| backend.kind() == kind)
             .with_context(|| format!("The {kind} host is not running"))
-    }
-
-    /// The host of a viewport ID: tmux clients are device paths, others say.
-    fn host_of_viewport(&self, viewport: &str) -> Result<&Arc<dyn Backend>> {
-        self.host_of(viewport)
     }
 
     /// The sessions of the host of `server`.
@@ -120,32 +204,145 @@ impl Hosts {
         self.host_of(&location.server)?.close(scope, location)
     }
 
-    /// Show `location` in `viewport`, or where this process runs.
+    /// Show `location` in `viewport`, or where this process runs. A viewport of
+    /// another host shows it through whichever of the pane's host's viewports
+    /// runs inside it, else one reachable beside it, else a new attachment.
     pub(crate) fn show(&self, viewport: Option<&str>, location: &TerminalRef) -> Result<()> {
         let viewport = self.current_viewport(viewport)?;
         let backend = self.host_of(&location.server)?;
-        backend.open(viewport.as_deref(), location)?;
-        if viewport.is_none()
-            && let Some(command) = backend.attach_command(location)?
-        {
-            // A plain terminal becomes the host's own client.
-            let status = std::process::Command::new(&command[0])
-                .args(&command[1..])
-                .env_remove("TMUX")
-                .status()?;
-            ensure!(status.success(), "Terminal attachment failed");
+        let Some(viewport) = viewport else {
+            backend.open(None, location)?;
+            raise(&*backend, location);
+            if let Some(command) = backend.attach_command(location)? {
+                // A plain terminal becomes the host's own client.
+                let status = std::process::Command::new(&command[0])
+                    .args(&command[1..])
+                    .env_remove("TMUX")
+                    .status()?;
+                ensure!(status.success(), "Terminal attachment failed");
+            }
+            return Ok(());
+        };
+        let front = self.host_of(&viewport)?;
+        if front.kind() == backend.kind() {
+            return backend.open(Some(&viewport), location);
         }
-        Ok(())
+        let outer = front
+            .viewports()?
+            .into_iter()
+            .find(|candidate| candidate.id == viewport)
+            .context("Originating terminal disappeared")?;
+        let behind = backend.viewports()?;
+        // The pane's host shows through this very terminal.
+        if let Some(inner) = behind
+            .iter()
+            .find(|inner| muxscope_ui_common::desktop::descendant(inner.pid, outer.pid))
+        {
+            return backend.open(Some(&inner.id), location);
+        }
+        // This terminal shows through the pane's host, as tmux inside Kitty does.
+        if behind
+            .iter()
+            .any(|around| muxscope_ui_common::desktop::descendant(outer.pid, around.pid))
+        {
+            backend.open(None, location)?;
+            raise(&*backend, location);
+            return Ok(());
+        }
+        // A terminal over SSH cannot bring a window of the desktop forward.
+        if remote_terminal(outer.pid) && !backend.persistent() {
+            anyhow::bail!(
+                "This agent runs in {} on the desktop; preview it and type into it from here",
+                backend.kind()
+            );
+        }
+        if backend.attach_command(location)?.is_none() {
+            backend.open(None, location)?;
+            raise(&*backend, location);
+            return Ok(());
+        }
+        // A viewport of the pane's host beside this one, in the same host.
+        let windows = front.viewports()?;
+        for inner in &behind {
+            if let Some(window) = windows
+                .iter()
+                .find(|window| muxscope_ui_common::desktop::descendant(inner.pid, window.pid))
+            {
+                backend.open(Some(&inner.id), location)?;
+                let server = front
+                    .panes()?
+                    .into_iter()
+                    .find(|pane| pane.id == window.pane)
+                    .context("Originating terminal disappeared")?
+                    .location();
+                return front.open(Some(&window.id), &server);
+            }
+        }
+        if let Some(inner) = behind.first() {
+            // Shown by a terminal this host cannot reach, such as another desktop's.
+            return backend.open(Some(&inner.id), location);
+        }
+        let command = backend
+            .attach_command(location)?
+            .context("This host cannot be shown elsewhere")?;
+        let parts: Vec<&str> = command.iter().map(String::as_str).collect();
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        let receipt = front.place(
+            &home,
+            LaunchDestination::New {
+                name: &outer.session_name,
+            },
+            &parts,
+        )?;
+        front.open(Some(&viewport), &receipt.location())
+    }
+
+    /// What a viewport shows, through any host running inside it.
+    pub(crate) fn innermost(&self, viewport: &str) -> Option<Viewport> {
+        let viewports = self.viewports();
+        let outer = viewports
+            .iter()
+            .find(|candidate| candidate.id == viewport)?;
+        let inner = viewports.iter().find(|candidate| {
+            muxscope_host::server_kind(&candidate.id) != muxscope_host::server_kind(&outer.id)
+                && muxscope_ui_common::desktop::descendant(candidate.pid, outer.pid)
+        });
+        Some(inner.unwrap_or(outer).clone())
+    }
+
+    /// The kind of host a viewport's innermost pane belongs to.
+    pub(crate) fn innermost_kind(&self, viewport: &str) -> Option<String> {
+        let shown = self.innermost(viewport)?;
+        muxscope_host::server_kind(&shown.id).map(str::to_owned)
+    }
+
+    /// A pane of the Agents of the project a viewport shows, for the key that
+    /// opens them.
+    pub(crate) fn agents_pane(&self, viewport: &str) -> Result<TerminalRef> {
+        let shown = self
+            .innermost(viewport)
+            .context("Originating terminal disappeared")?;
+        let panes = self.panes()?;
+        let project = panes
+            .iter()
+            .find(|pane| pane.id == shown.pane)
+            .map(|pane| pane.session_name.clone())
+            .context("This terminal shows no project")?;
+        panes
+            .iter()
+            .filter(|pane| pane.session_name == project && pane.managed_project.is_some())
+            .max_by_key(|pane| (pane.window_active && pane.active, pane.activity))
+            .map(Pane::location)
+            .with_context(|| format!("{project} has no Agents yet"))
     }
 
     pub(crate) fn popup(&self, viewport: &str, title: &str, command: &[&str]) -> Result<()> {
-        self.host_of_viewport(viewport)?
-            .popup(viewport, title, command)
+        self.host_of(viewport)?.popup(viewport, title, command)
     }
 
     /// The viewports of every host, each host's most recently used first.
     pub(crate) fn viewports(&self) -> Vec<Viewport> {
-        self.backends
+        self.backends()
             .iter()
             .filter_map(|backend| backend.viewports().ok())
             .flatten()
@@ -158,7 +355,7 @@ impl Hosts {
         if let Some(viewport) = viewport {
             return Ok(Some(viewport.to_owned()));
         }
-        for backend in &self.backends {
+        for backend in self.backends() {
             if let Some(found) = backend.current_viewport(None, std::process::id())? {
                 return Ok(Some(found));
             }
@@ -168,7 +365,7 @@ impl Hosts {
 
     /// Pane IDs the owner focused, newest first, across hosts.
     pub(crate) fn recent_panes(&self) -> Vec<String> {
-        self.backends
+        self.backends()
             .iter()
             .filter_map(|backend| backend.recent_panes().ok())
             .flatten()
@@ -178,16 +375,14 @@ impl Hosts {
     /// The host's own chooser in `viewport`.
     pub(crate) fn native_chooser(&self, viewport: Option<&str>) -> Result<()> {
         match viewport {
-            Some(viewport) => self
-                .host_of_viewport(viewport)?
-                .native_chooser(Some(viewport)),
+            Some(viewport) => self.host_of(viewport)?.native_chooser(Some(viewport)),
             None => self.default_host()?.native_chooser(None),
         }
     }
 
     /// The pane this process runs in, whichever host holds it.
     pub(crate) fn current_pane(&self) -> Option<(String, String)> {
-        self.backends.iter().find_map(|backend| {
+        self.backends().iter().find_map(|backend| {
             let pane = backend.current_pane(std::process::id()).ok()??;
             Some((backend.kind(), pane))
         })
@@ -207,7 +402,7 @@ impl Hosts {
         &self,
         project: &str,
         server: &str,
-    ) -> Result<(&Arc<dyn Backend>, Option<String>)> {
+    ) -> Result<(Arc<dyn Backend>, Option<String>)> {
         let backend = if server.is_empty() {
             self.default_host()?
         } else {
@@ -366,15 +561,67 @@ impl Host for Hosts {
     }
 
     fn panes(&self) -> Result<Vec<Pane>> {
+        let backends = self.backends();
         let mut panes = Vec::new();
-        for backend in &self.backends {
-            panes.extend(backend.panes()?.into_iter().map(muxscope_host::Pane::empty));
+        let mut viewports = Vec::new();
+        for backend in &backends {
+            let kind = backend.kind();
+            let found = match backend.panes() {
+                Ok(found) => {
+                    self.remember_panes(&kind, &found);
+                    found
+                }
+                Err(_) if kind != muxscope_host::TMUX => self.last_panes(&kind),
+                Err(error) => return Err(error),
+            };
+            if backends.len() > 1 {
+                viewports.extend(
+                    backend
+                        .viewports()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|viewport| (kind.clone(), viewport.pid)),
+                );
+            }
+            panes.extend(found.into_iter().map(|pane| (kind.clone(), pane)));
         }
-        Ok(panes)
+        // A host gone from the sockets still shows until it has been gone a while.
+        for (kind, found) in self.gone_hosts(&backends) {
+            panes.extend(found.into_iter().map(|pane| (kind.clone(), pane)));
+        }
+        // A window whose foreground is another host's client is that client,
+        // already listed through that host; its shell is nothing to choose.
+        Ok(panes
+            .into_iter()
+            .filter(|(kind, pane)| {
+                !viewports.iter().any(|(viewer, pid)| {
+                    viewer != kind && muxscope_ui_common::desktop::descendant(*pid, pane.pid)
+                })
+            })
+            .map(|(_, pane)| pane.empty())
+            .collect())
     }
 
+    /// Every host's sessions, with the default host's lifetime; an unreachable
+    /// host has none to offer. Each session names its own lifetime.
     fn sessions(&self) -> Result<(String, Vec<Session>)> {
-        self.default_host()?.sessions()
+        let default = self.default_host()?;
+        let (server, mut sessions) = default.sessions()?;
+        let kind = default.kind();
+        for backend in self.backends() {
+            if backend.kind() != kind
+                && let Ok((_, found)) = backend.sessions()
+            {
+                sessions.extend(found);
+            }
+        }
+        Ok((server, sessions))
+    }
+
+    fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
+        // Back in the kind of host it ran in, wherever new launches go now.
+        let kind = muxscope_host::server_kind(&entry.server).map(str::to_owned);
+        crate::launch::restore(&self.preferring(kind), entry)
     }
 
     fn capture(&self, pane: &Pane, lines: u32) -> Result<String> {
@@ -394,7 +641,7 @@ impl Host for Hosts {
     }
 
     fn input_revisions(&self) -> String {
-        self.backends
+        self.backends()
             .iter()
             .map(|backend| backend.input_revisions())
             .collect()
@@ -434,7 +681,46 @@ impl Host for Hosts {
 }
 
 impl Hosts {
-    fn destination_host(&self, destination: &LaunchDestination<'_>) -> Result<&Arc<dyn Backend>> {
+    fn remember_panes(&self, kind: &str, panes: &[muxscope_host::Pane]) {
+        let mut inventory = self
+            .inventory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        inventory
+            .panes
+            .insert(kind.to_owned(), (Instant::now(), panes.to_vec()));
+    }
+
+    fn last_panes(&self, kind: &str) -> Vec<muxscope_host::Pane> {
+        let inventory = self
+            .inventory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        inventory
+            .panes
+            .get(kind)
+            .filter(|(at, _)| at.elapsed() < PANES_OUTLIVE)
+            .map(|(_, panes)| panes.clone())
+            .unwrap_or_default()
+    }
+
+    fn gone_hosts(&self, running: &[Arc<dyn Backend>]) -> Vec<(String, Vec<muxscope_host::Pane>)> {
+        let inventory = self
+            .inventory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        inventory
+            .panes
+            .iter()
+            .filter(|(kind, (at, _))| {
+                at.elapsed() < PANES_OUTLIVE
+                    && !running.iter().any(|backend| backend.kind() == **kind)
+            })
+            .map(|(kind, (_, panes))| (kind.clone(), panes.clone()))
+            .collect()
+    }
+
+    fn destination_host(&self, destination: &LaunchDestination<'_>) -> Result<Arc<dyn Backend>> {
         match destination {
             LaunchDestination::Existing { server, .. } => self.host_of(server),
             LaunchDestination::New { .. } => self.default_host(),

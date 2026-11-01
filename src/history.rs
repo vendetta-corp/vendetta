@@ -255,7 +255,7 @@ pub fn directory() -> PathBuf {
     crate::hooks::directory().join("history")
 }
 
-pub(crate) use muxscope_tmux::{server_namespace, server_parts};
+pub(crate) use muxscope_host::{server_namespace, server_parts};
 
 pub fn record_hook(signal: &HookState) -> Result<()> {
     if boot_id().is_empty() {

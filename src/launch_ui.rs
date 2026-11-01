@@ -24,6 +24,8 @@ pub struct Dialog {
     dispatched: bool,
     /// Start in a new `[launch] terminal` window instead of tmux.
     terminal: bool,
+    /// The terminal host to start in, when not `[launch] host`.
+    host: Option<String>,
     receiver: Option<mpsc::Receiver<Result<Option<LaunchReceipt>, String>>>,
     error: String,
 }
@@ -40,9 +42,16 @@ impl Dialog {
             confirming: false,
             dispatched: false,
             terminal: false,
+            host: None,
             receiver: None,
             error: String::new(),
         }
+    }
+
+    /// Launch in the host the chooser opened from.
+    pub fn in_host(mut self, host: String) -> Self {
+        self.host = Some(host);
+        self
     }
 
     /// Launch outside tmux; the project is then the git root of the cwd.
@@ -84,6 +93,9 @@ impl Dialog {
         } else {
             serde_json::json!({"provider": PROVIDERS[self.provider], "project": self.project, "cwd": self.cwd})
         };
+        if let Some(host) = &self.host {
+            value["host"] = host.clone().into();
+        }
         if self.profile > 0 {
             let profile = self.profiles().nth(self.profile - 1).ok_or_else(|| {
                 anyhow::anyhow!("Selected profile is unavailable for this provider")

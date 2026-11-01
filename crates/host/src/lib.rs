@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub mod key;
+pub mod keys;
 pub mod rpc;
 
 pub use key::KeyPress;
@@ -24,6 +25,29 @@ pub fn server_kind(server: &str) -> Option<&str> {
 }
 
 pub const TMUX: &str = "tmux";
+
+/// `(address, pid, start, boot)` of a server identity.
+pub fn server_parts(server: &str) -> Option<(&str, u32, &str, Option<&str>)> {
+    let (prefix, last) = server.rsplit_once(',')?;
+    let (prefix, start, boot) = if last.parse::<u64>().is_ok() {
+        (prefix, last, None)
+    } else {
+        let (prefix, start) = prefix.rsplit_once(',')?;
+        (prefix, start, Some(last))
+    };
+    start.parse::<u64>().ok()?;
+    let (address, pid) = prefix.rsplit_once(',')?;
+    (!address.is_empty()).then_some((address, pid.parse().ok()?, start, boot))
+}
+
+/// What a server identity keeps across the server's lifetimes: a tmux socket's
+/// path, or for hosts whose address dies with them, their kind.
+pub fn server_namespace(server: &str) -> &str {
+    match server_kind(server) {
+        Some(TMUX) | None => server_parts(server).map_or(server, |(socket, ..)| socket),
+        Some(kind) => &server[..=kind.len()],
+    }
+}
 
 /// One pane of a host's tree, with whatever its caller places in it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -188,6 +212,9 @@ impl LaunchReceipt {
 /// A project session.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
+    /// The lifetime it belongs to; [`Backend::sessions`] callers may fill it in.
+    #[serde(default)]
+    pub server: String,
     pub id: String,
     pub name: String,
     pub cwd: String,
@@ -396,6 +423,16 @@ pub fn session_of(location: &TerminalRef) -> Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_namespace_outlives_its_server() {
+        assert_eq!(
+            server_namespace("/tmp/tmux-1/default,1,2,uuid"),
+            "/tmp/tmux-1/default"
+        );
+        assert_eq!(server_namespace("kitty:/tmp/k.sock-9,9,2,uuid"), "kitty:");
+        assert_eq!(server_namespace(""), "");
+    }
 
     #[test]
     fn identities_name_their_kind() {

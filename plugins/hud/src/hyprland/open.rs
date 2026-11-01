@@ -20,6 +20,10 @@ pub fn open(socket: &Path, pane: &str) -> Result<()> {
             Some((pid.parse().ok()?, name))
         })
         .collect();
+    // A pane no tmux client can show is its own terminal's to bring forward.
+    if !pane[1..].bytes().all(|byte| byte.is_ascii_digit()) {
+        return crate::open::agent_anywhere(socket, pane);
+    }
     let (window, client) = windows
         .iter()
         .find_map(|window| {

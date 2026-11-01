@@ -135,6 +135,7 @@ main() {
     install_binary target/release/muxscope-messaging "$HOME/.local/bin/muxscope-messaging"
     install_binary target/release/muxscope-hud-kitty "$HOME/.local/bin/muxscope-hud-kitty"
     install_binary target/release/muxscope-tabs "$HOME/.local/bin/muxscope-tabs"
+    install_binary target/release/muxscope-host-kitty "$HOME/.local/bin/muxscope-host-kitty"
     install_binary target/release/muxscope-dictation "$HOME/.local/bin/muxscope-dictation"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Muxscope app; this is its core.
