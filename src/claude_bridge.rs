@@ -281,6 +281,7 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookState) -> Option<bool> {
                 "claude-native-running"
                     | "claude-native-idle"
                     | "claude-native-input"
+                    | "claude-native-approval"
                     | "claude-native-unknown"
             ),
             "Invalid native detail"
@@ -777,7 +778,8 @@ impl Host {
             State::Running => "claude-native-running",
             State::Idle => "claude-native-idle",
             State::Input => "claude-native-input",
-            _ => "claude-native-unknown",
+            State::Approval => "claude-native-approval",
+            State::Unknown => "claude-native-unknown",
         };
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
         let now = chrono::Utc::now().timestamp_millis();
@@ -840,8 +842,7 @@ impl Host {
                     snapshot.v == 1
                         && snapshot.seq > self.seq
                         && valid_session(&snapshot.session_id)
-                        && valid_cwd(&snapshot.cwd)
-                        && snapshot.state != State::Approval,
+                        && valid_cwd(&snapshot.cwd),
                     "Invalid state update"
                 );
                 if let Some(question) = &snapshot.question {
@@ -1424,9 +1425,22 @@ mod tests {
         assert_eq!(interrupt(&host).unwrap(), Some(json!({"op":"interrupt"})));
         host.snapshot.as_mut().unwrap().state = State::Input;
         assert!(interrupt(&host).is_err(), "a question is open");
+        host.snapshot.as_mut().unwrap().state = State::Approval;
+        assert!(interrupt(&host).is_err(), "a permission dialog is open");
         host.snapshot.as_mut().unwrap().state = State::Running;
         host.healthy = None;
         assert!(interrupt(&host).is_err(), "stale");
+    }
+    #[test]
+    fn an_open_permission_dialog_reads_as_an_approval_that_takes_no_input() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        host.control("/state", br#"{"v":1,"seq":2,"session_id":"session","cwd":"/tmp","state":"approval","can_submit":false,"question":null,"todos":null,"todos_supported":false}"#).unwrap();
+        assert!(!host.ready());
+        let record: HookState = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+        assert_eq!(record.state, State::Approval);
+        assert_eq!(record.detail, "claude-native-approval");
     }
     #[test]
     fn malformed_state_is_atomic() {

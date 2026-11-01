@@ -4,6 +4,8 @@ import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 
 const MAX_HELD = 16;
+// Permission asks awaiting their dialog or their call's end.
+const MAX_ASKS = 64;
 const INTERRUPTED = 'The owner interrupted this turn from Muxscope.';
 const steering = text => `The user sent a new message while you were working:\n${text}`;
 const MAX_COMMANDS = 512;
@@ -45,6 +47,7 @@ export class NativeBridge {
     this.activePrompts = 0;
     this.state = 'unknown';
     this.tools = new Map();
+    this.asks = new Map();
     this.tasks = new TaskSnapshots();
     this.socket = null;
     this.child = null;
@@ -88,6 +91,7 @@ export class NativeBridge {
     this.state = 'unknown';
     for (const entry of this.tools.values()) entry.race?.claim('stale');
     this.tools.clear();
+    this.asks.clear();
     this.tasks.reset();
     this.pending = null;
   }
@@ -114,7 +118,50 @@ export class NativeBridge {
   // so ordinary running tools allow it; questions and permission checks do not.
   canSubmit() {
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
-    return !this.suspended && !this.pending && this.activePrompts === 0 && !blocking && (this.state === 'idle' || this.state === 'running');
+    return !this.suspended && !this.pending && this.activePrompts === 0 && !blocking && !this.asking() && (this.state === 'idle' || this.state === 'running');
+  }
+  // A permission dialog, the main loop's or a subagent's, holds the session
+  // until the owner answers it in the terminal. Claude tells only when one
+  // opens, after an ask for a person; the call it asks about ending, or its
+  // loop's turn, closes it. An allowed call so reads as an approval until it
+  // ends.
+  checked(e, result) {
+    if (typeof e.tool_use_id !== 'string' || result?.decision !== 'ask' || e.approver !== 'person' ||
+        e.tool === 'AskUserQuestion') return;
+    if (this.asks.size >= MAX_ASKS) this.asks.delete(this.asks.keys().next().value);
+    this.asks.set(e.tool_use_id, { agent: e.agentId ?? null, tool: e.tool, input: JSON.stringify(e.input ?? null), shown: false });
+  }
+  // The dialog follows the ask just made, told apart by its input where it
+  // can be; a settings hook's decision opens none.
+  permissionShown(e, result) {
+    const agent = e.agent_id ?? null;
+    const input = JSON.stringify(e.tool_input ?? null);
+    const waiting = [...this.asks].filter(([, ask]) => !ask.shown && ask.agent === agent && ask.tool === e.tool_name);
+    const [id, ask] = waiting.findLast(([, ask]) => ask.input === input) ?? waiting.at(-1) ?? [];
+    if (!ask) return false;
+    if (result?.decision !== undefined) {
+      this.asks.delete(id);
+      return false;
+    }
+    ask.shown = true;
+    return true;
+  }
+  callEnded(id) {
+    const shown = this.asks.get(id)?.shown === true;
+    this.asks.delete(id);
+    return shown;
+  }
+  loopEnded(agentId) {
+    let shown = false;
+    for (const [id, ask] of this.asks) {
+      if (ask.agent !== (agentId ?? null)) continue;
+      shown ||= ask.shown;
+      this.asks.delete(id);
+    }
+    return shown;
+  }
+  asking() {
+    return [...this.asks.values()].some(ask => ask.shown);
   }
   question() {
     const entries = [...this.tools.values()].filter(t => t.wire && t.visible && t.race.winner === null);
@@ -123,7 +170,7 @@ export class NativeBridge {
   snapshot() {
     const question = this.question();
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd,
-      state: this.suspended ? 'unknown' : question ? 'input' : this.state,
+      state: this.suspended ? 'unknown' : question ? 'input' : this.asking() ? 'approval' : this.state,
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true };
   }
   async post(api, socket, path, body) {
@@ -282,7 +329,7 @@ export class NativeBridge {
     void this.publish(api);
   }
   // The owner's interrupt, as local Escape, of the main loop's running turn;
-  // never while a question or permission check is open. Aborting the turn
+  // never while a question, permission check, or permission dialog is open. Aborting the turn
   // would move a running shell command to the background, so running tools
   // are refused instead, which stops them as Escape does, and the turn ends at
   // its next step: acceptance is that turn's completion. Without a running
@@ -290,7 +337,7 @@ export class NativeBridge {
   async interrupt(api, command, socket) {
     const turnId = this.currentTurn;
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
-    if (turnId === null || this.state !== 'running' || blocking || this.cancellation) return this.settle(api, command, 'rejected', socket);
+    if (turnId === null || this.state !== 'running' || blocking || this.asking() || this.cancellation) return this.settle(api, command, 'rejected', socket);
     this.pending = command;
     const running = [...this.tools.values()].filter(entry => entry.interrupt);
     let status = 'uncertain';
@@ -494,6 +541,7 @@ export class NativeBridge {
     if (entry?.wire) entry.visible = sameValue(e.props.questions, entry.input.questions);
   }
   async finishTool(api, e, result, failed, epoch) {
+    this.asks.delete(e.tool_use_id);
     if (epoch !== this.epoch) return;
     const entry = this.tools.get(e.tool_use_id);
     this.tools.delete(e.tool_use_id);
