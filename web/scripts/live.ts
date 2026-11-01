@@ -40,8 +40,11 @@ for (const [width, height] of sizes) {
       else if (frame.type !== "presence") console.log("blocked", frame.type, frame.action ?? "");
     });
     server.onMessage((message) => {
-      const frame = JSON.parse(String(message));
-      if (frame.type === "paired") paired = frame.token;
+      // Long frames arrive deflated; only the short `paired` frame matters here.
+      if (typeof message === "string") {
+        const frame = JSON.parse(message);
+        if (frame.type === "paired") paired = frame.token;
+      }
       ws.send(message);
     });
   });
