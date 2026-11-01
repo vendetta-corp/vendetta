@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         "        signal.pause()\n"
         "        continue\n"
         "    sequence += 1\n"
-        "    body = json.dumps(dict(v=1, seq=sequence, session_id=identity, cwd=os.getcwd(), state='idle', can_submit=True, question=None, todos=None, todos_supported=False)).encode()\n"
+        "    body = json.dumps(dict(v=1, seq=sequence, session_id=identity, cwd=os.getcwd(), state='idle', can_submit=True, question=None, todos=None, todos_supported=False, tools=[])).encode()\n"
         "    with unixsocket.socket(unixsocket.AF_UNIX, unixsocket.SOCK_STREAM) as connection:\n"
         "        connection.settimeout(2)\n"
         "        connection.connect(control)\n"
