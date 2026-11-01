@@ -6,6 +6,7 @@ import WebKit
 /// a menu to pin it to the chat and a button to open it full screen.
 struct PageCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.staticMessages) private var staticMessages
     let blob: Blob
     let topic: String?
     @State private var full = false
@@ -54,7 +55,10 @@ struct PageCard: View {
             BlobLoader(blob: blob) { url, finished in
                 ZStack {
                     Color(uiColor: .systemBackground)
-                    if let url, let html = try? String(contentsOf: url, encoding: .utf8) {
+                    if staticMessages {
+                        // Shown, never used, as on the board: the chat opens it.
+                        Label("Interactive page", systemImage: "macwindow").font(.subheadline).foregroundStyle(.secondary)
+                    } else if let url, let html = try? String(contentsOf: url, encoding: .utf8) {
                         PageWebView(html: html, topic: topic, page: page)
                     } else if finished {
                         Label("Page unavailable", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)

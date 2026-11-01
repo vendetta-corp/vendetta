@@ -1334,6 +1334,8 @@ struct CanvasWindowView: View, Equatable {
     /// A chat's action, as the window's menu chooses it.
     var choose: (String, ChatAction) -> Void
     var resume: (HistoryEntry) -> Void
+    /// The photos of its exchange whose thumbnails are made for its picture, by blob ID.
+    @State private var attached: [String] = []
 
     static func == (a: Self, b: Self) -> Bool {
         a.window == b.window && a.rect == b.rect && a.zoom == b.zoom && a.selected == b.selected && a.dark == b.dark
@@ -1704,10 +1706,21 @@ extension CanvasWindowView {
         let wide = Double(window.w) * Board.cellWidth * drawn
         let content = max(1, (Double(window.h) * Board.cellHeight - CanvasLayout.barHeight) * room / (Double(window.w) * Board.cellWidth))
         let version = GlanceContent.version(model, topic: topic, showThinking: showThinking, showTools: showTools)
-            + "|\(typeSize)|\(drawn)|\(dark)|\(Int(content))"
+            + "|\(typeSize)|\(drawn)|\(dark)|\(Int(content))|\(attached.joined(separator: ","))"
         let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: false)
+        let photos = GlanceContent.photos(model, topic: topic, showThinking: showThinking)
         RasterBody(slot: slot, width: rect.w, height: height, label: [glance.owner, glance.agent].compactMap { $0?.text }.joined(separator: "\n")) {
             ChatGlanceBody(topic: topic, width: rect.w, height: height, detailed: false)
+        }
+        // Nothing in a picture loads as it is drawn: its photos load first,
+        // and it is drawn again with them.
+        .task(id: photos.map(\.id)) {
+            var loaded: [String] = []
+            for photo in photos {
+                guard let url = await model.blobURL(photo.id), await Thumbnails.load(url, pixels: Thumbnails.tile) != nil else { continue }
+                loaded.append(photo.id)
+            }
+            if !Task.isCancelled { attached = loaded }
         }
         .task(id: version) {
             let scale = min(displayScale * max(wide / room, 0.2), (Self.mostPixels / (room * content)).squareRoot())
@@ -1732,6 +1745,13 @@ extension GlanceContent {
                 .environment(\.colorScheme, dark == true ? .dark : .light)
                 .environment(\.dynamicTypeSize, typeSize)
                 .tint(.app))
+    }
+
+    /// The photos in a chat's exchange as it shows.
+    static func photos(_ model: AppModel, topic: String, showThinking: Bool) -> [Blob] {
+        let running = model.state.topics[topic]?.state == .running
+        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: running)
+        return [glance.owner, glance.agent].compactMap { $0 }.flatMap(\.blobs).filter { $0.mime.hasPrefix("image/") }
     }
 
     /// What a chat's exchange shows, changing whenever it does.
