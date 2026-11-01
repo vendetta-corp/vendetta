@@ -72,8 +72,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # `muxscope notify start` worker. The core owns [master]; the plugin owns
 # [plugins.messaging]. `command` (argv; default: muxscope-messaging beside muxscope)
 # and `enabled` (default true when the table exists) are read by the worker; the
-# plugin parses everything else and rejects unknown keys. Any enabled plugin requires
-# an absolute [master] socket. Restart notify after config edits.
+# plugin parses everything else and rejects unknown keys. Plugins follow the tmux
+# server in [master] socket, or tmux's default. Restart notify after config edits.
+# See docs/plugins.md, also for writing your own.
 # [plugins.messaging]
 # command = ["/home/you/.local/bin/muxscope-messaging"]
 # enabled = true
@@ -316,8 +317,8 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope tabs start` / `muxscope hud-kitty start`. They read agents from the
-# worker's control socket, so each needs the [plugins.<name>] table and an absolute
-# [master] socket for the tmux server; restart notify after enabling one.
+# worker's control socket, so each needs the [plugins.<name>] table; restart notify
+# after enabling one.
 # [plugins.tabs]
 # Optional tmux tab labels (see integrations/tmux-tabs.conf).
 # title_width = 42 # maximum columns per agent title, 8–200; icons stay visible
