@@ -416,10 +416,13 @@ pub fn canonical_socket(socket: &Path) -> Result<std::path::PathBuf> {
     if let Ok(path) = std::fs::canonicalize(socket) {
         return Ok(path);
     }
-    Ok(
-        std::fs::canonicalize(socket.parent().context("Missing socket parent")?)?
-            .join(socket.file_name().context("Missing socket filename")?),
-    )
+    let parent = socket.parent().context("Missing socket parent")?;
+    let name = socket.file_name().context("Missing socket filename")?;
+    // A folder that does not exist yet, as when tmux has never run, resolves
+    // nothing: no server can be there, and a machine need not have one.
+    Ok(std::fs::canonicalize(parent)
+        .unwrap_or_else(|_| parent.to_owned())
+        .join(name))
 }
 
 pub fn validate_session(name: &str, cwd: &str) -> Result<()> {
@@ -457,6 +460,16 @@ pub fn session_of(location: &TerminalRef) -> Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_socket_in_a_missing_folder_still_has_a_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
+        let missing = root.join("never-ran/default");
+        assert_eq!(canonical_socket(&missing).unwrap(), missing);
+        let present = root.join("default");
+        assert_eq!(canonical_socket(&present).unwrap(), present);
+    }
 
     #[test]
     fn a_namespace_outlives_its_server() {
