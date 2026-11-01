@@ -18,13 +18,16 @@ pub enum Command {
     Toggle,
 }
 
-pub fn command(tmux: Tmux, path: Option<PathBuf>, command: Command) -> Result<()> {
+pub fn command(socket: &std::path::Path, path: Option<PathBuf>, command: Command) -> Result<()> {
+    let tmux = Tmux {
+        socket: socket.to_path_buf(),
+    };
     match command {
         Command::Stop => {
             tmux.call(&["set-option", "-g", ENABLED, "0"])?;
             Ok(())
         }
-        Command::Toggle if enabled(&tmux)? => self::command(tmux, path, Command::Stop),
+        Command::Toggle if enabled(&tmux)? => self::command(socket, path, Command::Stop),
         Command::Start | Command::Toggle => start(&tmux, path),
     }
 }

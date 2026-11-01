@@ -841,7 +841,7 @@ pub(crate) fn ensure_master_panes_absent<'a>(
             .get(&pane.pid)
             .context("Master pane process identity unavailable; inspect it before retrying")?;
         ensure!(
-            muxscope_tmux::is_shell(command)
+            crate::host::is_shell(command)
                 && !processes.values().any(|(parent, _)| *parent == pane.pid),
             "Master project {project} has a live or unidentified process in {}; inspect the current Master before launching or restoring another conversation",
             pane.id
@@ -870,7 +870,6 @@ mod tests {
     use crate::codex::Agent;
     use crate::host::tests::master_pane;
     use crate::providers::sessions::tests::{CLAUDE_ID, claude_record, exited_entry};
-    use muxscope_tmux::Tmux;
 
     #[test]
     fn claude_restore_requires_matching_persisted_metadata() {
@@ -986,11 +985,9 @@ mod tests {
     fn rejected_launch_does_not_consume_resume() {
         let dir = crate::test_support::tempdir().unwrap();
         let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
-        let tmux = Tmux {
-            socket: dir.path().join("unused.sock"),
-        };
+        let hosts = crate::host::Hosts::new(dir.path().join("unused.sock"));
         let error = command_with_resume(
-            &tmux,
+            &hosts,
             dir.path().join("missing").to_str().unwrap(),
             LaunchDestination::New {
                 name: "owned-rejected-resume",

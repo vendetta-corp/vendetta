@@ -3,10 +3,9 @@
 //! carries it out only if it is unchanged, so nothing unconfirmed is touched.
 use crate::{
     codex::Monitor,
-    host::{Pane, TerminalRef},
+    host::{Host, Hosts, Pane, TerminalRef},
 };
 use anyhow::Result;
-use muxscope_tmux::Tmux;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -19,6 +18,16 @@ pub(crate) enum Kind {
     Session,
     Window,
     Pane,
+}
+
+impl From<Kind> for crate::host::Scope {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Session => Self::Session,
+            Kind::Window => Self::Window,
+            Kind::Pane => Self::Pane,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -213,7 +222,7 @@ impl Deletion {
             .map(|(_, place)| place)
     }
 
-    fn validate(&self, tmux: &Tmux, chooser: u32) -> Result<()> {
+    fn validate(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
         for (entry, _) in &self.entries {
             if entry.exited {
                 anyhow::ensure!(
@@ -225,16 +234,14 @@ impl Deletion {
         if self.targets.is_empty() && self.scopes.is_empty() {
             return Ok(());
         }
-        let current = crate::history::server_identity(
-            tmux.call(&["display-message", "-p", "#{socket_path},#{pid}"])?
-                .trim(),
-        );
-        anyhow::ensure!(
-            current == self.server && !current.is_empty(),
-            "Tmux server changed; review a fresh confirmation"
-        );
-        let mut panes = tmux.panes()?;
+        let mut panes = hosts.panes()?;
         Monitor::default().refresh(&mut panes);
+        anyhow::ensure!(
+            self.targets
+                .iter()
+                .all(|(_, target)| panes.iter().any(|pane| pane.server == target.server)),
+            "Terminal host changed; review a fresh confirmation"
+        );
         self.validate_members(&panes)?;
         anyhow::ensure!(
             Self::pane_keys(&self.targets, &panes) == self.panes,
@@ -288,18 +295,18 @@ impl Deletion {
 
     /// Carries out the plan for the chooser process `chooser`, which, with its
     /// ancestors, is never closed.
-    pub(crate) fn execute(&self, tmux: &Tmux, chooser: u32) -> Result<()> {
-        self.validate(tmux, chooser)?;
+    pub(crate) fn execute(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
+        self.validate(hosts, chooser)?;
         let directory = crate::lifecycle::directory();
         let requests = crate::lifecycle::prepare(&directory, &self.entries)?;
         let result = (|| {
             let original = if self.targets.is_empty() {
                 Vec::new()
             } else {
-                tmux.panes()?
+                hosts.panes()?
             };
             // Revalidate after durable preparation, before the first local mutation.
-            self.validate(tmux, chooser)?;
+            self.validate(hosts, chooser)?;
             let mut remaining = self.clone();
             for (kind, target) in &self.targets {
                 if !remaining
@@ -309,19 +316,14 @@ impl Deletion {
                 {
                     continue;
                 }
-                remaining.validate(tmux, chooser)?;
+                remaining.validate(hosts, chooser)?;
                 let target_scope = [(*kind, target.clone())];
                 let selected: HashSet<_> = original
                     .iter()
                     .filter(|pane| Self::contains(&target_scope, pane))
                     .map(|pane| (pane.server.as_str(), pane.id.as_str()))
                     .collect();
-                let command = match kind {
-                    Kind::Session => "kill-session",
-                    Kind::Window => "kill-window",
-                    Kind::Pane => "kill-pane",
-                };
-                target.tmux()?.call(&[command, "-t", &target.target])?;
+                hosts.close((*kind).into(), target)?;
                 remaining.targets.retain(|(_, pending)| {
                     pending != target
                         && !pending.target.rsplit_once('.').is_some_and(|(_, id)| {
@@ -381,9 +383,9 @@ impl Deletion {
 impl Deletion {
     /// Rebuilds a confirmed plan from the current state and carries it out
     /// only if it is unchanged.
-    pub(crate) fn carry_out(confirmed: &Deletion, tmux: &Tmux, chooser: u32) -> Result<()> {
-        let server = tmux.server_key()?;
-        let mut panes = tmux.panes()?;
+    pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Result<()> {
+        let server = hosts.server_key()?;
+        let mut panes = hosts.panes()?;
         Monitor::default().refresh(&mut panes);
         let mut fresh = Deletion::new(
             &server,
@@ -402,6 +404,6 @@ impl Deletion {
             "Selected panes changed; review a fresh confirmation"
         );
         fresh.validate_members(&panes)?;
-        fresh.execute(tmux, chooser)
+        fresh.execute(hosts, chooser)
     }
 }

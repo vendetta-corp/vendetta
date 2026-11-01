@@ -55,6 +55,7 @@ crossterm.workspace = true
 flate2.workspace = true
 futures-core.workspace = true
 libc.workspace = true
+muxscope-host = { path = "crates/host" }
 muxscope-media = { path = "crates/media" }
 muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
 muxscope-tmux = { path = "crates/tmux" }

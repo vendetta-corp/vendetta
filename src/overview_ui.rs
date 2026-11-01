@@ -3,6 +3,7 @@
 //! beside it, or alone on a compact terminal. Both are reread when agents,
 //! history, tasks, or the canvas change; the app and web client render the
 //! same snapshots.
+use crate::host::TerminalRef;
 use crate::{
     canvas_ui::{self, Board, Canvas, Gesture, Move, Spot},
     codex::State,
@@ -14,7 +15,6 @@ use crate::{
 use chrono::{DateTime, Datelike, Local, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use muxscope_protocol::Provider;
-use muxscope_tmux::TerminalRef;
 use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
@@ -309,7 +309,13 @@ impl Drop for Screen {
 }
 
 impl Screen {
-    pub(crate) fn new(socket: &Path, standalone: bool, wake: Option<mpsc::SyncSender<()>>) -> Self {
+    pub(crate) fn new(
+        hosts: crate::host::Hosts,
+        standalone: bool,
+        wake: Option<mpsc::SyncSender<()>>,
+    ) -> Self {
+        let socket = crate::host::Host::socket(&hosts).to_path_buf();
+        let socket = socket.as_path();
         let (sender, results) = mpsc::sync_channel(1);
         let (refresh, requests) = mpsc::sync_channel(1);
         let mut screen = Self::with(
@@ -344,7 +350,7 @@ impl Screen {
         );
         let _ = std::thread::Builder::new()
             .name("overview-capture".into())
-            .spawn(move || capture(&wanted, &shots, &stopping, wake.as_ref()));
+            .spawn(move || capture(&hosts, &wanted, &shots, &stopping, wake.as_ref()));
         screen
     }
 
@@ -1990,9 +1996,9 @@ fn watch(
 }
 
 /// Captures the wanted panes' screens, all of them each round, a round per
-/// interval; each server is checked once a round to be the one the panes
-/// were listed on.
+/// interval.
 fn capture(
+    hosts: &crate::host::Hosts,
     wanted: &Mutex<Wanted>,
     shots: &Mutex<HashMap<String, Result<Preview, String>>>,
     stop: &AtomicBool,
@@ -2011,17 +2017,9 @@ fn capture(
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        let mut servers: HashMap<String, Result<muxscope_tmux::Tmux, String>> = HashMap::new();
         let mut fresh = HashMap::new();
         for (pane, location) in &panes {
-            let tmux = servers
-                .entry(location.server.clone())
-                .or_insert_with(|| location.tmux().map_err(|error| error.to_string()));
-            let shot = match tmux {
-                Ok(tmux) => crate::preview::capture(tmux, &location.target)
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error.clone()),
-            };
+            let shot = crate::preview::capture(hosts, location).map_err(|error| error.to_string());
             fresh.insert(pane.clone(), shot);
         }
         if let Ok(mut shots) = shots.lock() {

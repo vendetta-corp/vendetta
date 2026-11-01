@@ -2,8 +2,11 @@ use ratatui::{layout::Rect, style::Style};
 use tui_term::{vt100, widget::Screen};
 
 /// A pane's screen, captured for the preview.
-pub fn capture(tmux: &muxscope_tmux::Tmux, pane: &str) -> anyhow::Result<Preview> {
-    let screen = tmux.screen(pane)?;
+pub(crate) fn capture(
+    hosts: &crate::host::Hosts,
+    location: &crate::host::TerminalRef,
+) -> anyhow::Result<Preview> {
+    let screen = hosts.screen_at(location)?;
     Ok(Preview::new(
         &screen.text,
         screen.width,

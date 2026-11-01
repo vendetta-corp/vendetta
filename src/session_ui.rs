@@ -1,10 +1,10 @@
+use crate::host::{Hosts, validate_session};
 use crate::{
     dialog,
     host::TerminalRef,
     keys::{Action, Keys},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use muxscope_tmux::{Tmux, validate_session};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 
@@ -76,7 +76,7 @@ impl Dialog {
 
     // Once dispatched, even an error is not permission to repeat creation.
     // Keep the dialog open until the worker returns so cancellation is unambiguous.
-    pub fn key(&mut self, key: KeyEvent, keys: &Keys, tmux: &Tmux) -> bool {
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys, hosts: &Hosts) -> bool {
         if self.receiver.is_some() {
             return false;
         }
@@ -92,13 +92,13 @@ impl Dialog {
                 Some(Action::Confirm) => match validate_session(&self.name, &self.cwd) {
                     Ok(()) => {
                         let (sender, receiver) = mpsc::channel();
-                        let tmux = tmux.clone();
+                        let hosts = hosts.clone();
                         let name = self.name.clone();
                         let cwd = self.cwd.clone();
                         self.dispatched = true;
                         self.receiver = Some(receiver);
                         std::thread::spawn(move || {
-                            let result = tmux
+                            let result = hosts
                                 .create_session(&name, &cwd)
                                 .map_err(|error| error.to_string());
                             let _ = sender.send(result);
@@ -144,11 +144,7 @@ impl Dialog {
             Some(Action::Confirm) => match validate_session(&self.name, &self.cwd) {
                 // tmux refuses a name in use; say so before anything is sent.
                 // Names are compared, not targeted: a dot in a target names a pane.
-                Ok(())
-                    if tmux
-                        .call(&["list-sessions", "-F", "#{session_name}"])
-                        .is_ok_and(|names| names.lines().any(|name| name == self.name)) =>
-                {
+                Ok(()) if hosts.session_named(&self.name) => {
                     self.error = format!(
                         "A session named {} already exists; choose another name.",
                         self.name
@@ -268,61 +264,65 @@ mod tests {
     #[test]
     fn literal_input_validation_review_and_cancel_never_dispatch() {
         let keys = Keys::default();
-        let tmux = Tmux {
-            socket: "/unused".into(),
-        };
+        let hosts = &Hosts::new("/unused".into());
         let mut dialog = Dialog::new("/".into());
-        dialog.key(key(KeyCode::Enter), &keys, &tmux);
+        dialog.key(key(KeyCode::Enter), &keys, hosts);
         assert!(!dialog.confirming && !dialog.error.is_empty());
         for c in "nNqsfhjkl".chars() {
-            dialog.key(key(KeyCode::Char(c)), &keys, &tmux);
+            dialog.key(key(KeyCode::Char(c)), &keys, hosts);
         }
         dialog.paste(" space#");
         assert_eq!(dialog.name, "nNqsfhjkl space#");
         // Ctrl+u clears the field, as in search and rename.
         let clear = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
-        dialog.key(clear, &keys, &tmux);
+        dialog.key(clear, &keys, hosts);
         assert!(dialog.name.is_empty());
         dialog.paste("nNqsfhjkl space#");
-        dialog.key(key(KeyCode::Tab), &keys, &tmux);
-        dialog.key(key(KeyCode::Backspace), &keys, &tmux);
+        dialog.key(key(KeyCode::Tab), &keys, hosts);
+        dialog.key(key(KeyCode::Backspace), &keys, hosts);
         dialog.paste("relative");
-        dialog.key(key(KeyCode::Enter), &keys, &tmux);
+        dialog.key(key(KeyCode::Enter), &keys, hosts);
         assert!(!dialog.confirming && !dialog.error.is_empty());
         dialog.cwd = "/".into();
-        dialog.key(key(KeyCode::Enter), &keys, &tmux);
+        dialog.key(key(KeyCode::Enter), &keys, hosts);
         assert!(dialog.confirming);
         dialog.paste("ignored");
         assert_eq!(dialog.cwd, "/");
-        assert!(dialog.key(key(KeyCode::Esc), &keys, &tmux));
+        assert!(dialog.key(key(KeyCode::Esc), &keys, hosts));
         assert!(!dialog.dispatched && dialog.receiver.is_none());
     }
 
     #[test]
     fn a_name_in_use_is_caught_before_creating_even_with_a_dot() {
         let dir = crate::test_support::tempdir().unwrap();
-        let tmux = Tmux {
-            socket: dir.path().join("owned.sock"),
-        };
-        let created = tmux
-            .command()
-            .args(["-f", "/dev/null", "new-session", "-d", "-s", "my.proj"])
-            .status()
-            .unwrap();
+        let socket = dir.path().join("owned.sock");
+        let hosts = &Hosts::new(socket.clone());
+        let created = muxscope_tmux::Tmux {
+            socket: socket.clone(),
+        }
+        .command()
+        .args(["-f", "/dev/null", "new-session", "-d", "-s", "my.proj"])
+        .status()
+        .unwrap();
         assert!(created.success());
         // Older tmux makes the dot an underscore.
-        let name = tmux
-            .call(&["list-sessions", "-F", "#{session_name}"])
-            .unwrap()
-            .trim()
-            .to_owned();
+        let name = muxscope_tmux::Tmux {
+            socket: socket.clone(),
+        }
+        .call(&["list-sessions", "-F", "#{session_name}"])
+        .unwrap()
+        .trim()
+        .to_owned();
         let mut dialog = Dialog::new("/".into());
         dialog.paste(&name);
-        dialog.key(key(KeyCode::Enter), &Keys::default(), &tmux);
+        dialog.key(key(KeyCode::Enter), &Keys::default(), hosts);
         let in_use = (dialog.confirming, dialog.error.clone());
         dialog.name = "my".into();
-        dialog.key(key(KeyCode::Enter), &Keys::default(), &tmux);
-        let _ = tmux.command().arg("kill-server").status();
+        dialog.key(key(KeyCode::Enter), &Keys::default(), hosts);
+        let _ = muxscope_tmux::Tmux { socket }
+            .command()
+            .arg("kill-server")
+            .status();
         assert_eq!(
             in_use,
             (
@@ -336,22 +336,20 @@ mod tests {
     #[test]
     fn pending_and_uncertain_creation_cannot_be_replayed() {
         let keys = Keys::default();
-        let tmux = Tmux {
-            socket: "/unused".into(),
-        };
+        let hosts = &Hosts::new("/unused".into());
         let mut dialog = Dialog::new("/".into());
         let (sender, receiver) = mpsc::channel();
         dialog.dispatched = true;
         dialog.receiver = Some(receiver);
-        assert!(!dialog.key(key(KeyCode::Esc), &keys, &tmux));
+        assert!(!dialog.key(key(KeyCode::Esc), &keys, hosts));
         assert!(dialog.poll().is_none());
         drop(sender);
         assert!(dialog.poll().unwrap().is_err());
-        assert!(!dialog.key(key(KeyCode::Enter), &keys, &tmux));
+        assert!(!dialog.key(key(KeyCode::Enter), &keys, hosts));
         dialog.paste("ignored");
         assert!(dialog.name.is_empty());
         assert!(dialog.receiver.is_none());
-        assert!(dialog.key(key(KeyCode::Esc), &keys, &tmux));
+        assert!(dialog.key(key(KeyCode::Esc), &keys, hosts));
     }
 
     #[test]
@@ -360,20 +358,18 @@ mod tests {
             "confirm = ['F7']\nnext_project = ['F8']\nprevious_project = ['F9']\ncancel = ['F10']",
         )
         .unwrap();
-        let tmux = Tmux {
-            socket: "/unused".into(),
-        };
+        let hosts = &Hosts::new("/unused".into());
         let mut dialog = Dialog::new("/".into());
         dialog.paste("session");
-        dialog.key(key(KeyCode::F(8)), &keys, &tmux);
+        dialog.key(key(KeyCode::F(8)), &keys, hosts);
         assert_eq!(dialog.field, 1);
-        dialog.key(key(KeyCode::F(9)), &keys, &tmux);
+        dialog.key(key(KeyCode::F(9)), &keys, hosts);
         assert_eq!(dialog.field, 0);
-        dialog.key(key(KeyCode::F(7)), &keys, &tmux);
+        dialog.key(key(KeyCode::F(7)), &keys, hosts);
         assert!(dialog.confirming);
-        dialog.key(key(KeyCode::F(8)), &keys, &tmux);
+        dialog.key(key(KeyCode::F(8)), &keys, hosts);
         assert!(!dialog.confirming);
-        assert!(dialog.key(key(KeyCode::F(10)), &keys, &tmux));
+        assert!(dialog.key(key(KeyCode::F(10)), &keys, hosts));
         assert!(!dialog.dispatched);
     }
 }

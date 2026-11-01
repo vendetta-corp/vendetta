@@ -1,38 +1,33 @@
-use crate::codex::process_start;
+use crate::{
+    codex::process_start,
+    host::{Host, Hosts, KeyPress, Viewport},
+};
 use anyhow::{Context, Result, ensure};
-use muxscope_tmux::Tmux;
 use muxscope_ui_common::visibility::{Record, live_records};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub use muxscope_ui_common::visibility::Chooser;
 
-/// The shared per-server runtime files, addressed by the chooser's tmux.
-pub fn runtime_file(tmux: &Tmux, extension: &str) -> Result<PathBuf> {
+/// The shared runtime files of the user's hosts at `socket`.
+pub fn runtime_file(socket: &Path, extension: &str) -> Result<PathBuf> {
     muxscope_ui_common::runtime::runtime_file(
-        &muxscope_ui_common::tmux::Tmux::new(tmux.socket.clone()),
+        &muxscope_ui_common::tmux::Tmux::new(socket),
         extension,
     )
 }
 
-/// Advertise this full chooser to the desktop panel.
-pub fn advertise(tmux: &Tmux, client: Option<&str>) -> Result<Chooser> {
-    Chooser::new(
-        &muxscope_ui_common::tmux::Tmux::new(tmux.socket.clone()),
-        client,
-    )
+/// Advertise this full chooser to the desktop panel and the worker.
+pub fn advertise(socket: &Path, viewport: Option<&str>) -> Result<Chooser> {
+    Chooser::new(&muxscope_ui_common::tmux::Tmux::new(socket), viewport)
 }
 
-fn active_pane<'a>(clients: &'a str, client: &str) -> Result<(&'a str, &'a str)> {
-    clients
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\x1f');
-            let name = fields.next()?;
-            let pane = fields.next()?;
-            let tty = fields.next()?;
-            (name == client && !pane.is_empty() && !tty.is_empty()).then_some((pane, tty))
+fn active_pane<'a>(viewports: &'a [Viewport], id: &str) -> Result<(&'a str, &'a str)> {
+    viewports
+        .iter()
+        .find(|viewport| {
+            viewport.id == id && !viewport.pane.is_empty() && !viewport.pane_tty.is_empty()
         })
-        .next()
+        .map(|viewport| (viewport.pane.as_str(), viewport.pane_tty.as_str()))
         .context("Originating client disappeared")
 }
 
@@ -52,22 +47,29 @@ fn still_on_tty(record: &Record, tty: &str) -> bool {
             .is_some_and(|current| current == record.tty)
 }
 
-/// Route the physical shortcut only to the invoking client's active registered
+/// Route the physical shortcut only to the invoking viewport's active registered
 /// chooser. A vanished/moved chooser fails closed rather than sending to a shell.
-pub fn forward_master(tmux: &Tmux, client: &str) -> Result<bool> {
-    const FORMAT: &str = "#{client_name}\x1f#{pane_id}\x1f#{pane_tty}";
-    let clients = tmux.call(&["list-clients", "-F", FORMAT])?;
-    let (pane, tty) = active_pane(&clients, client)?;
-    let records = live_records(&runtime_file(tmux, "display.choosers")?);
+pub(crate) fn forward_master(hosts: &Hosts, viewport: &str) -> Result<bool> {
+    let current = hosts.viewports();
+    let (pane, tty) = active_pane(&current, viewport)?;
+    let records = live_records(&runtime_file(hosts.socket(), "display.choosers")?);
     let Some(record) = chooser_for_tty(&records, tty) else {
         return Ok(false);
     };
-    let current_clients = tmux.call(&["list-clients", "-F", FORMAT])?;
+    let again = hosts.viewports();
     ensure!(
-        active_pane(&current_clients, client)? == (pane, tty) && still_on_tty(record, tty),
+        active_pane(&again, viewport)? == (pane, tty) && still_on_tty(record, tty),
         "Chooser or client changed before Master focus; press the shortcut again"
     );
-    tmux.call(&["send-keys", "-t", pane, "M-A"])?;
+    hosts.host_of(viewport)?.press(
+        pane,
+        &KeyPress {
+            key: "A".into(),
+            ctrl: false,
+            alt: true,
+            shift: false,
+        },
+    )?;
     Ok(true)
 }
 
@@ -88,27 +90,36 @@ mod tests {
 
     #[test]
     fn master_forwarding_resolves_only_exact_clients_active_pane_tty() {
-        let clients = "/dev/pts/1\x1f%10\x1f/dev/pts/10\n/dev/pts/2\x1f%20\x1f/dev/pts/20\n";
+        let viewport = |id: &str, pane: &str, tty: &str| Viewport {
+            id: id.into(),
+            pane: pane.into(),
+            pane_tty: tty.into(),
+            ..Viewport::default()
+        };
+        let clients = [
+            viewport("/dev/pts/1", "%10", "/dev/pts/10"),
+            viewport("/dev/pts/2", "%20", "/dev/pts/20"),
+        ];
         let records = vec![
             current_record("/dev/pts/11".into()), // An inactive chooser.
             current_record("/dev/pts/20".into()), // The other client's chooser.
             current_record("/dev/pts/99".into()), // A popup, not a pane TTY.
         ];
-        let (pane, tty) = active_pane(clients, "/dev/pts/1").unwrap();
+        let (pane, tty) = active_pane(&clients, "/dev/pts/1").unwrap();
         assert_eq!(pane, "%10");
         assert!(chooser_for_tty(&records, tty).is_none());
-        let (pane, tty) = active_pane(clients, "/dev/pts/2").unwrap();
+        let (pane, tty) = active_pane(&clients, "/dev/pts/2").unwrap();
         assert_eq!(pane, "%20");
         assert_eq!(
             chooser_for_tty(&records, tty).unwrap().tty,
             PathBuf::from("/dev/pts/20")
         );
-        assert!(active_pane(clients, "/dev/pts/").is_err());
-        assert!(active_pane(clients, "/dev/pts/3").is_err());
-        let switched = "/dev/pts/2\x1f%21\x1f/dev/pts/21\n";
-        assert_ne!(active_pane(switched, "/dev/pts/2").unwrap(), (pane, tty));
+        assert!(active_pane(&clients, "/dev/pts/").is_err());
+        assert!(active_pane(&clients, "/dev/pts/3").is_err());
+        let switched = [viewport("/dev/pts/2", "%21", "/dev/pts/21")];
+        assert_ne!(active_pane(&switched, "/dev/pts/2").unwrap(), (pane, tty));
         assert!(
-            chooser_for_tty(&records, active_pane(switched, "/dev/pts/2").unwrap().1).is_none()
+            chooser_for_tty(&records, active_pane(&switched, "/dev/pts/2").unwrap().1).is_none()
         );
     }
 

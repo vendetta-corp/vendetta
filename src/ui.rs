@@ -2,7 +2,7 @@ use crate::{
     codex::{Discovered, State},
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
-    host::{Pane, TerminalRef},
+    host::{Host, Hosts, KeyPress, Pane, Pin, TerminalRef, Typed},
     icons::{Icon, IconSet},
     keys::Action,
     preview::{Preview, Scroll},
@@ -13,7 +13,6 @@ use crossterm::{
     execute,
 };
 use muxscope_protocol::Provider;
-use muxscope_tmux::Tmux;
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
@@ -169,7 +168,7 @@ fn archive_location(
             pane.managed_project.is_none()
                 && pane.window_index == index
                 && !pane.dead
-                && (!pane.agents.is_empty() || !muxscope_tmux::is_shell(&pane.command))
+                && (!pane.agents.is_empty() || !crate::host::is_shell(&pane.command))
         })
     {
         return None;
@@ -517,7 +516,7 @@ struct App {
     config: Config,
     error: String,
     preview: Option<Preview>,
-    interaction: Option<muxscope_tmux::input::Target>,
+    interaction: Option<Pin>,
     preview_error: String,
     preview_scroll: Scroll,
     preview_area: Rect,
@@ -984,7 +983,7 @@ impl App {
         }
     }
 
-    fn open_selected(&mut self, tmux: &Tmux) -> Option<TerminalRef> {
+    fn open_selected(&mut self, hosts: &Hosts) -> Option<TerminalRef> {
         let hostless = match self.focus {
             Focus::Tree => self
                 .rows
@@ -1032,11 +1031,11 @@ impl App {
                             .any(|r| r.schedule.tmux_session == row.label))
             })
         {
-            self.open_schedules(&tmux.socket);
+            self.open_schedules(hosts.socket());
             return None;
         }
         let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
-            restore(&tmux.socket, entry)
+            restore(hosts.socket(), entry)
         } else if self.focus == Focus::Tree
             && let Some(row) = self
                 .rows
@@ -1076,8 +1075,7 @@ impl App {
                         tab: String::new(),
                     })
                 })?;
-            crate::navigation::open_project(tmux, &entry)
-                .map(|target| TerminalRef::new(self.server.clone(), target))
+            crate::navigation::open_project(hosts, &entry)
         } else {
             return self.selected_target();
         };
@@ -1121,7 +1119,7 @@ impl App {
             self.error = "Select a window whose agent runs in a tmux pane.".into();
             return;
         };
-        match muxscope_tmux::input::Target::new(&pane) {
+        match crate::host::pinned(&pane) {
             Ok(target) => {
                 self.interaction = Some(target);
                 self.preview_scroll = Scroll::default();
@@ -1284,7 +1282,7 @@ impl App {
     fn open_overview(
         &mut self,
         entry: crate::overview_ui::Entry,
-        tmux: &Tmux,
+        hosts: &Hosts,
     ) -> Option<TerminalRef> {
         use crate::overview_ui::Entry;
         match entry {
@@ -1302,7 +1300,7 @@ impl App {
                 {
                     self.focus = Focus::Tree;
                     if self.reveal(index) {
-                        return self.open_selected(tmux);
+                        return self.open_selected(hosts);
                     }
                 }
                 // Asked for by name, an ended conversation shows while this
@@ -1319,7 +1317,7 @@ impl App {
                     self.focus = Focus::History;
                     self.history_selected = row;
                     self.keep_visible();
-                    return self.open_selected(tmux);
+                    return self.open_selected(hosts);
                 }
                 self.offer_restore(row);
                 None
@@ -1349,7 +1347,7 @@ impl App {
                         self.schedule_manager = Some(crate::scheduling_ui::Manager::new(
                             record.schedule.clone(),
                             true,
-                            &tmux.socket,
+                            hosts.socket(),
                         ));
                     }
                     None => self.error = format!("Schedule {id} no longer exists."),
@@ -1357,7 +1355,7 @@ impl App {
                 None
             }
             Entry::Task(id) => {
-                self.open_tasks(&tmux.socket, false);
+                self.open_tasks(hosts.socket(), false);
                 if let Some(screen) = &mut self.tasks_screen {
                     screen.select_task(&id);
                 }
@@ -3832,9 +3830,9 @@ fn restore(socket: &std::path::Path, entry: &crate::history::Entry) -> Result<Te
 /// Stops each agent through the core's guarded shutdown, the same one the app
 /// and Telegram use: exact identity, no open question or approval, one SIGTERM,
 /// and confirmed exit. Nothing is retried.
-fn stop_agents(tmux: &Tmux, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool, String)> {
+fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool, String)> {
     let (sender, receiver) = mpsc::channel();
-    let socket = tmux.socket.clone();
+    let socket = hosts.socket().to_path_buf();
     std::thread::spawn(move || {
         let result = (|| -> Result<(bool, String)> {
             let control = crate::server::shared(&socket)?;
@@ -3912,53 +3910,46 @@ fn chooser_ancestor(pid: u32) -> bool {
     false
 }
 
-pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -> Result<()> {
+pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool) -> Result<()> {
     // Capture the invoking context before asynchronous discovery or navigation.
     // An explicit popup client takes precedence over inherited pane variables.
     // The origin is its session name plus the exact active pane, which selects
     // the current agent when its row is visible.
-    const ORIGIN: &str = "#{session_name}\x1f#{session_id}\x1f#{pane_id}\x1f#{pane_pid}";
     let mut initial_project = (|| {
-        if let Some(client) = client.as_deref() {
-            return tmux
-                .call(&["display-message", "-p", "-c", client, "-t", client, ORIGIN])
-                .ok();
-        }
-        let environment = std::env::var("TMUX").ok()?;
-        let (socket, _) = environment.rsplit_once(',')?;
-        let (socket, _) = socket.rsplit_once(',')?;
-        let origin = Tmux {
-            socket: socket.into(),
+        let pane = match client.as_deref() {
+            Some(client) => {
+                hosts
+                    .viewports()
+                    .into_iter()
+                    .find(|viewport| viewport.id == client)?
+                    .pane
+            }
+            None => hosts.current_pane()?.1,
         };
-        if Tmux::new(Some(origin.socket.clone())).ok()?.socket != tmux.socket {
-            return None;
-        }
-        let pane = std::env::var("TMUX_PANE").ok()?;
-        origin
-            .call(&["display-message", "-p", "-t", &pane, ORIGIN])
-            .ok()
-    })()
-    .and_then(|line| {
-        let mut fields = line.trim_end_matches('\n').split('\x1f');
-        let name = fields.next().filter(|name| !name.is_empty())?.to_owned();
-        let (session, pane) = fields.next().zip(fields.next())?;
+        let pane = hosts
+            .panes()
+            .ok()?
+            .into_iter()
+            .find(|found| found.id == pane)?;
+        let name = pane.session_name.clone();
+        (!name.is_empty()).then_some(())?;
         // A direct launch's own pane is the chooser, not a useful selection.
-        let own = fields
-            .next()
-            .and_then(|pid| pid.parse().ok())
-            .is_none_or(chooser_ancestor);
-        Some((name, (!own).then(|| (session.to_owned(), pane.to_owned()))))
-    });
+        let own = chooser_ancestor(pane.pid);
+        Some((
+            name,
+            (!own).then(|| (pane.session.clone(), pane.id.clone())),
+        ))
+    })();
     // Register before any worker call: the worker serves schedules, tasks,
     // and the overview only to choosers it knows.
-    let chooser = crate::visibility::advertise(&tmux, client.as_deref()).ok();
+    let chooser = crate::visibility::advertise(hosts.socket(), client.as_deref()).ok();
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
     let (wake_sender, wake_receiver) = mpsc::sync_channel(1);
     let worker_wake = wake_sender.clone();
     let waker = std::task::Waker::from(std::sync::Arc::new(UiWake(wake_sender.clone())));
-    let worker_tmux = tmux.clone();
+    let worker_hosts = hosts.clone();
     let history_config = config.history.clone();
     std::thread::spawn(move || {
         // tmux gives the pane tree for navigation; the worker gives the agents
@@ -3971,7 +3962,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             let worker = (|| -> Result<()> {
                 if watcher.as_ref().is_none_or(crate::server::Server::closed) {
                     watcher = Some(crate::server::watch(
-                        &worker_tmux.socket,
+                        worker_hosts.socket(),
                         &[
                             muxscope_protocol::Topic::Agents,
                             muxscope_protocol::Topic::History,
@@ -4012,11 +4003,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 // Keep the last agents and history; the header names the problem.
                 watcher = None;
             }
-            let server = worker_tmux.server_key().unwrap_or_default();
-            let result = worker_tmux
+            let server = worker_hosts.server_key().unwrap_or_default();
+            let result = worker_hosts
                 .panes()
                 .and_then(|mut panes| {
-                    let current = worker_tmux.server_key()?;
+                    let current = worker_hosts.server_key()?;
                     anyhow::ensure!(
                         !server.is_empty() && server == current,
                         "The tmux server changed while refreshing; waiting for a fresh snapshot."
@@ -4027,7 +4018,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 .map_err(|e| e.to_string());
             let schedules_observed_at = Instant::now();
             // The header's one line says what is wrong, not its causes.
-            let schedules = worker_schedules(&worker_tmux.socket)
+            let schedules = worker_schedules(worker_hosts.socket())
                 .map(|snapshot| (schedules_observed_at, snapshot))
                 .map_err(|e| e.to_string());
             let result = (result, schedules);
@@ -4052,7 +4043,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
         let (hub_sender, hub_results) = mpsc::sync_channel(1);
         let (refresh, refresh_requests) = mpsc::sync_channel::<()>(1);
         let hub_wake = wake_sender.clone();
-        let socket = tmux.socket.clone();
+        let socket = hosts.socket().to_path_buf();
         std::thread::spawn(move || {
             let mut watcher: Option<crate::server::Server> = None;
             loop {
@@ -4117,10 +4108,10 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
     });
     let (icon_sender, icon_receiver) = mpsc::sync_channel(1);
     if requested_icons.iter().any(Option::is_some) {
-        let icon_tmux = tmux.clone();
+        let icon_hosts = hosts.clone();
         let icon_client = client.clone();
         std::thread::spawn(move || {
-            let mut renderer = IconRenderer::new(&icon_tmux, icon_client.as_deref()).ok();
+            let mut renderer = IconRenderer::new(&icon_hosts, icon_client.as_deref()).ok();
             let large_icons = requested_icons.map(|request| {
                 let (glyph, rgb) = request?;
                 renderer.as_mut()?.prepare(glyph, rgb).ok()
@@ -4132,7 +4123,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
     }
     if overview {
         app.overview = Some(crate::overview_ui::Screen::new(
-            &tmux.socket,
+            hosts.clone(),
             true,
             app.wake.clone(),
         ));
@@ -4299,10 +4290,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 if Some(&pane) != app.preview_pane.as_ref() {
                     app.preview_scroll = Scroll::default();
                 }
-                match pane
-                    .tmux()
-                    .and_then(|physical| crate::preview::capture(&physical, &pane.target))
-                {
+                match crate::preview::capture(&hosts, &pane) {
                     Ok(preview) => {
                         app.preview = Some(preview);
                         app.preview_error.clear();
@@ -4348,7 +4336,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             if let Some(dialog) = &mut app.session_dialog {
                 match event {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        if dialog.key(key, &app.config.keys, &tmux) {
+                        if dialog.key(key, &app.config.keys, &hosts) {
                             if app.config.keys.action(key) == Some(Action::Abort) {
                                 return Ok(None);
                             }
@@ -4363,7 +4351,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
             if let Some(dialog) = &mut app.launch_dialog {
                 match event {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        if dialog.key(key, &app.config.keys, &tmux) {
+                        if dialog.key(key, &app.config.keys, &hosts) {
                             app.launch_dialog = None;
                         }
                     }
@@ -4418,12 +4406,12 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                     crate::overview_ui::Outcome::Close if screen.standalone => return Ok(None),
                     crate::overview_ui::Outcome::Close => app.overview = None,
                     crate::overview_ui::Outcome::Open(entry) => {
-                        if let Some(target) = app.open_overview(entry, &tmux) {
+                        if let Some(target) = app.open_overview(entry, &hosts) {
                             return Ok(Some(target));
                         }
                     }
                     crate::overview_ui::Outcome::Act(action, entry) => {
-                        app.overview_action(action, entry, &tmux.socket)
+                        app.overview_action(action, entry, hosts.socket())
                     }
                     crate::overview_ui::Outcome::Type => app.overview_type(),
                 }
@@ -4457,8 +4445,11 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                         app.interaction = None;
                         continue;
                     }
-                    Event::Key(key) => target.key(&tmux, *key),
-                    Event::Paste(text) => target.paste(&tmux, text),
+                    Event::Key(key) => match KeyPress::from_event(*key) {
+                        Some(key) => hosts.type_into(target, &Typed::Key(key)),
+                        None => Ok(()),
+                    },
+                    Event::Paste(text) => hosts.type_into(target, &Typed::Paste(text.clone())),
                     Event::Mouse(mouse)
                         if app
                             .preview_area
@@ -4661,7 +4652,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                             input.push(c);
                             if let Some(i) = hints.labels.iter().position(|label| label == input) {
                                 if app.activate_hint(i)
-                                    && let Some(target) = app.open_selected(&tmux)
+                                    && let Some(target) = app.open_selected(&hosts)
                                 {
                                     return Ok(Some(target));
                                 }
@@ -4688,22 +4679,13 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                             if let Some(row) = app.rows.get(app.selected)
                                 && let Some(target) = row.rename_target(&app.panes)
                             {
-                                // tmux refuses a name in use; say so, keeping the name to edit.
-                                let taken = target
-                                    .tmux()
-                                    .and_then(|physical| {
-                                        physical.call(&[
-                                            "list-sessions",
-                                            "-F",
-                                            "#{session_id}\x1f#{session_name}",
-                                        ])
-                                    })
-                                    .ok()
-                                    .and_then(|sessions| {
-                                        sessions.lines().find_map(|line| {
-                                            let (id, name) = line.split_once('\x1f')?;
-                                            (name == input.as_str()).then(|| id.to_owned())
-                                        })
+                                // A host refuses a name in use; say so, keeping the name to edit.
+                                let taken =
+                                    hosts.sessions_of(&target.server).ok().and_then(|sessions| {
+                                        sessions
+                                            .into_iter()
+                                            .find(|session| session.name == *input)
+                                            .map(|session| session.id)
                                     });
                                 if row.kind == Kind::Session
                                     && taken.is_some_and(|id| id != target.target)
@@ -4713,37 +4695,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                                     );
                                     continue;
                                 }
-                                let args = match row.kind {
-                                    Kind::Session => {
-                                        vec![
-                                            "rename-session",
-                                            "-t",
-                                            &target.target,
-                                            "--",
-                                            input.as_str(),
-                                        ]
-                                    }
-                                    Kind::Window => {
-                                        vec![
-                                            "rename-window",
-                                            "-t",
-                                            &target.target,
-                                            "--",
-                                            input.as_str(),
-                                        ]
-                                    }
-                                    Kind::Pane => {
-                                        vec![
-                                            "select-pane",
-                                            "-t",
-                                            &target.target,
-                                            "-T",
-                                            input.as_str(),
-                                        ]
-                                    }
-                                };
-                                let result =
-                                    target.tmux().and_then(|physical| physical.call(&args));
+                                let result = hosts.rename(row.kind.into(), &target, input);
                                 if let Err(e) = result {
                                     app.error = e.to_string();
                                 }
@@ -4774,7 +4726,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                         Some(Action::ClearInput) => input.clear(),
                         Some(Action::Confirm) => {
                             // The worker keeps the name; listings bring it back as the title.
-                            let named = crate::server::shared(&tmux.socket).and_then(|server| {
+                            let named = crate::server::shared(hosts.socket()).and_then(|server| {
                                 server.call(
                                     "rename_agent",
                                     serde_json::json!({"conversation_key": conversation, "name": input}),
@@ -4811,7 +4763,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                             // The worker rebuilds the plan from its own state and
                             // carries it out only if it is what was confirmed.
                             let deletion = deletion.clone();
-                            match crate::server::shared(&tmux.socket).and_then(|server| {
+                            match crate::server::shared(hosts.socket()).and_then(|server| {
                                 server.call(
                                     "delete_selection",
                                     serde_json::json!({ "plan": deletion }),
@@ -4849,7 +4801,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                                 targets.len(),
                                 if targets.len() == 1 { "" } else { "s" }
                             );
-                            app.stopping = Some(stop_agents(&tmux, targets));
+                            app.stopping = Some(stop_agents(&hosts, targets));
                             app.tags.clear();
                             app.mode = Mode::Normal;
                         }
@@ -4879,9 +4831,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 continue;
             }
             match action {
-                Some(Action::Schedule) => app.open_schedules(&tmux.socket),
-                Some(Action::Tasks) => app.open_tasks(&tmux.socket, false),
-                Some(Action::Calendar) => app.open_tasks(&tmux.socket, true),
+                Some(Action::Schedule) => app.open_schedules(hosts.socket()),
+                Some(Action::Tasks) => app.open_tasks(hosts.socket(), false),
+                Some(Action::Calendar) => app.open_tasks(hosts.socket(), true),
                 Some(Action::Close)
                     if app.focus == Focus::History || app.selected_entry().is_some() =>
                 {
@@ -4901,13 +4853,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 }
                 Some(Action::PreviewEnter) => {
                     if let Some(pane) = app.selected_pane().cloned() {
-                        match pane
-                            .tmux()
-                            .and_then(|physical| crate::preview::capture(&physical, &pane.id))
-                            .and_then(|preview| {
-                                muxscope_tmux::input::Target::new(&pane)
-                                    .map(|target| (target, preview))
-                            }) {
+                        match crate::preview::capture(&hosts, &pane.location()).and_then(
+                            |preview| crate::host::pinned(&pane).map(|target| (target, preview)),
+                        ) {
                             Ok((target, preview)) => {
                                 app.interaction = Some(target);
                                 app.preview = Some(preview);
@@ -5059,13 +5007,13 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                 }
                 Some(Action::Overview) => {
                     app.overview = Some(crate::overview_ui::Screen::new(
-                        &tmux.socket,
+                        hosts.clone(),
                         false,
                         app.wake.clone(),
                     ));
                 }
                 Some(Action::Confirm) => {
-                    if let Some(target) = app.open_selected(&tmux) {
+                    if let Some(target) = app.open_selected(&hosts) {
                         return Ok(Some(target));
                     }
                 }
@@ -5078,7 +5026,7 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
                         let hints = app.jump_hints();
                         if let Some(index) = hints.labels.iter().position(|label| label == &input) {
                             if app.activate_hint(index)
-                                && let Some(target) = app.open_selected(&tmux)
+                                && let Some(target) = app.open_selected(&hosts)
                             {
                                 return Ok(Some(target));
                             }
@@ -5101,9 +5049,9 @@ pub fn run(tmux: Tmux, client: Option<String>, config: Config, overview: bool) -
     ratatui::restore();
     drop(chooser);
     if let Some(target) = result? {
-        tmux.open(client.as_deref(), &target)?;
+        hosts.show(client.as_deref(), &target)?;
     } else if native {
-        tmux.call(&["choose-tree", "-NZ"])?;
+        hosts.native_chooser(client.as_deref())?;
     }
     Ok(())
 }
@@ -5462,9 +5410,7 @@ mod tests {
 
     #[test]
     fn focus_master_preserves_pending_mutations_and_their_receipts() {
-        let tmux = Tmux {
-            socket: "/unused".into(),
-        };
+        let hosts = &Hosts::new("/unused".into());
         for kind in 0..3 {
             let mut app = App::new(Config {
                 view: View::All,
@@ -5491,7 +5437,7 @@ mod tests {
                     assert!(!dialog.key(
                         crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
                         &app.config.keys,
-                        &tmux,
+                        hosts,
                     ));
                     assert!(!dialog.busy(), "uncertain creation was dispatched again");
                 }
@@ -5511,12 +5457,12 @@ mod tests {
                     assert!(!dialog.key(
                         crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
                         &app.config.keys,
-                        &tmux,
+                        hosts,
                     ));
                     assert!(!dialog.busy(), "uncertain launch was dispatched again");
                 }
                 _ => {
-                    app.open_schedules(&tmux.socket);
+                    app.open_schedules(hosts.socket());
                     let (sender, receiver) = mpsc::channel();
                     app.schedule_manager
                         .as_mut()
@@ -6129,9 +6075,7 @@ mod tests {
         assert_eq!(archives(&app), 0);
         // Opened from the overview by name, it shows again for this chooser.
         let entry = app.history[0].clone();
-        let tmux = Tmux {
-            socket: "/unused".into(),
-        };
+        let hosts = &Hosts::new("/unused".into());
         let opened = app.open_overview(
             crate::overview_ui::Entry::Agent {
                 pid: entry.pid,
@@ -6139,7 +6083,7 @@ mod tests {
                 pane: String::new(),
                 exited: true,
             },
-            &tmux,
+            hosts,
         );
         assert!(opened.is_none() && !app.hide_exited);
         assert_eq!(app.history_rows[app.history_selected], 0);
@@ -6167,11 +6111,9 @@ mod tests {
             &entry.process_start,
             &entry.session_id,
         );
-        let tmux = Tmux {
-            socket: "/unused".into(),
-        };
+        let hosts = &Hosts::new("/unused".into());
         // Enter selects its history row, where Enter restores it.
-        let opened = app.open_overview(crate::overview_ui::Entry::Ended(key.clone()), &tmux);
+        let opened = app.open_overview(crate::overview_ui::Entry::Ended(key.clone()), hosts);
         assert!(opened.is_none() && !app.hide_exited && app.focus == Focus::History);
         let selected = app.history_rows[app.history_selected];
         assert_eq!(app.history[selected].pid, entry.pid);
@@ -6199,7 +6141,7 @@ mod tests {
         assert!(
             app.open_overview(
                 crate::overview_ui::Entry::Ended("conversation:gone".into()),
-                &tmux
+                hosts
             )
             .is_none()
         );

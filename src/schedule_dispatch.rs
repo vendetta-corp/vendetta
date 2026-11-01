@@ -102,7 +102,7 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 pub(crate) fn hub_target(
-    host: &Arc<dyn Host>,
+    host: &Arc<crate::host::Hosts>,
     config: &crate::config::Config,
 ) -> Result<Option<Schedule>> {
     crate::personal_hub::ensure_socket(config, host.socket())?;
@@ -159,7 +159,7 @@ fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
     })
 }
 
-fn hub_guard(host: &Arc<dyn Host>, schedule: &Schedule) -> Result<bool> {
+fn hub_guard(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<bool> {
     if schedule.hub.is_none() {
         return Ok(true);
     }
@@ -169,7 +169,7 @@ fn hub_guard(host: &Arc<dyn Host>, schedule: &Schedule) -> Result<bool> {
 }
 
 fn launch_hub_master(
-    host: &Arc<dyn Host>,
+    host: &Arc<crate::host::Hosts>,
     schedule: &Schedule,
     saved: &Path,
 ) -> Result<LaunchReceipt> {
@@ -299,7 +299,7 @@ fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
         })
 }
 
-pub(crate) fn dispatch(host: &Arc<dyn Host>, schedule: &Schedule) -> Result<Value> {
+pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
     if !hub_guard(host, schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }

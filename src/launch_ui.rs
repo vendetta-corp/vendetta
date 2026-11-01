@@ -1,3 +1,4 @@
+use crate::host::{Host, Hosts};
 use crate::{
     dialog,
     host::LaunchReceipt,
@@ -6,7 +7,6 @@ use crate::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
-use muxscope_tmux::Tmux;
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 
@@ -134,7 +134,7 @@ impl Dialog {
 
     // Returns true only when the dialog can be dismissed. Dispatch is one-shot:
     // errors may be uncertain and must never turn Enter into a duplicate launch.
-    pub fn key(&mut self, key: KeyEvent, keys: &Keys, tmux: &Tmux) -> bool {
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys, hosts: &Hosts) -> bool {
         let action = keys.action(key);
         if self.receiver.is_some() {
             return false;
@@ -150,11 +150,11 @@ impl Dialog {
                 match self.arguments() {
                     Ok(arguments) => {
                         let (sender, receiver) = mpsc::channel();
-                        let tmux = tmux.clone();
+                        let hosts = hosts.clone();
                         self.dispatched = true;
                         self.receiver = Some(receiver);
                         std::thread::spawn(move || {
-                            let result = crate::server::shared(&tmux.socket)
+                            let result = crate::server::shared(hosts.socket())
                                 .and_then(|server| server.call("create_agent", arguments))
                                 .and_then(|value| {
                                     if value["placement"] == "terminal" {
@@ -412,14 +412,12 @@ mod tests {
     #[test]
     fn invalid_input_cannot_reach_launch_confirmation() {
         let keys = Keys::default();
-        let tmux = Tmux {
-            socket: "/unused".into(),
-        };
+        let hosts = &Hosts::new("/unused".into());
         let mut dialog = Dialog::new("project".into(), "relative".into(), vec![]);
         dialog.key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
             &keys,
-            &tmux,
+            hosts,
         );
         assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
         assert_eq!(dialog.error, "Give the folder's full path, starting with /");
@@ -427,7 +425,7 @@ mod tests {
         dialog.key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
             &keys,
-            &tmux,
+            hosts,
         );
         assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
         assert_eq!(
@@ -439,7 +437,7 @@ mod tests {
         dialog.key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
             &keys,
-            &tmux,
+            hosts,
         );
         assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
         assert_eq!(dialog.error, "Enter a project name");
@@ -448,27 +446,25 @@ mod tests {
     #[test]
     fn cancelled_review_and_uncertain_result_do_not_dispatch() {
         let keys = Keys::default();
-        let tmux = Tmux {
-            socket: "/unused".into(),
-        };
+        let hosts = &Hosts::new("/unused".into());
         let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
         assert!(!dialog.key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
             &keys,
-            &tmux
+            hosts
         ));
         assert!(dialog.confirming && !dialog.dispatched);
         assert!(dialog.key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
             &keys,
-            &tmux
+            hosts
         ));
         dialog.dispatched = true;
         dialog.confirming = false;
         assert!(!dialog.key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
             &keys,
-            &tmux
+            hosts
         ));
         assert!(dialog.receiver.is_none());
     }

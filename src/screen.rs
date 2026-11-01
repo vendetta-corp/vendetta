@@ -23,7 +23,7 @@ struct Style {
 
 /// `{cols, rows, lines, hash}`: each row as runs `{t, fg?, bg?, b?, d?, i?,
 /// u?, v?}`, without trailing blanks.
-pub(crate) fn runs(screen: &muxscope_tmux::Screen) -> Value {
+pub(crate) fn runs(screen: &crate::host::Screen) -> Value {
     let preview = Preview::new(
         &screen.text,
         screen.width,
@@ -135,8 +135,8 @@ fn xterm(index: u8) -> (u8, u8, u8) {
 mod tests {
     use super::*;
 
-    fn screen(text: &str, width: u16, height: u16) -> muxscope_tmux::Screen {
-        muxscope_tmux::Screen {
+    fn screen(text: &str, width: u16, height: u16) -> crate::host::Screen {
+        crate::host::Screen {
             text: text.into(),
             width,
             height,

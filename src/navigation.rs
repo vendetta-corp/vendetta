@@ -1,50 +1,46 @@
 //! The chooser's and CLI's tmux navigation that needs agents: the Master,
 //! an agent's exact pane, the previously focused agent, and project headers.
-use crate::host::{Pane, TerminalRef};
+use crate::host::{Host, Hosts, Pane, TerminalRef};
 use anyhow::{Context, Result, ensure};
-use muxscope_tmux::Tmux;
-
-/// Pane IDs, newest first, recorded by the focus hooks in `integrations/tmux.conf`.
-const FOCUS_OPTION: &str = "@muxscope-focus";
 
 /// Open the exact pane running the Master agent, never merely the project's
 /// selected terminal.
-pub fn focus_master(tmux: &Tmux, client: Option<&str>, project: &str) -> Result<()> {
-    let mut panes = tmux.panes()?;
+pub(crate) fn focus_master(hosts: &Hosts, viewport: Option<&str>, project: &str) -> Result<()> {
+    let mut panes = hosts.panes()?;
     crate::codex::Monitor::default().refresh(&mut panes);
     let target = master_target(&panes, project)?;
-    tmux.open(client, &target)
+    hosts.show(viewport, &target)
 }
 
 /// Open the live agent in exactly `pane`; a pane without one is refused.
-pub fn focus_agent(tmux: &Tmux, client: Option<&str>, pane: &str) -> Result<()> {
+pub(crate) fn focus_agent(hosts: &Hosts, viewport: Option<&str>, pane: &str) -> Result<()> {
     ensure!(
-        muxscope_tmux::exact_id(pane, '%'),
+        pane.starts_with('%') && pane.len() > 1,
         "Name a pane by its ID, such as %12"
     );
-    let mut panes = tmux.panes()?;
+    let mut panes = hosts.panes()?;
     crate::codex::Monitor::default().refresh(&mut panes);
     let target = panes
         .iter()
         .find(|candidate| !candidate.dead && candidate.id == pane && !candidate.agents.is_empty())
         .with_context(|| format!("No live agent runs in pane {pane}"))?;
-    tmux.open(client, &target.location())
+    hosts.show(viewport, &target.location())
 }
 
-/// Open the most recently focused live agent other than the client's pane.
-pub fn focus_previous_agent(tmux: &Tmux, client: Option<&str>) -> Result<()> {
-    let client = tmux.navigation_client(client)?;
-    let mut args = vec!["display-message", "-p"];
-    if let Some(client) = client.as_deref() {
-        args.extend(["-c", client]);
-    }
-    args.push("#{pane_id}");
-    let current = tmux.call(&args)?;
-    let recent = tmux.call(&["show-options", "-gqv", FOCUS_OPTION])?;
-    let mut panes = tmux.panes()?;
+/// Open the most recently focused live agent other than the viewport's pane.
+pub(crate) fn focus_previous_agent(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
+    let viewport = hosts.current_viewport(viewport)?;
+    let current = hosts
+        .viewports()
+        .into_iter()
+        .find(|candidate| Some(&candidate.id) == viewport.as_ref())
+        .map(|viewport| viewport.pane)
+        .unwrap_or_default();
+    let recent = hosts.recent_panes().join(" ");
+    let mut panes = hosts.panes()?;
     crate::codex::Monitor::default().refresh(&mut panes);
-    match previous_agent(&panes, &recent, current.trim()) {
-        Some(target) => tmux.open(client.as_deref(), &target),
+    match previous_agent(&panes, &recent, &current) {
+        Some(target) => hosts.show(viewport.as_deref(), &target),
         None => Ok(()),
     }
 }
@@ -92,27 +88,60 @@ fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
 /// The session of an archived conversation's project: the existing one, or
 /// an ordinary shell session in the recorded directory. A project header never
 /// resumes one of its conversations.
-pub fn open_project(tmux: &Tmux, entry: &crate::history::Entry) -> Result<String> {
-    tmux.open_project(&entry.project, &entry.server, || {
-        let mut entry = entry.clone();
-        crate::providers::recover_metadata(&mut entry)?;
-        Ok(entry.cwd)
-    })
+pub(crate) fn open_project(hosts: &Hosts, entry: &crate::history::Entry) -> Result<TerminalRef> {
+    let project = &entry.project;
+    ensure!(
+        !project.is_empty() && !project.chars().any(char::is_control) && !project.contains(':'),
+        "The original project name is not a valid session name"
+    );
+    let (backend, existing) = hosts
+        .find_project(project, &entry.server)
+        .or_else(|error| {
+            // Its host's identity may have ended; the project still has a home.
+            if entry.server.is_empty() {
+                Err(error)
+            } else {
+                hosts.find_project(project, "")
+            }
+        })?;
+    let server = backend.server_key()?;
+    ensure!(
+        entry.server.is_empty()
+            || crate::history::server_namespace(&server)
+                == crate::history::server_namespace(&entry.server),
+        "This history belongs to a different terminal host"
+    );
+    if let Some(id) = existing {
+        return Ok(TerminalRef::new(server, id));
+    }
+    let mut entry = entry.clone();
+    crate::providers::recover_metadata(&mut entry)?;
+    let cwd = entry.cwd;
+    ensure!(
+        !cwd.is_empty()
+            && std::path::Path::new(&cwd).is_absolute()
+            && !cwd.chars().any(char::is_control)
+            && std::path::Path::new(&cwd).is_dir(),
+        "The saved working directory is missing or unavailable: {cwd}"
+    );
+    // A project header opens an ordinary session, not one of its archived
+    // conversations. Leave provider/session IDs out of the launch path.
+    backend.create_session(project, &cwd)
 }
 
-/// Show the chooser in a popup over `client`.
-pub fn popup(
-    tmux: &Tmux,
-    client: &str,
+/// Show the chooser in a popup over `viewport`.
+pub(crate) fn popup(
+    hosts: &Hosts,
+    viewport: &str,
     config: Option<&std::path::Path>,
     focus: Option<crate::config::Focus>,
     overview: bool,
 ) -> Result<()> {
     let executable = std::env::current_exe()?;
     let executable = executable.to_string_lossy();
-    let socket = tmux.socket.to_string_lossy();
+    let socket = hosts.socket().to_string_lossy();
     let config = config.map(|path| path.to_string_lossy());
-    let mut command = vec![&*executable, "--socket", &socket, "--client", client];
+    let mut command = vec![&*executable, "--socket", &socket, "--client", viewport];
     if let Some(path) = &config {
         command.extend(["--config", path]);
     }
@@ -123,7 +152,7 @@ pub fn popup(
         command.push("--overview");
     }
     let title = if overview { " Overview " } else { " Muxscope " };
-    tmux.popup(client, title, &command)
+    hosts.popup(viewport, title, &command)
 }
 
 #[cfg(test)]

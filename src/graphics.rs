@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use muxscope_tmux::Tmux;
+use crate::host::Hosts;
 
 const PLACEHOLDER: &str = "\u{10eeee}\u{305}\u{305}\u{10eeee}\u{305}\u{30d} ";
 
@@ -27,16 +27,14 @@ pub struct IconRenderer {
 }
 
 impl IconRenderer {
-    pub fn new(tmux: &Tmux, client: Option<&str>) -> Result<Self> {
+    pub fn new(hosts: &Hosts, client: Option<&str>) -> Result<Self> {
         let passthrough = std::env::var_os("TMUX").is_some();
         let terminal = if let Some(client) = client {
-            tmux.call(&["list-clients", "-F", "#{client_name}\x1f#{client_termname}"])?
-                .lines()
-                .find_map(|line| {
-                    line.split_once('\x1f')
-                        .filter(|(name, _)| *name == client)
-                        .map(|(_, term)| term.to_owned())
-                })
+            hosts
+                .viewports()
+                .into_iter()
+                .find(|viewport| viewport.id == client)
+                .map(|viewport| viewport.terminal)
                 .context("Originating terminal is unavailable")?
         } else {
             ensure!(!passthrough, "Unknown outer terminal");
@@ -44,11 +42,7 @@ impl IconRenderer {
         };
         ensure!(terminal == "xterm-kitty", "Terminal graphics unavailable");
         if passthrough {
-            let allowed = tmux.call(&["show-options", "-gv", "allow-passthrough"])?;
-            ensure!(
-                matches!(allowed.trim(), "on" | "all"),
-                "tmux passthrough unavailable"
-            );
+            ensure!(hosts.graphics_pass(client)?, "tmux passthrough unavailable");
         }
         Ok(Self {
             passthrough,

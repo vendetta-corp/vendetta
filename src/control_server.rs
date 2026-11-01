@@ -2,7 +2,11 @@
 //! change events. Each connection owns a `Control`, so handles and guards
 //! behave exactly as they do for an in-process caller.
 
-use crate::{host::Host, mcp_control::Control, media::Image};
+use crate::{
+    host::{Host, Hosts},
+    mcp_control::Control,
+    media::Image,
+};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use muxscope_protocol::{Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
@@ -499,10 +503,7 @@ fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
     if start.is_empty() {
         return false;
     }
-    let tmux = muxscope_tmux::Tmux {
-        socket: tmux_socket.to_path_buf(),
-    };
-    let Ok(directory) = crate::visibility::runtime_file(&tmux, "display.choosers") else {
+    let Ok(directory) = crate::visibility::runtime_file(tmux_socket, "display.choosers") else {
         return false;
     };
     if !muxscope_ui_common::visibility::live_records(&directory)
@@ -895,7 +896,7 @@ fn status_stamp(path: &Path) -> u64 {
 
 fn scan(
     control: &mut Control,
-    host: &dyn Host,
+    host: &Hosts,
     vault: Option<&Path>,
     observed: &mut Observed,
 ) -> Vec<Event> {
@@ -958,7 +959,7 @@ fn scan(
 
 fn scan_agents(
     control: &mut Control,
-    host: &dyn Host,
+    host: &Hosts,
     observed: &mut Observed,
     events: &mut Vec<Event>,
 ) {
