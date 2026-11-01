@@ -15,6 +15,7 @@ import {
   percentOf,
   planName,
   providerName,
+  readTime,
   recordedAgo,
   resetsIn,
   tokens,
@@ -133,38 +134,90 @@ function Details({ info, now }: { info: AgentInfo; now: number }) {
   );
 }
 
-/** The Usage & Context dialog for a chat's agent; Refresh asks again. */
+/** How often the open dialog reads its agent again, as the board does its canvas. */
+const REREAD_MS = 10_000;
+/** How long a Refresh shows it is working at least, so a quick answer still shows. */
+const SHOWN_MS = 400;
+
+/** The Usage & Context dialog for a chat's agent. It reads the agent again every 10
+ *  seconds while the page shows, at once when the page shows again or the link
+ *  changes, and on Refresh; its foot says when the figures shown were read. */
 export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
   const exists = useApp((s) => !!s.state.topics[topic]);
   const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : displayName(s.state, topic)));
+  const online = useApp((s) => s.link.kind === "online");
   const [info, setInfo] = useState<AgentInfo>();
   const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(true);
+  /** When the figures shown arrived. */
+  const [readAt, setReadAt] = useState<number>();
+  /** The owner asked for the read that is out: Refresh shows it working. */
+  const [asked, setAsked] = useState(false);
   const [now, setNow] = useState(Date.now);
   const alive = useRef(true);
+  /** The read that is out, which another joins rather than doubles. */
+  const reading = useRef<Promise<void>>(undefined);
+  /** The opening read or the owner's is out: its failure is a toast as well. */
+  const loud = useRef(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const result = await store.agentInfo(topic);
-    if (!alive.current) return;
-    if ("info" in result) {
-      setInfo(result.info);
-      setError(undefined);
-    } else setError(result.error);
-    setLoading(false);
-    setNow(Date.now());
-  }, [topic]);
+  /** Reads the agent, or joins the read that is out. A failure keeps the figures shown. */
+  const read = useCallback(
+    (byOwner: boolean) => {
+      if (byOwner) loud.current = true;
+      reading.current ??= (async () => {
+        const result = await store.agentInfo(topic, true);
+        reading.current = undefined;
+        if (!alive.current) return;
+        const at = Date.now();
+        if ("info" in result) {
+          setInfo(result.info);
+          setError(undefined);
+          setReadAt(at);
+        } else {
+          setError(result.error);
+          if (loud.current) store.showToast(result.error, true);
+        }
+        loud.current = false;
+        setNow(at);
+      })();
+      return reading.current;
+    },
+    [topic],
+  );
+
+  const refresh = useCallback(async () => {
+    const started = Date.now();
+    setAsked(true);
+    await read(true);
+    const left = SHOWN_MS - (Date.now() - started);
+    if (left > 0) await new Promise((done) => setTimeout(done, left));
+    if (alive.current) setAsked(false);
+  }, [read]);
 
   useEffect(() => {
     alive.current = true;
-    void load();
+    void read(true);
     // Countdowns and ages stay current while it is open.
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => {
       alive.current = false;
       clearInterval(timer);
     };
-  }, [load]);
+  }, [read]);
+
+  // Again every 10 seconds while the page shows, and at once when it shows again or
+  // the link comes and goes; a failure here is no toast.
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") void read(false);
+    };
+    again();
+    const timer = setInterval(again, REREAD_MS);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [online, read]);
 
   // A deleted chat has no agent to describe.
   useEffect(() => {
@@ -179,25 +232,40 @@ export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => 
       footer={
         <>
           <span className="usage__source">
-            {info?.supported ? (
+            {readAt !== undefined && (
+              <span className="usage__read">
+                {asked ? (
+                  "Refreshing…"
+                ) : (
+                  <>
+                    {error ? "Not updated since" : "Updated"}{" "}
+                    <time className="mono num" dateTime={new Date(readAt).toISOString()}>
+                      {readTime(readAt)}
+                    </time>
+                  </>
+                )}
+              </span>
+            )}
+            {info?.supported && (
               <>
+                {readAt !== undefined && " · "}
                 From the agent’s own records
                 {info.asOfMs ? ` · as of ${recordedAgo(info.asOfMs, now)}` : ""}
               </>
-            ) : null}
+            )}
           </span>
-          <Button size="sm" icon={<RotateCw size={14} />} onClick={() => void load()} busy={loading && !!(info || error)} disabled={loading}>
+          <Button size="sm" icon={<RotateCw size={14} />} onClick={() => void refresh()} busy={asked}>
             Refresh
           </Button>
         </>
       }
     >
-      <div className="usage" aria-busy={loading || undefined}>
+      <div className="usage" aria-busy={asked || (!info && !error) || undefined}>
         {error && (
           <div className="usage__error" role="alert">
             <p>{info ? `Couldn’t refresh: ${error}` : error}</p>
             {!info && (
-              <Button size="sm" onClick={() => void load()} disabled={loading}>
+              <Button size="sm" onClick={() => void refresh()} busy={asked}>
                 Try again
               </Button>
             )}

@@ -4161,6 +4161,9 @@ button.thinking__label {
   font-size: var(--text-xs);
   color: var(--color-muted);
 }
+.usage__read {
+  white-space: nowrap;
+}
 
 /* MARK: Screens */
 
