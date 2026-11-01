@@ -1,33 +1,25 @@
 # Control protocol
 
-Plugins reach Muxscope only through the notification worker's control socket.
-The core performs every check; a plugin can ask, never decide.
+The reference for the notification worker's control socket, the only way plugins
+reach Muxscope. [Plugins](plugins.md) explains what they are and how to write one. The
+core performs every check; a plugin can ask, never decide.
 
 Rust plugins use `muxscope-protocol` (`crates/protocol`): `Client`, the wire
 types, `Provider`, and shared data such as questions and session profiles.
 
-## Running a plugin
+## Who may call
 
-```toml
-[plugins.example]
-command = ["/path/to/plugin", "--flag"]
-# Every other key in this table belongs to the plugin.
-```
+Any process of yours can connect. What it may call is checked on every call against
+the peer's pid and start time from `SO_PEERCRED`, never a request field:
 
-The worker starts each enabled plugin with:
-
-- `MUXSCOPE_CONTROL_SOCKET`: the socket to connect to.
-- `MUXSCOPE_CONFIG`: the config file the worker loaded.
-- stdin: a pipe the worker holds. Exit when it reaches end of file.
-
-The worker restarts a plugin that exits (1 s backoff, doubling to 60 s) and
-sends SIGTERM on shutdown. A connection from a process the worker started is
-*supervised*; that identity is the peer's pid and start time from
-`SO_PEERCRED`, never a request field.
+- **Any client**: the agent tools and the [first table](#methods) of additional methods.
+- **Supervised plugins**: the exact processes the worker started.
+- **The owner's chooser**: one registered for the worker's tmux server, by pid and
+  start time, with no agent among its ancestors.
 
 ## Wire format
 
-One JSON object per line on a Unix stream socket, at most `MAX_FRAME` bytes.
+One JSON object per line on a Unix stream socket, at most `MAX_FRAME` (160 MiB) bytes.
 The socket is `$XDG_RUNTIME_DIR/muxscope/control/<hash>.sock`, one per state
 directory (so one per user), mode 0600; peers must share the worker's uid.
 
@@ -38,9 +30,11 @@ directory (so one per user), mode 0600; peers must share the worker's uid.
 {"type":"event","seq":4,"event":{"kind":"transcript","process_key":"..."}}
 ```
 
-The first request must be `hello {"plugin":"name","protocol":1}`. Each
-connection owns its agent handles: an `id` from `list_agents` is valid only on
-the connection that listed it.
+The first request must be `hello {"plugin":"name","protocol":1}`, which replies
+`{protocol, tmux_socket}`; `plugin` is only a label. Each connection owns its agent
+handles: an `id` from `list_agents` is valid only on the connection that listed it.
+A connection answers one request at a time, so give slow calls their own. A malformed
+frame ends the connection without a response.
 
 An error response means the core reports the outcome. A connection that ends,
 or a timeout, after a request was written is **uncertain**: the core may have
@@ -50,8 +44,9 @@ mutation.
 ## Events
 
 `subscribe {"topics":["agents","transcripts","history","deletions"]}` once per
-connection. Events say what changed, never the new data; reread it through the
-methods below.
+connection. Topics are the events below, with `transcripts` for `transcript`; `resync`
+always comes. An unknown topic ends the connection without a response. Events say
+what changed, never the new data; reread it through the methods below.
 
 | Event | Meaning |
 |---|---|
@@ -109,11 +104,7 @@ Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 `expected` schedule: the configuration a person confirmed. The change applies
 only while it is still current.
 
-Additional methods for plugins. The chooser may also call `hub_projection`,
-`hub_task_mutate`, `schedule_snapshot`, `overview`, `canvas`, `canvas_move`, `canvas_tidy`, `canvas_color`, `screen`, `delete_selection`, `plan_history_deletion`, and `delete_history`: the worker accepts a peer registered
-as a running chooser for its tmux server, by pid and start time, with no agent
-among its ancestors. Such owners also see personal hub schedules in the schedule
-tools and may acknowledge their uncertain runs.
+Additional methods, for any client:
 
 | Method | Notes |
 |---|---|
@@ -130,6 +121,9 @@ tools and may acknowledge their uncertain runs.
 | `alert {text, sound?, at_ms?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. It belongs to the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time, and goes to that conversation's chat; without one, to the root chat. At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key}`, `conversation_key` `null` for the root chat. `muxscope alert`, `muxscope timer` (an alert set its duration ahead), and the MCP `alert` and `timer` tools call it. |
 | `alerts` | `{alerts: [{id, text, sound, conversation_key, set_ms, at_ms, state, ended_ms?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. |
 | `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. `muxscope alert --cancel ID`, the MCP `cancel_alert` tool, and the app's timer cancel call it. |
+| `dictation_state` | `{state, age_ms}`: the latest reported dictation, or `null`, and how long ago it came. A display shows an ending for as long as it likes. |
+| `notifications` | `{notifications: [{id, agent, project, pane, provider, event, text, at_ms}]}`: the worker's newest 100 alerts, newest first, while `[notifications] hud` is on: which agent, its project and tmux pane (empty outside tmux), what happened (`finished`, `needs input`, `needs approval`, `reported an error`), and all it said or asks, in lines, up to 4,000 characters. Kept in memory only. |
+| `test_notification` | Adds a `test` alert from `Muxscope` to `notifications`, as `muxscope notify test` does. |
 
 Supervised plugins only:
 
@@ -137,13 +131,17 @@ Supervised plugins only:
 |---|---|
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service. |
-| `report_dictation {state}` | Supervised plugins only: what the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error`, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
-| `dictation_state` | `{state, age_ms}`: the latest reported dictation, or `null`, and how long ago it came. A display shows an ending for as long as it likes. |
-| `notifications` | `{notifications: [{id, agent, project, pane, provider, event, text, at_ms}]}`: the worker's newest 100 alerts, newest first, while `[notifications] hud` is on: which agent, its project and tmux pane (empty outside tmux), what happened (`finished`, `needs input`, `needs approval`, `reported an error`), and all it said or asks, in lines, up to 4,000 characters. Kept in memory only. |
-| `test_notification` | Adds a `test` alert from `Muxscope` to `notifications`, as `muxscope notify test` does. |
+| `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error`, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
 | `transcribe {audio}` | Base64 Ogg/Opus, WAV, MP3, or M4A up to 20 MiB and five minutes, to `{text}`. Not retried; the core keeps neither audio nor text. Calls take as long as the service, so use a connection of its own. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
-| `hub_projection`, `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
+| `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
+
+Supervised plugins and the owner's chooser. They also see personal hub schedules in
+the schedule tools and may acknowledge their uncertain runs.
+
+| Method | Notes |
+|---|---|
+| `hub_projection` | The Personal Hub's snapshot of tasks and captures. |
 | `delete_selection {plan}` | Carries out a deletion the owner confirmed in the chooser: terminals to close and conversations with their Telegram topics, Discord channels, and app chats. The worker rebuilds the plan from its own state and refuses if anything changed; the chooser and its ancestors are never closed. |
 | `plan_history_deletion {id}` | What deleting an exited `list_history` entry deletes, for the owner to confirm: `{plan, title, provider, project, conversation_key, topics:[{platform, name}]}`, each topic's `platform` `telegram`, `discord`, or `app` and its `name` without status symbols. Refuses a live agent. |
 | `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. |
