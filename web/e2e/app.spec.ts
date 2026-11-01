@@ -1492,7 +1492,7 @@ test("completes, edits, snoozes, and creates personal tasks", async ({ page }) =
   await page.getByRole("button", { name: "Mark Read the Bun 2 changelog done" }).click();
   await expect(page.locator(".task-section", { hasText: "done" })).toContainText("Read the Bun 2 changelog");
   await page.getByRole("button", { name: "Reopen" }).click();
-  await expect(page.locator(".task-section", { hasText: "personal" })).toContainText("Read the Bun 2 changelog");
+  await expect(page.locator(".task-section", { hasText: "Personal" })).toContainText("Read the Bun 2 changelog");
   await page.getByRole("button", { name: "Actions for Coach check-in" }).click();
   await page.getByRole("menuitem", { name: "Snooze" }).click();
   await page.getByRole("menuitem", { name: "Tomorrow morning" }).click();
@@ -1575,7 +1575,7 @@ test("files tasks under projects and opens a project's tasks", async ({ page }) 
   await dialog.getByRole("button", { name: "Add" }).click();
   await expect(page.locator(".task", { hasText: "Ship the web client" })).toBeVisible();
   await page.getByRole("button", { name: "All tasks" }).click();
-  await expect(page.locator(".task-section__project")).toHaveText(["personal", "acme-art.shop", "muxscope"]);
+  await expect(page.locator(".task-section__project")).toHaveText(["Personal", "acme-art.shop", "muxscope"]);
   await page.locator(".task", { hasText: "Read the Bun 2 changelog" }).locator(".task__body").click();
   await page.getByRole("dialog").getByLabel("Project").selectOption("muxscope");
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
