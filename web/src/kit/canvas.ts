@@ -295,6 +295,49 @@ export function dotSpacing(zoom: number): number {
   return spacing;
 }
 
+// MARK: Keeping the view
+
+/** Whether a board read anew is laid out anew: windows came or went, or one is a different height. Moves alone are not. */
+export function relaidOut(before: Canvas, after: Canvas): boolean {
+  if (before.windows.length !== after.windows.length) return true;
+  const heights = new Map(before.windows.map((w) => [w.key, w.h]));
+  return after.windows.some((w) => heights.get(w.key) !== w.h);
+}
+
+/** How far a point is from a rectangle; nothing inside it. */
+function distance(point: Point, rect: Rect): number {
+  return Math.hypot(Math.max(rect.x - point.x, 0, point.x - rect.x - rect.w), Math.max(rect.y - point.y, 0, point.y - rect.y - rect.h));
+}
+
+/**
+ * How far, in board pixels, the window the owner is looking at moved when the
+ * board was laid out anew, so the view can pan with it (`panWith`), as a
+ * browser keeps a page's text in place when something above it grows: the
+ * selected window while any of it shows, else the one under the view's
+ * centre, else the nearest to it of those that show, chosen where they were
+ * before, among those still on the board. Nothing when the board only moved
+ * (the owner's moves), no such window shows, or it stayed.
+ */
+export function anchorMoved(view: View, before: Canvas, after: Canvas, viewport: Size, selected?: string): Point | undefined {
+  if (!relaidOut(before, after)) return undefined;
+  const now = new Map(after.windows.map((w) => [w.key, w]));
+  const shown = visible(view, viewport);
+  const centre = { x: shown.x + shown.w / 2, y: shown.y + shown.h / 2 };
+  const inView = before.windows.filter((w) => now.has(w.key) && intersects(pixels(w), shown));
+  const anchor =
+    inView.find((w) => w.key === selected) ??
+    inView.reduce<CanvasWindow | undefined>((best, w) => (!best || distance(centre, pixels(w)) < distance(centre, pixels(best)) ? w : best), undefined);
+  if (!anchor) return undefined;
+  const to = now.get(anchor.key)!;
+  const by = { x: (to.x - anchor.x) * CELL_W, y: (to.y - anchor.y) * CELL_H };
+  return by.x || by.y ? by : undefined;
+}
+
+/** The view panned with what moved `by` board pixels, so it shows where it did, at the same zoom. */
+export function panWith(view: View, by: Point): View {
+  return { ...view, x: view.x - by.x * view.zoom, y: view.y - by.y * view.zoom };
+}
+
 // MARK: The chat view
 
 /** What every window shows: its agent's chat, or its terminal screen. */

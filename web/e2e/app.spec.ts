@@ -3263,6 +3263,109 @@ test("a slow board still shows three seconds after its first read, laid out as i
   for (const f of (await boardFrames(page)).slice(frames.indexOf(shown))) expect(f.shows).toBe(true);
 });
 
+/** Opens the board at this zoom with a window's middle in the middle of the view, laid out with its chats' heights. */
+async function centredOn(page: Page, key: string, zoom: number) {
+  await open(page);
+  await sized(page);
+  const view = await page.locator(`[data-window="${key}"]`).evaluate((el, zoom) => {
+    const { left, top, width, height } = (el as HTMLElement).style;
+    const viewport = el.closest(".canvas__viewport")!;
+    return { x: viewport.clientWidth / 2 - (parseFloat(left) + parseFloat(width) / 2) * zoom, y: viewport.clientHeight / 2 - (parseFloat(top) + parseFloat(height) / 2) * zoom, zoom };
+  }, zoom);
+  await page.evaluate((view) => localStorage.setItem("muxscope.canvasView", JSON.stringify(view)), view);
+  await page.reload();
+  await sized(page);
+}
+/** Logs where a window is on screen every frame the page draws from now, read with `watched`. */
+const watch = (page: Page, key: string) =>
+  page.evaluate((key) => {
+    const seen: { x: number; y: number }[] = [];
+    Object.assign(window, { watched: seen });
+    const frame = () => {
+      const box = document.querySelector(`[data-window="${key}"]`)?.getBoundingClientRect();
+      if (box) seen.push({ x: box.x, y: box.y });
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }, key);
+const watched = (page: Page): Promise<{ x: number; y: number }[]> => page.evaluate(() => (window as unknown as { watched: { x: number; y: number }[] }).watched);
+/** A window's place or height on the board, in board pixels, as the worker laid it out. */
+const laidAt = (page: Page, key: string, side: "left" | "top" | "height") => page.locator(`[data-window="${key}"]`).evaluate((el, side) => parseFloat((el as HTMLElement).style[side]), side);
+
+test("laid out anew, as a reply grows a window or agents come and go, the board keeps the window in view where it is on screen", async ({ page }) => {
+  const moves = agentsSent(page, "canvas_move");
+  const reads = agentsSent(page, "canvas");
+  await centredOn(page, "k-t2", 0.5);
+  const hud = canvasWindow(page, "Fix the HUD resize");
+  const at = (await hud.boundingBox())!;
+  const start = await camera(page);
+  const [left, top, tall] = [await laidAt(page, "k-t2", "left"), await laidAt(page, "k-t2", "top"), await laidAt(page, "k-master", "height")];
+  await watch(page, "k-t2");
+  // Master's long reply makes its window taller, and its frame pushes every frame under it down, this one too.
+  const long = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1} of a long answer.`).join("\n\n");
+  await fetch(`${MOCK}/say?topic=master&text=${encodeURIComponent(long)}`);
+  await expect.poll(() => laidAt(page, "k-master", "height")).toBeGreaterThan(tall + 100);
+  await expect.poll(() => laidAt(page, "k-t2", "top")).toBeGreaterThan(top + 100);
+  expect((await camera(page)).y).toBeLessThan(start.y - 50);
+  // An agent that starts in a frame to its left pushes its frame right, and one that exits there brings it back.
+  await fetch(`${MOCK}/topics?group=g-shop&n=1`);
+  await expect.poll(() => laidAt(page, "k-t2", "left")).toBeGreaterThan(left + 300);
+  await expect(canvasWindow(page, "Extra agent 1").locator(".glance")).toContainText("No messages yet.");
+  await fetch(`${MOCK}/exit?topic=t5`);
+  await expect(canvasWindow(page, "Product photos")).toHaveCount(0);
+  await expect.poll(() => laidAt(page, "k-t2", "left")).toBe(left);
+  await page.waitForTimeout(400);
+  // Not once, not for a frame, did the window move on screen.
+  const seen = await watched(page);
+  expect(seen.length).toBeGreaterThan(30);
+  for (const p of seen) expect(Math.max(Math.abs(p.x - at.x), Math.abs(p.y - at.y))).toBeLessThanOrEqual(1);
+
+  // A pan the owner is making carries on from there, never snapping back.
+  const grab = middle((await hud.locator(".canvas-window__body").boundingBox())!);
+  const before = await camera(page);
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(grab.x + 60, grab.y + 40, { steps: 4 });
+  await movedBy(page, before, 60, 40);
+  const raised = await laidAt(page, "k-t2", "top");
+  await fetch(`${MOCK}/say?topic=master&text=${encodeURIComponent("Done.")}`);
+  await expect.poll(() => laidAt(page, "k-t2", "top")).toBeLessThan(raised - 100);
+  const shifted = await camera(page);
+  expect(shifted.y).toBeGreaterThan(before.y + 40 + 50);
+  await page.mouse.move(grab.x + 120, grab.y + 80, { steps: 4 });
+  await movedBy(page, shifted, 60, 40);
+  await page.mouse.up();
+  const panned = (await hud.boundingBox())!;
+  expect(Math.abs(panned.x - at.x - 120)).toBeLessThanOrEqual(1);
+  expect(Math.abs(panned.y - at.y - 80)).toBeLessThanOrEqual(1);
+  // So does a drag on the minimap, from the part in view.
+  const map = middle((await page.locator(".canvas-map__view").boundingBox())!);
+  await page.mouse.move(map.x, map.y);
+  await page.mouse.down();
+  await page.mouse.move(map.x + 6, map.y, { steps: 3 });
+  await expect.poll(async () => (await hud.boundingBox())!.x).toBeLessThan(panned.x - 40);
+  const held = (await hud.boundingBox())!;
+  const lowered = await laidAt(page, "k-t2", "top");
+  await fetch(`${MOCK}/say?topic=master&text=${encodeURIComponent(long)}`);
+  await expect.poll(() => laidAt(page, "k-t2", "top")).toBeGreaterThan(lowered + 100);
+  expect(Math.abs((await hud.boundingBox())!.y - held.y)).toBeLessThanOrEqual(1);
+  await page.mouse.move(map.x + 8, map.y);
+  await expect.poll(async () => (await hud.boundingBox())!.x).toBeLessThan(held.x - 10);
+  await page.mouse.up();
+  expect(Math.abs((await hud.boundingBox())!.y - held.y)).toBeLessThanOrEqual(1);
+  const dragged = (await hud.boundingBox())!;
+
+  // The owner's own moves move only what they move: the window goes where it is dropped, and the view stays.
+  const view = await camera(page);
+  const count = reads.length;
+  await dragBy(page, hud.locator(".canvas-window__bar"), 0, 120);
+  await expect.poll(() => moves.length).toBe(1);
+  await expect.poll(() => reads.length).toBeGreaterThan(count);
+  await expect.poll(async () => (await hud.boundingBox())!.y).toBeGreaterThan(dragged.y + 100);
+  await page.waitForTimeout(400);
+  expect(await camera(page)).toEqual(view);
+});
+
 test("the toolbar switches every window between its chat and its terminal, and this browser keeps the choice", async ({ page }) => {
   const reads = agentsSent(page, "screens");
   await open(page);
@@ -3481,7 +3584,9 @@ test("a toolbar toggle shows every recent ended agent too, kept for this browser
   await coach.locator(".canvas-window__title").click({ button: "right" });
   await expect(page.getByRole("menuitem")).toHaveText(["Resume"]);
   await page.keyboard.press("Escape");
-  // Moves and tidies say so too.
+  // Moves and tidies say so too. (The ended agents grew the board around the window in the middle of the view,
+  // which stayed where it was, so it is fitted again first.)
+  await page.getByRole("button", { name: "Fit all" }).click();
   await dragBy(page, canvasWindow(page, "Checkout copy").locator(".canvas-window__bar"), 0, 120);
   await expect.poll(() => moves.length).toBe(1);
   expect(moves[0].exited).toBe(true);
