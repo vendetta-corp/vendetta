@@ -1,0 +1,220 @@
+# Telegram and Discord
+
+Messaging gives each conversation its own Telegram topic or Discord channel. The
+`muxscope-messaging` plugin is supervised by the notification worker, so there is no
+other daemon to run. It handles all six providers, in tmux or in any other terminal.
+Only the configured owner can send input. The same plugin serves the
+[iOS and web apps](apps.md); most of the commands and behavior below apply to them too.
+
+```sh
+muxscope notify start
+muxscope notify status   # plugins: messaging=running
+```
+
+## Telegram setup
+
+Enable **Topics** for your bot in @BotFather, then:
+
+```toml
+[master]
+project = "muxscope-master"   # optional
+
+[plugins.messaging.telegram]
+owner_id = 123456789          # your numeric user ID
+token = { env = "MUXSCOPE_TELEGRAM_TOKEN" }
+# or a command that prints only the token:
+# token = { command = ["op", "read", "op://Vault/Item/password"] }
+```
+
+A token `command` runs as a literal argv, with no shell, within 8 seconds. Unlock
+your password manager before starting the worker. Tokens are kept only in memory.
+Stop any other poller for the same bot.
+
+**New conversations.** Message an unbound topic to open a picker, then:
+
+1. Choose a project (recently active first) or type a project name or path.
+2. Choose omp or Claude and a profile, then press **Start**.
+3. Once the agent is identified, choose whether your first message becomes its
+   prompt.
+
+`/session` starts another conversation from an existing Telegram chat, and `/cancel`
+leaves the picker. Optional profiles:
+
+```toml
+[[master.sessions.profiles]]
+name = "reader"                       # omp unless provider is set
+description = "Read and search only"
+skills = []
+tools = ["read", "grep", "glob", "web_search"]
+
+[[master.sessions.profiles]]
+provider = "claude"
+name = "claude-reader"
+description = "Claude read/search tools"
+tools = ["Read", "Grep", "Glob"]
+```
+
+Omitted fields inherit native settings, and empty lists disable that capability.
+A profile is fixed for the conversation's lifetime. It selects launch options and
+is not a sandbox.
+
+**Topic titles** start with the agent's state: `◌` starting, `▶` running, `✓` ready,
+`?` question, `⚠` approval, `○` unknown for over 10 seconds, `■` exited while running. Exited topics stay
+and keep their last title, without a notice. A new message in one restores that
+exact conversation.
+
+## Discord setup
+
+1. In the [Developer Portal](https://discord.com/developers/applications), create a
+   bot with **Message Content Intent**.
+2. Create a private category: deny View Channel to `@everyone` and allow it for you
+   and the bot. Add a `#control` channel inside it with synced permissions.
+3. Grant the bot Manage Channels, View Channel, Read Message History, Send
+   Messages, Attach Files, Embed Links, and Pin Messages.
+
+```toml
+[plugins.messaging.discord]
+owner_id = "123456789012345678"   # quoted IDs
+guild_id = "234567890123456789"
+category_id = "456789012345678901"
+channel_id = "345678901234567890" # #control
+token = { env = "MUXSCOPE_DISCORD_TOKEN" }
+```
+
+Discord layout and behavior:
+
+- Each project gets a private category copied from yours, and each conversation a
+  channel inside it. Channel names don't change after creation.
+- Each channel has a pinned status card with **Open**, **Latest reply**,
+  **Refresh**, and **Stop** (interrupt only).
+- `#control` has a pinned dashboard with filtered, paged views of all
+  conversations, and text there goes to the Master.
+- After downtime, missed messages are recovered from channel history, in order.
+- Slash commands are typed as ordinary message text.
+
+## Commands
+
+| Command | Effect |
+| --- | --- |
+| `/help`, `/agents` | Commands; live agents and idle-timeout eligibility |
+| `/status` | Whether the agent can take a prompt now, and why not |
+| `/read` | Read-only terminal snapshot (untrusted) |
+| `/todo` | The agent's native todo list (omp, Claude); your personal tasks in the Master's topic |
+| `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
+| `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn. |
+| `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
+| `/photo <path>` | Send an image file from the agent's machine; a relative path starts at its directory |
+| `/transcribe` | Read the latest final answer aloud, on Telegram and in the app (see below) |
+| `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. For Claude, use `/clear` locally. |
+
+Other slash commands go to the provider literally. Optional: register `queue` and
+`transcribe` with BotFather's `/setcommands` so they appear in the menu.
+
+## Talking to agents
+
+- **Text** goes to the topic's agent while it is idle, ready, or running, as a
+  normal prompt and never an interrupt. In the root chat it goes to the Master.
+  Telegram reacts 👍 when the agent accepts a message and 👎 when it rejects one.
+- **Replies** from omp, Codex, and Claude come from their transcripts, formatted.
+  OpenCode, Gemini, and Aider send labelled terminal snapshots instead.
+- **Progress**: one message is edited as the agent works. It holds commentary,
+  quoted reasoning, and the native todo list:
+
+  ```toml
+  [plugins.messaging.progress]
+  commentary = true
+  reasoning = true    # may contain sensitive context
+  tool_calls = false  # one shortened `⏺ Tool(summary)` line each
+  ```
+
+  The app always receives readable reasoning, marked as thinking; each device's
+  Show Thinking setting styles or hides it. While an agent runs, the app's
+  working bar shows the tool call it is waiting on, such as `Bash cargo test`,
+  unless the device's Show Current Tools setting is off. While it thinks
+  between calls, the bar keeps the last one, dimmed, as the terminal does.
+  Finished calls are not kept.
+
+- **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
+  custom answers, and cancel. For a custom answer, use **Reply** on the bot's
+  prompt. A receipt confirms what was accepted. Answering locally removes the
+  buttons. Permission dialogs are never offered remotely.
+- **Photos**: JPEG, PNG, and WebP images up to 8 MiB each:
+  - omp and OpenCode receive them natively;
+  - other providers get a private file path.
+
+  An album or reply-to-image batch is at most 10 images and 16 MiB, submitted in
+  order. If any image fails, none is sent.
+- **Files** up to 20 MiB (send uncompressed for originals, such as HEIC) arrive as
+  private file paths with their caption, kept in a private cache for a day.
+- Discord takes one image per message and no other files.
+- **Images from agents**: final-answer images, tool screenshots, and local image
+  links are sent to the topic.
+- **Voice**: with transcription enabled, a voice note becomes a prompt. After the
+  agent accepts it, the transcript is posted back. Replying to a voice note includes
+  its transcript as context.
+- **Replying** to an earlier text message, yours or the agent's, sends up to
+  2,000 characters of it (on Telegram, just the part you quote) as quoted context
+  before your message. Replying to a question's prompt answers it instead.
+
+Input is refused while the agent has a pending question or approval, is in an
+unknown state, or has been replaced by a new process. A refused message is never
+replayed later; send it again.
+
+**Voice transcription** uses the worker's [transcription](voice.md#transcription)
+service. Without `[transcription]`, voice notes are refused.
+
+**Read aloud** (`/transcribe`) is experimental text-to-speech of the topic's
+latest final answer, sent as `reply.wav`. It uses the subscription GPT-Live
+route, needs Python 3.11+, and can paraphrase.
+
+```sh
+python3 -m venv ~/.local/share/muxscope/speech-venv
+~/.local/share/muxscope/speech-venv/bin/pip install -r plugins/messaging/src/speech/requirements.txt
+```
+
+```toml
+[plugins.messaging.speech]
+python = "/home/YOU/.local/share/muxscope/speech-venv/bin/python"
+token = { command = ["omp", "token", "openai-codex", "--account", "1"] }
+voice = "cove"   # arbor, breeze, cove, ember, juniper, maple, sol, spruce, vale
+timeout_seconds = 120
+```
+
+## Stopping and deleting
+
+- `/stop`, crashes, and the idle timeout keep the conversation and topic. A new
+  message restores the conversation.
+- `/delete` (after **Yes, delete** on Telegram and in the app) or `x`/`X` in the
+  chooser (after you confirm) SIGTERMs the exact agent once. After it has exited, its topic is deleted. The
+  chooser's confirmation lists every affected conversation and topic.
+- Deleting a topic in Telegram itself does not stop the agent, because the Bot API
+  reports no such event.
+
+## Uncertain operations
+
+Telegram and Discord can lose a response. When Muxscope can't tell whether
+something happened (a prompt, launch, stop, deletion, or reply), it **never repeats
+it**:
+
+- The affected conversation pauses.
+- On Telegram and in the app, after 15 minutes the operation is retired with a notice
+  asking you to check the agent terminal. An uncertain reply is dropped without one.
+- An uncertain deletion counts as done.
+- An unconfirmed tool image is skipped at once, so the final answer still arrives.
+- A send the platform refuses is not uncertain: a rate-limited reply waits and is
+  sent later; any other refused part is skipped. The journal names the reason.
+
+To retire a Telegram one sooner, stop the worker, then:
+
+```sh
+muxscope notify recovery list
+muxscope notify recovery retire --checkpoint BASENAME --revision REVISION \
+  --operation OPERATION --without-replay
+```
+
+Checkpoints in `~/.local/state/muxscope/notifications/` hold IDs, cursors, and
+receipts, never credentials, prompts, or replies. Don't delete them to force a
+retry.
+
+`worker.log` records each message's handling as `messaging_delivery` lines with IDs
+and fixed categories, never content. Bot chats are not end-to-end encrypted.

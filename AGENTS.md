@@ -439,8 +439,8 @@ credentials out of the repository. Never repurpose `HOME` or `CODEX_HOME` in tes
 ## Changes and commits
 
 Keep changes focused and preserve unrelated user edits. Commit each meaningful
-change before starting the next independent change. Update the README and example
-config when public behavior or defaults change. Update the `muxscope`,
+change before starting the next independent change. Update `docs/`, the README where
+it says the same thing, and the example config when public behavior or defaults change. Update the `muxscope`,
 `muxscope-pages`, and `muxscope-alerts` skills when what an agent can send the owner,
 or how it reaches them, changes. Do not add compatibility shims or migrations unless
 requested.

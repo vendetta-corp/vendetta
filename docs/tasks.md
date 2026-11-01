@@ -1,0 +1,52 @@
+# Tasks and Personal Hub
+
+[Personal Hub](https://git.example.com/gngeorgiev/personal-hub), a separate optional
+project, keeps personal tasks in an Obsidian vault. The scheduler worker watches the vault,
+and the Master receives reminders and clarification requests.
+
+```toml
+[personal_hub]
+enabled = true
+executable = "/absolute/path/to/personal-hub/bin/personal-hub"
+vault = "/absolute/path/to/personal-hub/vault"
+poll_seconds = 3
+```
+
+Requirements:
+
+- Configure `[master]` and `[master.start]` first.
+- Set the vault's `Hub.yaml` timezone, and enable `reminders_enabled`.
+- Start the scheduler.
+
+How it works:
+
+- Checkbox captures in `Inbox.md`, like "call X tomorrow at noon", become linked
+  task notes.
+- Checking a box completes its task.
+- Unclear captures go to the Master to clarify.
+- Every Master message on Telegram lists your active tasks under **To-dos**.
+- In the chooser, **`p`** opens your tasks and **`C`** their calendar; project headers show how many are
+  open. See [Tasks in the chooser](#tasks-in-the-chooser).
+- The [HUD's to-do section](hud.md#desktop-hud) keeps them on screen.
+- Only the Master can use the hub's task tools (`hub_snapshot`, `hub_mutate`,
+  `hub_resolve`, …).
+- A task's text never authorizes calls, messages, or doing the task.
+
+## Tasks in the chooser
+
+**`p`** opens a list of open tasks, personal first and then by project, with
+overdue ones on top. **`C`** opens the week calendar directly, and **Tab**
+switches between the two. The calendar shows each day's whole-day tasks above an
+hourly timeline, with the current hour marked; narrow terminals show a day strip
+and one day. **Left/Right** move a day, **PageUp/PageDown** a week, and **Home**
+returns to today. Overdue tasks and passed starts show on today.
+
+**Enter** lists every action; the common ones have letters: **d** done (**o**
+reopens it), **e** edit, **s** snooze, **p** priority, **u** status, **c**
+cancel, **n** new task. Dates take `today`, `tomorrow`, `fri`, `+3d`, `+2w`,
+`2026-11-02`, or `11-02`, with an optional `14:30`, in the hub's time zone.
+
+Changes go through the same guarded hub edit as the app: each names the task's
+current version, so an edit made elsewhere conflicts instead of being
+overwritten, and a failed or uncertain change is never retried. Tasks appear
+only when the chooser runs on the Master's tmux socket.

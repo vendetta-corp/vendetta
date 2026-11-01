@@ -1,0 +1,149 @@
+# The chooser
+
+## Using the chooser
+
+Press **Alt+s**, or run `muxscope` in any terminal. Agents outside tmux are listed
+too (see [Without tmux](#without-tmux)). Use `--socket PATH` for a tmux server other
+than tmux's default.
+
+The default view lists agents grouped by project, with projects expanded to tabs.
+The project you opened it from is selected, and it stays listed even when it has no
+agents. The configured Master project is always first.
+
+### Status icons
+
+| Icon | Fallback | Color | Meaning |
+| --- | --- | --- | --- |
+| `nf-fa-play` | ▶ | Green | Working |
+| `nf-fa-question` | ? | Yellow | Waiting for you: a question, or its next prompt (Claude Code shows blue for that) |
+| `nf-md-shield_alert_outline` | ! | Red | Permission requested |
+| `nf-fa-pause` | ○ | Blue | Ready: for its first prompt, for the next one on Claude Code, or after an interrupt |
+| `nf-fa-circle_question` | ◇ | Gray | Found, but its state is unknown |
+
+Project rows show one status icon per agent. Tabs and panes also show a provider
+badge:
+
+- Codex: purple OpenAI
+- omp: teal pi
+- Claude Code: peach sun
+- OpenCode: white code
+- Gemini: blue star
+- Aider: green wrench
+
+Titles come from the terminal title, so Codex conversation names and omp titles
+stay live and searchable. `?` shows the legend.
+
+### Keys
+
+| Key | Action |
+| --- | --- |
+| ↑/↓, j/k | Move |
+| ←/→, h/l | Fold/unfold, move to parent/child |
+| PageUp/PageDown, Home, End/G | Move by a page, or to the first or last row |
+| Tab / Shift+Tab | Next / previous project |
+| Enter | Open the selection; restore an exited conversation |
+| 0–9, aa, ab… | Select a row by its hint (Enter opens) |
+| f | Explicit hint mode |
+| / | Search names, paths, commands, providers, states |
+| Esc | Leave search; clear search and filters and show every project, including those with no agent |
+| c | Cycle view: all → agents → each provider |
+| ! | Only agents that need you |
+| e | Hide or show exited conversations in the tree and history; remembered |
+| g | Switch focus between the tree and history |
+| n / N | New agent / new ordinary tmux session |
+| s | Schedules: a new one for the selection, or the selected schedule |
+| p / C | Personal tasks / their week calendar |
+| w, Alt+w | [Overview](overview.md#overview) |
+| v | Toggle the preview |
+| Shift+Enter, Alt+q | Type into the previewed terminal / back to navigation |
+| Alt+arrows, V | Scroll the preview / follow its cursor again |
+| +, = / - / Space | Expand all / collapse all / toggle branch |
+| O / r | Cycle sort / reverse |
+| t / T / Ctrl+t | Select (tag) rows for X or S / tag visible / clear tags |
+| x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |
+| S | Stop the selected or tagged agents; conversations stay restorable, and an agent with an open question or approval is left running |
+| R | Rename the selected agent (an exited row, or a tab or pane showing one agent) for every client, or a session, tab, or pane title, starting from its current name; an agent saved with an empty name gets its own title back |
+| Ctrl+u | Clear the text being typed: search, rename, or a form field |
+| b | Open tmux's native chooser |
+| Alt+Shift+A | Select the Master agent |
+| ? | Help |
+| q, Ctrl+c | Quit |
+
+Hints count from the selected row (`relative_jumps`) and, by default, only select;
+press Enter to open (`confirm_jumps`). Hint letters skip command keys, so a hint
+never triggers a command. The mouse wheel scrolls the list or preview, and a click
+selects. All keys can be [remapped](configuration.md#custom-shortcuts).
+
+### Preview
+
+The right-hand preview mirrors the selected pane live, with colors, at 30 fps by
+default. It never resizes the source pane, and it hides on narrow terminals.
+**Shift+Enter** sends your keys, Ctrl+C, and pastes to that exact pane; press
+Shift+Enter or **Alt+q** to return. Typing stops if the pane closes or restarts.
+
+### Compact layout
+
+Below 100 columns or 24 rows, for example on a phone or in a small popup, Muxscope
+hides the preview and auxiliary chrome. It keeps titles, status icons, hints,
+history, search, and help, and Shift+Enter still types into a terminal, on the whole
+screen. It works down to 20×6. See `[compact]` in
+[configuration](configuration.md).
+
+## Without tmux
+
+Muxscope finds agents running in any terminal, not only in tmux. Agents outside
+tmux are listed under their git project (or their directory), in the tree and in
+the history, next to that project's tmux session if it has one.
+
+- **Enter** raises the agent's terminal window on Hyprland.
+- The preview shows its details instead of the screen.
+- Messaging, MCP, questions, images, prompts to and interrupting Claude Code, omp,
+  and OpenCode, Claude's slash commands, and stopping work as in tmux.
+- Prompts to Codex, Gemini, and Aider, other providers' slash commands, and
+  interrupting those agents type into the terminal, and `read_agent` captures it, so
+  they need tmux.
+- An agent inside a tmux server other than Muxscope's stays unlisted.
+
+To start new agents in a terminal window, set the terminal command. The agent's
+command is appended, and `{cwd}` becomes its directory:
+
+```toml
+[launch]
+terminal = ["kitty", "--detach", "--directory", "{cwd}"]
+```
+
+When the chooser itself runs outside tmux, **`n`** then opens a new window of that
+terminal. MCP `create_agent` does the same with `"placement": "terminal"`.
+Schedules, Telegram, Discord, and the Master still start agents in tmux.
+
+## Activity history
+
+History sits below the tree; press **g** to focus it. It lists every live agent
+in the HUD's order (running first, then most recent), then exited conversations,
+newest first. The order stays fixed while the chooser is open, and new agents are
+appended at the end.
+
+- **Enter on an exited conversation** restores that exact conversation in a fresh
+  pane of its project's Agents tab. This works for Codex, omp, Claude Code, and
+  OpenCode, and needs the provider in `PATH` and the original directory.
+- **Enter on a project header** opens the project normally. If the session is
+  gone, it is recreated with a shell in the recorded directory; nothing is resumed.
+- **`x` on an exited row** removes it from history. It keeps the conversation files
+  and deletes its Telegram topics, Discord channels, and app chats.
+- **`!`** in history shows agents that asked for something: questions, approvals,
+  completions, and errors.
+
+Exited conversations also appear as gray rows in the tree, at their recorded
+project and tab.
+
+```toml
+[history]
+enabled = true
+height_percent = 50 # 20–80
+max_entries = 200   # 1–2000
+events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
+```
+
+Journals live in `~/.local/state/muxscope/history`, kept for seven days. They hold
+states and target metadata, never prompts, messages, or tool arguments. Delete the
+directory to clear history.

@@ -1,0 +1,80 @@
+# Managed agents
+
+Agents started by Muxscope run in native panes inside one pinned **Agents** tab
+(window 0) per project, on your normal tmux server. Agents you start by hand stay
+where they are. Launches made through the chooser, MCP, schedules, Telegram, and
+the Master all use the same launcher, unless you ask for a
+[terminal window](chooser.md#without-tmux) instead.
+
+- **`n`** opens a form seeded with the selected project and directory, and the
+  `[harnesses] default` provider. You can pick an omp or Claude capability profile.
+  Codex, omp, Claude Code, and OpenCode can be launched. Gemini and Aider are only
+  discovered when you start them yourself.
+- **`N`** creates an ordinary tmux session (a name and an existing directory)
+  without an agent.
+- **Enter** on an agent selects and zooms its pane. tmux scrollback and copy-mode
+  work normally.
+- Background launches never steal your focus. A missing project session is created.
+- Closing the Agents tab or its session ends its agents. The tab closes itself
+  when its last agent exits.
+
+Claude Code agents that Muxscope launches skip the workspace trust prompt for their
+git root, or for the directory itself outside a repository. Muxscope records
+Claude's own `hasTrustDialogAccepted` setting before launch. Claude started by hand
+still asks.
+
+## Launch arguments
+
+Managed launches use **YOLO mode by default**: tools are auto-approved, and Codex
+also runs without its sandbox. Use this only in trusted projects. Configure each
+harness:
+
+```toml
+[harnesses]
+default = "claude"   # preselected in the TUI, MCP and Telegram
+[harnesses.codex]
+args = ["--dangerously-bypass-approvals-and-sandbox"]
+[harnesses.omp]
+args = ["--approval-mode=yolo"]
+[harnesses.claude]
+args = ["--dangerously-skip-permissions"]
+[harnesses.opencode]
+args = []
+env = { OPENCODE_PERMISSION = '"allow"' }
+```
+
+These are the defaults.
+
+- `args` are passed literally, and `env` applies only to the launched process.
+- `args = []` or `env = {}` removes an injection; an omitted field keeps its default.
+- Each launch saves its arguments and profile, and restoring that conversation
+  reuses them.
+- Apart from the workspace trust above, provider safety checks and approval dialogs
+  still need you; Muxscope never answers them.
+
+## Idle timeout
+
+The notification worker stops managed omp, Codex, and Claude conversations that
+are bound to Telegram or the app after **six hours without activity**:
+
+```toml
+[plugins.messaging.idle_timeout]
+enabled = true
+timeout_secs = 21600
+```
+
+It only stops agents that are managed, have a saved transcript, and are idle with
+no pending question or approval. It never stops:
+
+- the Master;
+- agents you started by hand;
+- agents that are running or in an unknown state.
+
+Typing in the preview or in a terminal showing the agent counts as activity, and so
+do new transcript records and clients attaching to its pane. Status polling does not.
+Worker restarts keep the elapsed time. `/agents` in Telegram shows each agent's eligibility.
+
+Stopping is silent, and the conversation and topic stay. Send a message in the
+topic to restore the same conversation and deliver the message. While a restored
+agent waits for approval or readiness, up to 16 prompts are held in memory. If the
+worker restarts, they are lost, and you are told how many.
