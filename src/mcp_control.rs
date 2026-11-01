@@ -791,6 +791,15 @@ impl Control {
             session.cost_usd = Some(cost);
         }
         let mut readings = vec![own];
+        // A conversation with no response yet has no transcript to find the
+        // account's cache by; the helper names its configuration.
+        if let Some((plan, cached)) = config
+            .as_deref()
+            .and_then(crate::providers::claude::cached_account)
+        {
+            info.plan = info.plan.take().or(plan);
+            crate::providers::claude::merge_limits(&mut info.limits, cached);
+        }
         if let Some(config) = config
             && let Ok((server, panes)) = self.snapshot()
         {

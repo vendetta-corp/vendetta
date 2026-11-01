@@ -811,6 +811,12 @@ fn account(config: &Path) -> Option<Account> {
     Some(Account { plan, limits })
 }
 
+/// The plan and limits Claude Code cached for the account of a configuration
+/// folder, as a live session's helper names it.
+pub(crate) fn cached_account(config: &Path) -> Option<(Option<String>, Vec<Limit>)> {
+    account(config).map(|account| (account.plan, account.limits))
+}
+
 /// The limits a live session's Mod read as Claude's last response reported
 /// them, as the cached ones read: a window already reset is left out.
 pub(crate) fn live_limits(usage: &crate::claude_bridge::Usage) -> Vec<Limit> {

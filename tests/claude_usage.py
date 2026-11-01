@@ -2,12 +2,13 @@
 """A live Claude Code session's usage reads its own cost and its limits as they are.
 
 Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
-the Mod installed, a synthetic subscription login, and a synthetic loopback
-model whose responses carry the account's rate-limit headers. While the session's turn runs a slow command,
-Muxscope's agent_info shows the session's cost so far, which Claude records in
-its transcript only when the session stops, and the limits its responses
-reported, not the older ones Claude Code cached on disk. Nothing touches the
-terminal.
+the Mod installed, a synthetic subscription login, Claude Code's cache of the
+account's usage as /usage last read it, and a synthetic loopback model whose
+responses carry the account's rate-limit headers. Before the session has a
+response, agent_info shows the cache. While its turn runs a slow command, it
+shows the session's cost so far, which Claude records in its transcript only
+when the session stops, and for each limit window the highest reading, the
+cache's or the responses'. Nothing touches the terminal.
 """
 import http.server
 import json
@@ -33,6 +34,7 @@ PROMPT = 'SYNTHETIC USAGE PROMPT about the owned fixture'
 SLEEP = 'python3 -c "import time; time.sleep(20)"'
 DONE = 'SYNTHETIC USAGE DONE'
 RESET = int(time.time()) + 3 * 3600
+ACCOUNT = '00000000-0000-4000-8000-0000000000aa'
 LIMITS = {
     'anthropic-ratelimit-unified-status': 'allowed',
     'anthropic-ratelimit-unified-5h-status': 'allowed',
@@ -44,6 +46,10 @@ LIMITS = {
     'anthropic-ratelimit-unified-representative-claim': 'five_hour',
     'anthropic-ratelimit-unified-reset': str(RESET),
 }
+
+
+def iso(seconds):
+    return time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(seconds))
 
 
 def event(name, data):
@@ -157,7 +163,14 @@ def main():
         config = root / 'claude-config'
         config.mkdir()
         (config / '.claude.json').write_text(json.dumps({
-            'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {}}))
+            'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
+            # What /usage last read: the 5-hour window higher than the headers
+            # will say, the weekly lower.
+            'oauthAccount': {'accountUuid': ACCOUNT, 'organizationType': 'claude_max',
+                             'organizationRateLimitTier': 'default_claude_max_20x'},
+            'cachedUsageUtilization': {'accountUuid': ACCOUNT, 'fetchedAtMs': int(time.time() * 1000) - 600_000,
+                                       'utilization': {'five_hour': {'utilization': 50.0, 'resets_at': iso(RESET)},
+                                                       'seven_day': {'utilization': 10.0, 'resets_at': iso(RESET + 86400)}}}}))
         (config / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash(python3:*)']}}))
         project = root / 'project'
         subprocess.run(['git', 'init', '-q', str(project)], check=True)
@@ -197,6 +210,12 @@ def main():
             def info():
                 return control.call('agent_info', {'id': agent['id']})
 
+            def shown(read):
+                return {limit['name']: limit['used_percent'] for limit in read['limits']}
+
+            # No response yet, so no transcript: the cache, by the helper's configuration.
+            read = info()
+            assert read['plan'] == 'max 20x' and shown(read) == {'5-hour': 50, 'weekly': 10}, read
             sent = time.time() * 1000
             receipt = control.call('send_message', {'id': agent['id'], 'text': PROMPT})
             assert receipt.get('submitted') is True, receipt
@@ -207,12 +226,12 @@ def main():
             assert claude()['state'] == 'running', f'The turn ended too soon:\n{screen()}'
             assert read['session']['cost_usd'] > 0, read
             limits = {limit['name']: limit for limit in read['limits']}
-            assert set(limits) == {'5-hour', 'weekly'}, read['limits']
-            assert limits['5-hour']['used_percent'] == 42 and limits['weekly']['used_percent'] == 17, read['limits']
+            # Each window's highest reading: the cache's 5-hour, the headers' weekly.
+            assert shown(read) == {'5-hour': 50, 'weekly': 17}, read['limits']
             assert limits['5-hour']['resets_at_ms'] == RESET * 1000, read['limits']
             assert all(limit['as_of_ms'] >= sent for limit in read['limits']), (sent, read['limits'])
             wait(lambda: DONE in screen(), lambda: f'The turn did not end:\n{screen()}', timeout=40)
-        print('PASS a live Claude session\'s usage reads its cost mid-turn and the limits its responses reported')
+        print('PASS a live Claude session\'s usage reads the cache before a response, then its cost mid-turn and each window\'s highest reading')
     finally:
         if control is not None:
             control.close()
