@@ -3923,13 +3923,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let hosts = hosts.preferring(launch_host.clone());
     let mut initial_project = (|| {
         let pane = match client.as_deref() {
-            Some(client) => {
-                hosts
-                    .viewports()
-                    .into_iter()
-                    .find(|viewport| viewport.id == client)?
-                    .pane
-            }
+            Some(client) => hosts.innermost(client)?.pane,
             None => hosts.current_pane()?.1,
         };
         let pane = hosts
