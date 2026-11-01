@@ -1,5 +1,7 @@
 # Scheduling
 
+![The web client's schedules: a schedule's timing, agent, prompt, and run history](images/web-schedules.png)
+
 Muxscope can send a prompt on a cron schedule or once at a set time, without
 crontab or systemd timers. Each occurrence either targets **an existing
 conversation** or starts **a new agent**.
