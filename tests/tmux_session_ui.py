@@ -275,10 +275,9 @@ def main():
             open_form()
             text('ordinary.net #{pid};')
             rendered('ordinary.net #{pid};')
-            review()
-            unchanged(baseline)
             key('Enter')
-            rendered('Creation uncertain.', 'duplicate session')
+            rendered('already exists')
+            assert 'Create this session?' not in screen()
             unchanged(baseline)
             assert location(origin) == origin_before and location(other) == other_before
             assert tmux('display-message', '-p', '-t', created[3], '#{pane_pid}') == created[4]
