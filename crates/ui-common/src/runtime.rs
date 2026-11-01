@@ -24,7 +24,9 @@ pub fn runtime_file(tmux: &Tmux, extension: &str) -> Result<PathBuf> {
         .create(&dir)?;
     // The socket, not the server's lifetime: these files serve a user's hosts
     // whether or not a tmux server runs.
+    // Every reader must name it alike, so links are resolved: /tmp is one on macOS.
+    let socket = muxscope_host::canonical_socket(&tmux.socket)?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    tmux.socket.hash(&mut hash);
+    socket.hash(&mut hash);
     Ok(dir.join(format!("{:016x}.{extension}", hash.finish())))
 }
