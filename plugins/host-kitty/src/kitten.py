@@ -122,7 +122,7 @@ def popup(boss, window, command, style):
 
 def route(boss, window, key, action, style, program):
     name = foreground(window)
-    if name in REMOTE or name == 'muxscope':
+    if name in REMOTE or name == 'muxscope' or window.child_is_remote or window.ssh_kitten_cmdline():
         window.send_key(key)
         return {'forwarded': name}
     place = viewport(boss, window)

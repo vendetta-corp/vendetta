@@ -426,8 +426,10 @@ contents and ordering after the provider's own resizing or re-encoding.
 Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.py
 --to unix:/path/to/kitty.sock`, adding `--socket` for the live tmux server. This
 uses Kitty's configured mappings and key encoder in an owned background tab,
-including Num Lock/Caps Lock arrows and Alt+Shift+S. Load `integrations/kitty.conf`
-first. Injecting encoded bytes alone does not verify the terminal's key handling.
+including Num Lock/Caps Lock arrows and Alt+Shift+S. Give it an owned hidden Kitty
+loading only `integrations/kitty.conf`: with `muxscope keys kitty` loaded, Kitty takes those
+keys itself and opens panels. Injecting encoded bytes alone does not verify the
+terminal's key handling.
 Kitty HUD changes also run `python3 tests/tmux_hud_kitty.py`.
 Hyprland HUD changes also run `python3 tests/hyprland_panels.py` in a Hyprland
 session: an owned worker supervises the HUD with fixture agents, a scripted hub,

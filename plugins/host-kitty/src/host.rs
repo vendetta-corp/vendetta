@@ -15,7 +15,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -25,6 +25,9 @@ pub const KIND: &str = "kitty";
 const AGENTS_TAB: &str = "Agents";
 const INSTANCES_FRESH: Duration = Duration::from_secs(2);
 const START_WAIT: Duration = Duration::from_secs(5);
+/// Kitty builds a listing on the thread that draws and reads keys, about 16 ms
+/// each, and every process asking about agents asks for one.
+const LISTING_FRESH: Duration = Duration::from_millis(500);
 
 /// One running Kitty.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -38,7 +41,7 @@ impl Instance {
         server_identity(&format!("{KIND}:{},{}", self.socket, self.pid))
     }
 
-    fn listing(&self) -> Result<Vec<OsWindow>> {
+    fn read_listing(&self) -> Result<Vec<OsWindow>> {
         let data = rc::call(&self.socket, "ls", json!({}))?;
         Ok(serde_json::from_str(
             data.as_str().context("Kitty sent no listing")?,
@@ -53,9 +56,12 @@ pub struct Kitty {
     popup: String,
     kitten: PathBuf,
     instances: Mutex<(Option<Instant>, Vec<Instance>)>,
+    listings: Mutex<HashMap<String, Listing>>,
     revisions: Mutex<HashMap<String, u64>>,
     next_revision: AtomicU64,
 }
+
+type Listing = (Instant, Arc<Vec<OsWindow>>);
 
 impl Kitty {
     pub fn new(sockets: Vec<String>, popup: String, kitten: PathBuf) -> Self {
@@ -64,9 +70,39 @@ impl Kitty {
             popup,
             kitten,
             instances: Mutex::new((None, Vec::new())),
+            listings: Mutex::default(),
             revisions: Mutex::new(HashMap::new()),
             next_revision: AtomicU64::new(0),
         }
+    }
+
+    /// An instance's windows, at most `LISTING_FRESH` old.
+    fn listing(&self, instance: &Instance) -> Result<Arc<Vec<OsWindow>>> {
+        {
+            let listings = self
+                .listings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((at, listing)) = listings.get(&instance.socket)
+                && at.elapsed() < LISTING_FRESH
+            {
+                return Ok(listing.clone());
+            }
+        }
+        let listing = Arc::new(instance.read_listing()?);
+        self.listings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(instance.socket.clone(), (Instant::now(), listing.clone()));
+        Ok(listing)
+    }
+
+    /// After a change here, the next listing must show it.
+    fn listing_changed(&self) {
+        self.listings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
     }
 
     fn kitten(&self) -> Result<&str> {
@@ -111,15 +147,16 @@ impl Kitty {
         let instances = self.instances();
         let focused = instances.iter().max_by(|left, right| {
             let last = |instance: &Instance| {
-                instance
-                    .listing()
-                    .ok()
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|os| os.tabs)
-                    .flat_map(|tab| tab.windows)
-                    .map(|window| window.last_focused_at)
-                    .fold(0.0, f64::max)
+                self.listing(instance)
+                    .map(|listing| {
+                        listing
+                            .iter()
+                            .flat_map(|os| &os.tabs)
+                            .flat_map(|tab| &tab.windows)
+                            .map(|window| window.last_focused_at)
+                            .fold(0.0, f64::max)
+                    })
+                    .unwrap_or(0.0)
             };
             last(left).total_cmp(&last(right))
         });
@@ -193,7 +230,9 @@ impl Kitty {
     }
 
     fn launch(&self, instance: &Instance, payload: Value) -> Result<u64> {
-        let data = rc::call(&instance.socket, "launch", payload)?;
+        let data = rc::call(&instance.socket, "launch", payload);
+        self.listing_changed();
+        let data = data?;
         data.as_str()
             .and_then(|id| id.trim().parse().ok())
             .or_else(|| data.as_u64())
@@ -203,7 +242,7 @@ impl Kitty {
     /// The location of a window a launch just made.
     fn located(&self, instance: &Instance, window: u64) -> Result<TerminalRef> {
         let server = instance.server();
-        tree::panes(&server, instance.pid, &instance.listing()?)
+        tree::panes(&server, instance.pid, self.listing(instance)?.as_slice())
             .into_iter()
             .find(|pane| pane.id == tree::pane_id(instance.pid, window))
             .map(|pane| pane.location())
@@ -214,8 +253,8 @@ impl Kitty {
         self.instances()
             .iter()
             .flat_map(|instance| {
-                let listing = instance.listing().unwrap_or_default();
-                tree::panes(&instance.server(), instance.pid, &listing)
+                let listing = self.listing(instance).unwrap_or_default();
+                tree::panes(&instance.server(), instance.pid, listing.as_slice())
             })
             .collect()
     }
@@ -324,9 +363,7 @@ impl Backend for Kitty {
             "get-text",
             json!({"match": matched, "extent": "screen", "ansi": true, "cursor": true}),
         )?;
-        let listing = rc::call(&instance.socket, "ls", json!({"match": matched}))?;
-        let listing: Vec<OsWindow> =
-            serde_json::from_str(listing.as_str().context("Kitty sent no listing")?)?;
+        let listing = self.listing(&instance)?;
         let found = listing
             .iter()
             .flat_map(|os| &os.tabs)
@@ -348,7 +385,7 @@ impl Backend for Kitty {
     fn pane_viewers(&self, pane: &TerminalRef) -> Result<String> {
         let (instance, window) = self.window_of(pane)?;
         // Kitty reports no typing; focus is the most it can say someone is there.
-        let viewed = instance.listing()?.iter().any(|os| {
+        let viewed = self.listing(&instance)?.iter().any(|os| {
             os.is_focused
                 && os.tabs.iter().any(|tab| {
                     tab.is_active
@@ -406,7 +443,7 @@ impl Backend for Kitty {
             }
             LaunchDestination::Existing { server, session_id } => {
                 let instance = self.instance_of(server)?;
-                tree::panes(server, instance.pid, &instance.listing()?)
+                tree::panes(server, instance.pid, self.listing(&instance)?.as_slice())
                     .into_iter()
                     .find(|pane| pane.session == *session_id)
                     .map(|pane| pane.session_name)
@@ -427,7 +464,7 @@ impl Backend for Kitty {
             LaunchDestination::Existing { server, .. } => self.instance_of(server)?,
             LaunchDestination::New { .. } => self.launching_instance()?,
         };
-        let listing = instance.listing()?;
+        let listing = self.listing(&instance)?;
         // An owned window of this project marks its Agents tab, whatever a
         // tab label calls it.
         let agents_tab = listing
@@ -474,10 +511,14 @@ impl Backend for Kitty {
     fn root(&self, location: &TerminalRef) -> Result<Root> {
         let (instance, window) = self.window_of(location)?;
         let id = tree::pane_id(instance.pid, window);
-        let pane = tree::panes(&location.server, instance.pid, &instance.listing()?)
-            .into_iter()
-            .find(|pane| pane.id == id)
-            .context("Master launch target disappeared; startup is uncertain")?;
+        let pane = tree::panes(
+            &location.server,
+            instance.pid,
+            self.listing(&instance)?.as_slice(),
+        )
+        .into_iter()
+        .find(|pane| pane.id == id)
+        .context("Master launch target disappeared; startup is uncertain")?;
         let pane_start = process_start(pane.pid);
         ensure!(
             !pane_start.is_empty(),
@@ -494,8 +535,8 @@ impl Backend for Kitty {
     fn viewports(&self) -> Result<Vec<Viewport>> {
         let mut viewports = Vec::new();
         for instance in self.instances() {
-            let listing = instance.listing().unwrap_or_default();
-            for os in &listing {
+            let listing = self.listing(&instance).unwrap_or_default();
+            for os in listing.iter() {
                 for tab in &os.tabs {
                     for window in &tab.windows {
                         if window.user_vars.contains_key(CHOOSER_VAR) {
@@ -550,7 +591,7 @@ impl Backend for Kitty {
         let instance = self.instance_of(&location.server)?;
         let (_, tab, pane) = split_target(&location.target)?;
         let server = location.server.as_str();
-        let panes = tree::panes(server, instance.pid, &instance.listing()?);
+        let panes = tree::panes(server, instance.pid, self.listing(&instance)?.as_slice());
         // A session or tab shows its active window, as tmux would.
         let found = panes
             .iter()
@@ -576,6 +617,7 @@ impl Backend for Kitty {
             "focus-window",
             json!({"match": format!("id:{window}")}),
         )?;
+        self.listing_changed();
         Ok(())
     }
 
@@ -602,6 +644,7 @@ impl Backend for Kitty {
     }
 
     fn rename(&self, scope: Scope, location: &TerminalRef, name: &str) -> Result<()> {
+        self.listing_changed();
         let instance = self.instance_of(&location.server)?;
         let (_, tab, pane) = split_target(&location.target)?;
         match scope {
@@ -627,6 +670,7 @@ impl Backend for Kitty {
     }
 
     fn close(&self, scope: Scope, location: &TerminalRef) -> Result<()> {
+        self.listing_changed();
         let instance = self.instance_of(&location.server)?;
         let (session, tab, pane) = split_target(&location.target)?;
         match scope {
@@ -648,7 +692,11 @@ impl Backend for Kitty {
             }
             Scope::Session => {
                 // Windows of other projects in a tab it shares stay open.
-                let panes = tree::panes(&location.server, instance.pid, &instance.listing()?);
+                let panes = tree::panes(
+                    &location.server,
+                    instance.pid,
+                    self.listing(&instance)?.as_slice(),
+                );
                 for found in panes.iter().filter(|found| found.session == session) {
                     let window = tree::kitty_id(&found.id, instance.pid)?;
                     rc::call(
@@ -691,9 +739,9 @@ impl Backend for Kitty {
     fn recent_panes(&self) -> Result<Vec<String>> {
         let mut recent: Vec<(f64, String)> = Vec::new();
         for instance in self.instances() {
-            for os in instance.listing().unwrap_or_default() {
-                for tab in os.tabs {
-                    for window in tab.windows {
+            for os in self.listing(&instance).unwrap_or_default().iter() {
+                for tab in &os.tabs {
+                    for window in &tab.windows {
                         recent.push((
                             window.last_focused_at,
                             tree::pane_id(instance.pid, window.id),
@@ -723,7 +771,7 @@ impl Backend for Kitty {
     fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>> {
         for instance in self.instances() {
             let server = instance.server();
-            let listing = instance.listing().unwrap_or_default();
+            let listing = self.listing(&instance).unwrap_or_default();
             for pane in tree::panes(&server, instance.pid, &listing) {
                 if crate::discover::descendant(pid, pane.pid) {
                     let root = pane.pid == pid && !start.is_empty() && process_start(pid) == start;

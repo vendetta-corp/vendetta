@@ -130,9 +130,10 @@ fn keys(config: &Config, config_path: Option<&Path>) -> Result<String> {
         program.extend(["--config".to_owned(), path.to_string_lossy().into_owned()]);
     }
     let mut lines = String::from(
-        "# Muxscope's shortcuts, from `muxscope keys kitty`. Kitty needs a socket:\n\
+        "# Muxscope's shortcuts, from `muxscope keys kitty`.\n\
          allow_remote_control socket-only\n\
-         listen_on unix:/tmp/kitty-muxscope.sock\n\
+         # The plugin needs a socket. Uncomment this unless your kitty.conf sets one:\n\
+         # listen_on unix:/tmp/kitty-muxscope.sock\n\
          # Forward Shift+Enter distinctly through tmux.\n\
          map shift+enter send_text normal,application \\x1b[13;2u\n",
     );

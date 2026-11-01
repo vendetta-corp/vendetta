@@ -304,7 +304,8 @@ impl Started {
             .process_group(0)
             .spawn()
             .with_context(|| format!("Could not start {}", program.display()))?;
-        for _ in 0..200 {
+        // A busy machine can take seconds to start a process.
+        for _ in 0..1000 {
             if let Ok(remote) = Remote::connect(path) {
                 return Ok(Self {
                     child,
