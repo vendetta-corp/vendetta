@@ -91,7 +91,9 @@ Notes:
   ends on a temporary API error (a dropped connection, overload) is continued
   after 5 s, 30 s, and 2 min; messaging hides an error only when such a retry
   followed it. Permission
-  dialogs always stay local. Installation does not change authentication,
+  dialogs always stay local; while one is open, the session's own or a
+  subagent's, the agent needs approval and takes no remote input, until the
+  call it asks about ends. Installation does not change authentication,
   permissions, trust, or other plugins.
 - **omp** native questions need omp 18.1.14+, and permission dialogs need a release
   with `tool_approval_requested`. **OpenCode** questions need its v2 SDK APIs.

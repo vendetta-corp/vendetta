@@ -621,6 +621,74 @@ test('other ask checks still block remote input', { timeout: 2000 }, async () =>
   }
 });
 
+const permission = async (harness, { id, agent, tool = 'Bash', input = { command: 'rm -f sheets/*' }, approver = 'person', decision }) => {
+  await harness.invoke('tool.check', { tool, tool_use_id: id, input, approver, ...(agent ? { agentId: agent } : {}) }, async () => ({ decision: 'ask' }));
+  await harness.invoke('classic.PermissionRequest', { hook_event_name: 'PermissionRequest', tool_name: tool, tool_input: input, ...(agent ? { agent_id: agent } : {}) },
+    async () => (decision ? { decision } : {}));
+};
+
+test('a background subagent\'s permission dialog reads as an approval until its call ends', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const local = deferred();
+  let call;
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'render' }, async () => ({ turnId: 'turn' }));
+    await harness.invoke('turn.start', { turnId: 'child-turn', text: 'sheets', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'launched' }));
+    assert.equal(harness.states.at(-1).state, 'idle');
+    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'child-bash', agentId: 'child', command: 'rm -f sheets/*' }, () => local.promise);
+    await permission(harness, { id: 'child-bash', agent: 'child' });
+    const asking = await harness.stateWhere(state => state.state === 'approval');
+    assert.equal(asking.can_submit, false);
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'next', require_idle: false });
+    assert.equal((await harness.settled.promise).status, 'rejected');
+    local.resolve({ result: 'done' });
+    await call;
+    const after = await harness.stateWhere(state => state.state !== 'approval');
+    assert.equal(after.state, 'idle');
+    assert.equal(after.can_submit, true);
+  } finally {
+    local.resolve({ result: 'done' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('a root permission dialog reads as an approval; a loop\'s end clears its own', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const local = deferred();
+  let call;
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-bash', command: 'make' }, () => local.promise);
+    await permission(harness, { id: 'root-bash', input: { command: 'make' } });
+    assert.equal((await harness.stateWhere(state => state.state === 'approval')).can_submit, false);
+    // A subagent's dialog outlives the main loop's call, until its own turn ends.
+    await permission(harness, { id: 'child-bash', agent: 'child' });
+    local.resolve({ result: 'built' });
+    await call;
+    assert.equal(harness.states.at(-1).state, 'approval');
+    await harness.invoke('turn.complete', { turnId: 'child-turn', agentId: 'child', reason: 'answer', isAborted: false }, async () => ({ text: '' }));
+    assert.notEqual((await harness.stateWhere(state => state.state !== 'approval')).state, 'approval');
+  } finally {
+    local.resolve({ result: 'built' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('asks no dialog follows read no approval: a settings hook decided, or no person is asked', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    await permission(harness, { id: 'decided', agent: 'child', decision: { behavior: 'allow' } });
+    await permission(harness, { id: 'hosted', agent: 'child', approver: 'host' });
+    // The root question is input, never an approval.
+    await permission(harness, { id: 'question', tool: 'AskUserQuestion', input: input() });
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+    assert.equal(harness.states.some(state => state.state === 'approval'), false);
+  } finally { await harness.close(); }
+});
+
 test('native answers match regardless of key order', () => {
   const e = input();
   const expected = { questions: e.questions, answers: { 'Which?': 'A' }, annotations: undefined };

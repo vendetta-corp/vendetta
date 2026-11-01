@@ -182,6 +182,9 @@ messaging is explicitly configured.
   The helper must be a verified direct child of the exact native root process.
   Root rendering cannot overwrite active turns/tools; stale state never grants
   input or shutdown. Acknowledgments require native effects, not helper dispatch.
+  An open permission dialog, the root's or any subagent's, background ones
+  included, reads as an approval from Claude's PermissionRequest until the call
+  it asks about ends or its loop's turn does; it is observed, never answered.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
   tool result exactly once, and fall back to Claude's own queue at turn end or reload.
   Commands expire without replay; reloads, session changes, and process replacement
@@ -417,6 +420,9 @@ Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which ch
 session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
 which checks Claude lists the `muxscope` skill and its system prompt points at it once.
+Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
+which checks an open permission dialog, the session's or a background subagent's,
+reads as an approval that refuses Muxscope input, and idle once declined in the terminal.
 Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
 turn is interrupted while its model answers and while its tool runs (the command
 stops, as with Escape), and the session takes its next prompt.

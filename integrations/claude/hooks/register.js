@@ -126,7 +126,10 @@ export const register = on => {
     catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
   });
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId !== undefined) return next(e);
+    if (e.agentId !== undefined) {
+      try { return await next(e); }
+      finally { if (bridge.loopEnded(e.agentId)) void bridge.publish(nativeApi($)); }
+    }
     const api = nativeApi($);
     readiness.activity();
     bridge.activity++;
@@ -135,6 +138,7 @@ export const register = on => {
     const generation = readiness.generation;
     try {
       const result = await next(e);
+      bridge.loopEnded(undefined);
       if (epoch === bridge.epoch && generation === readiness.generation && (turn === null || turn === e.turnId)) {
         bridge.state = bridge.tools.size ? 'unknown' : 'idle';
         void bridge.publish(api);
@@ -175,7 +179,10 @@ export const register = on => {
   // outside the specialized answer below. A receipt is sent only after its
   // next has settled the native validated result, never from the inner race.
   on('tool.call', async ($, e, next) => {
-    if (e.agentId !== undefined) return next(e);
+    if (e.agentId !== undefined) {
+      try { return await next(e); }
+      finally { if (bridge.callEnded(e.tool_use_id)) void bridge.publish(nativeApi($)); }
+    }
     const api = nativeApi($);
     readiness.activity();
     bridge.activity++;
@@ -237,7 +244,11 @@ export const register = on => {
     return next(e);
   });
   on('tool.check', async ($, e, next) => {
-    if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) return next(e);
+    if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) {
+      const result = await next(e);
+      bridge.checked(e, result);
+      return result;
+    }
     const api = nativeApi($);
     // Remain non-submittable through the permission check and any dialog it
     // opens; never return a decision other than next's own.
@@ -246,6 +257,7 @@ export const register = on => {
     void bridge.publish(api);
     try {
       const result = await next(e);
+      bridge.checked(e, result);
       if (result.decision === 'allow') entry.checking = false;
       // A root question asks through its own dialog, which is remote input, not an approval.
       const question = e.tool === 'AskUserQuestion' && result.decision === 'ask' &&
@@ -254,5 +266,11 @@ export const register = on => {
       return result;
     }
     catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+  });
+  // Observed only: the dialog is the owner's to answer in the terminal.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const result = await next(e);
+    if (bridge.permissionShown(e, result)) void bridge.publish(nativeApi($));
+    return result;
   });
 };
