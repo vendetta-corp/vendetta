@@ -193,7 +193,8 @@ while True:
         def plugin_pid():
             for task in Path(f'/proc/{worker.pid}/task').glob('*/children'):
                 for child in task.read_text().split():
-                    if b'muxscope-hud-kitty' in Path(f'/proc/{child}/cmdline').read_bytes():
+                    # Its program by name: this test's folder has the same prefix.
+                    if Path(f'/proc/{child}/cmdline').read_bytes().split(b'\0')[0].endswith(b'/muxscope-hud-kitty'):
                         return int(child)
 
         worker = start_worker()
