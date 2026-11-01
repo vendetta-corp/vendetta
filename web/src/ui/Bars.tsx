@@ -187,7 +187,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
   const items = queue?.items ?? [];
   return (
     <Dialog
-      title="queue"
+      title="Queue"
       onClose={onClose}
       footer={
         items.length > 0 ? (

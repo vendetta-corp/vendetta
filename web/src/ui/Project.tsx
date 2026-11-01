@@ -72,7 +72,7 @@ export function Project({ project }: { project: string }) {
           {live.length + launches.length > 0 && (
             <section className="project-group" aria-label="Agents">
               <h2>
-                agents <span className="num muted">{live.length + launches.length}</span>
+                Agents <span className="num muted">{live.length + launches.length}</span>
               </h2>
               <div className="list">
                 {launches.map((launch) => (
@@ -85,14 +85,14 @@ export function Project({ project }: { project: string }) {
           {exited.length > 0 && (
             <section className="project-group" aria-label="Exited">
               <h2>
-                exited <span className="num muted">{exited.length}</span>
+                Exited <span className="num muted">{exited.length}</span>
               </h2>
               <div className="list">{exited.map(row)}</div>
             </section>
           )}
           {resumable.length > 0 && (
             <section className="project-group" aria-label="Resume">
-              <h2>resume</h2>
+              <h2>Resume</h2>
               <p className="muted small">Earlier conversations in this project. Resuming starts a new pane in its Agents window.</p>
               <div className="list">
                 {resumable.map((e) => (
@@ -103,7 +103,7 @@ export function Project({ project }: { project: string }) {
           )}
           {loadingHistory && (
             <section className="project-group" aria-label="Resume">
-              <h2>resume</h2>
+              <h2>Resume</h2>
               <SkeletonRows count={2} label="Loading earlier conversations" />
             </section>
           )}

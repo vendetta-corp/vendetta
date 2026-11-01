@@ -169,7 +169,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
         </div>
       )}
       <section className="panel panel--half">
-        <h3>when</h3>
+        <h3>When</h3>
         <dl className="facts">
           <div>
             <dt>Timing</dt>
@@ -202,7 +202,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
         </dl>
       </section>
       <section className="panel panel--half">
-        <h3>agent</h3>
+        <h3>Agent</h3>
         <dl className="facts">
           <div>
             <dt>Conversation</dt>
@@ -229,7 +229,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
         </dl>
       </section>
       <section className="panel">
-        <h3>prompt</h3>
+        <h3>Prompt</h3>
         <p className="plain prompt-text">{schedule.prompt}</p>
       </section>
       <div className="row-actions">
@@ -268,7 +268,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
       </div>
       {schedule.recoveryNeeded && <p className="muted small">Runs are blocked until the last one is acknowledged.</p>}
       <section className="panel">
-        <h3>history</h3>
+        <h3>History</h3>
         {runs ? runs.length ? <div className="runs">{runs.map((r) => <RunRow key={r.key} run={r} />)}</div> : <p className="muted">No runs yet.</p> : historyError ? <p className="muted small">{historyError}</p> : <Spinner label="Loading runs" />}
       </section>
       {editing && <ScheduleEditor original={schedule} onClose={() => setEditing(false)} />}
@@ -372,7 +372,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
   const providers = isNew ? NEW_PROVIDERS : RESUME_PROVIDERS;
   return (
     <Dialog
-      title={original ? "edit schedule" : "new schedule"}
+      title={original ? "Edit schedule" : "New schedule"}
       onClose={onClose}
       dismissable={!saving}
       wide
@@ -532,7 +532,7 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
   return (
     <main className="screen screen--schedules" aria-label="Schedules">
       <header className="screen__head">
-        <h1>{project ?? "schedules"}</h1>
+        <h1>{project ?? "Schedules"}</h1>
         {project !== undefined && (
           <Button variant="ghost" size="sm" onClick={() => store.show({ kind: "schedules" })}>
             All schedules
@@ -582,7 +582,7 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
               )}
               {attention.length > 0 && (
                 <section className="schedule-group">
-                  <h2 className="tone-ask-text">needs attention</h2>
+                  <h2 className="tone-ask-text">Needs attention</h2>
                   <p className="muted small">A run failed or its outcome is unknown. These stay paused until you check the agent and acknowledge.</p>
                   {attention.map((s) => (
                     <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
@@ -591,7 +591,7 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
               )}
               {active.length > 0 && (
                 <section className="schedule-group">
-                  <h2>active</h2>
+                  <h2>Active</h2>
                   {active.map((s) => (
                     <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
                   ))}
@@ -599,7 +599,7 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
               )}
               {off.length > 0 && (
                 <section className="schedule-group">
-                  <h2>off</h2>
+                  <h2>Off</h2>
                   {off.map((s) => (
                     <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
                   ))}

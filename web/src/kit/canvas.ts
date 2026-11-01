@@ -453,8 +453,8 @@ export const PROJECT_CONTRAST = 4.5;
  * lightness moves until they do.
  */
 export const PROJECT_TONES = {
-  light: { s: 0.65, l: 0.42, ground: "#ececf3", step: -0.01 },
-  dark: { s: 0.7, l: 0.62, ground: "#0d0b19", step: 0.01 },
+  light: { s: 0.65, l: 0.42, ground: "#f4f5f6", step: -0.01 },
+  dark: { s: 0.7, l: 0.62, ground: "#141518", step: 0.01 },
 } as const;
 
 const projectColors = new Map<string, string>();

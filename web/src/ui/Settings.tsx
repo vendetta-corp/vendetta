@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Segmented, Spinner, Switch, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Logo, Segmented, Spinner, Switch, cx } from "./common";
 
 function deviceName(): string {
   const ua = navigator.userAgent;
@@ -43,7 +43,10 @@ export function Pairing() {
   return (
     <main className="pairing">
       <div className="pairing__card">
-        <h1>muxscope</h1>
+        <h1>
+          <Logo size={20} />
+          muxscope
+        </h1>
         <p className="lead">Pair this browser with your workstation to see and talk to your agents.</p>
         <ol className="pairing__steps">
           <li>
@@ -81,7 +84,7 @@ export function Pairing() {
         >
           <label className="field">
             <span className="field__label">Server</span>
-            <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="wss://arch.tailnet.ts.net:8743/v1" spellCheck={false} autoComplete="url" inputMode="url" />
+            <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="wss://workstation.tailnet.ts.net:8743/v1" spellCheck={false} autoComplete="url" inputMode="url" />
           </label>
           <label className="field">
             <span className="field__label">Pairing code</span>
@@ -112,7 +115,7 @@ function AccentPicker() {
     <div className="setting setting--stacked">
       <span className="setting__text">
         <strong>App color</strong>
-        <span className="small muted">Buttons, links, your message bubbles, and highlights.</span>
+        <span className="small muted">Buttons, links, your messages, and highlights.</span>
       </span>
       <div className="swatches" role="radiogroup" aria-label="App color">
         {ACCENTS.map((choice) => (
@@ -158,12 +161,12 @@ export function Settings() {
   return (
     <main className="screen" aria-label="Settings">
       <header className="screen__head">
-        <h1>settings</h1>
+        <h1>Settings</h1>
       </header>
       <div className="screen__body">
         <div className="settings">
           <section className="panel">
-            <h2>connection</h2>
+            <h2>Connection</h2>
             <div className="setting">
               <Server size={18} aria-hidden />
               <div className="setting__text">
@@ -187,7 +190,7 @@ export function Settings() {
             )}
           </section>
           <section className="panel">
-            <h2>appearance</h2>
+            <h2>Appearance</h2>
             <div className="setting">
               <span className="setting__text">
                 <strong>Theme</strong>
@@ -205,11 +208,11 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>color</h2>
+            <h2>Color</h2>
             <AccentPicker />
           </section>
           <section className="panel">
-            <h2>chats</h2>
+            <h2>Chats</h2>
             <div className="setting">
               <Layers size={18} aria-hidden />
               <div className="setting__text">
@@ -250,7 +253,7 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>notifications</h2>
+            <h2>Notifications</h2>
             <div className="setting">
               {notifications ? <Bell size={18} aria-hidden /> : <BellOff size={18} aria-hidden />}
               <div className="setting__text">
@@ -275,7 +278,7 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>alerts</h2>
+            <h2>Alerts</h2>
             <div className="setting">
               {alertSounds ? <BellRing size={18} aria-hidden /> : <BellOff size={18} aria-hidden />}
               <div className="setting__text">
@@ -318,11 +321,11 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>listening</h2>
+            <h2>Listening</h2>
             <p className="muted small">{narration ? "Replies are read with the server’s voice, and cached in this browser so a replay is instant." : "The server has no voice service, so the browser’s own voice reads replies."}</p>
           </section>
           <section className="panel">
-            <h2>this browser</h2>
+            <h2>This browser</h2>
             <div className="setting">
               <Unlink size={18} aria-hidden />
               <div className="setting__text">
@@ -341,7 +344,7 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>about</h2>
+            <h2>About</h2>
             <dl className="facts">
               <div>
                 <dt>Version</dt>
@@ -354,7 +357,7 @@ export function Settings() {
             </dl>
           </section>
           <section className="panel">
-            <h2>keyboard</h2>
+            <h2>Keyboard</h2>
             <dl className="facts shortcuts">
               <div><dt>Search chats</dt><dd><kbd className="kbd">Ctrl K</kbd></dd></div>
               <div><dt>Search in chat</dt><dd><kbd className="kbd">/</kbd></dd></div>

@@ -186,7 +186,7 @@ export function ChatPhotos({ images, onClose }: { images: Blob[]; onClose: () =>
   const [viewing, setViewing] = useState<string | null>(null);
   const newest = useMemo(() => images.slice().reverse(), [images]);
   return (
-    <Dialog title="photos" onClose={onClose} wide>
+    <Dialog title="Photos" onClose={onClose} wide>
       {images.length ? (
         <div className="photo-grid">
           {newest.map((blob) => (

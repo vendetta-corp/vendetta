@@ -341,7 +341,7 @@ export function QuickVoiceNote({ topic, title, onClose }: { topic: string; title
   }, [limit, send]);
   return (
     <Dialog
-      title="voice note"
+      title="Voice note"
       onClose={onClose}
       className="quick-voice"
       footer={

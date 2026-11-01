@@ -410,7 +410,7 @@ describe("project colors", () => {
     const amber = projectColor(0, false);
     expect(amber).not.toBe(hslHex(45, 0.65, 0.42));
     expect(contrast(amber, PROJECT_TONES.light.ground)).toBeGreaterThanOrEqual(PROJECT_CONTRAST);
-    expect([0.29, 0.3, 0.31].map((l) => hslHex(45, 0.65, l))).toContain(amber);
+    expect([0.31, 0.32, 0.33].map((l) => hslHex(45, 0.65, l))).toContain(amber);
     // Violet at 62% is too dark for a dark board.
     const violet = projectColor(7, true);
     expect(contrast(hslHex(255, 0.7, 0.62), PROJECT_TONES.dark.ground)).toBeLessThan(PROJECT_CONTRAST);
