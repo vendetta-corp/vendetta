@@ -32,6 +32,7 @@ messaging is explicitly configured.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown).
 - `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, process identity, state directory).
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
+- `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.
 - `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command.
 - `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests.
@@ -383,7 +384,8 @@ owned worker, so build the test binary first with `cargo test --workspace --lock
 Agent discovery or control changes also run `python3 tests/hostless_mcp.py`, which
 controls an owned agent in a plain terminal outside every tmux server.
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
-supervises the real `muxscope-messaging` binary on owned state without credentials.
+supervises the real `muxscope-messaging` binary and the example in `docs/plugins.md` on
+owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
 Pages skill changes also run `python3 tests/page_template.py`, which runs the skill's

@@ -237,7 +237,8 @@ There is no App Store build of the iPhone app yet;
 - tmux is optional and stays yours. Managed agents get a pinned **Agents** tab in their
   project, on your normal server, and your own windows are left alone.
 - Every client uses the same worker methods, so the terminal, the apps, and the bots
-  follow the same rules.
+  follow the same rules. Plugins are separate programs on that same socket, so you can
+  [write your own](docs/plugins.md) in any language.
 
 ## Safety
 
@@ -274,6 +275,7 @@ There is no App Store build of the iPhone app yet;
 | [Transcription and dictation](docs/voice.md) | Speech providers and desktop dictation |
 | [Tasks](docs/tasks.md) | Personal Hub and the task screens |
 | [Configuration](docs/configuration.md) | Settings, shortcuts, how status is detected |
+| [Plugins](docs/plugins.md) | The plugins that ship, turning one on, writing your own |
 | [Plugin protocol](docs/protocol.md) · [App protocol](docs/app-protocol.md) | Building on the worker and the app endpoint |
 
 ## FAQ

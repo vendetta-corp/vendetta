@@ -34,6 +34,8 @@ width_percent = 40
 `icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when
 your terminal runs on another machine.
 
+`[plugins.<name>]` tables turn on [plugins](plugins.md), whose guides list their settings.
+
 ### Custom shortcuts
 
 Every action can be rebound under `[keys]`. A binding replaces that action's whole
