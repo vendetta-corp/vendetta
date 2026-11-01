@@ -23,6 +23,7 @@ import {
   type View,
   LAYOUT_WAIT_MS,
   ZOOM_STEP,
+  anchorMoved,
   cellDelta,
   centreOn,
   change,
@@ -38,6 +39,7 @@ import {
   laidOut,
   mapScale,
   movable,
+  panWith,
   pixels,
   pollOrder,
   positions,
@@ -310,21 +312,28 @@ function Board({ canvas }: { canvas: Canvas }) {
   );
 
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
-  /** Moves the view; while it keeps moving the board is one layer, and drawn sharp again once it stops. */
-  const moveView = useCallback((next: View | ((view: View) => View), keep = true) => {
-    setViewState((current) => {
-      const value = typeof next === "function" ? (current ? next(current) : current) : next;
-      if (keep && value) {
-        clearTimeout(settle.current);
-        board.current?.setAttribute("data-moving", "");
-        settle.current = setTimeout(() => {
-          board.current?.removeAttribute("data-moving");
-          writeLocal("canvasView", latest.current.view);
-        }, 250);
-      }
-      return value;
-    });
+  /** Keeps the view for this browser once it stops moving, and draws the board sharp again. */
+  const keepView = useCallback(() => {
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => {
+      board.current?.removeAttribute("data-moving");
+      writeLocal("canvasView", latest.current.view);
+    }, 250);
   }, []);
+  /** Moves the view; while it keeps moving the board is one layer, and drawn sharp again once it stops. */
+  const moveView = useCallback(
+    (next: View | ((view: View) => View), keep = true) => {
+      setViewState((current) => {
+        const value = typeof next === "function" ? (current ? next(current) : current) : next;
+        if (keep && value) {
+          board.current?.setAttribute("data-moving", "");
+          keepView();
+        }
+        return value;
+      });
+    },
+    [keepView],
+  );
 
   // A finger's flick glides on, slowing as on iOS, until it ends or anything else moves the view.
   const gliding = useRef<{ frame: number; glide: Glide; start: number }>(undefined);
@@ -403,6 +412,24 @@ function Board({ canvas }: { canvas: Canvas }) {
   useLayoutEffect(() => {
     if (!view && shows && size.w && size.h) fitAll(false);
   }, [view, shows, size, fitAll]);
+
+  /** How far, in board pixels, the view has panned with the board laid out anew, so a minimap drag carries on from there. */
+  const [panned, setPanned] = useState<Point>({ x: 0, y: 0 });
+  const laidOutAs = useRef(canvas);
+  // Laid out anew once it shows, as when a growing reply makes its window taller, the board keeps what the
+  // owner is looking at where it is on screen, before it is drawn. Pans, glides, and the wheel move the view
+  // by steps from wherever it is, so they carry on from there, as a minimap drag does; a view the owner made
+  // stays kept.
+  useLayoutEffect(() => {
+    const before = laidOutAs.current;
+    laidOutAs.current = canvas;
+    const { view, size, selected, shows } = latest.current;
+    const by = view && shows ? anchorMoved(view, before, canvas, size, selected) : undefined;
+    if (!by) return;
+    moveView((v) => panWith(v, by), false);
+    setPanned((p) => ({ x: p.x + by.x, y: p.y + by.y }));
+    if (readLocal<View | undefined>("canvasView", undefined)) keepView();
+  }, [canvas, moveView, keepView]);
 
   const shown = useMemo(() => {
     if (!drag || (!drag.dx && !drag.dy)) return canvas;
@@ -673,7 +700,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       {view && shows && (
         <>
           <Toolbar mode={mode} onMode={(next) => store.setCanvasMode(next)} exited={exited} onExited={(on) => store.setCanvasExited(on)} zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={tidy} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
-          <Minimap canvas={shown} view={view} size={size} dark={dark} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
+          <Minimap canvas={shown} view={view} size={size} dark={dark} panned={panned} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
         </>
       )}
       {shows && <UsageMeter topic={selectedWindow?.topic ?? masterTopic} />}
@@ -1200,13 +1227,20 @@ function Toolbar(props: {
 
 const MAP: Size = { w: 216, h: 136 };
 
-/** The whole board small, its frames in their projects' colors, with the part in view; a click or drag there moves the view. */
-function Minimap({ canvas, view, size, dark, onCentre }: { canvas: Canvas; view: View; size: Size; dark: boolean; onCentre: (point: Point) => void }) {
+/**
+ * The whole board small, its frames in their projects' colors, with the part in view; a click or drag there moves the view.
+ * While a drag holds it still, the view panning with the board laid out anew (`panned`) pans the map with it.
+ */
+function Minimap({ canvas, view, size, dark, panned, onCentre }: { canvas: Canvas; view: View; size: Size; dark: boolean; panned: Point; onCentre: (point: Point) => void }) {
   const content = contentBounds(canvas);
   const shown = visible(view, size);
-  const [held, setHeld] = useState<MapScale>();
+  const [held, setHeld] = useState<{ scale: MapScale; panned: Point }>();
   // The board's windows fill it; the part in view is drawn over them, cut off at its edges.
-  const map = held ?? mapScale(content ?? shown, MAP, 12);
+  const map = held
+    ? { ...held.scale, x: held.scale.x - (panned.x - held.panned.x) * held.scale.scale, y: held.scale.y - (panned.y - held.panned.y) * held.scale.scale }
+    : mapScale(content ?? shown, MAP, 12);
+  const drawn = useRef(map);
+  drawn.current = map;
   const centre = (event: { clientX: number; clientY: number }, element: Element, scale: MapScale) => {
     const rect = element.getBoundingClientRect();
     onCentre(fromMap(scale, { x: event.clientX - rect.left, y: event.clientY - rect.top }));
@@ -1220,11 +1254,10 @@ function Minimap({ canvas, view, size, dark, onCentre }: { canvas: Canvas; view:
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           const element = event.currentTarget;
-          const scale = map;
-          setHeld(scale);
-          centre(event, element, scale);
+          setHeld({ scale: map, panned });
+          centre(event, element, map);
           press(event, {
-            move: (dx, dy) => centre({ clientX: event.clientX + dx, clientY: event.clientY + dy }, element, scale),
+            move: (dx, dy) => centre({ clientX: event.clientX + dx, clientY: event.clientY + dy }, element, drawn.current),
             end: () => setHeld(undefined),
           });
         }}

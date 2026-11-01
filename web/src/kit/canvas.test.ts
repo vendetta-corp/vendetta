@@ -14,6 +14,7 @@ import {
   PROJECT_COLOR_NAMES,
   PROJECT_CONTRAST,
   PROJECT_TONES,
+  anchorMoved,
   boardArgs,
   bounds,
   canvasMode,
@@ -33,6 +34,7 @@ import {
   laidOut,
   mapScale,
   movable,
+  panWith,
   parseCanvas,
   pixels,
   pollOrder,
@@ -40,6 +42,7 @@ import {
   projectHue,
   record,
   redo,
+  relaidOut,
   sameSizes,
   sizesToSend,
   toBoard,
@@ -216,6 +219,60 @@ describe("the view", () => {
     const middle = fromMap(map, { x: 108, y: 58 });
     expect(middle.x).toBeCloseTo(900);
     expect(middle.y).toBeCloseTo(500);
+  });
+});
+
+describe("keeping the view", () => {
+  const viewport = { w: 800, h: 600 };
+  // At half size the board's 0 to 1600 by 0 to 1200 shows, its centre at 800, 600: inside c.
+  const view = { x: 0, y: 0, zoom: 0.5 };
+  const before = board([win("a", "p", 0, 0), win("b", "p", 0, 30), win("c", "p", 96, 30), win("out", "p", 0, 200)]);
+  // a grows by 16 rows, and the windows below it move down as far.
+  const grown = board([win("a", "p", 0, 0, { h: 40 }), win("b", "p", 0, 46), win("c", "p", 96, 46), win("out", "p", 0, 216)]);
+  const down = (rows: number) => ({ x: 0, y: rows * CELL_H });
+
+  test("the window under the view's centre stays where it is on screen, at the same zoom", () => {
+    const by = anchorMoved(view, before, grown, viewport);
+    expect(by).toEqual(down(16));
+    const next = panWith(view, by!);
+    expect(next).toEqual({ x: 0, y: -16 * CELL_H * 0.5, zoom: 0.5 });
+    const c = (canvas: Canvas) => pixels(canvas.windows.find((w) => w.key === "c")!);
+    expect(toScreen(next, c(grown))).toEqual(toScreen(view, c(before)));
+  });
+
+  test("the selected window wins while any of it shows", () => {
+    // a did not move, so nothing does.
+    expect(anchorMoved(view, before, grown, viewport, "a")).toBeUndefined();
+    // Out of view, it does not count.
+    expect(anchorMoved(view, before, grown, viewport, "out")).toEqual(down(16));
+  });
+
+  test("with nothing under the centre, the nearest window in view, never one out of view or gone", () => {
+    const full = { x: 0, y: 0, zoom: 1 };
+    // Around the centre at 400, 300: corner, in view, 363 pixels away; below, under the view, 308; gone, 242.
+    const was = board([win("corner", "p", 0, 0, { w: 10, h: 8 }), win("below", "p", 45, 38, { w: 10, h: 8 }), win("gone", "p", 20, 3, { w: 4, h: 8 })]);
+    const now = board([win("corner", "p", 2, 0, { w: 10, h: 8 }), win("below", "p", 50, 38, { w: 10, h: 8 })]);
+    expect(anchorMoved(full, was, now, viewport)).toEqual({ x: 2 * CELL_W, y: 0 });
+  });
+
+  test("nothing in view, nothing moves", () => {
+    expect(anchorMoved({ x: -100_000, y: 0, zoom: 0.5 }, before, grown, viewport)).toBeUndefined();
+  });
+
+  test("windows that only moved, as the owner moves them, move nothing", () => {
+    const moved = board([win("a", "p", 10, 0), win("b", "p", 0, 46), win("c", "p", 96, 46), win("out", "p", 0, 216)]);
+    expect(relaidOut(before, moved)).toBe(false);
+    expect(anchorMoved(view, before, moved, viewport)).toBeUndefined();
+  });
+
+  test("windows that come or go lay it out anew, and one that went is never the anchor", () => {
+    const added = board([...grown.windows.map((w) => (w.key === "a" ? { ...w, h: 24 } : w)), win("new", "p", 0, 0, { h: 8 })]);
+    expect(relaidOut(before, added)).toBe(true);
+    expect(anchorMoved(view, before, added, viewport)).toEqual(down(16));
+    // c, under the centre, left; b, the nearest that stays, moved 4 rows.
+    const left = board([win("a", "p", 0, 0), win("b", "p", 0, 34), win("out", "p", 0, 204)]);
+    expect(relaidOut(before, left)).toBe(true);
+    expect(anchorMoved(view, before, left, viewport)).toEqual(down(4));
   });
 });
 
