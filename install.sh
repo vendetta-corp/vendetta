@@ -176,7 +176,7 @@ main() {
     for integration in install-hooks install-omp install-claude install-opencode install-gemini; do
         "$HOME/.local/bin/muxscope" "$integration" || printf 'Skipped %s; rerun `muxscope %s` once that provider is installed.\n' "$integration" "$integration" >&2
     done
-    printf 'Installed muxscope. Start its worker with `muxscope notify start`, and add the binding from %s/integrations/tmux.conf to your tmux config.\n' "$project_dir"
+    printf 'Installed muxscope. Start its worker with `muxscope notify start`, and set up your terminal: %s/docs/terminals.md\n' "$project_dir"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

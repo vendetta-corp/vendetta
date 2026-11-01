@@ -108,8 +108,10 @@ fn run() -> Result<()> {
         kitten,
     ));
     let socket = muxscope_host::rpc::serve(backend.clone())?;
+    let client = Arc::new(muxscope_protocol::Client::from_env("host-kitty")?);
+    client.call("report_health", serde_json::json!({"state": "running"}))?;
     if settings.tab_labels {
-        labels::watch(backend)?;
+        labels::watch(backend, client.clone())?;
     }
     // The worker holds the other end of stdin; end of file means it is gone.
     let _ = std::io::stdin().read_to_end(&mut Vec::new());

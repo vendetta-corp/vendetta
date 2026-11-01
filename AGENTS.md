@@ -1,10 +1,10 @@
 # Working on Muxscope
 
-Muxscope is a Linux Rust TUI for navigating tmux sessions, windows, and panes
+Muxscope is a Linux Rust TUI for navigating terminal sessions, tabs, and panes
 with live Codex, omp, and Claude Code status. The chooser is a client of the
 user's worker: agent, schedule, task, and history actions go through its control
-socket, the same core methods the app and messaging use. tmux stays local for the
-pane tree and navigation. No credentials or network are required; optional
+socket, the same core methods the app and messaging use. Terminal hosts stay local
+for the pane tree and navigation. No credentials or network are required; optional
 messaging is explicitly configured.
 
 ## Source map
@@ -15,10 +15,14 @@ messaging is explicitly configured.
 - `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
 - `src/overview.rs` and `src/overview_ui.rs`: the worker's `overview` snapshot every client renders, and the chooser's overview screen (`w`, or `--overview` from tmux's Alt+w): the canvas with a side panel of what needs the owner, comes up, and ended, or that list alone when compact.
 - `src/canvas.rs` and `src/canvas_ui.rs`: the worker's `canvas` layout, and the chooser's board: frames, windows with their panes' live terminals, launch lines, zoom, minimap, selection by direction, and moves.
-- `src/host.rs`: the `Host` trait, everything the core asks of a terminal host: panes, project sessions, capture, pinned input, and placing a launch; tmux implements it. `Control` and schedule dispatch use only this.
+- `crates/host`: `muxscope-host`, what a terminal or multiplexer provides, in neutral terms: the pane model, `Backend`, viewports, the global key table (`keys.rs`), and the socket protocol a host serves (`rpc.rs`).
+- `src/host.rs`: `Hosts`, every host of this user behind `Backend`, routing by the kind in a server identity and showing a pane through whichever viewport can; the `Host` trait the core's launch rules run on. `Control` and schedule dispatch use only this. A launch with no place to follow goes to `[launch] host`.
+- `plugins/host-tmux`: the `muxscope-host-tmux` program, tmux as a host, started on demand by whichever process needs it and ended with it.
+- `plugins/host-kitty`: the `muxscope-host-kitty` plugin, Kitty as a host over its remote control: `tree.rs` maps Kitty windows to panes, `discover.rs` finds running Kitties, `labels.rs` titles tabs, and `kitten.py` runs inside Kitty to route the global keys, open the chooser's panel, and type guarded input.
+- `docs/terminals.md`: the tmux, Kitty, and combined setups.
 - `src/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `crates/tmux`: the `muxscope-tmux` crate, the tmux host: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
-- `src/navigation.rs`: chooser and CLI navigation that needs agents: the Master, an agent's exact pane, the previous agent, and project headers. The chooser and HUD/tab plugins remain tmux frontends.
+- `src/navigation.rs`: chooser and CLI navigation that needs agents: the Master, an agent's exact pane, the previous agent, and project headers. `muxscope-hud-kitty` and `muxscope-tabs` remain tmux frontends.
 - `src/codex.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 - `src/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `sessions.rs` finds a conversation's session file and the provider executable; `mod.rs` dispatches by `Provider` and exposes capabilities.
@@ -60,6 +64,14 @@ messaging is explicitly configured.
 
 ## Behavior to preserve
 
+- Three setups stay equal for every host: a multiplexer alone, a terminal alone, and a
+  terminal with a multiplexer inside. No host names another: the core works out how
+  viewports nest from process ancestry, never from environment variables, which panes
+  inherit stale. The outermost local terminal with a plugin handles a global key,
+  forwarding only to a connection to another machine or an open chooser; a popup never
+  switches tabs to open. Kitty's `foreground_processes` is empty for a tmux client (its
+  parser splits on the space in `tmux: client`), so its kitten reads the foreground
+  group itself. A host restarting must not read as agents moving or ending.
 - tmux is optional. Agents are discovered from `/proc` and identified by boot,
   PID, and process start time; a tmux pane is only where an agent is shown.
   Process keys use the boot, conversation keys the provider session; neither
@@ -387,6 +399,9 @@ messaging smokes run the plugin crate's ignored tests as the supervised plugin o
 owned worker, so build the test binary first with `cargo test --workspace --locked --no-run`.
 Agent discovery or control changes also run `python3 tests/hostless_mcp.py`, which
 controls an owned agent in a plain terminal outside every tmux server.
+Host, viewport, global key, or chooser changes also run `python3 tests/kitty_host.py`,
+which runs Kitty alone and with tmux on an owned `--start-as=hidden` Kitty, with no window
+and no focus change. It needs a Wayland or X11 display, not a lit monitor.
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `muxscope-messaging` binary and the example in `docs/plugins.md` on
 owned state without credentials.

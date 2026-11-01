@@ -60,8 +60,7 @@ fn set_title(kitty: &Kitty, window: &str, title: &str) {
 
 /// Keep tab titles current from the worker's agent list, for as long as the
 /// worker runs. Worker trouble ends the process, whose supervisor restarts it.
-pub fn watch(kitty: Arc<Kitty>) -> Result<()> {
-    let client = Client::from_env("host-kitty")?;
+pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<()> {
     client.subscribe(&[Topic::Agents, Topic::Resync])?;
     std::thread::Builder::new()
         .name("tab-labels".into())

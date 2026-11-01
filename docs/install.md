@@ -134,8 +134,9 @@ draws the [HUD](hud.md#desktop-hud).
 
 ## tmux setup
 
-Add the bindings to `~/.tmux.conf` or `~/.config/tmux/tmux.conf`, or source
-[integrations/tmux.conf](../integrations/tmux.conf):
+[Terminals](terminals.md) covers tmux, Kitty, and both together. For tmux, add the
+bindings to `~/.tmux.conf` or `~/.config/tmux/tmux.conf`. `muxscope keys tmux` prints them
+from your `[global_keys]`, or source [integrations/tmux.conf](../integrations/tmux.conf):
 
 ```tmux
 # Alt+s: chooser.  Alt+d: chooser with history focused.  Alt+w: overview.
@@ -181,8 +182,9 @@ queries can arrive in pieces. With a very short `escape-time`, tmux then types
 them into the active pane as text like `?62;22c`. 50 ms avoids this; lower it
 only for purely local use.
 
-In Kitty, add [integrations/kitty.conf](../integrations/kitty.conf) for Shift+Enter
-and for Alt shortcuts that keep working under non-Latin keyboard layouts:
+With tmux in Kitty, and without Kitty's own [host plugin](terminals.md#kitty), add
+[integrations/kitty.conf](../integrations/kitty.conf) for Shift+Enter and for Alt shortcuts
+that keep working under non-Latin keyboard layouts. `muxscope keys kitty` replaces it:
 
 ```kitty
 map shift+enter send_text normal,application \x1b[13;2u
