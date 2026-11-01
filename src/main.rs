@@ -8,6 +8,7 @@ mod config;
 mod control_server;
 mod deletion;
 mod dialog;
+mod global_keys;
 mod graphics;
 mod harnesses;
 mod history;
@@ -112,6 +113,13 @@ enum Action {
     MasterFocus,
     /// Open the previously focused live agent on this exact client.
     LastAgent,
+    /// Open this project's Agents on this exact client.
+    AgentsFocus,
+    /// Print the bindings a terminal or multiplexer needs for the global keys.
+    Keys {
+        /// `tmux`, `kitty`, or any host with a `muxscope-host-NAME keys`.
+        host: String,
+    },
     /// Open the live agent in an exact tmux pane, such as %12, on the client.
     AgentFocus {
         /// The agent's exact tmux pane, such as %12.
@@ -285,7 +293,16 @@ fn main() -> Result<()> {
     if let Some(Action::Notify { command }) = cli.command {
         return notifications::command(cli.config, command);
     }
-    let hosts = host::open(cli.socket)?;
+    if let Some(Action::Keys { host }) = &cli.command {
+        return global_keys::command(host, &config, cli.config.as_deref());
+    }
+    // Outside tmux, the worker's own tmux socket, whether or not it runs.
+    let socket = cli.socket.clone().or_else(|| {
+        std::env::var_os("TMUX")
+            .is_none()
+            .then(|| config.master.tmux_socket())
+    });
+    let hosts = host::open(socket)?;
     match cli.command {
         // Chooser options before `popup` count too.
         Some(Action::Popup { focus, overview }) => navigation::popup(
@@ -337,6 +354,13 @@ fn main() -> Result<()> {
             )?;
             println!("{}", receipt);
             Ok(())
+        }
+        Some(Action::AgentsFocus) => {
+            let client = hosts
+                .current_viewport(cli.client.as_deref())?
+                .context("agents-focus needs a terminal to show them in")?;
+            let target = hosts.agents_pane(&client)?;
+            hosts.show(Some(&client), &target)
         }
         Some(Action::HudKitty { command }) => {
             hud_kitty::command(host::Host::socket(hosts.as_ref()), cli.config, command)

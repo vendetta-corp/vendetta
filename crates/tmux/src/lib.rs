@@ -15,7 +15,7 @@ pub use muxscope_protocol::process::server_identity;
 
 pub use muxscope_host::{
     LaunchDestination, LaunchReceipt, Pane, Root, Screen, Session, TerminalRef, is_shell,
-    validate_session,
+    server_namespace, server_parts, validate_session,
 };
 
 #[derive(Clone)]
@@ -457,6 +457,7 @@ impl Tmux {
                 "Invalid tmux session discovery record"
             );
             sessions.push(Session {
+                server: String::new(),
                 id: fields[0].to_owned(),
                 name: fields[1].to_owned(),
                 cwd: fields[2].to_owned(),
@@ -464,7 +465,11 @@ impl Tmux {
                 activity: fields[4].parse()?,
             });
         }
-        Ok((server_identity(current.trim()), sessions))
+        let server = server_identity(current.trim());
+        for session in &mut sessions {
+            session.server.clone_from(&server);
+        }
+        Ok((server, sessions))
     }
 
     /// The last `lines` lines of a pane's screen and scrollback.
@@ -662,25 +667,6 @@ fn parse_pane_fields<A>(p: &[&str]) -> Result<Pane<A>> {
         title: p[15].into(),
         agents: vec![],
     })
-}
-
-/// `(socket, pid, start, boot)` of a server identity.
-pub fn server_parts(server: &str) -> Option<(&str, u32, &str, Option<&str>)> {
-    let (prefix, last) = server.rsplit_once(',')?;
-    let (prefix, start, boot) = if last.parse::<u64>().is_ok() {
-        (prefix, last, None)
-    } else {
-        let (prefix, start) = prefix.rsplit_once(',')?;
-        (prefix, start, Some(last))
-    };
-    start.parse::<u64>().ok()?;
-    let (socket, pid) = prefix.rsplit_once(',')?;
-    (!socket.is_empty()).then_some((socket, pid.parse().ok()?, start, boot))
-}
-
-/// The socket a server identity names, across the server's lifetimes.
-pub fn server_namespace(server: &str) -> &str {
-    server_parts(server).map_or(server, |(socket, ..)| socket)
 }
 
 #[cfg(test)]

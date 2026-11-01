@@ -29,6 +29,8 @@ pub struct Config {
     pub schedules: Schedules,
     pub(crate) harnesses: crate::harnesses::Settings,
     pub(crate) launch: crate::terminal::Settings,
+    /// The shortcuts each terminal and multiplexer binds; see `muxscope keys`.
+    pub(crate) global_keys: muxscope_host::keys::GlobalKeys,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
@@ -248,6 +250,7 @@ impl Default for Config {
             schedules: Schedules::default(),
             harnesses: crate::harnesses::Settings::default(),
             launch: crate::terminal::Settings::default(),
+            global_keys: muxscope_host::keys::GlobalKeys::default(),
         }
     }
 }

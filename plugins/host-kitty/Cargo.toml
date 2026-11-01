@@ -1,0 +1,22 @@
+[package]
+name = "muxscope-host-kitty"
+version = "0.1.0"
+edition = "2024"
+description = "Kitty as a Muxscope host"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "muxscope-host-kitty"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+muxscope-host = { path = "../../crates/host" }
+muxscope-protocol = { path = "../../crates/protocol" }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -74,6 +74,24 @@ pub fn muxscope() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("muxscope"))
 }
 
+/// Open an agent through its own host, with no tmux client to choose.
+pub fn agent_anywhere(socket: &Path, pane: &str) -> Result<()> {
+    let output = Command::new(muxscope())
+        .arg("--socket")
+        .arg(socket)
+        .args(["agent-focus", pane])
+        .output()
+        .context("Could not run muxscope")?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .trim_start_matches("Error: ")
+    );
+    Ok(())
+}
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 /// Open an agent in the tmux client used most recently: that client switches
 /// to the agent's pane, through `muxscope agent-focus`. The client's process

@@ -14,6 +14,8 @@ use std::{
 pub struct Settings {
     /// The terminal argv; the agent command is appended and `{cwd}` is replaced.
     pub terminal: Vec<String>,
+    /// The host a launch goes to when nothing says where: `tmux`, `kitty`, ...
+    pub host: String,
 }
 
 static CONFIGURATION: OnceLock<Settings> = OnceLock::new();
@@ -37,6 +39,14 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
         "launch.terminal must be a nonempty argv without NUL bytes"
     );
     Ok(())
+}
+
+/// The host launches go to when nothing says where.
+pub(crate) fn default_host() -> &'static str {
+    match settings().host.as_str() {
+        "" => muxscope_host::TMUX,
+        host => host,
+    }
 }
 
 /// Whether agents can start outside tmux.
@@ -105,10 +115,17 @@ mod tests {
         validate(&Settings::default()).unwrap();
         validate(&Settings {
             terminal: vec!["kitty".into(), "--detach".into()],
+            ..Settings::default()
         })
         .unwrap();
         for terminal in [vec![String::new()], vec!["kitty".into(), "a\0b".into()]] {
-            assert!(validate(&Settings { terminal }).is_err());
+            assert!(
+                validate(&Settings {
+                    terminal,
+                    ..Settings::default()
+                })
+                .is_err()
+            );
         }
     }
 }
