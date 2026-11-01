@@ -12,7 +12,7 @@
 | New agents | The host launched from, else `[launch] host` |
 | Chooser key in a terminal showing a multiplexer | The terminal's floating popup; Enter drives that window's multiplexer client |
 | A project in Kitty | One Kitty session per project, with an owned Agents tab |
-| Chooser surface in Kitty | `kitten panel` popup; overlay where panels do not work; never a temporary tab |
+| Chooser surface in Kitty | `kitten panel` popup, in Kitty alone and with tmux; overlay where panels do not work; never a temporary tab |
 | Order | Kitty first, tmux last |
 
 ## Keys
@@ -65,6 +65,24 @@ Kitty 0.49.2 on Hyprland, in owned background tabs, a private tmux server, and p
 - `tmux capture-pane` takes about 1.6 ms, `kitten @ get-text` about 12 ms, and `kitten @ ls` about 27 ms, so the plugin holds a socket open.
 
 Open: typing into a focused popup, which the spike could not test without taking the owner's focus. `launch --type=os-panel` rejects `--override`, so a tab bar costs a row; start the popup as `plugins/hud-kitty` does, with `kitten panel -o tab_bar_style=hidden`.
+
+## Status
+
+Phases 1 to 6 are built. `tests/kitty_host.py` runs Kitty alone and with tmux on an owned
+hidden Kitty and tmux server. As built, `muxscope-host-tmux` is started on demand by the
+process that needs it rather than by the worker, so nothing needs a worker to reach tmux.
+
+Not done:
+
+- Wire and state names such as `tmux_session_id`, `list_tmux_sessions`, `tmux_session`, and
+  `--tmux-session` keep their names. Renaming them breaks saved schedules and history and
+  every app build at once, needs the iOS app run on a simulator, and changes no behaviour.
+- Typing into the floating panel has not run: testing it takes the owner's focus. Its
+  overlay fallback is tested.
+- Restoring an exited Kitty agent has no end-to-end test.
+- `muxscope-hud-kitty` and `muxscope-tabs` still read tmux directly, so they need it;
+  `[plugins.hud]` and `tab_labels` serve Kitty.
+- Previous-agent recency is per host, not merged, since tmux records no times.
 
 ## Phases
 

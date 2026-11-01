@@ -183,11 +183,15 @@ muxscope notify start   # the worker everything talks to
 hooks up each provider it finds without touching your other settings. Restart any agents
 that are already running.
 
-**Open the chooser** by running `muxscope`. For the Alt+s and Alt+w shortcuts, add this to
-your tmux config:
+**Open the chooser** by running `muxscope`. For Alt+s and the other shortcuts, see
+[Terminals](docs/terminals.md): tmux, Kitty, or both together. With tmux:
+
+```sh
+muxscope keys tmux > ~/.config/tmux/muxscope.conf
+```
 
 ```tmux
-source-file ~/path/to/muxscope/integrations/tmux.conf
+source-file ~/.config/tmux/muxscope.conf
 ```
 
 **Connect your phone or browser** by publishing the app port privately and pairing a
@@ -284,7 +288,7 @@ There is no App Store build of the iPhone app yet;
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and
 Claude Code, omp, and OpenCode take prompts natively. tmux adds pane navigation, live
 terminal previews, and managed agents, and Codex, Gemini, and Aider need it for remote
-prompts. [Without tmux](docs/chooser.md#without-tmux)
+prompts. [Without a host](docs/chooser.md#without-a-host)
 
 **What leaves my machine?**
 Nothing, until you turn something on. Telegram and Discord see what those chats show, a

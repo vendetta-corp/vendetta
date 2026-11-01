@@ -34,10 +34,28 @@ keep_finished = 20
 # Native tokens are literal; omitted args/env use defaults, []/{} remove injections.
 # Restart notification/scheduler workers and reconnect MCP after changes.
 # [launch]
-# Start agents outside tmux in a new window of this terminal: the chooser's `n` when
-# it runs outside tmux, and MCP create_agent with placement = "terminal". The agent
-# command is appended and {cwd} becomes its directory.
+# The terminal host for launches with no place to follow: schedules, messaging, and
+# the Master. "tmux" by default, or "kitty" with [plugins.host-kitty]. See docs/terminals.md.
+# host = "tmux"
+# Start agents outside every host in a new window of this terminal: the chooser's `n`
+# when it runs outside them, and MCP create_agent with placement = "terminal". The
+# agent command is appended and {cwd} becomes its directory.
 # terminal = ["kitty", "--detach", "--directory", "{cwd}"]
+
+# [global_keys]
+# The shortcuts `muxscope keys tmux` and `muxscope keys kitty` bind. Empty leaves one unbound.
+# chooser = "alt+s"
+# history = "alt+d"
+# overview = "alt+w"
+# master = "alt+shift+a"
+# previous = "alt+shift+d"
+# agents = "alt+a"
+
+# [plugins.host-kitty]
+# Kitty as a terminal host. See docs/terminals.md.
+# tab_labels = false   # title tabs after the agents in them
+# popup = "auto"       # the chooser as a floating "panel", or an "overlay"
+# sockets = []         # Kitty's sockets; empty finds them on Linux
 
 [harnesses]
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,

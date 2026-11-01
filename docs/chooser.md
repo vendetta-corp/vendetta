@@ -4,9 +4,9 @@
 
 ## Using the chooser
 
-Press **Alt+s**, or run `muxscope` in any terminal. Agents outside tmux are listed
-too (see [Without tmux](#without-tmux)). Use `--socket PATH` for a tmux server other
-than tmux's default.
+Press **Alt+s** ([set it up](terminals.md)), or run `muxscope` in any terminal. Agents
+outside every host are listed too (see [Without a host](#without-a-host)). Use
+`--socket PATH` for a tmux server other than tmux's default.
 
 The default view lists agents grouped by project, with projects expanded to tabs.
 The project you opened it from is selected, and it stays listed even when it has no
@@ -52,7 +52,7 @@ stay live and searchable. `?` shows the legend.
 | ! | Only agents that need you |
 | e | Hide or show exited conversations in the tree and history; remembered |
 | g | Switch focus between the tree and history |
-| n / N | New agent / new ordinary tmux session |
+| n / N | New agent / new ordinary session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
 | w, Alt+w | [Overview](overview.md#overview) |
@@ -66,7 +66,7 @@ stay live and searchable. `?` shows the legend.
 | S | Stop the selected or tagged agents; conversations stay restorable, and an agent with an open question or approval is left running |
 | R | Rename the selected agent (an exited row, or a tab or pane showing one agent) for every client, or a session, tab, or pane title, starting from its current name; an agent saved with an empty name gets its own title back |
 | Ctrl+u | Clear the text being typed: search, rename, or a form field |
-| b | Open tmux's native chooser |
+| b | Open the terminal's own chooser |
 | Alt+Shift+A | Select the Master agent |
 | ? | Help |
 | q, Ctrl+c | Quit |
@@ -91,11 +91,12 @@ history, search, and help, and Shift+Enter still types into a terminal, on the w
 screen. It works down to 20×6. See `[compact]` in
 [configuration](configuration.md).
 
-## Without tmux
+## Without a host
 
-Muxscope finds agents running in any terminal, not only in tmux. Agents outside
-tmux are listed under their git project (or their directory), in the tree and in
-the history, next to that project's tmux session if it has one.
+[tmux and Kitty](terminals.md) are hosts: Muxscope reads, types into, and launches in
+their panes. It still finds agents running in any other terminal, and lists them under
+their git project (or their directory), in the tree and in the history, next to that
+project's session if it has one.
 
 - **Enter** raises the agent's terminal window on Hyprland.
 - The preview shows its details instead of the screen.
@@ -103,7 +104,7 @@ the history, next to that project's tmux session if it has one.
   and OpenCode, Claude's slash commands, and stopping work as in tmux.
 - Prompts to Codex, Gemini, and Aider, other providers' slash commands, and
   interrupting those agents type into the terminal, and `read_agent` captures it, so
-  they need tmux.
+  they need a host.
 - An agent inside a tmux server other than Muxscope's stays unlisted.
 
 To start new agents in a terminal window, set the terminal command. The agent's
@@ -114,9 +115,10 @@ command is appended, and `{cwd}` becomes its directory:
 terminal = ["kitty", "--detach", "--directory", "{cwd}"]
 ```
 
-When the chooser itself runs outside tmux, **`n`** then opens a new window of that
+When the chooser itself runs outside every host, **`n`** then opens a new window of that
 terminal. MCP `create_agent` does the same with `"placement": "terminal"`.
-Schedules, Telegram, Discord, and the Master still start agents in tmux.
+Schedules, Telegram, Discord, and the Master start agents in the host `[launch] host`
+names, tmux by default.
 
 ## Activity history
 

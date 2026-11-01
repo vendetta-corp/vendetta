@@ -206,6 +206,24 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     wait_for(lambda: b'through-the-preview' in log.read_bytes()[len(before):], 'Preview typing did not reach the agent')
     kitty.run('send-text', '--match', f'id:{chooser}', r'\x1bq')
     time.sleep(.3)
+    # Close asks first, listing what goes, then closes that exact Kitty window.
+    second_window = int(second['pane'].split('_')[1])
+    def previewing_second():
+        # A pane's row, not its tab's, which shows the same preview and closes more.
+        selected = next((line for line in kitty.text(chooser).splitlines() if '›' in line), '')
+        if f"Preview · {second['pane']}" in kitty.text(chooser) and '└' in selected:
+            return True
+        kitty.run('send-key', '--match', f'id:{chooser}', 'down')
+        time.sleep(.2)
+        return False
+    second_pid = next(item['pid'] for item in kitty.windows() if item['id'] == second_window)
+    wait_for(previewing_second, 'The chooser never reached the second agent')
+    kitty.run('send-text', '--match', f'id:{chooser}', 'x')
+    wait_for(lambda: 'Close' in kitty.text(chooser), 'No close confirmation')
+    kitty.run('send-text', '--match', f'id:{chooser}', r'\r')
+    wait_for(lambda: all(item['id'] != second_window for item in kitty.windows()), 'x did not close the Kitty window')
+    assert any(item['id'] == window for item in kitty.windows()), 'x closed another agent'
+    print('PASS the chooser closes exactly the confirmed Kitty window')
     kitty.run('send-text', '--match', f'id:{chooser}', 'q')
     wait_for(lambda: all(item['id'] != chooser for item in kitty.windows()), 'Chooser did not quit on its key')
     print('PASS the chooser lists Kitty agents and quits on its key')

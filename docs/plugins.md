@@ -13,6 +13,7 @@ plugin can ask but never decide.
 | `messaging` | Telegram, Discord, and the endpoint the iPhone and web apps connect to | `[plugins.messaging]` and a `telegram`, `discord`, or `app` table | [Messaging](messaging.md), [apps](apps.md) |
 | `hud` | Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Muxscope app | `[plugins.hud]` | [Desktop HUD](hud.md#desktop-hud) |
 | `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `muxscope hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
+| `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
 | `tabs` | Agent titles and status icons in tmux tabs | `[plugins.tabs]`, then `muxscope tabs start` | [Tab labels](hud.md#agent-titles-in-tmux-tabs) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]` and a shortcut that runs `muxscope-dictation toggle` | [Dictation](voice.md#dictation) |
 
@@ -309,3 +310,36 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 4. Have its config reject unknown keys while accepting `command` and `enabled`, as
    [the tabs plugin's](../plugins/tabs/src/config.rs) does.
 5. Test it on owned state, and add it to this page and `config.example.toml`.
+
+## Writing a host
+
+A host gives Muxscope a terminal or multiplexer: it lists panes, reads and types into
+them, launches in them, and shows them. Name the program `muxscope-host-NAME` and put it
+beside `muxscope`.
+
+A host is a plugin that serves a Unix socket at
+`$XDG_RUNTIME_DIR/muxscope/hosts/<control socket's name>/NAME.sock`, mode 0600 in a 0700
+directory, with one JSON line per request and per response:
+
+```json
+{"method":"screen","params":{"pane":{"server":"NAME:...","target":"s:w.p"},"viewer_tty":null}}
+{"ok":{"text":"...","width":80,"height":24,"cursor_x":0,"cursor_y":0,"cursor_visible":true}}
+{"error":"That terminal has closed"}
+```
+
+`Backend` in [crates/host](../crates/host/src/lib.rs) lists every method; `Request` in
+`rpc.rs` is its wire form, and `{"method":"hello"}` answers `{kind, persistent}`. Rust hosts
+implement `Backend` and call `muxscope_host::rpc::serve`.
+
+The rules:
+
+- Server identities are `NAME:ADDRESS,PID,START,BOOT`, and a viewport's ID starts with
+  `NAME:` too. Muxscope routes on that prefix.
+- A location of an ended lifetime is refused, never reinterpreted.
+- `input` types only if the pane's root process is still the pinned pid and start time,
+  checked where nothing can replace it before the write.
+- `current_viewport` and `current_pane` find a process from its ancestry or environment. A
+  viewport's `pid` is what places it inside another host's window, so a host never needs to
+  know any other.
+- `keys` as a subcommand prints the bindings for `muxscope keys NAME`. Its table is
+  `[global_keys]`; forward a key only to a connection to another machine or to an open chooser.

@@ -4,7 +4,7 @@ Agents started by Muxscope run in native panes inside one pinned **Agents** tab
 (window 0) per project, on your normal tmux server. Agents you start by hand stay
 where they are. Launches made through the chooser, MCP, schedules, Telegram, and
 the Master all use the same launcher, unless you ask for a
-[terminal window](chooser.md#without-tmux) instead.
+[terminal window](chooser.md#without-a-host) instead.
 
 - **`n`** opens a form seeded with the selected project and directory, and the
   `[harnesses] default` provider. You can pick an omp or Claude capability profile.
