@@ -30,13 +30,19 @@ pub(crate) fn focus_agent(hosts: &Hosts, viewport: Option<&str>, pane: &str) -> 
 /// Open the most recently focused live agent other than the viewport's pane.
 pub(crate) fn focus_previous_agent(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
     let viewport = hosts.current_viewport(viewport)?;
-    let current = hosts
-        .viewports()
-        .into_iter()
-        .find(|candidate| Some(&candidate.id) == viewport.as_ref())
-        .map(|viewport| viewport.pane)
+    let shown = viewport
+        .as_deref()
+        .and_then(|viewport| hosts.innermost(viewport));
+    let current = shown
+        .as_ref()
+        .map(|viewport| viewport.pane.clone())
         .unwrap_or_default();
-    let recent = hosts.recent_panes().join(" ");
+    // The history of the host the owner looks through comes first; hosts keep
+    // their own, and only each one's order is known.
+    let kind = shown
+        .as_ref()
+        .and_then(|viewport| muxscope_host::server_kind(&viewport.id));
+    let recent = hosts.recent_panes(kind).join(" ");
     let mut panes = hosts.panes()?;
     crate::codex::Monitor::default().refresh(&mut panes);
     match previous_agent(&panes, &recent, &current) {

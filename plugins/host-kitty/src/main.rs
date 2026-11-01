@@ -3,6 +3,7 @@
 //! prints the bindings that make Kitty handle Muxscope's shortcuts.
 mod discover;
 mod host;
+mod labels;
 mod rc;
 mod tree;
 
@@ -46,6 +47,8 @@ struct Settings {
     sockets: Vec<String>,
     /// `auto`, `panel`, or `overlay`.
     popup: Option<String>,
+    /// Title tabs after the agents running in them.
+    tab_labels: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -99,12 +102,15 @@ fn run() -> Result<()> {
     }
     let kitten = write_kitten()?;
     let settings = config.plugins.kitty;
-    let backend = host::Kitty::new(
+    let backend = Arc::new(host::Kitty::new(
         settings.sockets,
         settings.popup.unwrap_or_else(|| "auto".into()),
         kitten,
-    );
-    let socket = muxscope_host::rpc::serve(Arc::new(backend))?;
+    ));
+    let socket = muxscope_host::rpc::serve(backend.clone())?;
+    if settings.tab_labels {
+        labels::watch(backend)?;
+    }
     // The worker holds the other end of stdin; end of file means it is gone.
     let _ = std::io::stdin().read_to_end(&mut Vec::new());
     let _ = fs::remove_file(socket);

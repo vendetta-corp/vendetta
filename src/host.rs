@@ -444,9 +444,12 @@ impl Hosts {
         Ok(None)
     }
 
-    /// Pane IDs the owner focused, newest first, across hosts.
-    pub(crate) fn recent_panes(&self) -> Vec<String> {
-        self.backends()
+    /// Pane IDs the owner focused, newest first within each host, with the
+    /// `first` kind's ahead of the others.
+    pub(crate) fn recent_panes(&self, first: Option<&str>) -> Vec<String> {
+        let mut backends = self.backends();
+        backends.sort_by_key(|backend| Some(backend.kind().as_str()) != first);
+        backends
             .iter()
             .filter_map(|backend| backend.recent_panes().ok())
             .flatten()

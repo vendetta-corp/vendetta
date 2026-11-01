@@ -35,7 +35,8 @@ pub(crate) const HUD_KITTY: &str = "hud-kitty";
 pub(crate) const TABS: &str = "tabs";
 const DICTATION: &str = "dictation";
 const HUD: &str = "hud";
-const BUILTIN: [&str; 5] = [MESSAGING, HUD_KITTY, TABS, DICTATION, HUD];
+const HOST_KITTY: &str = "host-kitty";
+const BUILTIN: [&str; 6] = [MESSAGING, HUD_KITTY, TABS, DICTATION, HUD, HOST_KITTY];
 
 #[derive(Clone, Deserialize)]
 pub struct Plugin {

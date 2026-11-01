@@ -144,10 +144,14 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     first = wait_for(lambda: next((a for a in agent_list() if a['pane'] == created['pane']), None), 'Agent not listed')
     assert first['project'] == 'site' and first['provider'] == 'codex', first
     second = rpc.call('create_agent', {'provider': 'codex', 'project': 'site', 'cwd': str(project), 'host': 'kitty'})
-    agents_tabs = [tab for tab in kitty.tabs() if tab['title'] == 'Agents']
+    agents_tabs = [tab for tab in kitty.tabs()
+                   if any(window['user_vars'].get('muxscope_project') == 'site' for window in tab['windows'])]
     assert len(agents_tabs) == 1 and len(agents_tabs[0]['windows']) == 2, agents_tabs
     assert all(window['user_vars'].get('muxscope_project') == 'site' for window in agents_tabs[0]['windows'])
     print('PASS launches share one owned Agents tab of the project')
+
+    wait_for(lambda: any('codex' in tab['title'] for tab in kitty.tabs()), 'The Agents tab got no label')
+    print('PASS tab_labels titles a tab after the agents in it')
 
     window = int(first['pane'].split('_')[1])
     wait_for(lambda: 'FIXTURE READY' in kitty.text(window), 'Fixture never drew')
@@ -275,6 +279,17 @@ def bindings(env, socket, config):
         assert f' {action} auto ' in table, table
     assert 'map --allow-fallback=shifted,ascii alt+shift+a kitten ' in table, table
     assert 'allow_remote_control socket-only' in table, table
+    # Kitty itself reads every line as what it says.
+    conf = Path(config).with_name('generated-kitty.conf')
+    conf.write_text(table)
+    reader = ('import sys; from kitty.config import load_config; options = load_config(sys.argv[-1]); '
+              'print(options.allow_remote_control, options.listen_on); '
+              'print(*[d.definition for ds in options.keyboard_modes[""].keymap.values() for d in ds], sep="\\n")')
+    parsed = subprocess.run(['kitty', '+runpy', reader, str(conf)], env=env, capture_output=True, text=True, timeout=30)
+    assert parsed.returncode == 0 and 'socket-only' in parsed.stdout, (parsed.stdout[-1000:], parsed.stderr)
+    for action in ('chooser', 'history', 'overview', 'master', 'previous', 'agents'):
+        assert f' route ' in parsed.stdout and f' {action} auto ' in parsed.stdout, (parsed.stdout[-1500:], parsed.stderr)
+    assert 'Ignoring invalid' not in parsed.stderr, parsed.stderr
     table = muxscope(env, socket, config, 'keys', 'tmux').stdout
     for binding in ('-n M-s ', '-n M-d ', '-n M-w ', '-n M-A ', '-n M-D ', '-n M-a '):
         assert binding in table, table
@@ -378,7 +393,7 @@ def main():
             f'[master]\nsocket = {json.dumps(socket)}\n'
             '[launch]\nhost = "kitty"\n'
             f'[plugins.host-kitty]\ncommand = [{json.dumps(str(HOST_PLUGIN))}]\n'
-            f'sockets = ["unix:{kitty.socket}"]\n')
+            f'sockets = ["unix:{kitty.socket}"]\ntab_labels = true\n')
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
                 path = host_socket(env)
