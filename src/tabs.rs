@@ -16,7 +16,10 @@ pub enum Command {
     Stop,
 }
 
-pub fn command(tmux: Tmux, path: Option<PathBuf>, command: Command) -> Result<()> {
+pub fn command(socket: &std::path::Path, path: Option<PathBuf>, command: Command) -> Result<()> {
+    let tmux = Tmux {
+        socket: socket.to_path_buf(),
+    };
     match command {
         Command::Stop => {
             tmux.call(&["set-option", "-g", ENABLED, "0"])?;

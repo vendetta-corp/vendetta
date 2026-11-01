@@ -321,7 +321,6 @@ fn absolute(path: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::Host;
 
     fn directory() -> PathBuf {
         let nonce = muxscope_protocol::process::uuid().unwrap();
@@ -511,9 +510,7 @@ mod tests {
     fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
         let dir = directory();
         let guard = Guard::at(dir.clone()).unwrap();
-        let tmux = muxscope_tmux::Tmux {
-            socket: dir.join("absent.sock"),
-        };
+        let hosts = crate::host::Hosts::new(dir.join("absent.sock"));
         let cwd = dir.to_str().unwrap();
         for (cwd, command, name) in [
             ("relative", vec!["omp"], "configured-master"),
@@ -522,7 +519,8 @@ mod tests {
             (cwd, vec!["omp"], "bad:name"),
         ] {
             assert!(
-                tmux.launch_master_command(
+                crate::host::Host::launch_master_command(
+                    &hosts,
                     &guard,
                     "configured-master",
                     cwd,
@@ -537,7 +535,8 @@ mod tests {
         guard.claim("configured-master").unwrap();
         let intent = fs::read(dir.join("intent.json")).unwrap();
         assert!(
-            tmux.launch_master_command(
+            crate::host::Host::launch_master_command(
+                &hosts,
                 &guard,
                 "configured-master",
                 cwd,
@@ -551,7 +550,7 @@ mod tests {
             .contains("already attempted")
         );
         assert_eq!(fs::read(dir.join("intent.json")).unwrap(), intent);
-        assert!(!tmux.socket.exists());
+        assert!(!dir.join("absent.sock").exists());
         assert!(!dir.join("receipt.json").exists());
         drop(guard);
         fs::remove_dir_all(dir).unwrap();

@@ -1,5 +1,5 @@
 //! Typed input pinned to one pane's exact process.
-use crate::{Pane, TerminalRef, Tmux};
+use crate::{TerminalRef, Tmux};
 use anyhow::{Result, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::process::process_start;
@@ -17,35 +17,20 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn new<A>(pane: &Pane<A>) -> Result<Self> {
-        let start = process_start(pane.pid);
-        ensure!(
-            !pane.dead && !start.is_empty(),
-            "The preview pane has closed."
-        );
-        ensure!(
-            pane.id
-                .strip_prefix('%')
-                .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit())),
-            "Invalid preview pane"
-        );
+    pub fn new(pin: &muxscope_host::Pin) -> Result<Self> {
+        ensure!(!pin.start.is_empty(), "The preview pane has closed.");
+        let pane = pin.location.pane().unwrap_or(&pin.location.target);
+        ensure!(crate::exact_id(pane, '%'), "Invalid preview pane");
         Ok(Self {
-            pane: pane.id.clone(),
-            location: pane.location(),
-            pid: pane.pid,
-            start,
+            pane: pane.to_owned(),
+            location: pin.location.clone(),
+            pid: pin.pid,
+            start: pin.start.clone(),
         })
     }
 
-    pub fn matches<A>(&self, pane: &Pane<A>) -> bool {
-        pane.server == self.location.server
-            && pane.id == self.pane
-            && pane.pid == self.pid
-            && !pane.dead
-    }
-
     fn guarded(&self, _tmux: &Tmux, command: &str) -> Result<()> {
-        let tmux = self.location.tmux()?;
+        let tmux = Tmux::at(&self.location)?;
         ensure!(
             process_start(self.pid) == self.start,
             "The preview pane closed or restarted."
@@ -101,7 +86,7 @@ impl Target {
     }
 
     fn paste_input(&self, _tmux: &Tmux, text: &str, submit: bool) -> Result<()> {
-        let tmux = self.location.tmux()?;
+        let tmux = Tmux::at(&self.location)?;
         let bracketed = if submit {
             let flag = tmux.call(&[
                 "display-message",
@@ -181,7 +166,7 @@ impl Target {
     }
 }
 
-fn encode(key: KeyEvent) -> Option<String> {
+pub(crate) fn encode(key: KeyEvent) -> Option<String> {
     let mut modifiers = key.modifiers;
     if modifiers.intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
         return None;

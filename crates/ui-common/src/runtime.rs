@@ -1,4 +1,4 @@
-use crate::{process::server_identity, tmux::Tmux};
+use crate::tmux::Tmux;
 use anyhow::Result;
 use std::{
     fs,
@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
 };
 
-/// A private per-server-lifetime file under the runtime directory, shared by
+/// A private file under the runtime directory, shared by
 /// the chooser, the HUD, and the tab labels.
 pub fn runtime_file(tmux: &Tmux, extension: &str) -> Result<PathBuf> {
     let base = muxscope_protocol::runtime_directory().unwrap_or_else(|| {
@@ -22,11 +22,9 @@ pub fn runtime_file(tmux: &Tmux, extension: &str) -> Result<PathBuf> {
         .recursive(true)
         .mode(0o700)
         .create(&dir)?;
-    let server = server_identity(
-        tmux.call(&["display-message", "-p", "#{socket_path},#{pid}"])?
-            .trim(),
-    );
+    // The socket, not the server's lifetime: these files serve a user's hosts
+    // whether or not a tmux server runs.
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    server.hash(&mut hash);
+    tmux.socket.hash(&mut hash);
     Ok(dir.join(format!("{:016x}.{extension}", hash.finish())))
 }

@@ -285,11 +285,11 @@ fn main() -> Result<()> {
     if let Some(Action::Notify { command }) = cli.command {
         return notifications::command(cli.config, command);
     }
-    let tmux = muxscope_tmux::Tmux::new(cli.socket)?;
+    let hosts = host::open(cli.socket)?;
     match cli.command {
         // Chooser options before `popup` count too.
         Some(Action::Popup { focus, overview }) => navigation::popup(
-            &tmux,
+            &hosts,
             cli.client.as_deref().context("popup requires --client")?,
             cli.config.as_deref(),
             focus.or(cli.focus),
@@ -297,28 +297,29 @@ fn main() -> Result<()> {
         ),
         Some(Action::Snapshot) => {
             let mut monitor = codex::Monitor::default();
-            let mut panes = tmux.panes()?;
+            let mut panes = host::Host::panes(hosts.as_ref())?;
             monitor.refresh(&mut panes);
             println!("{}", serde_json::to_string_pretty(&panes)?);
             Ok(())
         }
-        Some(Action::Mcp) => mcp::run(tmux),
+        Some(Action::Mcp) => mcp::run(hosts),
         Some(Action::MasterFocus) => {
-            let client = tmux.navigation_client(cli.client.as_deref())?;
+            let client = hosts.current_viewport(cli.client.as_deref())?;
             if let Some(client) = client.as_deref()
-                && visibility::forward_master(&tmux, client)?
+                && visibility::forward_master(&hosts, client)?
             {
                 return Ok(());
             }
-            navigation::focus_master(&tmux, client.as_deref(), &config.master.project)
+            navigation::focus_master(&hosts, client.as_deref(), &config.master.project)
         }
-        Some(Action::LastAgent) => navigation::focus_previous_agent(&tmux, cli.client.as_deref()),
+        Some(Action::LastAgent) => navigation::focus_previous_agent(&hosts, cli.client.as_deref()),
         Some(Action::AgentFocus { pane }) => {
-            navigation::focus_agent(&tmux, cli.client.as_deref(), &pane)
+            navigation::focus_agent(&hosts, cli.client.as_deref(), &pane)
         }
         Some(Action::MasterStart) => {
             anyhow::ensure!(
-                master_start::project(&tmux.socket)? == Some(config.master.project.as_str()),
+                master_start::project(host::Host::socket(hosts.as_ref()))?
+                    == Some(config.master.project.as_str()),
                 "Master startup requires the configured master socket"
             );
             let start = config
@@ -326,7 +327,7 @@ fn main() -> Result<()> {
                 .start
                 .as_ref()
                 .context("Configure master.start before starting the Master")?;
-            let receipt = mcp_control::Control::new(host::at(&tmux.socket)).call(
+            let receipt = mcp_control::Control::new(hosts.clone()).call(
                 "start_master",
                 serde_json::json!({
                     "project":config.master.project,
@@ -337,14 +338,18 @@ fn main() -> Result<()> {
             println!("{}", receipt);
             Ok(())
         }
-        Some(Action::HudKitty { command }) => hud_kitty::command(tmux, cli.config, command),
-        Some(Action::Tabs { command }) => tabs::command(tmux, cli.config, command),
+        Some(Action::HudKitty { command }) => {
+            hud_kitty::command(host::Host::socket(hosts.as_ref()), cli.config, command)
+        }
+        Some(Action::Tabs { command }) => {
+            tabs::command(host::Host::socket(hosts.as_ref()), cli.config, command)
+        }
         _ => {
             let mut config = config;
             if let Some(focus) = cli.focus {
                 config.focus = focus;
             }
-            ui::run(tmux, cli.client, config, cli.overview)
+            ui::run((*hosts).clone(), cli.client, config, cli.overview)
         }
     }
 }

@@ -103,7 +103,7 @@ struct CanvasParts {
 }
 
 pub struct Control {
-    host: Arc<dyn Host>,
+    host: Arc<crate::host::Hosts>,
     monitor: Monitor,
     /// Agents of the last snapshot that no pane holds.
     unplaced: Vec<Discovered>,
@@ -403,7 +403,7 @@ struct ScheduleHistory {
 }
 
 impl Control {
-    pub fn new(host: Arc<dyn Host>) -> Self {
+    pub(crate) fn new(host: Arc<crate::host::Hosts>) -> Self {
         let namespace = format!(
             "{}-{}",
             std::process::id(),
@@ -866,7 +866,7 @@ impl Control {
         ensure!(
             processes
                 .get(&agent.pid)
-                .is_some_and(|(_, name)| !muxscope_tmux::is_shell(name)),
+                .is_some_and(|(_, name)| !crate::host::is_shell(name)),
             "Agent has exited into a shell"
         );
         let mut parent = std::process::id();
@@ -1874,12 +1874,9 @@ impl Control {
             "delete_selection" => {
                 self.require_owner(name)?;
                 let args: DeleteSelection = serde_json::from_value(arguments)?;
-                let tmux = muxscope_tmux::Tmux {
-                    socket: self.host.socket().to_path_buf(),
-                };
                 crate::deletion::Deletion::carry_out(
                     &args.plan,
-                    &tmux,
+                    &self.host,
                     self.peer.unwrap_or_else(std::process::id),
                 )?;
                 Ok(json!({}))
@@ -1895,10 +1892,8 @@ impl Control {
                     .context("Unknown history handle; call list_history first")?
                     .clone();
                 let entry = self.exited_history(&listed)?;
-                let tmux = muxscope_tmux::Tmux {
-                    socket: self.host.socket().to_path_buf(),
-                };
-                let plan = crate::deletion::Deletion::exited(&tmux.server_key()?, entry.clone())?;
+                let plan =
+                    crate::deletion::Deletion::exited(&self.host.server_key()?, entry.clone())?;
                 let topics: Vec<_> = plan.entries[0]
                     .1
                     .iter()
@@ -1925,17 +1920,14 @@ impl Control {
                     "A history deletion deletes one exited conversation"
                 );
                 let entry = self.exited_history(&args.plan.entries[0].0)?;
-                let tmux = muxscope_tmux::Tmux {
-                    socket: self.host.socket().to_path_buf(),
-                };
-                let fresh = crate::deletion::Deletion::exited(&tmux.server_key()?, entry)?;
+                let fresh = crate::deletion::Deletion::exited(&self.host.server_key()?, entry)?;
                 ensure!(
                     serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
                     "This conversation or its chats changed; review the deletion again"
                 );
                 crate::deletion::Deletion::carry_out(
                     &fresh,
-                    &tmux,
+                    &self.host,
                     self.peer.unwrap_or_else(std::process::id),
                 )?;
                 Ok(json!({}))

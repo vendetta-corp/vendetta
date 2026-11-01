@@ -255,7 +255,7 @@ pub fn directory() -> PathBuf {
     crate::hooks::directory().join("history")
 }
 
-pub(crate) use muxscope_tmux::{server_identity, server_namespace, server_parts};
+pub(crate) use muxscope_tmux::{server_namespace, server_parts};
 
 pub fn record_hook(signal: &HookState) -> Result<()> {
     if boot_id().is_empty() {
@@ -1295,7 +1295,7 @@ mod tests {
 
     fn entry() -> Entry {
         Entry {
-            server: server_identity(&format!("/tmp/socket,{}", std::process::id())),
+            server: muxscope_tmux::server_identity(&format!("/tmp/socket,{}", std::process::id())),
             boot: boot_id().into(),
             managed: false,
             pane: "%4".into(),

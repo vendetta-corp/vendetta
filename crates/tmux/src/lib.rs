@@ -4,117 +4,23 @@
 //! nothing about agents; a pane carries whatever its caller places in it.
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::process::process_start;
-use serde::{Deserialize, Serialize};
-use std::{
-    borrow::Cow,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{borrow::Cow, path::PathBuf, process::Command};
 
+mod backend;
 pub mod input;
 mod managed;
 
 pub use managed::{WINDOW_OPTION, canonical_socket, queue};
 pub use muxscope_protocol::process::server_identity;
 
-/// One pane of the tmux tree, with whatever its caller places in it.
-#[derive(Clone, Debug, Serialize)]
-pub struct Pane<A = ()> {
-    pub server: String,
-    pub session: String,
-    pub session_name: String,
-    pub managed_project: Option<String>,
-    pub attached: bool,
-    pub activity: u64,
-    pub window: String,
-    pub window_index: u32,
-    pub window_name: String,
-    pub window_active: bool,
-    pub id: String,
-    pub index: u32,
-    pub active: bool,
-    pub pid: u32,
-    pub command: String,
-    pub title: String,
-    pub cwd: String,
-    pub dead: bool,
-    pub agents: Vec<A>,
-}
-
-pub fn is_shell(command: &str) -> bool {
-    matches!(
-        command
-            .rsplit('/')
-            .next()
-            .unwrap_or(command)
-            .trim_start_matches('-'),
-        "sh" | "bash" | "dash" | "zsh" | "fish" | "ksh" | "mksh" | "tcsh" | "csh" | "nu"
-    )
-}
-
-impl<A> Pane<A> {
-    pub fn location(&self) -> TerminalRef {
-        TerminalRef::new(
-            self.server.clone(),
-            format!("{}:{}.{}", self.session, self.window, self.id),
-        )
-    }
-
-    pub fn tmux(&self) -> Result<Tmux> {
-        self.location().tmux()
-    }
-
-    /// The real tmux project session is authoritative, including after renames.
-    pub fn project(&self) -> &str {
-        &self.session_name
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct TerminalRef {
-    pub server: String,
-    pub target: String,
-}
-
-impl TerminalRef {
-    pub fn new(server: String, target: String) -> Self {
-        Self { server, target }
-    }
-
-    pub fn tmux(&self) -> Result<Tmux> {
-        let (socket, _, start, boot) =
-            server_parts(&self.server).context("Missing exact physical server identity")?;
-        ensure!(
-            !start.is_empty() && boot.is_some(),
-            "Incomplete physical server lifetime"
-        );
-        let tmux = Tmux {
-            socket: PathBuf::from(socket),
-        };
-        ensure!(
-            tmux.server_running()? && tmux.server_key()? == self.server,
-            "Physical terminal server changed"
-        );
-        Ok(tmux)
-    }
-}
+pub use muxscope_host::{
+    LaunchDestination, LaunchReceipt, Pane, Root, Screen, Session, TerminalRef, is_shell,
+    validate_session,
+};
 
 #[derive(Clone)]
 pub struct Tmux {
     pub socket: PathBuf,
-}
-
-pub fn validate_session(name: &str, cwd: &str) -> Result<()> {
-    ensure!(
-        !name.trim().is_empty() && !name.chars().any(char::is_control) && !name.contains(':'),
-        "Enter a session name without colons or control characters"
-    );
-    ensure!(
-        Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control),
-        "Give the folder's full path, starting with /"
-    );
-    ensure!(Path::new(cwd).is_dir(), "{cwd} is not an existing folder");
-    Ok(())
 }
 
 fn literal_format_arg(value: &str) -> std::borrow::Cow<'_, str> {
@@ -129,57 +35,6 @@ fn literal_format_arg(value: &str) -> std::borrow::Cow<'_, str> {
     escaped.into()
 }
 
-pub enum LaunchDestination<'a> {
-    Existing {
-        server: &'a str,
-        session_id: &'a str,
-    },
-    New {
-        name: &'a str,
-    },
-}
-
-#[derive(Debug)]
-pub struct LaunchReceipt {
-    pub target: String,
-    pub server_key: String,
-    pub launch_token: Option<String>,
-}
-
-impl LaunchReceipt {
-    pub fn location(&self) -> TerminalRef {
-        TerminalRef::new(self.server_key.clone(), self.target.clone())
-    }
-}
-
-/// A project session.
-#[derive(Clone, Debug, Serialize)]
-pub struct Session {
-    pub id: String,
-    pub name: String,
-    pub cwd: String,
-    pub attached_clients: u32,
-    pub activity: u64,
-}
-
-/// The process a pane was started with, identified by pid and start time.
-pub struct Root {
-    pub target: String,
-    pub server: String,
-    pub pane_pid: u32,
-    pub pane_start: String,
-}
-
-/// A pane's visible screen and cursor.
-pub struct Screen {
-    pub text: String,
-    pub width: u16,
-    pub height: u16,
-    pub cursor_x: u16,
-    pub cursor_y: u16,
-    pub cursor_visible: bool,
-}
-
 /// Where a hook's process runs: its project, tab, and, when its pane's root
 /// is exactly that process, whether Muxscope launched it.
 pub struct HookPane {
@@ -189,6 +44,24 @@ pub struct HookPane {
 }
 
 impl Tmux {
+    /// The live server a location names; refused once that lifetime has ended.
+    pub fn at(location: &TerminalRef) -> Result<Self> {
+        let (socket, _, start, boot) =
+            server_parts(&location.server).context("Missing exact physical server identity")?;
+        ensure!(
+            !start.is_empty() && boot.is_some(),
+            "Incomplete physical server lifetime"
+        );
+        let tmux = Tmux {
+            socket: PathBuf::from(socket),
+        };
+        ensure!(
+            tmux.server_running()? && tmux.server_key()? == location.server,
+            "Physical terminal server changed"
+        );
+        Ok(tmux)
+    }
+
     pub fn new(socket: Option<PathBuf>) -> Result<Self> {
         // Inside tmux, the client's own server; elsewhere tmux's default,
         // which need not be running.
@@ -250,15 +123,23 @@ impl Tmux {
 
     /// A client sees all panes of an unzoomed window, or only its zoomed pane.
     /// Window IDs also cover a window linked into a different project session.
-    pub fn pane_viewers<A>(&self, pane: &Pane<A>) -> Result<String> {
-        ensure!(self.server_key()? == pane.server, "Terminal server changed");
+    pub fn pane_viewers(&self, location: &TerminalRef) -> Result<String> {
+        ensure!(
+            self.server_key()? == location.server,
+            "Terminal server changed"
+        );
+        let (_, window, pane) = muxscope_host::split_target(&location.target)?;
+        let (window, pane) = window.zip(pane).context("Invalid pane target")?;
         let clients = self.call(&[
             "list-clients",
             "-F",
             "#{client_name}\x1f#{client_activity}\x1f#{window_id}\x1f#{window_zoomed_flag}\x1f#{pane_id}",
         ])?;
-        ensure!(self.server_key()? == pane.server, "Terminal server changed");
-        viewers_in_clients(&clients, &pane.window, &pane.id)
+        ensure!(
+            self.server_key()? == location.server,
+            "Terminal server changed"
+        );
+        viewers_in_clients(&clients, window, pane)
     }
 
     pub fn panes<A>(&self) -> Result<Vec<Pane<A>>> {
@@ -355,14 +236,18 @@ impl Tmux {
         Ok(())
     }
 
-    pub fn navigation_client<'a>(&self, client: Option<&'a str>) -> Result<Option<Cow<'a, str>>> {
+    /// The client process `pid` runs under: named explicitly, or the only one
+    /// viewing the pane its environment names.
+    pub fn navigation_client<'a>(
+        &self,
+        client: Option<&'a str>,
+        pid: u32,
+    ) -> Result<Option<Cow<'a, str>>> {
         if let Some(client) = client {
             return Ok(Some(Cow::Borrowed(client)));
         }
-        let environment = match std::env::var("TMUX") {
-            Ok(environment) => environment,
-            Err(std::env::VarError::NotPresent) => return Ok(None),
-            Err(error) => return Err(error).context("Invalid originating tmux context"),
+        let Some((environment, pane)) = pane_environment(pid) else {
+            return Ok(None);
         };
         let socket = environment
             .rsplit_once(',')
@@ -373,7 +258,7 @@ impl Tmux {
             Self::new(Some(socket.into()))?.socket == self.socket,
             "Originating tmux server differs; pass --client instead of nesting an attachment"
         );
-        let pane = std::env::var("TMUX_PANE").context("Missing originating pane; pass --client")?;
+        let pane = pane.context("Missing originating pane; pass --client")?;
         ensure!(!pane.is_empty(), "Missing originating pane; pass --client");
         let clients = self.call(&["list-clients", "-F", "#{client_name}\x1f#{pane_id}"])?;
         let mut matches = clients.lines().filter_map(|line| {
@@ -390,10 +275,10 @@ impl Tmux {
         Ok(Some(Cow::Owned(client.to_owned())))
     }
 
+    /// Make `location` what `client` shows; with none, what an attaching
+    /// client will.
     pub fn open(&self, client: Option<&str>, location: &TerminalRef) -> Result<()> {
-        let client = self.navigation_client(client)?;
-        let client = client.as_deref();
-        let physical = location.tmux()?;
+        let physical = Self::at(location)?;
         let pane = physical
             .raw_panes::<()>()?
             .into_iter()
@@ -427,16 +312,9 @@ impl Tmux {
             ])?;
         }
         if client.is_some() {
-            self.jump(client, &location.target)
-        } else {
-            let status = self
-                .command()
-                .env_remove("TMUX")
-                .args(["attach-session", "-t", &location.target])
-                .status()?;
-            ensure!(status.success(), "Terminal attachment failed");
-            Ok(())
+            self.jump(client, &location.target)?;
         }
+        Ok(())
     }
 
     pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
@@ -463,65 +341,8 @@ impl Tmux {
             "Invalid new session receipt; inspect tmux before retrying"
         );
         let location = TerminalRef::new(server_identity(server), target.to_owned());
-        location.tmux()?;
+        Self::at(&location)?;
         Ok(location)
-    }
-
-    /// The session named `project`, or a new ordinary one in the directory
-    /// `cwd` gives. `server` is where the project was recorded, empty when
-    /// unknown; a project of another socket is refused.
-    pub fn open_project(
-        &self,
-        project: &str,
-        server: &str,
-        cwd: impl FnOnce() -> Result<String>,
-    ) -> Result<String> {
-        ensure!(
-            !project.is_empty() && !project.chars().any(char::is_control) && !project.contains(':'),
-            "The original project name is not a valid tmux session name"
-        );
-        let socket_and_pid = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-        let current = server_identity(socket_and_pid.trim());
-        ensure!(
-            !current.is_empty()
-                && (server.is_empty() || server_namespace(&current) == server_namespace(server)),
-            "This history belongs to a different tmux socket"
-        );
-        let sessions = self.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
-        if let Some((id, _)) = sessions
-            .lines()
-            .filter_map(|line| line.split_once('\x1f'))
-            .find(|(id, name)| exact_id(id, '$') && *name == project)
-        {
-            return Ok(id.to_owned());
-        }
-        let cwd = cwd()?;
-        ensure!(
-            !cwd.is_empty()
-                && Path::new(&cwd).is_absolute()
-                && !cwd.chars().any(char::is_control)
-                && Path::new(&cwd).is_dir(),
-            "The saved working directory is missing or unavailable: {cwd}"
-        );
-        // A project header opens an ordinary session, not one of its archived
-        // conversations. Leave provider/session IDs out of the launch path.
-        let target = self.call(&[
-            "new-session",
-            "-d",
-            "-P",
-            "-F",
-            "#{session_id}",
-            "-s",
-            project,
-            "-c",
-            &cwd.replace('#', "##"),
-        ])?;
-        let target = target.trim();
-        ensure!(
-            exact_id(target, '$'),
-            "tmux returned an invalid session target"
-        );
-        Ok(target.to_owned())
     }
 
     /// The project a destination names, checked against the live server.
@@ -560,7 +381,7 @@ impl Tmux {
 
     /// The live process the pane at `location` was started with.
     pub fn root(&self, location: &TerminalRef) -> Result<Root> {
-        let physical = location.tmux()?;
+        let physical = Self::at(location)?;
         let server = location.server.clone();
         let panes = physical.raw_panes::<()>()?;
         let pane = panes
@@ -647,13 +468,13 @@ impl Tmux {
     }
 
     /// The last `lines` lines of a pane's screen and scrollback.
-    pub fn capture<A>(&self, pane: &Pane<A>, lines: u32) -> Result<String> {
-        pane.tmux()?.call(&[
+    pub fn capture(&self, pane: &TerminalRef, lines: u32) -> Result<String> {
+        Self::at(pane)?.call(&[
             "capture-pane",
             "-p",
             "-J",
             "-t",
-            &pane.id,
+            pane.pane().unwrap_or(&pane.target),
             "-S",
             &format!("-{lines}"),
         ])
@@ -661,15 +482,13 @@ impl Tmux {
 
     /// An opaque revision that changes whenever someone types into the pane.
     pub fn input_revision(&self, server: &str, pane: &str) -> Result<String> {
-        let revision = TerminalRef::new(server.to_owned(), pane.to_owned())
-            .tmux()?
-            .call(&[
-                "display-message",
-                "-p",
-                "-t",
-                pane,
-                "#{@muxscope_input_revision}",
-            ])?;
+        let revision = Self::at(&TerminalRef::new(server.to_owned(), pane.to_owned()))?.call(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{@muxscope_input_revision}",
+        ])?;
         Ok(revision.trim().to_owned())
     }
 
@@ -726,6 +545,18 @@ fn viewers_in_clients(clients: &str, window: &str, pane: &str) -> Result<String>
     }
     viewers.sort();
     Ok(viewers.join("\n"))
+}
+
+/// `TMUX` and `TMUX_PANE` in the environment of process `pid`.
+pub(crate) fn pane_environment(pid: u32) -> Option<(String, Option<String>)> {
+    let environment = muxscope_protocol::process::environment(pid)?;
+    let variable = |name: &[u8]| {
+        environment.split(|byte| *byte == 0).find_map(|entry| {
+            let value = entry.strip_prefix(name)?.strip_prefix(b"=")?;
+            Some(String::from_utf8_lossy(value).into_owned())
+        })
+    };
+    Some((variable(b"TMUX")?, variable(b"TMUX_PANE")))
 }
 
 /// A tmux ID such as `$1`, `@2`, or `%3`.

@@ -8,7 +8,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 use crate::mcp_control::Control;
-use muxscope_tmux::Tmux;
 
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const LATEST_VERSION: &str = "2025-11-25";
@@ -60,7 +59,7 @@ this server without killing agents or detached schedulers. Each request is limit
 /// replaces this process on the same stdin/stdout instead.
 const RESUME: &str = "MUXSCOPE_MCP_RESUME";
 
-pub fn run(tmux: Tmux) -> Result<()> {
+pub(crate) fn run(hosts: std::sync::Arc<crate::host::Hosts>) -> Result<()> {
     let executable = Executable::current().context("identify MCP executable")?;
     let protocol = std::env::var(RESUME)
         .ok()
@@ -68,7 +67,7 @@ pub fn run(tmux: Tmux) -> Result<()> {
         .unwrap_or_default();
     // SAFETY: no other threads exist yet; children must not inherit the marker.
     unsafe { std::env::remove_var(RESUME) };
-    let mut control = Control::new(crate::host::at(&tmux.socket));
+    let mut control = Control::new(hosts);
     // Own the only input buffer: StdinLock can hide bytes from poll().
     let input = File::from(
         io::stdin()
