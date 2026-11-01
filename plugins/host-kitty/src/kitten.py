@@ -1,5 +1,4 @@
-"""Muxscope inside Kitty: routes its keys, does what Kitty has no action for, and
-types into pinned windows.
+"""Muxscope inside Kitty: routes its keys and types into pinned windows.
 
 Runs in Kitty's own process, starts nothing to decide, and never blocks for long.
 `foreground_processes` is empty for a tmux client (Kitty's /proc parser splits on
@@ -7,7 +6,6 @@ the space in `tmux: client`), so this reads the foreground process group itself.
 """
 import json
 import os
-import shlex
 import subprocess
 
 from kittens.tui.handler import result_handler
@@ -15,10 +13,6 @@ from kitty.fast_data_types import get_os_window_size
 
 # Over a connection to another machine, the key belongs to that machine.
 REMOTE = {'ssh', 'mosh-client', 'et', 'autossh'}
-# With one of these in front, tabs and panes are its own; Muxscope's keys stay Kitty's.
-MULTIPLEXERS = {'tmux: client', 'tmux', 'zellij', 'screen'}
-PREFIX_MODE = 'muxscope-prefix'
-PROJECT_VAR = 'muxscope_project'
 POPUPS = {
     'chooser': [],
     'history': ['--focus', 'history'],
@@ -150,95 +144,6 @@ def route(boss, window, key, action, style, program):
     return {'navigate': action}
 
 
-def passes_on(window):
-    """Whether a terminal key belongs to what runs in this window, by name."""
-    name = foreground(window)
-    if name in REMOTE or name in MULTIPLEXERS or name == 'muxscope' or window.child_is_remote or window.ssh_kitten_cmdline():
-        return name
-    return None
-
-
-def own(boss, window, key, action):
-    name = passes_on(window)
-    if name is not None:
-        forward(window, key)
-        return {'forwarded': name}
-    return perform(boss, window, action)
-
-
-def prefix(boss, window, key):
-    name = passes_on(window)
-    if name is not None:
-        forward(window, key)
-        return {'forwarded': name}
-    boss.push_keyboard_mode(PREFIX_MODE)
-    return {'prefix': True}
-
-
-def perform(boss, window, action):
-    """An action for this window: Kitty's own, or one it has none for."""
-    if action[0] == 'tab':
-        return numbered_tab(boss, window, int(action[1]))
-    if action[0] == 'split':
-        return split(boss, window, action[1])
-    if action[0] == 'session-previous':
-        return previous_session(boss, window)
-    if action[0] == 'session-new':
-        return new_session(boss, window)
-    boss.combine(' '.join(action), window_for_dispatch=window)
-    return {'done': action[0]}
-
-
-def manager_of(window):
-    return window.tabref().tab_manager_ref()
-
-
-def numbered_tab(boss, window, number):
-    """The Nth tab beside the Agents tab, which has Alt+A, as a tmux window 0 does."""
-    manager = manager_of(window)
-    tabs = [tab for tab in manager.tabs_to_be_shown_in_tab_bar
-            if not any(PROJECT_VAR in member.user_vars for member in tab)]
-    if number > len(tabs):
-        return {'tab': None}
-    manager.set_active_tab(tabs[number - 1])
-    return {'tab': tabs[number - 1].id}
-
-
-def split(boss, window, location):
-    """Splits need the layout that has them; a zoomed or tall tab changes to it."""
-    tab = window.tabref()
-    if tab.current_layout.name != 'splits':
-        tab.goto_layout('splits')
-    boss.combine(f'launch --location={location} --cwd=current', window_for_dispatch=window)
-    return {'split': location}
-
-
-def session_of(tab):
-    active = tab.active_window
-    return (active.created_in_session_name if active else '') or tab.created_in_session_name
-
-
-def previous_session(boss, window):
-    """The last tab this OS window showed from another session, however it got there."""
-    manager = manager_of(window)
-    current = session_of(window.tabref())
-    for tab_id in reversed(manager.active_tab_history):
-        tab = manager.tab_for_id(tab_id)
-        if tab is not None and session_of(tab) != current:
-            manager.set_active_tab(tab)
-            return {'session': session_of(tab)}
-    return {'session': None}
-
-
-def new_session(boss, window):
-    def chosen(name):
-        if name:
-            boss.combine(f'launch --type=tab --cwd=current --add-to-session={shlex.quote(name)}',
-                         window_for_dispatch=window)
-    boss.get_line('New session name:', chosen, window=window)
-    return {'asking': True}
-
-
 def typed(window, pid, start, kind, payload):
     """Type only if the window still runs the pinned process, in Kitty's own
     event loop, so nothing can replace it between the check and the write."""
@@ -266,12 +171,6 @@ def handle_result(args, answer, target_window_id, boss):
         command = args[1]
         if command == 'route':
             return json.dumps(route(boss, window, args[2], args[3], args[4], args[5:]))
-        if command == 'own':
-            return json.dumps(own(boss, window, args[2], args[3:]))
-        if command == 'prefix':
-            return json.dumps(prefix(boss, window, args[2]))
-        if command == 'do':
-            return json.dumps(perform(boss, window, args[2:]))
         if command == 'typed':
             return json.dumps(typed(window, int(args[2]), args[3], args[4], args[5]))
         if command == 'popup':

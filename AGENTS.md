@@ -69,8 +69,7 @@ messaging is explicitly configured.
   viewports nest from process ancestry, never from environment variables, which panes
   inherit stale. The outermost local terminal with a plugin handles a global key,
   forwarding only to a connection to another machine or an open chooser; a popup never
-  switches tabs to open. A terminal's `[terminal_keys]` run its own tabs, panes, and sessions,
-  and go to a multiplexer in front of it too. Kitty encodes Alt+Shift+letter as CSI u even
+  switches tabs to open. Kitty encodes Alt+Shift+letter as CSI u even
   for a program that never asked; forward it as ESC and the capital. Kitty's `foreground_processes` is empty for a tmux client (its
   parser splits on the space in `tmux: client`), so its kitten reads the foreground
   group itself. A host restarting must not read as agents moving or ending.
