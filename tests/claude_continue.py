@@ -143,8 +143,20 @@ def main():
         wait(submitted, f'Claude did not submit the prompt:\n{screen()}')
         wait(lambda: REPLY in screen(), f'Claude was not continued:\n{screen()}', timeout=60)
 
-        transcript = next((config / 'projects').glob('*/*.jsonl'))
-        records = [json.loads(line) for line in transcript.read_text().splitlines()]
+        # Claude writes its transcript after it draws; wait for both records.
+        def recorded():
+            transcript = next((config / 'projects').glob('*/*.jsonl'), None)
+            if transcript is None:
+                return None
+            records = []
+            for line in transcript.read_text().splitlines():
+                try:
+                    records.append(json.loads(line))
+                except json.JSONDecodeError:
+                    return None
+            plugin = any(r.get('type') == 'user' and r.get('origin', {}).get('kind') == 'plugin' for r in records)
+            return records if plugin and any(r.get('isApiErrorMessage') for r in records) else None
+        records = wait(recorded, 'Claude did not record the error and its continuation')
         errors = [r for r in records if r.get('isApiErrorMessage')]
         assert [r.get('error') for r in errors] == ['server_error'], errors
         prompts = [r for r in records if r.get('type') == 'user' and r.get('origin', {}).get('kind') == 'plugin']
