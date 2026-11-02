@@ -3,17 +3,24 @@ import Foundation
 /// What can be done to a chat wherever it is listed or shown, in the order
 /// every one of its menus lists it.
 public enum ChatAction: String, CaseIterable, Sendable {
-    case open, interrupt, voiceNote, pin, unpin, status, terminal, rename, picture, stop, delete
+    case open, interrupt, voiceNote, pin, unpin, status, terminal, rename, picture
+    /// Takes a member out of its manager's team.
+    case removeFromManager
+    /// Ends a manager's team; its members stay, free.
+    case stopManaging
+    case stop, delete
 
     /// A chat's menu in sections: Interrupt where the agent's terminal shows,
     /// then voice note, pin or unpin, its status and terminal, rename and
-    /// picture, and stop and delete. Where nothing else opens the chat, as on
+    /// picture, its team, and stop and delete. Where nothing else opens the chat, as on
     /// the board, Open Chat and the voice note come first, before Interrupt.
     /// The Master is never renamed or deleted, and an exited agent is not stopped.
     public static func menu(for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false) -> [[ChatAction]] {
         var rest: [ChatAction] = [pinned ? .unpin : .pin, .status, .terminal]
         if !topic.master { rest.append(.rename) }
         rest.append(.picture)
+        if !topic.master && topic.managedBy != nil { rest.append(.removeFromManager) }
+        if !topic.master && topic.manager { rest.append(.stopManaging) }
         if topic.state != .exited { rest.append(.stop) }
         if !topic.master { rest.append(.delete) }
         if !open { rest.insert(.voiceNote, at: 0) }

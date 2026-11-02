@@ -204,6 +204,8 @@ final class AppModel {
         let id = UUID()
         var text: String
         var isError = false
+        /// It worked, with something the owner should know; shown longer.
+        var isWarning = false
     }
 
     struct PendingAgent: Identifiable {
@@ -211,6 +213,7 @@ final class AppModel {
         var project: String
         var provider: String?
         var since: Date
+        var manager = false
     }
 
     init(
@@ -1108,7 +1111,9 @@ final class AppModel {
             for topic in section.topics {
                 let entry = entries[topic.id]
                 found.append(
-                    .agent(topic: topic.id, name: state.displayName(topic.id), project: section.title, provider: entry?.provider))
+                    .agent(
+                        topic: topic.id, name: state.displayName(topic.id), project: state.projectName(topic),
+                        provider: entry?.provider))
             }
         }
         found += (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled }.map(Mention.task)
@@ -1122,31 +1127,97 @@ final class AppModel {
     }
 
     /// Starts an agent in a project's Agents window; its chat appears once
-    /// Muxscope sees it.
+    /// Muxscope sees it. A manager starts with `members` as its team and is
+    /// briefed with `task`; Muxscope answers once it took its brief, which can
+    /// take minutes, so it shows as starting from the moment it is asked for.
     @discardableResult
-    func startAgent(in project: ProjectSession, provider: String?) async -> Bool {
+    func startAgent(
+        in project: ProjectSession, provider: String?, manager: Bool = false, members: [String] = [], task: String = ""
+    ) async -> Bool {
         var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
         if let provider { args["provider"] = .string(provider) }
-        switch await request("agents", "create", .object(args), timeout: 90) {
-        case .done:
-            Haptics.success()
-            toast = Toast(text: "Starting an agent in \(project.name)")
-            let pending = PendingAgent(project: project.name, provider: provider, since: Date())
-            pendingAgents.append(pending)
-            // Its chat appears once the agent names its conversation, if ever.
+        let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        if manager {
+            args["manager"] = true
+            if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
+            if !task.isEmpty { args["task"] = .string(task) }
+        }
+        let pending = PendingAgent(project: project.name, provider: provider, since: Date(), manager: manager)
+        if manager { pendingAgents.append(pending) }
+        // Its chat appears once the agent names its conversation, if ever.
+        func expire(after seconds: UInt64) {
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
                 self?.pendingAgents.removeAll { $0.id == pending.id }
             }
+        }
+        switch await request("agents", "create", .object(args), timeout: manager ? 210 : 90) {
+        case .done(let value):
+            Haptics.success()
+            if manager, value["briefed"].bool == false {
+                let reason = value["brief_error"].string ?? "it did not take input in time"
+                toast = Toast(text: "The manager started in \(project.name) without its brief: \(reason)", isWarning: true)
+            } else {
+                toast = Toast(text: manager ? "Started a manager in \(project.name)" : "Starting an agent in \(project.name)")
+            }
+            if !manager { pendingAgents.append(pending) }
+            expire(after: 120)
             return true
         case .failed(let message):
             Haptics.error()
+            pendingAgents.removeAll { $0.id == pending.id }
             toast = Toast(text: message, isError: true)
         case .uncertain(let message):
             Haptics.error()
+            if manager { expire(after: 120) }
             toast = Toast(text: "\(message) It may have started; check the project before trying again.", isError: true)
         }
         return false
+    }
+
+    /// Puts agents in a manager's team, moving them from any other; Muxscope
+    /// tells the manager. True once the team changed, told or not.
+    @discardableResult
+    func assign(_ members: [String], to manager: String) async -> Bool {
+        let args: [String: JSON] = ["manager": .string(manager), "members": .array(members.map(JSON.string))]
+        switch await request("agents", "assign", .object(args)) {
+        case .done(let value):
+            Haptics.success()
+            let name = state.displayName(manager)
+            if value["notified"].bool == false {
+                let reason = value["notice_error"].string ?? "it did not take the message"
+                toast = Toast(text: "Added to \(name)'s team, but \(name) was not told: \(reason)", isWarning: true)
+            } else {
+                toast = Toast(text: members.count == 1 ? "Added to \(name)'s team" : "Added \(members.count) agents to \(name)'s team")
+            }
+            return true
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return false
+        }
+    }
+
+    /// Takes members out of their teams and ends the teams of managers among
+    /// `topics`; Muxscope tells their managers. True once done, told or not.
+    @discardableResult
+    func release(_ topics: [String]) async -> Bool {
+        switch await request("agents", "release", ["topics": .array(topics.map(JSON.string))]) {
+        case .done(let value):
+            Haptics.success()
+            let dismissed = value["dismissed"].array?.count ?? 0
+            if value["notified"].bool == false {
+                let reason = value["notice_error"].string ?? "it did not take the message"
+                toast = Toast(text: "Done, but a manager was not told: \(reason)", isWarning: true)
+            } else {
+                toast = Toast(text: dismissed > 0 ? "Stopped managing" : "Removed from manager")
+            }
+            return true
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return false
+        }
     }
 
     /// Names a chat's agent for every app; an empty name restores its own
@@ -1356,14 +1427,18 @@ final class AppModel {
     }
 
     /// New agents still without a chat, by project: one counts as arrived
-    /// when a chat in its project appears after it started.
+    /// when a chat in its project appears after it started, a manager's
+    /// chat as a new manager's first.
     func startingAgents(in project: String) -> [PendingAgent] {
         let arrived = state.topics.values.filter { topic in
             topic.group.flatMap { state.groups[$0]?.name } == project
-        }.map { Date(timeIntervalSince1970: TimeInterval($0.createdMs) / 1000) }
+        }.map { (created: Date(timeIntervalSince1970: TimeInterval($0.createdMs) / 1000), manager: $0.manager) }
         var pending = pendingAgents.filter { $0.project == project }
-        for created in arrived.sorted() {
-            if let index = pending.firstIndex(where: { $0.since.addingTimeInterval(-5) <= created }) {
+        for chat in arrived.sorted(by: { $0.created < $1.created }) {
+            let after = { (agent: PendingAgent) in agent.since.addingTimeInterval(-5) <= chat.created }
+            if let index = pending.firstIndex(where: { after($0) && $0.manager == chat.manager })
+                ?? pending.firstIndex(where: after)
+            {
                 pending.remove(at: index)
             }
         }

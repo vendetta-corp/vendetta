@@ -40,10 +40,37 @@ public struct RequestResult: Equatable, Sendable {
     }
 }
 
+/// A chat in the list, with the members of its team beneath it when it manages one.
+public struct TreeRow: Equatable, Sendable, Identifiable {
+    public var topic: Topic
+    /// The members shown under it, in the list's order, wherever they run.
+    public var members: [Topic]
+    public var id: String { topic.id }
+
+    public init(topic: Topic, members: [Topic] = []) {
+        self.topic = topic
+        self.members = members
+    }
+}
+
 public struct TreeSection: Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
-    public var topics: [Topic]
+    public var rows: [TreeRow]
+
+    public init(id: String, title: String, rows: [TreeRow]) {
+        self.id = id
+        self.title = title
+        self.rows = rows
+    }
+
+    /// A section where no chat manages another.
+    public init(id: String, title: String, topics: [Topic]) {
+        self.init(id: id, title: title, rows: topics.map { TreeRow(topic: $0) })
+    }
+
+    /// Every chat it shows, each manager followed by its members.
+    public var topics: [Topic] { rows.flatMap { [$0.topic] + $0.members } }
 }
 
 public struct Tree: Equatable, Sendable {
@@ -651,7 +678,11 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// and so are projects that only have those.
     /// Chats in `starting` the server still lists as exited, as one this
     /// device has just resumed, show as starting.
-    public func tree(filter: String = "", exited: Bool = true, starting: Set<String> = []) -> Tree {
+    /// A team's members are shown beneath their manager, wherever they run,
+    /// and not again in their own project; with their manager not shown,
+    /// they are where they would be without a team. With `project`, only that
+    /// project's chats and the members of its managers.
+    public func tree(filter: String = "", exited: Bool = true, starting: Set<String> = [], project: String? = nil) -> Tree {
         let query = filter.trimmingCharacters(in: .whitespaces).lowercased()
         let shown = topics.values.map { topic in
             guard topic.state == .exited, starting.contains(topic.id) else { return topic }
@@ -665,19 +696,31 @@ public struct ChatState: Codable, Equatable, Sendable {
                 || (topic.group.flatMap { groups[$0]?.name.lowercased().contains(query) } ?? false)
         }
         let master = visible.filter(\.master).max { activity($0) < activity($1) }
-        let others = visible.filter { !$0.master }
-        let byGroup = Dictionary(grouping: others) { $0.group ?? "" }
-        var sections = byGroup.map { group, topics -> TreeSection in
-            let sorted = topics.sorted { left, right in
-                let (lp, rp) = (Self.priority(left.state), Self.priority(right.state))
-                if lp != rp { return lp < rp }
-                let (la, ra) = (activity(left), activity(right))
-                if la != ra { return la > ra }
-                return left.id < right.id
+        var shownChats = Dictionary(visible.filter { !$0.master }.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        var managers = Self.managers(of: shownChats)
+        if let project {
+            let all = shownChats
+            shownChats = all.filter { id, topic in
+                projectName(topic) == project || managers[id].flatMap { all[$0] }.map(projectName) == project
             }
-            return TreeSection(
-                id: group.isEmpty ? "ungrouped" : group,
-                title: groups[group]?.name ?? "Other", topics: sorted)
+            managers = Self.managers(of: shownChats)
+        }
+        var members: [String: [Topic]] = [:]
+        for topic in shownChats.values {
+            if let manager = managers[topic.id] { members[manager, default: []].append(topic) }
+        }
+        let order: (Topic, Topic) -> Bool = { left, right in
+            let (lp, rp) = (Self.priority(left.state), Self.priority(right.state))
+            if lp != rp { return lp < rp }
+            let (la, ra) = (activity(left), activity(right))
+            if la != ra { return la > ra }
+            return left.id < right.id
+        }
+        let heads = shownChats.values.filter { managers[$0.id] == nil }
+        let byGroup = Dictionary(grouping: heads) { $0.group ?? "" }
+        var sections = byGroup.map { group, topics -> TreeSection in
+            let rows = topics.sorted(by: order).map { TreeRow(topic: $0, members: (members[$0.id] ?? []).sorted(by: order)) }
+            return TreeSection(id: group.isEmpty ? "ungrouped" : group, title: groups[group]?.name ?? "Other", rows: rows)
         }
         sections.sort { left, right in
             let la = left.topics.map(activity).max() ?? 0
@@ -686,6 +729,23 @@ public struct ChatState: Codable, Equatable, Sendable {
             return left.title < right.title
         }
         return Tree(master: master, sections: sections)
+    }
+
+    /// The project a chat runs in, as its section is titled.
+    public func projectName(_ topic: Topic) -> String {
+        topic.group.flatMap { groups[$0]?.name } ?? "Other"
+    }
+
+    /// Each shown chat's shown manager, by chat. One level: a manager shown
+    /// in a team itself heads none.
+    static func managers(of chats: [String: Topic]) -> [String: String] {
+        var managers: [String: String] = [:]
+        for topic in chats.values {
+            guard let id = topic.managedBy, id != topic.id, let manager = chats[id] else { continue }
+            if let above = manager.managedBy, above != id, chats[above] != nil { continue }
+            managers[topic.id] = id
+        }
+        return managers
     }
 
     public func search(_ query: String, limit: Int = 50) -> [SearchHit] {

@@ -70,6 +70,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     ]
     /// Chats whose agent is working on a page's message, shown running.
     nonisolated(unsafe) static var running: Set<String> = []
+    /// Each manager's team, by chat, as the worker keeps it: Release lead runs
+    /// Fix flaky tests here and Deploy in shop.
+    nonisolated(unsafe) static var teams: [String: [String]] = ["t-lead": ["t-running", "t-approval"]]
+    /// Agents the create action started: their chat, title, and project's group.
+    nonisolated(unsafe) static var created: [(id: String, title: String, group: String)] = []
+    /// Groups of projects that had no chats before an agent started there, by project.
+    nonisolated(unsafe) static var newGroups: [String: String] = [:]
     /// The coach's running timer: how long it runs from the first snapshot
     /// (MUX_TIMER seconds), when it ends, and whether it rang or was cancelled.
     nonisolated(unsafe) static var timerSeconds = Double(ProcessInfo.processInfo.environment["MUX_TIMER"] ?? "") ?? 150
@@ -286,6 +293,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 MockSocket.deleted.insert(id)
                 if id == "h-6" { event(["type": "topic_deleted", "topic": "t-docs"]) }
                 value = [:]
+            case "create", "assign", "release":
+                team(frame)
+                return
             case "projects":
                 value = ["sessions": [
                     ["name": "dot", "cwd": "/home/me/dot"],
@@ -599,6 +609,97 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     private func now() -> JSON { .number((Date().timeIntervalSince1970 * 1000).rounded()) }
 
+    /// Starting agents and managers and changing teams, with the worker's
+    /// refusals. A new agent's chat appears a moment later (MUX_SLOW seconds
+    /// if set), before the answer, as a manager's does once it took its brief;
+    /// a request saying "nobrief" leaves it unbriefed, and a manager whose
+    /// agent stopped is not told.
+    private func team(_ frame: JSON) {
+        let args = frame["args"]
+        let action = frame["action"].string ?? ""
+        func refuse(_ message: String) {
+            push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                  "message": .string(message)])
+        }
+        func answer(_ value: JSON) {
+            let reply: JSON = ["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true, "value": value]
+            push(reply)
+        }
+        func topics(_ ids: [String]) {
+            let all = snapshot()["topics"].array ?? []
+            for id in ids {
+                if let topic = all.first(where: { $0["id"].string == id }) { event(["type": "topic", "topic": topic]) }
+            }
+        }
+        func key(_ id: String) -> JSON { .string("conv-\(id)") }
+        let members = (args["members"].array ?? []).compactMap(\.string)
+        if let manager = members.first(where: { Self.teams[$0] != nil }) {
+            let title = (snapshot()["topics"].array ?? []).first { $0["id"].string == manager }?["title"].string ?? manager
+            return refuse("\(title) manages a team, so it cannot join one")
+        }
+        switch action {
+        case "create":
+            let project = args["project"].string ?? ""
+            let groups = ["muxscope": "g-mux", "shop": "g-shop", "muxscope-master": "g-master", "peak-coach": "g-coach"]
+            let manager = args["manager"] == true
+            if !manager && !members.isEmpty { return refuse("Only a manager starts with a team") }
+            let group = groups[project] ?? Self.newGroups[project] ?? "g-\(project)"
+            let id = "t-new-\(Int64(Date().timeIntervalSince1970 * 1000))"
+            let briefed = !(args["task"].string ?? "").contains("nobrief")
+            let delay = Double(ProcessInfo.processInfo.environment["MUX_SLOW"] ?? "") ?? 1.5
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                if groups[project] == nil && Self.newGroups[project] == nil {
+                    Self.newGroups[project] = group
+                    self.event(["type": "group", "group": ["id": .string(group), "name": .string(project)]])
+                }
+                Self.created.append((id, manager ? "\(project.capitalized) manager" : "New agent", group))
+                if manager {
+                    for (lead, team) in Self.teams { Self.teams[lead] = team.filter { !members.contains($0) } }
+                    Self.teams[id] = members
+                }
+                topics([id] + members)
+                var value: [String: JSON] = ["conversation_key": key(id), "briefed": .bool(manager && briefed)]
+                if manager && !briefed { value["brief_error"] = "The agent did not take input within 30 seconds" }
+                answer(.object(value))
+            }
+        case "assign":
+            let manager = args["manager"].string ?? ""
+            if manager == "t-master" { return refuse("The Master is never a manager") }
+            if Self.teams.values.contains(where: { $0.contains(manager) }) {
+                return refuse("A member of a team cannot manage one")
+            }
+            if members.contains(manager) { return refuse("An agent cannot manage itself") }
+            let before = Self.teams.filter { $0.value.contains(where: members.contains) }.map(\.key)
+            for (lead, team) in Self.teams { Self.teams[lead] = team.filter { !members.contains($0) } }
+            Self.teams[manager, default: []] += members
+            let told = !Self.stopped.contains(manager)
+            var value: [String: JSON] = ["manager": key(manager), "members": .array(members.map(key)), "notified": .bool(told)]
+            if !told { value["notice_error"] = "The agent is not running" }
+            answer(.object(value))
+            topics([manager] + before + members)
+        case "release":
+            let chats = (args["topics"].array ?? []).compactMap(\.string)
+            var released: [String] = [], dismissed: [String] = [], changed: [String] = []
+            for chat in chats {
+                if let team = Self.teams.removeValue(forKey: chat) {
+                    dismissed.append(chat)
+                    changed += [chat] + team
+                } else if let lead = Self.teams.first(where: { $0.value.contains(chat) })?.key {
+                    Self.teams[lead]?.removeAll { $0 == chat }
+                    released.append(chat)
+                    changed += [chat, lead]
+                }
+            }
+            answer([
+                "released": .array(released.map(key)), "dismissed": .array(dismissed.map(key)), "notified": true,
+            ])
+            topics(changed)
+        default:
+            break
+        }
+    }
+
     private func next() -> String {
         nextId += 1
         return String(UInt64(Date().timeIntervalSince1970 * 1000) * 1000 + nextId % 1000)
@@ -648,8 +749,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         var topic: [String: JSON] = [
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
             "group": .string(group),
-            "master": .bool(master), "read": "0", "created_ms": 0,
+            "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
         ]
+        if let manager = teams.first(where: { $0.value.contains(id) })?.key { topic["managed_by"] = .string(manager) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
         topic["avatar"] = pictures[id]
         if running.contains(id) { topic["state"] = "running" }
@@ -686,7 +788,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let groups: [JSON] = [
             ["id": "g-mux", "name": "muxscope"], ["id": "g-shop", "name": "shop"],
             ["id": "g-master", "name": "muxscope-master"], ["id": "g-coach", "name": "peak-coach"],
-        ]
+        ] + Self.newGroups.sorted { $0.key < $1.key }.map { ["id": .string($0.value), "name": .string($0.key)] }
         var topics: [JSON] = []
         topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
         topics.append(Self.topic("t-running", "Fix flaky tests", "running", group: "g-mux"))
@@ -697,6 +799,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         // Thinking after a call: the call stays, done.
         topics.append(Self.topic("t-thinking", "Cart totals", "running", group: "g-shop"))
         topics.append(Self.topic("t-coach", "Training coach", "idle", group: "g-coach"))
+        topics.append(Self.topic("t-lead", "Release lead", "idle", group: "g-mux"))
+        for agent in Self.created {
+            var topic = Self.topic(agent.id, agent.title, "idle", group: agent.group)
+            if case .object(var object) = topic {
+                object["created_ms"] = .number(Double(agent.id.split(separator: "-").last ?? "") ?? 0)
+                topic = .object(object)
+            }
+            topics.append(topic)
+        }
         let plan: JSON = [
             "title": "Todo", "done": 1, "total": 3,
             "phases": [["name": "Fix", "items": [
@@ -759,6 +870,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ["timer": ["id": "timer-set5", "ends_ms": .number(base + 8.5 * 60_000), "state": "done"], "alert": "chime"]))
         if Self.timerEnds == nil { Self.timerEnds = ((Date().timeIntervalSince1970 + Self.timerSeconds) * 1000).rounded() }
         messages.append(Self.restTimer())
+        messages.append(message(
+            21, "t-lead", "agent", 2.5,
+            "**Fix flaky tests** is on the retry race. **Deploy** waits for your approval to push the release.",
+            ["format": "markdown"]))
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
         // Docs pass ended after starting Refactor.
         messages.append(message(19, "t-docs", "owner", -2_880, "Go through the docs and fix anything out of date."))
@@ -970,7 +1085,7 @@ extension MockSocket {
     static let screensSince = Date()
     static let providers = [
         "t-master": "claude", "t-running": "claude", "t-question": "omp", "t-starting": "omp", "t-approval": "omp",
-        "t-thinking": "codex", "t-coach": "claude",
+        "t-thinking": "codex", "t-coach": "claude", "t-lead": "claude",
     ]
     /// Which window, or schedule's note, started which, by key: the weekly
     /// report started Docs pass, which ended after starting Refactor.

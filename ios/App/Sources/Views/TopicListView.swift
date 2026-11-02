@@ -12,6 +12,12 @@ struct TopicListView: View {
     @State private var editingPins = false
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
+    /// Choosing agents for a team, and the ones chosen, in the order chosen.
+    @State private var selecting = false
+    @State private var selected: [String] = []
+    @State private var choosingManager = false
+    /// Chats to take out of their teams, waiting for the owner to confirm ending a team.
+    @State private var releasing: [String]?
     /// Collapsed project names, one per line, remembered across launches.
     @AppStorage("collapsedProjects") private var collapsedRaw = ""
     /// Chats of exited agents show too; searching always finds them.
@@ -24,7 +30,10 @@ struct TopicListView: View {
 
     struct NewAgentTarget: Identifiable {
         var project: String?
-        var id: String { project ?? "" }
+        /// A new manager, with these chats as its team.
+        var manager = false
+        var members: [String] = []
+        var id: String { (project ?? "") + "|\(manager)|" + members.joined(separator: ",") }
     }
 
     var body: some View {
@@ -39,11 +48,52 @@ struct TopicListView: View {
                 // Project headers sit right on their chats, with no gap between projects.
                 .listSectionSpacing(0)
                 .environment(\.defaultMinListHeaderHeight, 0)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if selecting {
+                        SelectionBar(
+                            selected: chosen,
+                            newManager: {
+                                let members = chosen.map(\.id)
+                                newAgent = .init(project: chosen.first.map(model.state.projectName), manager: true, members: members)
+                            },
+                            addToManager: { choosingManager = true },
+                            remove: { release(chosen.filter { $0.manager || $0.managedBy != nil }) })
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
             case .history: HistoryList(query: query, tab: $tab)
             }
         }
-        .modifier(TopicListChrome(query: $query, scope: $scope, tab: $tab, newAgent: { newAgent = .init() }, editPins: { editingPins = true }))
-        .sheet(item: $newAgent) { NewAgentSheet(project: $0.project) }
+        .modifier(
+            TopicListChrome(
+                query: $query, scope: $scope, tab: $tab, selecting: $selecting, newAgent: { newAgent = .init() },
+                editPins: { editingPins = true }))
+        .onChange(of: selecting) { _, on in
+            if !on { selected = [] }
+        }
+        .onChange(of: tab) { _, _ in selecting = false }
+        .sheet(item: $newAgent) { target in
+            NewAgentSheet(project: target.project, manager: target.manager, members: target.members) {
+                if target.manager && !target.members.isEmpty { withAnimation(.snappy) { selecting = false } }
+            }
+        }
+        .sheet(isPresented: $choosingManager) {
+            ManagerPicker(members: chosen.map(\.id)) { withAnimation(.snappy) { selecting = false } }
+        }
+        .confirmationDialog(
+            releaseTitle, isPresented: Binding(get: { releasing != nil }, set: { if !$0 { releasing = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let topics = releasing {
+                Button(topics.contains { model.state.topics[$0]?.manager == true } ? "Stop Managing" : "Remove from Manager", role: .destructive) {
+                    Task {
+                        if await model.release(topics) { withAnimation(.snappy) { selecting = false } }
+                    }
+                }
+            }
+        } message: {
+            Text(releaseMessage)
+        }
         .sheet(isPresented: $editingPins) { PinsSheet() }
         .confirmationDialog(
             "Stop \(stopping.map { model.state.displayName($0.id) } ?? "")?",
@@ -101,6 +151,9 @@ struct TopicListView: View {
                 RouteLink(route: .topic(master.id), highlight: false) {
                     TopicRow(topic: master, title: "Master", icon: "crown.fill", colors: Theme.master)
                 }
+                // Never in a team: while choosing agents it is only shown.
+                .disabled(selecting)
+                .opacity(selecting ? 0.45 : 1)
                 .listRowInsets(TopicRow.insets)
                 .accessibilityIdentifier("topic-master")
                 .modifier(ChatActions(topic: master, title: "Master", stop: { stopping = $0 }))
@@ -113,12 +166,14 @@ struct TopicListView: View {
                 let folded = query.isEmpty && collapsed.contains(section.title)
                 Section {
                     if !folded {
-                        let limit = searching || projectLimit <= 0 ? section.topics.count : projectLimit
-                        ForEach(section.topics.prefix(limit)) { topic in
-                            chatRow(topic, in: section)
+                        // A team counts as one: its members show with their manager.
+                        let limit = searching || projectLimit <= 0 ? section.rows.count : projectLimit
+                        ForEach(section.rows.prefix(limit)) { row in
+                            chatRow(row.topic)
+                            ForEach(row.members) { chatRow($0, nested: true) }
                         }
                         ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
-                        if section.topics.count > limit {
+                        if section.rows.count > limit {
                             RouteLink(route: .project(section.title)) {
                                 Label("See all \(section.topics.count) agents", systemImage: "rectangle.stack")
                                     .font(.subheadline.weight(.medium))
@@ -284,8 +339,47 @@ struct TopicListView: View {
         }
     }
 
-    private func chatRow(_ topic: Topic, in section: TreeSection) -> some View {
-        ChatListRow(topic: topic, title: topic.title) { stopping = $0 }
+    private func chatRow(_ topic: Topic, nested: Bool = false) -> some View {
+        let choice = selecting
+            ? ChatListRow.Choice(selected: selected.contains(topic.id)) {
+                Haptics.select()
+                if let index = selected.firstIndex(of: topic.id) { selected.remove(at: index) } else { selected.append(topic.id) }
+            }
+            : nil
+        return ChatListRow(topic: topic, title: topic.title, nested: nested, choice: choice) { stopping = $0 }
+    }
+
+    /// The chosen chats still listed, in the order chosen.
+    private var chosen: [Topic] {
+        selected.compactMap { model.state.topics[$0] }.filter { !$0.master }
+    }
+
+    private var releaseTitle: String {
+        let names = (releasing ?? []).compactMap { model.state.topics[$0] }.filter(\.manager).map(\.title)
+        return names.count == 1 ? "Stop managing \(names[0])'s team?" : "Stop managing \(names.count) teams?"
+    }
+
+    private var releaseMessage: String {
+        let topics = (releasing ?? []).compactMap { model.state.topics[$0] }
+        let managers = topics.filter(\.manager)
+        let members = topics.count - managers.count
+        var text = managers.count == 1
+            ? "Its members keep running, each on its own. Muxscope tells \(managers[0].title)."
+            : "Their members keep running, each on its own. Muxscope tells the managers."
+        if members > 0 { text += members == 1 ? " The chosen member leaves its team too." : " The chosen members leave their teams too." }
+        return text
+    }
+
+    /// Takes the chosen members out of their teams; ending a manager's team asks first.
+    private func release(_ topics: [Topic]) {
+        guard !topics.isEmpty else { return }
+        if topics.contains(where: \.manager) {
+            releasing = topics.map(\.id)
+        } else {
+            Task {
+                if await model.release(topics.map(\.id)) { withAnimation(.snappy) { selecting = false } }
+            }
+        }
     }
 
     private var collapsed: Set<String> {
@@ -306,6 +400,7 @@ struct TopicListChrome: ViewModifier {
     @Binding var query: String
     @Binding var scope: SearchScope
     @Binding var tab: HomeTab
+    @Binding var selecting: Bool
     var newAgent: () -> Void
     var editPins: () -> Void
 
@@ -320,75 +415,98 @@ struct TopicListChrome: ViewModifier {
         }
         .navigationTitle("Muxscope")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                RouteLink(route: .settings) {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("Settings")
-            }
-            ToolbarItem(placement: .topBarLeading) {
-                RouteLink(route: .overview) {
-                    Image(systemName: "square.grid.2x2")
-                }
-                .accessibilityLabel("Overview")
-                .accessibilityIdentifier("overview")
-            }
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    if state.personalHub {
-                        Button {
-                            // Tasks opens in its calendar view.
-                            UserDefaults.standard.set(true, forKey: "tasksCalendar")
-                            model.show(.tasks)
-                        } label: {
-                            Label("Calendar", systemImage: "calendar")
-                        }
-                    }
-                    Button { model.show(.schedules) } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
-                    Toggle(isOn: $showExited) { Label("Show Exited Agents", systemImage: "eye") }
-                    Button(action: editPins) { Label("Edit Pins", systemImage: "pin") }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("home-more")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Haptics.select()
-                    // Talk to Master without leaving the screen you are on.
-                    model.startVoiceMode(topic: state.tree(filter: "").master?.id)
-                } label: {
-                    Image(systemName: "waveform")
-                }
-                .accessibilityLabel("Talk to Master")
-                .accessibilityIdentifier("voice-master")
-            }
-            if state.personalHub {
+            if selecting {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
+                    Button("Done") {
                         Haptics.select()
-                        UserDefaults.standard.set(false, forKey: "tasksCalendar")
-                        model.show(.tasks)
-                    } label: {
-                        Image(systemName: "checklist")
+                        withAnimation(.snappy) { selecting = false }
                     }
-                    .accessibilityLabel("Tasks")
-                    .accessibilityIdentifier("tasks")
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("select-done")
                 }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: newAgent) {
-                    Image(systemName: "square.and.pencil")
-                }
-                .accessibilityLabel("New Agent")
-                .accessibilityIdentifier("new-agent")
+            } else {
+                items(state)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .refreshable { model.reconnectNow() }
         .animation(.snappy, value: state.tree(filter: query))
         .animation(.snappy, value: model.pins)
+    }
+
+    @ToolbarContentBuilder
+    private func items(_ state: ChatState) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            RouteLink(route: .settings) {
+                Image(systemName: "gearshape")
+            }
+            .accessibilityLabel("Settings")
+        }
+        ToolbarItem(placement: .topBarLeading) {
+            RouteLink(route: .overview) {
+                Image(systemName: "square.grid.2x2")
+            }
+            .accessibilityLabel("Overview")
+            .accessibilityIdentifier("overview")
+        }
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                Button {
+                    withAnimation(.snappy) { selecting = true }
+                } label: {
+                    Label("Select Agents", systemImage: "checkmark.circle")
+                }
+                .accessibilityHint("Choose agents to put in a manager's team")
+                .accessibilityIdentifier("select-agents")
+                if state.personalHub {
+                    Button {
+                        // Tasks opens in its calendar view.
+                        UserDefaults.standard.set(true, forKey: "tasksCalendar")
+                        model.show(.tasks)
+                    } label: {
+                        Label("Calendar", systemImage: "calendar")
+                    }
+                }
+                Button { model.show(.schedules) } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
+                Toggle(isOn: $showExited) { Label("Show Exited Agents", systemImage: "eye") }
+                Button(action: editPins) { Label("Edit Pins", systemImage: "pin") }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel("More")
+            .accessibilityIdentifier("home-more")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                Haptics.select()
+                // Talk to Master without leaving the screen you are on.
+                model.startVoiceMode(topic: state.tree(filter: "").master?.id)
+            } label: {
+                Image(systemName: "waveform")
+            }
+            .accessibilityLabel("Talk to Master")
+            .accessibilityIdentifier("voice-master")
+        }
+        if state.personalHub {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Haptics.select()
+                    UserDefaults.standard.set(false, forKey: "tasksCalendar")
+                    model.show(.tasks)
+                } label: {
+                    Image(systemName: "checklist")
+                }
+                .accessibilityLabel("Tasks")
+                .accessibilityIdentifier("tasks")
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: newAgent) {
+                Image(systemName: "square.and.pencil")
+            }
+            .accessibilityLabel("New Agent")
+            .accessibilityIdentifier("new-agent")
+        }
     }
 }
 
@@ -450,19 +568,105 @@ struct DraftPreview: View {
 
 /// Pushes on the phone; on wide screens, shows the route in the detail column.
 /// A chat in a list: opens it; swipe left to delete, stop, or pin, right to mark read.
+/// A member of a team sits one level in, under its manager. While the list
+/// chooses agents, a tap chooses it instead.
 struct ChatListRow: View {
+    /// Whether the chat is chosen, and what choosing it does.
+    struct Choice {
+        var selected: Bool
+        var toggle: () -> Void
+    }
+
     @Environment(AppModel.self) private var model
     var topic: Topic
     var title: String
+    var nested = false
+    var choice: Choice? = nil
     var stop: (Topic) -> Void
 
     var body: some View {
-        RouteLink(route: .topic(topic.id)) {
-            TopicRow(topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id))
+        let row = TopicRow(topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id), nested: nested)
+        if let choice {
+            Button(action: choice.toggle) {
+                HStack(spacing: 12) {
+                    Image(systemName: choice.selected ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundStyle(choice.selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    row
+                }
+                .foregroundStyle(Color.primary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowInsets(TopicRow.insets(nested: nested))
+            .accessibilityAddTraits(choice.selected ? .isSelected : [])
+            .accessibilityIdentifier("topic-\(topic.id)")
+        } else {
+            RouteLink(route: .topic(topic.id)) { row }
+                .listRowInsets(TopicRow.insets(nested: nested))
+                .accessibilityIdentifier("topic-\(topic.id)")
+                .modifier(ChatActions(topic: topic, title: title, stop: stop))
         }
-        .listRowInsets(TopicRow.insets)
-        .accessibilityIdentifier("topic-\(topic.id)")
-        .modifier(ChatActions(topic: topic, title: title, stop: stop))
+    }
+}
+
+/// The actions on the agents chosen in the chat list, and how many there are.
+struct SelectionBar: View {
+    var selected: [Topic]
+    var newManager: () -> Void
+    var addToManager: () -> Void
+    var remove: () -> Void
+
+    var body: some View {
+        // A manager is never a member, so it cannot join a team.
+        let joinable = !selected.isEmpty && !selected.contains(where: \.manager)
+        let inTeams = selected.contains { $0.manager || $0.managedBy != nil }
+        VStack(spacing: 6) {
+            Text(status)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .accessibilityIdentifier("selection-count")
+            HStack(spacing: 4) {
+                action("New Manager", symbol: "person.2", id: "selection-new-manager", enabled: joinable, newManager)
+                action("Add to Manager…", symbol: "person.badge.plus", id: "selection-add", enabled: joinable, addToManager)
+                if inTeams {
+                    action("Remove from Manager", symbol: "person.badge.minus", id: "selection-remove", enabled: true, remove)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        // A tap on it, a disabled action's included, never reaches the list beneath.
+        .contentShape(Rectangle())
+    }
+
+    private var status: String {
+        switch selected.count {
+        case 0: return "Choose agents"
+        case let count:
+            let chosen = count == 1 ? "1 agent selected" : "\(count) agents selected"
+            return selected.contains(where: \.manager) ? chosen + " · a manager can't join a team" : chosen
+        }
+    }
+
+    private func action(_ title: String, symbol: String, id: String, enabled: Bool, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.title3)
+                Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!enabled)
+        .accessibilityIdentifier(id)
     }
 }
 
@@ -485,6 +689,8 @@ extension ChatAction {
         case .terminal: "View Terminal"
         case .rename: "Rename…"
         case .picture: "Change Picture…"
+        case .removeFromManager: "Remove from Manager"
+        case .stopManaging: "Stop Managing…"
         case .stop: "Stop Agent"
         case .delete: "Delete Agent…"
         }
@@ -501,6 +707,8 @@ extension ChatAction {
         case .terminal: "apple.terminal"
         case .rename: "pencil"
         case .picture: "face.smiling"
+        case .removeFromManager: "person.badge.minus"
+        case .stopManaging: "person.2.slash"
         case .stop: "stop.circle"
         case .delete: "trash"
         }
@@ -552,6 +760,8 @@ struct ChatActions: ViewModifier {
     @State private var picturing = false
     /// Recording a voice note for this chat, without opening it.
     @State private var recording = false
+    /// Asking before ending this manager's team.
+    @State private var dissolving = false
 
     func body(content: Content) -> some View {
         Group {
@@ -580,6 +790,11 @@ struct ChatActions: ViewModifier {
                 .environment(model)
                 .presentationDetents([.height(250)])
                 .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog("Stop managing \(title)'s team?", isPresented: $dissolving, titleVisibility: .visible) {
+            Button("Stop Managing", role: .destructive) { Task { await model.release([topic.id]) } }
+        } message: {
+            Text("Its members keep running, each on its own. Muxscope tells \(title).")
         }
         .modifier(RenameAlert(topic: topic.id, title: title, isPresented: $renaming))
         .sheet(isPresented: $picturing) {
@@ -658,6 +873,8 @@ struct ChatActions: ViewModifier {
         case .terminal: model.inspect(.terminal, topic: topic.id)
         case .rename: renaming = true
         case .picture: picturing = true
+        case .removeFromManager: Task { await model.release([topic.id]) }
+        case .stopManaging: dissolving = true
         case .stop: stop(topic)
         case .delete: deleting = true
         }
@@ -922,8 +1139,16 @@ struct TopicRow: View {
     var icon: String?
     var colors: (Color, Color)? = nil
     var pinned = false
+    /// A member under its manager: indented, with a smaller avatar.
+    var nested = false
     /// Close to Telegram's rows: the avatar nearly fills the row's height.
     static let insets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+
+    static func insets(nested: Bool) -> EdgeInsets {
+        var insets = insets
+        if nested { insets.leading += 34 }
+        return insets
+    }
 
     var body: some View {
         let latest = model.state.latest(topic.id)
@@ -935,7 +1160,10 @@ struct TopicRow: View {
                     AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: 32)
                     UnreadBadge(count: unread)
                 }
-                Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
+                HStack(spacing: 6) {
+                    Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
+                    ManagerMark(topic: topic)
+                }
                 if topic.state.needsAttention {
                     StateChip(state: topic.state)
                 } else if topic.state == .starting {
@@ -959,12 +1187,13 @@ struct TopicRow: View {
 
     func compact(latest: Message?, unread: Int) -> some View {
         HStack(spacing: 12) {
-            AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: 52)
+            AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: nested ? 42 : 52)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)
                         .font(.body.weight(unread > 0 ? .semibold : .medium))
                         .lineLimit(1)
+                    ManagerMark(topic: topic)
                     if model.renaming.contains(topic.id) {
                         Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
                             .accessibilityLabel("Renaming")
@@ -1010,6 +1239,20 @@ struct TopicRow: View {
     }
 }
 
+/// The mark of an agent that manages a team.
+struct ManagerMark: View {
+    var topic: Topic
+
+    var body: some View {
+        if topic.manager {
+            Image(systemName: "person.2.fill")
+                .font(.caption)
+                .foregroundStyle(.tint)
+                .accessibilityLabel("Manager")
+        }
+    }
+}
+
 /// A row's line while its agent starts: a spinner and "Starting…".
 struct StartingLabel: View {
     var body: some View {
@@ -1027,11 +1270,17 @@ struct PendingAgentRow: View {
     var agent: AppModel.PendingAgent
 
     var body: some View {
-        let name = agent.provider.map { "New \($0.capitalized)" } ?? "New Agent"
+        let name = agent.manager ? "New Manager" : agent.provider.map { "New \($0.capitalized)" } ?? "New Agent"
         HStack(spacing: 12) {
             AgentAvatar(name: name, state: .starting, size: 52)
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.body.weight(.medium)).lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(name).font(.body.weight(.medium)).lineLimit(1)
+                    if agent.manager {
+                        Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.tint)
+                            .accessibilityLabel("Manager")
+                    }
+                }
                 StartingLabel()
             }
             Spacer(minLength: 0)

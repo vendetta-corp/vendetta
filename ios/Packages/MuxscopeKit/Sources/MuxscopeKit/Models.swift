@@ -100,6 +100,10 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var state: AgentState
     public var group: String?
     public var master: Bool
+    /// The agent manages a team: the chats whose `managedBy` names it.
+    public var manager: Bool
+    /// The chat of the manager whose team the agent is in.
+    public var managedBy: String?
     /// The newest message read on any device.
     public var read: UInt64
     public var createdMs: Int64
@@ -112,19 +116,21 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var pins: [PagePin] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, title, state, group, master, read, createdMs, picture, pins
+        case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
-        master: Bool = false, read: UInt64 = 0, createdMs: Int64 = 0, picture: ChatPicture? = nil,
-        tools: [ToolCall] = [], pins: [PagePin] = []
+        master: Bool = false, manager: Bool = false, managedBy: String? = nil, read: UInt64 = 0, createdMs: Int64 = 0,
+        picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = []
     ) {
         self.id = id
         self.title = title
         self.state = state
         self.group = group
         self.master = master
+        self.manager = manager
+        self.managedBy = managedBy
         self.read = read
         self.createdMs = createdMs
         self.picture = picture
@@ -135,20 +141,24 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public init(wire: WireTopic) {
         self.init(
             id: wire.id, title: wire.title, state: AgentState(wire.state), group: wire.group,
-            master: wire.master, read: UInt64(wire.read) ?? 0, createdMs: wire.created_ms,
+            master: wire.master, manager: wire.manager, managedBy: wire.managed_by, read: UInt64(wire.read) ?? 0,
+            createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)))
     }
 
-    /// Saved chats keep their pins, so a resumed connection, which sends no
-    /// topics, still shows them; a chat saved without pins has none.
+    /// Saved chats keep their pins and teams, so a resumed connection, which
+    /// sends no topics, still shows them; a chat saved without them has none.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             id: try values.decode(String.self, forKey: .id), title: try values.decode(String.self, forKey: .title),
             state: try values.decode(AgentState.self, forKey: .state),
             group: try values.decodeIfPresent(String.self, forKey: .group),
-            master: try values.decode(Bool.self, forKey: .master), read: try values.decode(UInt64.self, forKey: .read),
+            master: try values.decode(Bool.self, forKey: .master),
+            manager: try values.decodeIfPresent(Bool.self, forKey: .manager) ?? false,
+            managedBy: try values.decodeIfPresent(String.self, forKey: .managedBy),
+            read: try values.decode(UInt64.self, forKey: .read),
             createdMs: try values.decode(Int64.self, forKey: .createdMs),
             picture: try values.decodeIfPresent(ChatPicture.self, forKey: .picture),
             pins: try values.decodeIfPresent([PagePin].self, forKey: .pins) ?? [])
