@@ -138,21 +138,10 @@ impl Hotkeys {
         loop {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    let (_, uid) = muxscope_protocol::process::peer(&stream)?;
-                    if uid != muxscope_protocol::process::uid() {
-                        continue;
-                    }
-                    // macOS hands an accepted socket the listener's nonblocking flag.
-                    stream.set_nonblocking(false)?;
-                    let mut writer = stream.try_clone()?;
-                    writer.set_write_timeout(Some(std::time::Duration::from_secs(2)))?;
-                    if writer.write_all(&self.line()).is_ok() {
-                        stream.set_nonblocking(true)?;
-                        self.apps.push(App {
-                            reader: BufReader::new(stream),
-                            writer,
-                            line: Vec::new(),
-                        });
+                    // One that left as it came, which macOS then knows no
+                    // peer of, or another user's, is no app.
+                    if let Ok(app) = self.welcome(stream) {
+                        self.apps.push(app);
                     }
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
@@ -189,6 +178,25 @@ impl Hotkeys {
         self.running
             .retain_mut(|child| child.try_wait().is_ok_and(|status| status.is_none()));
         Ok(())
+    }
+
+    /// An app of this user, told the keys.
+    fn welcome(&self, stream: UnixStream) -> Result<App> {
+        let (_, uid) = muxscope_protocol::process::peer(&stream)?;
+        ensure!(
+            uid == muxscope_protocol::process::uid(),
+            "Another user's app"
+        );
+        // Nonblocking is the stream's own, so its writes are too: an app that
+        // stops reading is let go, never waited on.
+        stream.set_nonblocking(true)?;
+        let mut writer = stream.try_clone()?;
+        writer.write_all(&self.line())?;
+        Ok(App {
+            reader: BufReader::new(stream),
+            writer,
+            line: Vec::new(),
+        })
     }
 
     /// Apps drop every key.
@@ -244,6 +252,10 @@ mod tests {
             description: "Muxscope chooser".into(),
         }];
         hotkeys.load(&encode(&binds).unwrap()).unwrap();
+        // An app that leaves before it is accepted is no app, and no error.
+        drop(UnixStream::connect(&path).unwrap());
+        hotkeys.tick().unwrap();
+        assert!(hotkeys.apps.is_empty());
         let mut app = UnixStream::connect(&path).unwrap();
         hotkeys.tick().unwrap();
         let mut line = String::new();
