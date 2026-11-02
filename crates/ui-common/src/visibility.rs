@@ -76,13 +76,13 @@ pub fn visible(tmux: &Tmux, directory: &Path, clients: &[(&str, &str)]) -> Resul
         "list-panes",
         "-a",
         "-F",
-        "#{window_id}\x1f#{pane_tty}\x1f#{pane_active}\x1f#{window_zoomed_flag}",
+        "#{window_id}\t#{pane_tty}\t#{pane_active}\t#{window_zoomed_flag}",
     ])?;
     for record in records {
         let mut in_pane = false;
         for fields in panes
             .lines()
-            .map(|line| line.split('\x1f').collect::<Vec<_>>())
+            .map(|line| line.split('\t').collect::<Vec<_>>())
         {
             if fields.len() == 4 && record.tty == Path::new(fields[1]) {
                 in_pane = true;

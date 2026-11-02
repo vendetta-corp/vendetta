@@ -19,6 +19,10 @@ pub use muxscope_host::{
     server_namespace, server_parts, validate_session,
 };
 
+/// A window's name as a format, its tabs spaces: tmux 3.5 lets a new
+/// window's name hold them, and fields are tab-separated.
+pub const WINDOW_NAME: &str = "s/\t/ /:window_name";
+
 #[derive(Clone)]
 pub struct Tmux {
     pub socket: PathBuf,
@@ -108,6 +112,11 @@ impl Tmux {
         }
     }
 
+    /// A tmux client. What it prints separates fields with tabs: tmux 3.5
+    /// prints other control characters escaped, and keeps tabs out of titles
+    /// and session names. A path may hold one, so it comes last and is split
+    /// off with a limit; window names have theirs replaced ([`WINDOW_NAME`]).
+    /// `-u` keeps the output UTF-8, where tmux would otherwise sanitize it.
     pub fn command(&self) -> Command {
         let mut cmd = Command::new("tmux");
         cmd.args(["-u", "-S"]).arg(&self.socket);
@@ -134,7 +143,7 @@ impl Tmux {
         let clients = self.call(&[
             "list-clients",
             "-F",
-            "#{client_name}\x1f#{client_activity}\x1f#{window_id}\x1f#{window_zoomed_flag}\x1f#{pane_id}",
+            "#{client_name}\t#{client_activity}\t#{window_id}\t#{window_zoomed_flag}\t#{pane_id}",
         ])?;
         ensure!(
             self.server_key()? == location.server,
@@ -153,7 +162,7 @@ impl Tmux {
 
     pub fn raw_panes<A>(&self) -> Result<Vec<Pane<A>>> {
         let server = self.server_key()?;
-        // A literal separator, not a shell-escaped or tmux-escaped tab.
+        // Fields are tab-separated (see `command`); the path, last, may hold tabs.
         let format = [
             "session_id",
             "session_name",
@@ -161,21 +170,21 @@ impl Tmux {
             "session_activity",
             "window_id",
             "window_index",
-            "window_name",
+            WINDOW_NAME,
             "window_active",
             "pane_id",
             "pane_index",
             "pane_active",
             "pane_pid",
             "pane_current_command",
-            "pane_current_path",
             "pane_dead",
             "pane_title",
             "@muxscope_agents",
             "@muxscope_launch",
+            "pane_current_path",
         ]
         .map(|s| format!("#{{{s}}}"))
-        .join("\x1f");
+        .join("\t");
         // A user server may intentionally survive its last session.
         // Guard enumeration in the same queue without suppressing other errors.
         let raw = self.call(&[
@@ -186,7 +195,7 @@ impl Tmux {
         ])?;
         let mut panes = Vec::new();
         for line in raw.lines() {
-            let fields: Vec<_> = line.split('\x1f').collect();
+            let fields: Vec<_> = line.splitn(18, '\t').collect();
             ensure!(fields.len() == 18, "Invalid physical pane record");
             let mut pane = parse_pane_fields(&fields)?;
             pane.server = server.clone();
@@ -202,13 +211,24 @@ impl Tmux {
     pub fn screen(&self, pane: &str, viewer_tty: Option<&str>) -> Result<Screen> {
         // One tmux command queue keeps metadata and screen capture together and
         // avoids a second process launch on every preview frame.
-        let capture = self.call(&["display-message", "-p", "-t", pane,
-            "#{pane_width}\x1f#{pane_height}\x1f#{cursor_x}\x1f#{cursor_y}\x1f#{cursor_flag}\x1f#{pane_tty}",
-            ";", "capture-pane", "-e", "-N", "-p", "-t", pane])?;
+        let capture = self.call(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_width}\t#{pane_height}\t#{cursor_x}\t#{cursor_y}\t#{cursor_flag}\t#{pane_tty}",
+            ";",
+            "capture-pane",
+            "-e",
+            "-N",
+            "-p",
+            "-t",
+            pane,
+        ])?;
         let (metadata, text) = capture
             .split_once('\n')
             .context("Missing tmux preview metadata")?;
-        let fields: Vec<_> = metadata.split('\x1f').collect();
+        let fields: Vec<_> = metadata.split('\t').collect();
         anyhow::ensure!(fields.len() == 6, "Invalid tmux preview metadata");
         if viewer_tty == Some(fields[5]) {
             bail!(
@@ -259,9 +279,9 @@ impl Tmux {
         );
         let pane = pane.context("Missing originating pane; pass --client")?;
         ensure!(!pane.is_empty(), "Missing originating pane; pass --client");
-        let clients = self.call(&["list-clients", "-F", "#{client_name}\x1f#{pane_id}"])?;
+        let clients = self.call(&["list-clients", "-F", "#{client_name}\t#{pane_id}"])?;
         let mut matches = clients.lines().filter_map(|line| {
-            let (name, current) = line.split_once('\x1f')?;
+            let (name, current) = line.split_once('\t')?;
             (current == pane && !name.is_empty()).then_some(name)
         });
         let client = matches
@@ -325,7 +345,7 @@ impl Tmux {
             "-d",
             "-P",
             "-F",
-            "#{socket_path},#{pid}\x1f#{session_id}",
+            "#{socket_path},#{pid}\t#{session_id}",
             "-s",
             &literal_format_arg(name),
             "-c",
@@ -333,7 +353,7 @@ impl Tmux {
         ])?;
         let (server, target) = receipt
             .trim_end()
-            .split_once('\x1f')
+            .split_once('\t')
             .context("Missing new session receipt; inspect tmux before retrying")?;
         ensure!(
             exact_id(target, '$'),
@@ -442,12 +462,12 @@ impl Tmux {
         let rows = self.call(&[
             "list-sessions",
             "-F",
-            "#{session_id}\x1f#{session_name}\x1f#{session_path}\x1f#{session_attached}\x1f#{session_activity}",
+            "#{session_id}\t#{session_name}\t#{session_attached}\t#{session_activity}\t#{session_path}",
         ])?;
         let current = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
         let mut sessions = Vec::new();
         for row in rows.lines() {
-            let fields: Vec<_> = row.split('\x1f').collect();
+            let fields: Vec<_> = row.splitn(5, '\t').collect();
             ensure!(
                 fields.len() == 5
                     && fields[0].strip_prefix('$').is_some_and(|id| {
@@ -459,9 +479,9 @@ impl Tmux {
                 server: String::new(),
                 id: fields[0].to_owned(),
                 name: fields[1].to_owned(),
-                cwd: fields[2].to_owned(),
-                attached_clients: fields[3].parse()?,
-                activity: fields[4].parse()?,
+                attached_clients: fields[2].parse()?,
+                activity: fields[3].parse()?,
+                cwd: fields[4].to_owned(),
             });
         }
         let server = server_identity(current.trim());
@@ -513,7 +533,7 @@ impl Tmux {
 fn viewers_in_clients(clients: &str, window: &str, pane: &str) -> Result<String> {
     let mut viewers = Vec::new();
     for client in clients.lines() {
-        let mut fields = client.split('\x1f');
+        let mut fields = client.split('\t');
         let (
             Some(name),
             Some(activity),
@@ -599,10 +619,10 @@ pub fn hook_pane(
             "-p",
             "-t",
             &target,
-            "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}",
+            &format!("#{{session_id}}\t#{{pane_id}}\t#{{session_name}}\t#{{window_index}}: #{{{WINDOW_NAME}}}\t#{{pane_pid}}\t#{{@muxscope_agents}}\t#{{@muxscope_launch}}"),
         ])
         .ok()?;
-    let mut fields = location.trim_end_matches('\n').split('\x1f');
+    let mut fields = location.trim_end_matches('\n').split('\t');
     if fields.next() != Some(session) || fields.next() != Some(pane) {
         return None;
     }
@@ -628,7 +648,7 @@ pub fn hook_pane(
 
 /// A pane from one `list-panes` record.
 pub fn parse_pane<A>(line: &str) -> Result<Pane<A>> {
-    let p: Vec<_> = line.split('\x1f').collect();
+    let p: Vec<_> = line.split('\t').collect();
     parse_pane_fields(&p)
 }
 
@@ -638,7 +658,7 @@ fn parse_pane_fields<A>(p: &[&str]) -> Result<Pane<A>> {
     }
     // tmux 3.8 leaves a dead pane's pid empty.
     let pid = match p[11] {
-        "" if p[14] == "1" => 0,
+        "" if p[13] == "1" => 0,
         pid => pid.parse()?,
     };
     Ok(Pane {
@@ -646,7 +666,7 @@ fn parse_pane_fields<A>(p: &[&str]) -> Result<Pane<A>> {
         session: p[0].into(),
         session_name: p[1].into(),
         managed_project: if p.len() == 18 {
-            managed::project(p[16], p[17], pid).map(|_| p[1].to_owned())
+            managed::project(p[15], p[16], pid).map(|_| p[1].to_owned())
         } else {
             None
         },
@@ -661,9 +681,9 @@ fn parse_pane_fields<A>(p: &[&str]) -> Result<Pane<A>> {
         active: p[10] == "1",
         pid,
         command: p[12].into(),
-        cwd: p[13].into(),
-        dead: p[14] == "1",
-        title: p[15].into(),
+        dead: p[13] == "1",
+        title: p[14].into(),
+        cwd: p[p.len() - 1].into(),
         agents: vec![],
     })
 }
@@ -676,18 +696,16 @@ mod tests {
     fn client_viewers_track_native_window_zoom_and_input_without_session_wide_exclusion() {
         let viewers = |clients| viewers_in_clients(clients, "@1", "%1").unwrap();
         assert_eq!(viewers(""), "");
-        assert_eq!(viewers("/dev/pts/1\x1f7\x1f@2\x1f0\x1f%2"), "");
-        assert_eq!(viewers("/dev/pts/1\x1f7\x1f@1\x1f0\x1f%2"), "/dev/pts/1 7");
-        assert_eq!(viewers("/dev/pts/1\x1f7\x1f@1\x1f1\x1f%2"), "");
-        assert_eq!(viewers("/dev/pts/1\x1f7\x1f@1\x1f1\x1f%1"), "/dev/pts/1 7");
+        assert_eq!(viewers("/dev/pts/1\t7\t@2\t0\t%2"), "");
+        assert_eq!(viewers("/dev/pts/1\t7\t@1\t0\t%2"), "/dev/pts/1 7");
+        assert_eq!(viewers("/dev/pts/1\t7\t@1\t1\t%2"), "");
+        assert_eq!(viewers("/dev/pts/1\t7\t@1\t1\t%1"), "/dev/pts/1 7");
         assert_eq!(
-            viewers("/dev/pts/2\x1f9\x1f@1\x1f1\x1f%1\n/dev/pts/1\x1f7\x1f@1\x1f0\x1f%3"),
+            viewers("/dev/pts/2\t9\t@1\t1\t%1\n/dev/pts/1\t7\t@1\t0\t%3"),
             "/dev/pts/1 7\n/dev/pts/2 9"
         );
-        assert!(
-            viewers_in_clients("/dev/pts/1\x1f7\x1f@1\x1f1\x1f%1\ninvalid", "@1", "%1").is_err()
-        );
-        assert!(viewers_in_clients("/dev/pts/1\x1fx\x1f@1\x1f1\x1f%1", "@1", "%1").is_err());
+        assert!(viewers_in_clients("/dev/pts/1\t7\t@1\t1\t%1\ninvalid", "@1", "%1").is_err());
+        assert!(viewers_in_clients("/dev/pts/1\tx\t@1\t1\t%1", "@1", "%1").is_err());
     }
 
     #[test]
@@ -715,22 +733,22 @@ mod tests {
             "1",
             &pid,
             "omp",
-            "/tmp",
             "0",
             "Agent",
             owner,
             &metadata,
+            "/tmp",
         ];
         let pane = parse_pane_fields::<()>(&fields).unwrap();
         assert_eq!(pane.managed_project.as_deref(), Some("real-project"));
         assert_eq!(pane.project(), "real-project");
         assert_eq!(pane.location().target, "$1:@2.%3");
-        fields[16] = "";
+        fields[15] = "";
         let ordinary = parse_pane_fields::<()>(&fields).unwrap();
         assert!(ordinary.managed_project.is_none());
         assert_eq!(ordinary.project(), "real-project");
-        fields[16] = owner;
-        fields[17] = "{}";
+        fields[15] = owner;
+        fields[16] = "{}";
         assert!(
             parse_pane_fields::<()>(&fields)
                 .unwrap()
@@ -755,11 +773,11 @@ mod tests {
             "1",
             "123",
             "node",
-            "/tmp/a b/it's",
             "0",
             "Agent title",
+            "/tmp/a b/it's",
         ]
-        .join("\x1f");
+        .join("\t");
         let p = parse_pane::<()>(&line).unwrap();
         assert_eq!(p.window_name, "a: 'tab'");
         assert_eq!(p.cwd, "/tmp/a b/it's");
@@ -771,14 +789,55 @@ mod tests {
             parse_pane::<()>(
                 &[
                     "$1", "work", "1", "42", "@2", "3", "tab", "1", "%4", "0", "1", pid, "true",
-                    "/tmp", dead, "title",
+                    dead, "title", "/tmp",
                 ]
-                .join("\x1f"),
+                .join("\t"),
             )
         };
         let dead = pane("", "1").unwrap();
         assert!(dead.dead);
         assert_eq!(dead.pid, 0);
         assert!(pane("", "0").is_err());
+    }
+
+    #[test]
+    fn a_tab_in_a_path_or_window_name_moves_no_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("a\tb");
+        std::fs::create_dir(&cwd).unwrap();
+        let cwd = std::fs::canonicalize(cwd).unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("owned.sock"),
+        };
+        let started = tmux
+            .command()
+            .args(["-f", "/dev/null", "new-session", "-d", "-s", "work", "-c"])
+            .arg(&cwd)
+            .arg("sleep 30")
+            .status()
+            .unwrap();
+        assert!(started.success());
+        // tmux 3.8 refuses a tab in a window's name; 3.5 keeps it.
+        let _ = tmux
+            .command()
+            .args(["new-window", "-d", "-n", "x\ty", "-c"])
+            .arg(&cwd)
+            .arg("sleep 30")
+            .status();
+        let panes = tmux.raw_panes::<()>();
+        let sessions = tmux.sessions();
+        let _ = tmux.command().arg("kill-server").status();
+        let panes = panes.unwrap();
+        assert!(!panes.is_empty());
+        for pane in &panes {
+            assert_eq!(std::path::Path::new(&pane.cwd), cwd);
+            assert!(!pane.window_name.contains('\t'), "{}", pane.window_name);
+            assert_eq!(pane.session_name, "work");
+            assert!(pane.pid > 0 && !pane.dead);
+        }
+        let (_, sessions) = sessions.unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].name, "work");
+        assert_eq!(std::path::Path::new(&sessions[0].cwd), cwd);
     }
 }

@@ -110,11 +110,11 @@ fn desired(
     let clients = tmux.call(&[
         "list-clients",
         "-F",
-        "#{client_pid}\x1f#{client_width}\x1f#{client_height}\x1f#{client_name}\x1f#{window_id}",
+        "#{client_pid}\t#{client_width}\t#{client_height}\t#{client_name}\t#{window_id}",
     ])?;
     let local_clients: Vec<_> = clients
         .lines()
-        .map(|line| line.split('\x1f').collect::<Vec<_>>())
+        .map(|line| line.split('\t').collect::<Vec<_>>())
         .filter(|f| {
             f.len() == 5
                 && f[1].parse::<u16>().unwrap_or(0) >= config.min_width

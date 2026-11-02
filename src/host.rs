@@ -893,11 +893,11 @@ pub(crate) mod tests {
                 "1",
                 "100",
                 "fish",
-                "/tmp",
                 "0",
                 "Master",
+                "/tmp",
             ]
-            .join("\x1f"),
+            .join("\t"),
         )
         .unwrap()
     }

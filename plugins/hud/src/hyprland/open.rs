@@ -11,12 +11,12 @@ pub fn open(socket: &Path, pane: &str) -> Result<()> {
     windows.retain(|window| window.pid > 0 && window.focus_history >= 0);
     windows.sort_by_key(|window| window.focus_history);
     let listed = Tmux::new(socket)
-        .call(&["list-clients", "-F", "#{client_pid}\x1f#{client_name}"])
+        .call(&["list-clients", "-F", "#{client_pid}\t#{client_name}"])
         .unwrap_or_default();
     let clients: Vec<(u32, &str)> = listed
         .lines()
         .filter_map(|line| {
-            let (pid, name) = line.split_once('\x1f')?;
+            let (pid, name) = line.split_once('\t')?;
             Some((pid.parse().ok()?, name))
         })
         .collect();

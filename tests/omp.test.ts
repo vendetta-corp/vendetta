@@ -113,10 +113,10 @@ test("omp journals only validated managed provenance and preserves physical iden
     TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE };
   const response = join(dir, "location");
   writeFileSync(join(dir, "tmux"), `#!/bin/sh
-[ "$#" = 7 ] && [ "$1" = -S ] && [ "$2" = /tmp/test-socket ] &&
-[ "$3" = display-message ] && [ "$4" = -p ] && [ "$5" = -t ] &&
-[ "$6" = '$0:.%99' ] || exit 1
-case "$7" in *'#{@muxscope_agents}'*) ;; *) exit 1;; esac
+[ "$#" = 8 ] && [ "$1" = -u ] && [ "$2" = -S ] && [ "$3" = /tmp/test-socket ] &&
+[ "$4" = display-message ] && [ "$5" = -p ] && [ "$6" = -t ] &&
+[ "$7" = '$0:.%99' ] || exit 1
+case "$8" in *'#{@muxscope_agents}'*) ;; *) exit 1;; esac
 exec /bin/cat '${response}'
 `, { mode: 0o700 });
   process.env.PATH = dir;
@@ -149,7 +149,7 @@ exec /bin/cat '${response}'
     for (const item of cases) {
       await emit("agent_end");
       writeFileSync(response, [item.session ?? "$0", item.pane ?? "%99", item.physical ?? "physical",
-        "2: agent", String(process.pid), item.owner, item.metadata].join("\x1f") + "\n");
+        "2: agent", String(process.pid), item.owner, item.metadata].join("\t") + "\n");
       await emit("session_start");
       await emit("agent_start");
       const historyDir = join(dir, "muxscope", "history");

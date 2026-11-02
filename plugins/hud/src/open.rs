@@ -100,12 +100,12 @@ pub fn agent_in_latest_client(socket: &Path, pane: &str) -> Result<Vec<u32>> {
     let listed = Tmux::new(socket).call(&[
         "list-clients",
         "-F",
-        "#{client_activity}\x1f#{client_pid}\x1f#{client_name}",
+        "#{client_activity}\t#{client_pid}\t#{client_name}",
     ])?;
     let (_, pid, client) = listed
         .lines()
         .filter_map(|line| {
-            let mut fields = line.split('\x1f');
+            let mut fields = line.split('\t');
             let activity: u64 = fields.next()?.parse().ok()?;
             let pid: u32 = fields.next()?.parse().ok()?;
             Some((activity, pid, fields.next()?))

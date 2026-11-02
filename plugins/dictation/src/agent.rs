@@ -194,13 +194,13 @@ fn in_window(client: &Client, pid: u32) -> Pick {
         .call(&[
             "list-clients",
             "-F",
-            "#{client_pid}\x1f#{pane_id}\x1f#{client_activity}",
+            "#{client_pid}\t#{pane_id}\t#{client_activity}",
         ])
         .unwrap_or_default();
     let clients: Vec<(u32, &str, u64)> = listed
         .lines()
         .filter_map(|line| {
-            let mut fields = line.split('\x1f');
+            let mut fields = line.split('\t');
             Some((
                 fields.next()?.parse().ok()?,
                 fields.next()?,

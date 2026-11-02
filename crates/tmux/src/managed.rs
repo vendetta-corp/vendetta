@@ -458,10 +458,10 @@ pub(crate) fn launch(
         && tmux.server_running()?
     {
         let server = tmux.server_key()?;
-        let sessions = tmux.call(&["list-sessions", "-F", "#{session_id}\x1f#{session_name}"])?;
+        let sessions = tmux.call(&["list-sessions", "-F", "#{session_id}\t#{session_name}"])?;
         sessions
             .lines()
-            .filter_map(|line| line.split_once('\x1f'))
+            .filter_map(|line| line.split_once('\t'))
             .find(|(session, candidate)| id(session, '$') && candidate == name)
             .map(|(session, _)| (server, session.to_owned()))
     } else {
@@ -512,12 +512,12 @@ pub(crate) fn launch(
         LaunchDestination::Existing { session_id, .. } => {
             let windows = tmux.call(&[
                 "list-windows", "-t", session_id, "-F",
-                "#{window_id}\x1f#{window_index}\x1f#{@muxscope_agents}\x1f#{window_layout}\x1f#{window_linked_sessions}",
+                "#{window_id}\t#{window_index}\t#{@muxscope_agents}\t#{window_layout}\t#{window_linked_sessions}",
             ])?;
             let mut owned = None;
             let mut zero = false;
             for line in windows.lines() {
-                let fields: Vec<_> = line.split('\x1f').collect();
+                let fields: Vec<_> = line.split('\t').collect();
                 ensure!(fields.len() == 5, "Invalid project window identity");
                 zero |= fields[1] == "0";
                 if fields[2].is_empty() {
@@ -571,7 +571,7 @@ pub(crate) fn launch(
         [
             "-P",
             "-F",
-            "#{session_id}:#{window_id}.#{pane_id}\x1f#{socket_path},#{pid}\x1f#{pane_pid}",
+            "#{session_id}:#{window_id}.#{pane_id}\t#{socket_path},#{pid}\t#{pane_pid}",
             "-c",
             &cwd,
             "--",
@@ -614,7 +614,7 @@ pub(crate) fn launch(
     );
     let launched =
         String::from_utf8(output.stdout).context("Invalid launch identity; do not replay")?;
-    let fields: Vec<_> = launched.trim_end_matches('\n').split('\x1f').collect();
+    let fields: Vec<_> = launched.trim_end_matches('\n').split('\t').collect();
     ensure!(
         fields.len() == 3,
         "Managed launch returned no identity; do not replay"
