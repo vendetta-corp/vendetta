@@ -70,7 +70,10 @@ Agent tools, with the same arguments and results as the MCP server (`muxscope
 mcp` lists their schemas): `list_tmux_sessions`, `list_agents`, `read_agent`,
 `read_agent_messages`, `send_message`, `interrupt_agent`, `close_agent`,
 `create_agent`, `bind_session_profile`, `list_history`, `resume_agent`,
-`rename_agent`, `wait_for_agent`, and the schedule tools.
+`rename_agent`, `wait_for_agent`, and the schedule tools. MCP also serves
+`read_agent_question`, `answer_agent_question`, `read_agent_todos`,
+`read_agent_progress`, `read_agent_history`, `agent_info`, and `agent_commands`,
+as described below.
 
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
