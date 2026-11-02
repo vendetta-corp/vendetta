@@ -96,6 +96,12 @@ impl Applied {
         &self.path
     }
 
+    /// Render again on the next refresh, as when something besides the config
+    /// file changes what the bindings say.
+    pub fn stale(&mut self) {
+        self.checked = None;
+    }
+
     /// Render the bindings if the config changed since the last call, and load
     /// them if the terminal does not have them yet, or always with `again`, as
     /// after the terminal restarted. `load` gets what the terminal had before,

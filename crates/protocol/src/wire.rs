@@ -62,6 +62,8 @@ pub enum Event {
     Canvas,
     /// A team changed: a manager, or who it manages; reread `teams`.
     Teams,
+    /// The desktop-wide keys plugins ask for changed; read them through `shortcuts`.
+    Shortcuts,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -79,6 +81,7 @@ impl Event {
             Self::Alerts => Topic::Alerts,
             Self::Canvas => Topic::Canvas,
             Self::Teams => Topic::Teams,
+            Self::Shortcuts => Topic::Shortcuts,
             Self::Resync => Topic::Resync,
         }
     }
@@ -97,6 +100,7 @@ pub enum Topic {
     Alerts,
     Canvas,
     Teams,
+    Shortcuts,
     Resync,
 }
 

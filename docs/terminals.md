@@ -134,6 +134,25 @@ Generate both sets of bindings. Then:
 
 The tree groups by project, so one project can show tmux panes and Kitty windows together.
 
+## Anywhere on the desktop
+
+On Hyprland, the shortcuts plugin binds Muxscope's keys across the desktop, and the keys
+other plugins ask for, such as [dictation](voice.md#dictation)'s:
+
+```toml
+[plugins.shortcuts]
+[plugins.shortcuts.keys]
+chooser = "alt+s"   # and the same actions as [plugins.host-tmux.keys]
+```
+
+A key does what the focused window would do with it. In a Kitty with its host plugin, it
+is Kitty's own key: the chooser opens over the terminal, and a connection to another
+machine or an open chooser gets the key. In another terminal running tmux, it opens tmux's
+popup on that client. Anywhere else, the chooser floats over the focused window, and the
+agent you open comes forward wherever it runs. Hyprland takes these keys from every
+window, so terminals no longer see them. A changed key applies within a second; the keys
+end with the plugin, and Hyprland drops them if it dies.
+
 ## Other terminals
 
 | Terminal | Status |

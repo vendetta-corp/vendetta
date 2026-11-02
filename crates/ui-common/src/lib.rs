@@ -4,6 +4,7 @@
 
 pub mod cards;
 pub mod desktop;
+pub mod hyprland;
 pub mod icons;
 pub mod plugin;
 pub use muxscope_protocol::process;

@@ -3,7 +3,7 @@
 //! and reaching agents through the worker.
 use crate::{
     agent::Target,
-    config::{Delivery, Dictation, Frontend},
+    config::{Delivery, Dictation, Frontend, Keys},
     frontend::Process,
     trigger::{self, Reply, Request},
 };
@@ -13,7 +13,7 @@ use muxscope_dictation::{
     frontend::{Control, Event, Output},
     recorder::Microphone,
 };
-use muxscope_protocol::Client;
+use muxscope_protocol::{Client, Shortcut};
 use muxscope_transcription::{Audio, Transcriber, Worker};
 use muxscope_ui_common::plugin::{control_socket, terminating, watch_termination};
 use std::{
@@ -27,7 +27,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::AtomicBool,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Sender},
     },
     thread,
@@ -48,6 +48,69 @@ struct Shared {
     client: Arc<Client>,
     transcriber: Arc<dyn Transcriber>,
     configured: bool,
+    /// The keys of `[plugins.dictation.keys]`, as the config says now.
+    keys: Mutex<Keys>,
+    /// Whether a session records or transcribes, when its cancel key is bound.
+    cancelling: AtomicBool,
+    /// This program, which the keys run.
+    program: String,
+}
+
+impl Shared {
+    /// Ask the worker for this plugin's desktop-wide keys, which the shortcuts
+    /// plugin binds: the cancel key only while a session can be cancelled.
+    fn shortcuts(&self) {
+        let keys = self.keys.lock().unwrap().clone();
+        let cancelling = self.cancelling.load(Ordering::Acquire);
+        let run = |arguments: &[&str]| {
+            std::iter::once(self.program.clone())
+                .chain(arguments.iter().map(|argument| (*argument).to_owned()))
+                .collect()
+        };
+        let wanted = [
+            (&keys.toggle, run(&["toggle"]), "Toggle dictation", true),
+            (
+                &keys.master,
+                run(&["toggle", "--master"]),
+                "Dictate to Master",
+                true,
+            ),
+            (
+                &keys.cancel,
+                run(&["cancel"]),
+                "Cancel dictation",
+                cancelling,
+            ),
+        ];
+        let shortcuts: Vec<Shortcut> = wanted
+            .into_iter()
+            .filter(|(key, _, _, wanted)| *wanted && !key.is_empty())
+            .map(|(key, run, description, _)| Shortcut {
+                key: key.clone(),
+                run,
+                description: description.into(),
+            })
+            .collect();
+        if let Err(error) = self.client.call_timeout(
+            "set_shortcuts",
+            serde_json::json!({ "shortcuts": shortcuts }),
+            REPORT,
+        ) {
+            eprintln!("Dictation keys: {error:#}");
+        }
+    }
+
+    fn cancelling(&self, now: bool) {
+        if self.cancelling.swap(now, Ordering::AcqRel) != now {
+            self.shortcuts();
+        }
+    }
+}
+
+/// When the config file last changed, to read its keys again.
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
 }
 
 struct Active {
@@ -72,6 +135,8 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
         "Set [plugins.dictation.frontend] command, such as [\"muxscope-dictation-hyprland\"]",
     )?;
     let control = control_socket()?;
+    let watched = muxscope_protocol::config_path(explicit.map(Path::to_owned)).0;
+    let mut stamped = stamp(&watched);
     let client = Arc::new(Client::connect(&control, "dictation")?);
     let worker = Worker::offered(&client, control.clone(), "dictation")?;
     let shared = Arc::new(Shared {
@@ -85,16 +150,42 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
             Some(worker) => Arc::new(worker),
             None => Arc::new(Unconfigured),
         },
+        keys: Mutex::new(config.keys),
+        cancelling: AtomicBool::new(false),
+        program: {
+            let program = std::env::current_exe()?.to_string_lossy().into_owned();
+            // A replaced binary's /proc link names the file that was there.
+            program
+                .strip_suffix(" (deleted)")
+                .map_or(program.clone(), str::to_owned)
+        },
     });
     let path = trigger::socket(control);
     let listener = bind(&path)?;
     client.call("report_health", serde_json::json!({"state":"running"}))?;
+    shared.shortcuts();
+    let mut checked = Instant::now();
     let active: Arc<Mutex<Option<Active>>> = Arc::default();
     let heartbeat = muxscope_protocol::Heartbeat::new("Dictation", Duration::from_secs(120));
     let result = (|| -> Result<()> {
         while !terminating() {
             heartbeat.beat();
             ensure!(!client.closed(), "Control connection closed");
+            // Changed keys apply at once.
+            if checked.elapsed() >= Duration::from_secs(1) {
+                checked = Instant::now();
+                if stamp(&watched) != stamped {
+                    stamped = stamp(&watched);
+                    match Dictation::load(explicit) {
+                        Ok(next) if next.keys != *shared.keys.lock().unwrap() => {
+                            *shared.keys.lock().unwrap() = next.keys;
+                            shared.shortcuts();
+                        }
+                        Ok(_) => {}
+                        Err(error) => eprintln!("Dictation keys: {error:#}"),
+                    }
+                }
+            }
             match listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false)?;
@@ -261,6 +352,7 @@ fn session(
     };
     let mut recorder = Microphone::new(shared.recording.device.clone());
     let mut timing = Timing::default();
+    shared.cancelling(true);
     let ended = Session {
         recording: &shared.recording,
         recorder: &mut recorder,
@@ -269,6 +361,10 @@ fn session(
         output: &mut |line| {
             if let Output::Event { event } = &line {
                 report(&shared.client, event);
+                // Nothing cancels a transcript on its way to an agent.
+                if event.ended() || matches!(event, Event::Sending { .. }) {
+                    shared.cancelling(false);
+                }
                 if let Some(line) = timing.event(event) {
                     eprintln!("{line}");
                 }
@@ -279,6 +375,7 @@ fn session(
         status,
     }
     .run();
+    shared.cancelling(false);
     drop(inputs);
     release();
     process.finish();

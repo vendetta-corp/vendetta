@@ -79,7 +79,8 @@ impl Router {
                 | Event::Dictation
                 | Event::Notifications
                 | Event::Canvas
-                | Event::Teams => {}
+                | Event::Teams
+                | Event::Shortcuts => {}
             }
         }
     }

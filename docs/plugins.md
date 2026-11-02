@@ -15,7 +15,8 @@ plugin can ask but never decide.
 | `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `muxscope hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
 | `host-tmux` | tmux as a terminal host: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.host-tmux]` | [Terminals](terminals.md#tmux) |
 | `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
-| `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]` and a shortcut that runs `muxscope-dictation toggle` | [Dictation](voice.md#dictation) |
+| `shortcuts` | Desktop-wide keys on Hyprland: Muxscope's, and those other plugins ask for | `[plugins.shortcuts]` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
+| `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]` and its `keys`, with `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.
@@ -340,6 +341,9 @@ The rules:
 - `current_viewport` and `current_pane` find a process from its ancestry or environment. A
   viewport's `pid` is what places it inside another host's window, so a host never needs to
   know any other.
+- `shortcut` takes a desktop-wide key pressed while one of its windows has focus, as its
+  own key there; `float` runs a command floating over whatever window has focus. Both say
+  false when they cannot.
 - It binds Muxscope's shortcuts in its terminal from `[plugins.host-NAME.keys]`, and binds
   them again when the table changes, without a restart; `muxscope_host::keys::Applied`
   notices the change and writes the terminal's file in Muxscope's state directory. Forward
