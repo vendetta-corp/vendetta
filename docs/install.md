@@ -134,28 +134,13 @@ draws the [HUD](hud.md#desktop-hud).
 
 ## tmux setup
 
-[Terminals](terminals.md) covers tmux, Kitty, and both together. For tmux, add the
-bindings to `~/.tmux.conf` or `~/.config/tmux/tmux.conf`. `muxscope keys tmux` prints them
-from your `[global_keys]`, or source [integrations/tmux.conf](../integrations/tmux.conf):
-
-```tmux
-# Alt+s: chooser.  Alt+d: chooser with history focused.  Alt+w: overview.
-bind-key -n M-s run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name}'
-bind-key -n M-d run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Muxscope " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --focus history'
-bind-key -n M-w run-shell -C 'display-popup -c #{q:client_name} -E -w 95% -h 95% -T " Overview " -- "$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} --overview'
-# Alt+Shift+A: Master agent.  Alt+Shift+D: previous agent.  Alt+a: this project's Agents tab.
-bind-key -n M-A run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} master-focus'
-bind-key -n M-D run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} --client #{q:client_name} last-agent'
-set-hook -g window-pane-changed[110] 'set -gF @muxscope-focus "#{pane_id} #{=400:@muxscope-focus}"'
-set-hook -g session-window-changed[110] 'set -gF @muxscope-focus "#{pane_id} #{=400:@muxscope-focus}"'
-set-hook -g client-session-changed[110] 'set -gF @muxscope-focus "#{pane_id} #{=400:@muxscope-focus}"'
-bind-key -n M-a select-window -t :0
-```
-
-Reload with `tmux source-file ~/.tmux.conf`. Each binding passes the exact client
-and socket, so the right terminal switches when several clients are attached.
-If Alt+s does nothing, check `tmux list-keys -T root | grep M-s` for another binding.
-For a prefix binding, use `bind-key s` with the same command.
+[Terminals](terminals.md) covers tmux, Kitty, and both together. The tmux host binds
+Muxscope's keys in the server itself, from `[plugins.host-tmux.keys]`, and binds them
+again whenever you change them; add nothing to `tmux.conf`. Each binding passes the exact
+client and socket, so the right terminal switches when several clients are attached.
+If Alt+s does nothing, check `tmux list-keys -T root M-s`, and the worker's log for the
+keys table. For a prefix binding, copy a line of
+`~/.local/state/muxscope/tmux/muxscope.conf` into `tmux.conf` as `bind-key s ...`.
 
 tmux needs `[plugins.host-tmux]` in your config, which a new install's config has. The
 worker serves one tmux server: tmux's default, or the one in `[plugins.host-tmux] socket`.
@@ -185,7 +170,7 @@ only for purely local use.
 
 With tmux in Kitty, and without Kitty's own [host plugin](terminals.md#kitty), add
 [integrations/kitty.conf](../integrations/kitty.conf) for Shift+Enter and for Alt shortcuts
-that keep working under non-Latin keyboard layouts. `muxscope keys kitty` replaces it:
+that keep working under non-Latin keyboard layouts. The Kitty host's own file replaces it:
 
 ```kitty
 map shift+enter send_text normal,application \x1b[13;2u

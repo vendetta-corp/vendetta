@@ -339,8 +339,8 @@ jump_digits = '1234567890'
         tmux("set-option", "-t", "chooser-home", "default-shell", "/bin/false")
         # Exercise the actual Alt+s popup and originating client, not just the TUI.
         binding = Path(temp) / "binding.conf"
-        binding.write_text((ROOT / "integrations/tmux.conf").read_text().replace(
-            '"$HOME/.local/bin/muxscope"', shlex.quote(str(BINARY))).replace("--client", f"--config {shlex.quote(str(config))} --client"))
+        # The bindings the tmux host keeps, with this chooser's settings.
+        binding.write_text(owned_worker.tmux_bindings(ENV, config))
         tmux("source-file", str(binding))
         tmux("switch-client", "-c", client_name, "-t", "chooser-home:home")
         drain()

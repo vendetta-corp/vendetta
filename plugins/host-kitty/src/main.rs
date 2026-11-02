@@ -1,14 +1,15 @@
 //! Kitty as a Muxscope host, supervised by the notification worker: serves the
-//! host protocol over Kitty's remote control until the worker goes away. `keys`
-//! prints the bindings that make Kitty handle Muxscope's shortcuts.
+//! host protocol over Kitty's remote control until the worker goes away, and
+//! keeps Muxscope's shortcuts in Kitty from its `keys` table.
 mod discover;
 mod host;
 mod labels;
 mod rc;
+mod shortcuts;
 mod tree;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::Parser;
 use serde::Deserialize;
 use std::{
     fs,
@@ -30,14 +31,6 @@ struct Cli {
     /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
     #[arg(long)]
     config: Option<PathBuf>,
-    #[command(subcommand)]
-    command: Option<Command>,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Write the kitten and print the kitty.conf lines for Muxscope's shortcuts.
-    Keys,
 }
 
 #[derive(Default, Deserialize)]
@@ -49,13 +42,14 @@ struct Settings {
     popup: Option<String>,
     /// Title tabs after the agents running in them.
     tab_labels: bool,
+    /// Muxscope's shortcuts in Kitty.
+    keys: muxscope_host::keys::GlobalKeys,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Config {
     plugins: Plugins,
-    global_keys: muxscope_host::keys::GlobalKeys,
 }
 
 #[derive(Default, Deserialize)]
@@ -96,10 +90,6 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let config = load(cli.config.as_deref())?;
-    if let Some(Command::Keys) = cli.command {
-        print!("{}", keys(&config, cli.config.as_deref())?);
-        return Ok(());
-    }
     let kitten = write_kitten()?;
     let settings = config.plugins.kitty;
     let backend = Arc::new(host::Kitty::new(
@@ -110,6 +100,10 @@ fn run() -> Result<()> {
     let socket = muxscope_host::rpc::serve(backend.clone())?;
     let client = Arc::new(muxscope_protocol::Client::from_env("host-kitty")?);
     client.call("report_health", serde_json::json!({"state": "running"}))?;
+    let shortcuts = shortcuts::Shortcuts::new(backend.clone(), cli.config)?;
+    std::thread::Builder::new()
+        .name("shortcuts".into())
+        .spawn(move || shortcuts.run())?;
     if settings.tab_labels {
         labels::watch(backend, client.clone())?;
     }
@@ -117,31 +111,4 @@ fn run() -> Result<()> {
     let _ = std::io::stdin().read_to_end(&mut Vec::new());
     let _ = fs::remove_file(socket);
     Ok(())
-}
-
-/// The kitty.conf lines for every global key.
-fn keys(config: &Config, config_path: Option<&Path>) -> Result<String> {
-    let kitten = write_kitten()?;
-    let kitten = kitten.to_str().context("Non-UTF8 state directory")?;
-    let style = config.plugins.kitty.popup.as_deref().unwrap_or("auto");
-    let muxscope = std::env::current_exe()?.with_file_name("muxscope");
-    let mut program = vec![muxscope.to_string_lossy().into_owned()];
-    if let Some(path) = config_path {
-        program.extend(["--config".to_owned(), path.to_string_lossy().into_owned()]);
-    }
-    let mut lines = String::from(
-        "# Muxscope's shortcuts, from `muxscope keys kitty`.\n\
-         allow_remote_control socket-only\n\
-         # The plugin needs a socket. Uncomment this unless your kitty.conf sets one:\n\
-         # listen_on unix:/tmp/kitty-muxscope.sock\n\
-         # Forward Shift+Enter distinctly through tmux.\n\
-         map shift+enter send_text normal,application \\x1b[13;2u\n",
-    );
-    for (action, key) in config.global_keys.bindings() {
-        lines.push_str(&format!(
-            "map --allow-fallback=shifted,ascii {key} kitten {kitten} route {key} {action} {style} {}\n",
-            program.join(" "),
-        ));
-    }
-    Ok(lines)
 }

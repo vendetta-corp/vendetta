@@ -183,16 +183,8 @@ muxscope notify start   # the worker everything talks to
 hooks up each provider it finds without touching your other settings. Restart any agents
 that are already running.
 
-**Open the chooser** by running `muxscope`. For Alt+s and the other shortcuts, see
-[Terminals](docs/terminals.md): tmux, Kitty, or both together. With tmux:
-
-```sh
-muxscope keys tmux > ~/.config/tmux/muxscope.conf
-```
-
-```tmux
-source-file ~/.config/tmux/muxscope.conf
-```
+**Open the chooser** by running `muxscope`, or with Alt+s in tmux, which the worker binds
+for you. For the other shortcuts, Kitty, or both together, see [Terminals](docs/terminals.md).
 
 **Connect your phone or browser** by publishing the app port privately and pairing a
 device:

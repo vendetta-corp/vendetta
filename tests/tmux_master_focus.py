@@ -123,9 +123,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         _, second_client, _ = attach("other-client")
         other_before = current(second_client)
         binding = temp / "binding.conf"
-        binding.write_text((ROOT / "integrations/tmux.conf").read_text().replace(
-            '"$HOME/.local/bin/muxscope"', shlex.quote(str(BINARY))).replace(
-            "--client", f"--config {shlex.quote(str(config))} --client"))
+        binding.write_text(owned_worker.tmux_bindings(ENV, config))
         tmux("source-file", str(binding))
         command = shlex.join([str(BINARY), "--socket", socket, "--config", str(config)])
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "alpha:", command)

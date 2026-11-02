@@ -340,5 +340,7 @@ The rules:
 - `current_viewport` and `current_pane` find a process from its ancestry or environment. A
   viewport's `pid` is what places it inside another host's window, so a host never needs to
   know any other.
-- `keys` as a subcommand prints the bindings for `muxscope keys NAME`. Its table is
-  `[global_keys]`; forward a key only to a connection to another machine or to an open chooser.
+- It binds Muxscope's shortcuts in its terminal from `[plugins.host-NAME.keys]`, and binds
+  them again when the table changes, without a restart; `muxscope_host::keys::Applied`
+  notices the change and writes the terminal's file in Muxscope's state directory. Forward
+  a key only to a connection to another machine or to an open chooser.

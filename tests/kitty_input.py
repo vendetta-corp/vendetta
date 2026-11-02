@@ -82,7 +82,8 @@ mode = "never"
 [preview]
 min_width = 60
 ''')
-        startup = [] if args.socket else ['-f', str(root / 'integrations/tmux.conf')]
+        # The owned worker's tmux host binds Muxscope's keys and extended keys.
+        startup = [] if args.socket else ['-f', '/dev/null']
         pane = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'terminal-fixture',
                     '-x', '180', '-y', '48', '-P', '-F', '#{pane_id}',
                     'python3', str(fixture), str(received))

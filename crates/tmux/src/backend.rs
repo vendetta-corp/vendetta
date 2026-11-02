@@ -6,7 +6,7 @@ use muxscope_host::{
     Screen, Session, TMUX, TerminalRef, Viewport,
 };
 
-/// Pane IDs, newest first, recorded by the focus hooks in `integrations/tmux.conf`.
+/// Pane IDs, newest first, recorded by the focus hooks `muxscope-host-tmux` sets.
 const FOCUS_OPTION: &str = "@muxscope-focus";
 
 const VIEWPORTS: &str = "#{client_name}\x1f#{client_pid}\x1f#{pane_id}\x1f#{session_id}\x1f#{session_name}\x1f#{window_id}\x1f#{client_activity}\x1f#{client_width}\x1f#{client_height}\x1f#{client_termname}\x1f#{pane_tty}";

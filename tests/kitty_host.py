@@ -46,12 +46,12 @@ with open(log, "ab", buffering=0) as output:
 
 
 class Kitty:
-    def __init__(self, directory, env):
+    def __init__(self, directory, env, config='NONE'):
         self.socket = str(directory / 'k.sock')
         self.log = open(directory / 'kitty.log', 'wb')
         # Detached, so this test's own agent is no ancestor of its fixture agents.
         subprocess.run(
-            ['kitty', '--detach', '--config', 'NONE', '--start-as=hidden', '--listen-on', f'unix:{self.socket}',
+            ['kitty', '--detach', '--config', str(config), '--start-as=hidden', '--listen-on', f'unix:{self.socket}',
              '-o', 'allow_remote_control=socket-only', '-o', 'confirm_os_window_close=0',
              '-o', 'enabled_layouts=stack,tall', '-o', 'remember_window_size=no',
              '-o', 'initial_window_width=170c', '-o', 'initial_window_height=45c', 'sleep', '3600'],
@@ -297,27 +297,54 @@ def key_routing(kitty, env, socket, config, temp):
     print('PASS keys route to the remote, the overlay chooser, and an open chooser')
 
 
-def bindings(env, socket, config):
-    table = muxscope(env, socket, config, 'keys', 'kitty').stdout
+# Kitty's mappings as the running Kitty has them.
+MAPPINGS = '''
+import json
+from kittens.tui.handler import result_handler
+from kitty.fast_data_types import get_options
+
+
+def main(args):
+    pass
+
+
+@result_handler(no_ui=True)
+def handle_result(args, answer, target_window_id, boss):
+    keymap = get_options().keyboard_modes[''].keymap
+    return json.dumps([d.definition for ds in keymap.values() for d in ds])
+'''
+
+
+def shortcuts(kitty, env, socket, config, temp):
+    """Each host's keys table reaches its terminal, and a change reaches it again."""
+    probe = temp / 'mappings.py'
+    probe.write_text(MAPPINGS)
+    mappings = lambda: '\n'.join(json.loads(kitty.run('kitten', str(probe)).strip() or '[]'))
+    keys = Path(env['XDG_STATE_HOME']) / 'muxscope/kitty/muxscope.conf'
+    kitty_conf = Path(env['XDG_CONFIG_HOME']) / 'kitty/kitty.conf'
+    wait_for(lambda: f'include {keys}' in kitty_conf.read_text(), 'kitty.conf does not include the shortcuts')
     for action in ('chooser', 'history', 'overview', 'master', 'previous', 'agents'):
-        assert f' {action} auto ' in table, table
-    assert 'map --allow-fallback=shifted,ascii alt+shift+a kitten ' in table, table
-    assert 'allow_remote_control socket-only' in table, table
-    # Kitty itself reads every line as what it says.
-    conf = Path(config).with_name('generated-kitty.conf')
-    conf.write_text(table)
-    reader = ('import sys; from kitty.config import load_config; options = load_config(sys.argv[-1]); '
-              'print(options.allow_remote_control, options.listen_on); '
-              'print(*[d.definition for ds in options.keyboard_modes[""].keymap.values() for d in ds], sep="\\n")')
-    parsed = subprocess.run(['kitty', '+runpy', reader, str(conf)], env=env, capture_output=True, text=True, timeout=30)
-    assert parsed.returncode == 0 and 'socket-only' in parsed.stdout, (parsed.stdout[-1000:], parsed.stderr)
-    for action in ('chooser', 'history', 'overview', 'master', 'previous', 'agents'):
-        assert f' route ' in parsed.stdout and f' {action} auto ' in parsed.stdout, (parsed.stdout[-1500:], parsed.stderr)
-    assert 'Ignoring invalid' not in parsed.stderr, parsed.stderr
-    table = muxscope(env, socket, config, 'keys', 'tmux').stdout
-    for binding in ('-n M-s ', '-n M-d ', '-n M-w ', '-n M-A ', '-n M-D ', '-n M-a '):
-        assert binding in table, table
-    print('PASS one table gives both terminals every shortcut')
+        wait_for(lambda: f' {action} auto ' in mappings(), f'Kitty does not map {action}')
+    assert 'route alt+s chooser auto ' in mappings() and 'allow_remote_control socket-only' in keys.read_text()
+    tmux = ['tmux', '-S', socket]
+    bound = lambda key: subprocess.run([*tmux, 'list-keys', '-T', 'root', key], env=env,
+                                       capture_output=True, text=True).stdout
+    generated = Path(env['XDG_STATE_HOME']) / 'muxscope/tmux/muxscope.conf'
+    for key in ('M-s', 'M-d', 'M-w', 'M-A', 'M-D', 'M-a'):
+        wait_for(lambda: 'muxscope' in bound(key) or 'select-window' in bound(key),
+                 f'tmux does not bind {key}: '
+                 + subprocess.run([*tmux, 'list-keys', '-T', 'root'], env=env, capture_output=True, text=True).stdout[-800:]
+                 + (generated.read_text()[:300] if generated.exists() else 'no generated file'))
+    print('PASS each host binds its keys table in its terminal')
+    with Path(config).open('a') as settings:
+        settings.write('[plugins.host-kitty.keys]\nchooser = "alt+x"\nagents = ""\n'
+                       '[plugins.host-tmux.keys]\nchooser = "alt+x"\n')
+    wait_for(lambda: 'route alt+x chooser auto ' in mappings(), 'Kitty did not take the new key')
+    assert 'route alt+s chooser' not in mappings() and ' agents ' not in mappings(), mappings()
+    wait_for(lambda: 'muxscope' in bound('M-x'), 'tmux did not take the new key')
+    assert not bound('M-s'), bound('M-s')
+    assert kitty_conf.read_text().count('include ') == 1, kitty_conf.read_text()
+    print('PASS a changed key reaches Kitty and tmux without a restart, and the old one is gone')
 
 
 def with_tmux(kitty, env, socket, config, temp):
@@ -414,7 +441,7 @@ def main():
         print('SKIP Kitty is not installed')
         return
     env = {**os.environ}
-    for key in ('TMUX', 'TMUX_PANE', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON'):
+    for key in ('TMUX', 'TMUX_PANE', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'KITTY_CONFIG_DIRECTORY'):
         env.pop(key, None)
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
     with tempfile.TemporaryDirectory(prefix='mxk', dir=runtime) as short, \
@@ -423,6 +450,11 @@ def main():
         state = temp / 'state'
         (state / 'muxscope').mkdir(parents=True, mode=0o700)
         env['XDG_STATE_HOME'] = str(state)
+        # The Kitty host adds its include to this kitty.conf, never the owner's.
+        env['XDG_CONFIG_HOME'] = str(temp / 'config')
+        kitty_conf = temp / 'config/kitty/kitty.conf'
+        kitty_conf.parent.mkdir(parents=True)
+        kitty_conf.write_text('')
         env['CLAUDE_CONFIG_DIR'] = str(temp / 'claude-config')
         env['FIXTURE_LOG'] = str(temp / 'fixture.log')
         fake_bin = temp / 'bin'
@@ -435,7 +467,7 @@ def main():
         project = temp / 'site'
         (project / '.git').mkdir(parents=True)
         socket = str(Path(short) / 'tmux.sock')
-        kitty = Kitty(Path(short), env)
+        kitty = Kitty(Path(short), env, config=kitty_conf)
         config = temp / 'config.toml'
         config.write_text(
             'icons = "text"\nfocus = "tree"\n[harnesses]\ndefault = "codex"\n'
@@ -450,10 +482,10 @@ def main():
                 host = Host(path)
                 assert host.call('hello')['kind'] == 'kitty'
                 wait_for(lambda: host.call('panes'), 'The host listed nothing')
-                bindings(env, socket, config)
                 kitty_only(kitty, host, env, socket, config, temp, project)
                 key_routing(kitty, env, socket, config, temp)
                 with_tmux(kitty, env, socket, config, temp)
+                shortcuts(kitty, env, socket, config, temp)
         except BaseException:
             for name in ('worker.log',):
                 with contextlib.suppress(OSError):
