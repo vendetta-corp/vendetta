@@ -189,7 +189,7 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
             if let Ok(next) = config::load(explicit) {
                 ensure!(
                     next.socket == loaded.socket,
-                    "master.socket changed; restart the worker"
+                    "plugins.host-tmux.socket changed; restart the worker"
                 );
                 loaded = next;
             }

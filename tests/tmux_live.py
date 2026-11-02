@@ -273,7 +273,7 @@ for count in range(900):
         # temporary state, watching this server. It has no plugins and sends
         # no notifications.
         history_config = Path(temp) / "history-worker.toml"
-        history_config.write_text(f"[master]\nsocket = {json.dumps(SOCKET)}\n")
+        history_config.write_text(f"[plugins.host-tmux]\nsocket = {json.dumps(SOCKET)}\n")
         history_env = {**os.environ, "XDG_STATE_HOME": str(history_state)}
         history_env.pop("MUXSCOPE_CONFIG", None)
         with owned_worker.worker(BINARY, SOCKET, history_config, history_env, Path(temp) / "history-worker.log"):

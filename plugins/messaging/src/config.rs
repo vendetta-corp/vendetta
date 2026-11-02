@@ -83,7 +83,6 @@ view = "agents"
 [notifications]
 desktop = true
 [master]
-socket = "/tmp/muxscope-test.sock"
 project = "master"
 [[master.sessions.profiles]]
 name = "reader"
@@ -114,7 +113,7 @@ default = "omp"
     fn plugin_table_rejects_unknown_keys() {
         for raw in [
             "[plugins.messaging]\ntelegramm = {}\n",
-            "[master]\nsocket = \"/tmp/x.sock\"\nunknown = 1\n",
+            "[master]\nproject = \"x\"\nunknown = 1\n",
         ] {
             assert!(parse(raw).is_err(), "{raw}");
         }

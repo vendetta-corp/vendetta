@@ -35,8 +35,14 @@ impl Configuration {
 
 static CONFIGURATION: std::sync::OnceLock<Configuration> = std::sync::OnceLock::new();
 
-pub(crate) fn configure(settings: &muxscope_protocol::Master, path: Option<PathBuf>) -> Result<()> {
-    let socket = settings.socket.as_deref().map(absolute).transpose()?;
+/// `socket` is the tmux server set in `[plugins.host-tmux]`; the Master's project
+/// is the Master only there.
+pub(crate) fn configure(
+    settings: &muxscope_protocol::Master,
+    socket: Option<&Path>,
+    path: Option<PathBuf>,
+) -> Result<()> {
+    let socket = socket.map(absolute).transpose()?;
     let path = path.as_deref().map(absolute).transpose()?;
     CONFIGURATION
         .set(Configuration {

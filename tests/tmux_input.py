@@ -118,7 +118,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         history.parent.chmod(0o700)
         # The chooser's agents come from an owned worker on this test's state.
         worker_config = temp / 'worker.toml'
-        worker_config.write_text(f'[master]\nsocket = {socket!r}\n')
+        worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n')
         stack.enter_context(owned_worker.worker(binary, socket, worker_config,
                                                 {**env, 'XDG_STATE_HOME': str(state)}, temp / 'worker.log'))
 

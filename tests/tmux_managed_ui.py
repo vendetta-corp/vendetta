@@ -56,7 +56,7 @@ def main():
                           'refresh_ms = 250\nconfirm_jumps = true\n[history]\nenabled = false\n'
                           '[preview]\nenabled = true\nmin_width = 60\n[compact]\nmode = "never"\n'
                           '[keys]\npreview_enter = ["F8"]\n'
-                          f'[master]\nsocket = {socket!r}\n'
+                          f'[plugins.host-tmux]\nsocket = {socket!r}\n'
                           '[[master.sessions.profiles]]\nname = "limited"\ntools = []\nskills = []\n')
 
         def tmux(*args):

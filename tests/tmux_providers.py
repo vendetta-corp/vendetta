@@ -45,7 +45,7 @@ while True:
 ''')
     providers = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
     panes = {}
-    tab_command = worker = listing = None
+    worker = listing = None
     try:
         for provider in providers:
             args = ('-f', '/dev/null', 'new-session', '-d', '-s', 'providers', '-x', '160', '-y', '45') if not panes else ('new-window', '-d', '-t', 'providers:')
@@ -53,6 +53,11 @@ while True:
                                    'python3', str(fixture), provider, f'{provider}-task', str(BINARY), str(temp / 'event.json'))
         socket = tmux('display-message', '-p', '#{socket_path}')
         base = [str(BINARY), '--socket', socket, '--config', str(config)]
+        # Muxscope reads tmux, and the chooser lists agents, through an owned worker.
+        chooser_worker = temp / 'chooser-worker.toml'
+        chooser_worker.write_text(f'[plugins.host-tmux]\nsocket = "{socket}"\n')
+        listing = owned_worker.worker(BINARY, socket, chooser_worker, ENV, temp / 'chooser-worker.log')
+        listing.__enter__()
         hook_dir = temp / 'state/muxscope'
         hook_dir.mkdir(parents=True, exist_ok=True)
 
@@ -65,6 +70,10 @@ while True:
         wait_for(lambda: set(agents()) == set(providers), 'native provider detection failed')
         assert all(agent['state'] == 'unknown' and agent['source'] == 'process' for agent in agents().values())
         print('PASS native Claude/OpenCode/Gemini/Aider detection without guessed activity')
+        elsewhere = [str(BINARY), '--socket', str(temp / 'other-server'), '--config', str(config), 'snapshot']
+        assert json.loads(subprocess.check_output(elsewhere, env=ENV, text=True, timeout=5)) == [], \
+            'A process naming another tmux server reached this one'
+        print('PASS a process naming another tmux server uses no tmux host')
 
         def record(provider, state, *, claimed=None, stale=False, updated_ms=None):
             pid = int(tmux('display-message', '-p', '-t', panes[provider], '#{pane_pid}'))
@@ -106,11 +115,6 @@ while True:
         tmux('kill-pane', '-t', ordinary_pane)
         print('PASS runtime entry point detection and prompt-argument false-positive exclusion')
 
-        # The chooser lists agents through an owned worker for this server.
-        chooser_worker = temp / 'chooser-worker.toml'
-        chooser_worker.write_text(f'[master]\nsocket = "{socket}"\n')
-        listing = owned_worker.worker(BINARY, socket, chooser_worker, ENV, temp / 'chooser-worker.log')
-        listing.__enter__()
         chooser = tmux('new-window', '-d', '-t', 'providers:', '-n', 'chooser', '-P', '-F', '#{pane_id}', *base)
 
         def screen():
@@ -129,13 +133,11 @@ while True:
         listing = None
 
         with config.open('a') as handle:
-            handle.write(f'[master]\nsocket = "{socket}"\n[plugins.tabs]\n')
+            handle.write(f'[plugins.host-tmux]\nsocket = "{socket}"\ntab_labels = true\n')
         notify = [*base, 'notify']
         with (temp / 'worker.log').open('w') as log:
             worker = subprocess.Popen([*notify, 'run'], env=ENV, stdout=log, stderr=log)
-        wait_for(lambda: 'plugins: tabs=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tabs plugin did not start')
-        tab_command = [*base, 'tabs']
-        subprocess.check_call([*tab_command, 'start'], env=ENV)
+        wait_for(lambda: 'host-tmux=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tmux host did not start')
         for provider, badge in (('claude', 'Claude'), ('opencode', 'OpenCode'), ('gemini', 'Gemini'), ('aider', 'Aider')):
             wait_for(lambda: badge in tmux('display-message', '-p', '-t', panes[provider], '#{@muxscope-tab-label}') and f'{provider}-task' in tmux('display-message', '-p', '-t', panes[provider], '#{@muxscope-tab-label}'), f'{provider} tab mislabeled')
         tmux('respawn-pane', '-k', '-t', panes['claude'], 'sleep', '300')
@@ -145,8 +147,6 @@ while True:
     finally:
         if listing:
             listing.__exit__(None, None, None)
-        if tab_command:
-            subprocess.run([*tab_command, 'stop'], env=ENV, capture_output=True, timeout=5)
         if worker:
             subprocess.run([*base, 'notify', 'stop'], env=ENV, capture_output=True, timeout=45)
             worker.wait(timeout=10)

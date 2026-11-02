@@ -1039,10 +1039,7 @@ mod tests {
                 }),
                 ..Settings::default()
             },
-            muxscope_protocol::Master {
-                socket: Some("/tmp/muxscope-discord-test.sock".into()),
-                ..Default::default()
-            },
+            muxscope_protocol::Master::default(),
         )
     }
 
@@ -1050,9 +1047,6 @@ mod tests {
     fn discord_configuration_requires_exact_scope_and_valid_token_source() {
         let (mut settings, mut master) = discord_settings();
         validate(&settings, &master).unwrap();
-        master.socket = None;
-        validate(&settings, &master).unwrap();
-        (settings, master) = discord_settings();
         for id in ["0", "-1", "01", "../123", "18446744073709551616"] {
             settings.discord.as_mut().unwrap().channel_id = id.into();
             assert!(validate(&settings, &master).is_err(), "{id}");

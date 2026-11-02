@@ -16,8 +16,8 @@ privileges.
 }
 ```
 
-It uses tmux's default server, or the one it runs in; add `"--socket", "PATH"` before
-`"mcp"` for another. The Master launchers below read that argument, so theirs must
+It uses the tmux server it runs in, else the one in `[plugins.host-tmux] socket`; add
+`"--socket", "PATH"` before `"mcp"` to name it. The Master launchers below read that argument, so theirs must
 have it.
 
 Use the installed binary, not a Cargo build path. After an upgrade, the server replaces
@@ -59,8 +59,10 @@ Suggested Master instruction:
 Set the Master project and how to start it:
 
 ```toml
+[plugins.host-tmux]
+socket = "/tmp/tmux-1000/default"  # the tmux server the Master is on
+
 [master]
-socket = "/tmp/tmux-1000/default"  # optional; tmux's default server otherwise
 project = "muxscope-master"
 
 [master.start]

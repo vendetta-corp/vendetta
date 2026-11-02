@@ -16,10 +16,8 @@ use std::{
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
         net::{UnixListener, UnixStream},
-        process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
     sync::Arc,
     time::Duration,
 };
@@ -122,26 +120,6 @@ struct Hello {
     persistent: bool,
 }
 
-/// Where a process keeps the host it started for itself: apart from the hosts
-/// [`Remote::discover`] finds, which every process shares. As short as the
-/// control socket's path: a socket's path has a tight length limit.
-pub fn private_socket(kind: &str) -> Result<PathBuf> {
-    let control = muxscope_protocol::socket_path()?;
-    let root = control
-        .parent()
-        .and_then(Path::parent)
-        .context("Invalid control socket")?;
-    let name = format!("{kind}-{}", std::process::id());
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in name
-        .bytes()
-        .chain(control.as_os_str().as_encoded_bytes().iter().copied())
-    {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    Ok(root.join("private").join(format!("{hash:016x}.sock")))
-}
-
 /// The directory host sockets live in, for every state directory of this user.
 fn hosts_directory() -> Result<PathBuf> {
     let control = muxscope_protocol::socket_path()?;
@@ -170,7 +148,7 @@ pub fn serve(backend: Arc<dyn Backend>) -> Result<PathBuf> {
 
 /// Serve `backend` at `path`. Each connection runs on its own thread, so a slow
 /// popup holds up nothing.
-pub fn serve_at(path: &Path, backend: Arc<dyn Backend>) -> Result<()> {
+fn serve_at(path: &Path, backend: Arc<dyn Backend>) -> Result<()> {
     let directory = path.parent().context("Invalid host socket")?;
     fs::DirBuilder::new()
         .recursive(true)
@@ -275,59 +253,6 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
         Request::Press { pane, key } => json(backend.press(&pane, &key)?),
         Request::AttachCommand { location } => json(backend.attach_command(&location)?),
         Request::Placement { pid, start } => json(backend.placement(pid, &start)?),
-    }
-}
-
-/// A host a process starts for itself: the program serves until its stdin
-/// closes, which happens when this ends, whichever way.
-pub struct Started {
-    child: Child,
-    remote: Arc<Remote>,
-}
-
-impl Started {
-    /// Start `program` serving `arguments` at `path`, and wait for it to answer.
-    pub fn start(program: &Path, arguments: &[&std::ffi::OsStr], path: &Path) -> Result<Self> {
-        let directory = path.parent().context("Invalid host socket")?;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(directory)?;
-        let mut child = Command::new(program)
-            .args(arguments)
-            .arg("--serve")
-            .arg(path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            // Not in the owner's foreground group: Ctrl+C belongs to the terminal.
-            .process_group(0)
-            .spawn()
-            .with_context(|| format!("Could not start {}", program.display()))?;
-        // A busy machine can take seconds to start a process.
-        for _ in 0..1000 {
-            if let Ok(remote) = Remote::connect(path) {
-                return Ok(Self {
-                    child,
-                    remote: Arc::new(remote),
-                });
-            }
-            if child.try_wait()?.is_some() {
-                bail!("{} ended at once", program.display());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        bail!("{} did not answer", program.display())
-    }
-
-    pub fn backend(&self) -> Arc<Remote> {
-        self.remote.clone()
-    }
-
-    pub fn running(&mut self) -> bool {
-        self.child.try_wait().is_ok_and(|status| status.is_none())
     }
 }
 

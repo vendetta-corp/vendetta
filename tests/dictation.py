@@ -149,8 +149,10 @@ class Owned:
     def configure(self, delivery):
         root, source = self.root, self.source
         self.config.write_text(f'''
-[master]
+[plugins.host-tmux]
 socket = {json.dumps(self.socket)}
+
+[master]
 project = "{MASTER}"
 
 [transcription]

@@ -1,7 +1,7 @@
 //! The plugin reads the shared `config.toml`: the chooser's `icons`, the
 //! shared `[master]` socket, and its own `[plugins.hud-kitty]` table.
 use anyhow::{Result, ensure};
-use muxscope_protocol::Master;
+use muxscope_protocol::HostTmux;
 use muxscope_ui_common::{icons::Icons, plugin::load_config};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -42,7 +42,6 @@ impl Default for Hud {
 #[serde(default)]
 struct File {
     icons: Option<Icons>,
-    master: Master,
     plugins: Plugins,
 }
 
@@ -51,6 +50,8 @@ struct File {
 struct Plugins {
     #[serde(rename = "hud-kitty")]
     hud: Hud,
+    #[serde(rename = "host-tmux")]
+    tmux: HostTmux,
     #[serde(flatten)]
     _others: toml::Table,
 }
@@ -91,11 +92,8 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         hud.min_width >= 24 && hud.min_height >= 8,
         "plugins.hud-kitty.min_width must be at least 24 and plugins.hud-kitty.min_height at least 8"
     );
-    let socket = file.master.tmux_socket();
-    anyhow::ensure!(
-        socket.is_absolute(),
-        "master.socket must be an absolute tmux socket path"
-    );
+    file.plugins.tmux.validate()?;
+    let socket = file.plugins.tmux.tmux_socket();
     Ok(Loaded {
         icons: file.icons.unwrap_or(Icons::Auto),
         socket,

@@ -35,8 +35,17 @@ agents = ""         # empty leaves it unbound
 
 ## tmux
 
+```toml
+# ~/.config/muxscope/config.toml
+[plugins.host-tmux]
+# socket = "/tmp/tmux-1000/default"   # the tmux server; default: tmux's own
+# tab_labels = true                   # title windows after the agents in them
+# tab_label_width = 42                # longest title in a label, in columns
+```
+
 ```sh
 muxscope keys tmux > ~/.config/tmux/muxscope.conf
+muxscope notify stop; muxscope notify start
 ```
 
 ```tmux
@@ -44,8 +53,14 @@ muxscope keys tmux > ~/.config/tmux/muxscope.conf
 source-file ~/.config/tmux/muxscope.conf
 ```
 
-Reload tmux. There is nothing else to enable: Muxscope starts `muxscope-host-tmux` when
-it needs it. See [tmux setup](install.md#tmux-setup) for recommended terminal settings.
+Reload tmux. The worker runs `muxscope-host-tmux`, so tmux works while the worker runs.
+Without the table, or with `enabled = false`, Muxscope sees no tmux. It uses one tmux
+server, the one in `socket`. See
+[tmux setup](install.md#tmux-setup) for recommended terminal settings.
+
+With `tab_labels`, a window holding agents is titled after them, with their provider and
+state icons. Show the label in your theme's window format, as
+[integrations/tmux-tabs.conf](../integrations/tmux-tabs.conf) does.
 
 ## Kitty
 
@@ -53,6 +68,8 @@ it needs it. See [tmux setup](install.md#tmux-setup) for recommended terminal se
 # ~/.config/muxscope/config.toml
 [launch]
 host = "kitty"          # where agents go when nothing says otherwise
+
+# For Kitty alone, leave out [plugins.host-tmux].
 
 [plugins.host-kitty]
 # tab_labels = true     # title tabs after the agents in them
@@ -104,6 +121,7 @@ Enable both as above, and pick where agents go:
 [launch]
 host = "tmux"       # keeps unattended agents alive, and reachable over SSH
 
+[plugins.host-tmux]
 [plugins.host-kitty]
 ```
 

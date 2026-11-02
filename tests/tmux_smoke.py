@@ -13,6 +13,8 @@ import tempfile
 import termios
 import time
 
+import owned_worker
+
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target/release/muxscope"
 SERVER = f"codex-tui-muxscope-smoke-{os.getpid()}"
@@ -116,7 +118,7 @@ def selected_position(position):
 
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
-client = None
+client = host = None
 with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
     # Schedules and history are per user; keep the user's own out of the fixture.
     ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
@@ -129,6 +131,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         tmux("new-session", "-d", "-s", "beta", "-n", "terminal", "sleep 300")
         tmux("new-session", "-d", "-s", "chooser-home", "-n", "home", "sleep 300")
         socket = tmux("display-message", "-p", "#{socket_path}")
+        host = owned_worker.tmux_host(BINARY, socket, ENV, temp)
+        host.__enter__()
 
         def controlling_terminal():
             os.setsid()
@@ -364,6 +368,8 @@ jump_digits = '1234567890'
             raise
         print("PASS actual Alt+s popup bypasses default-shell and navigates its originating client")
     finally:
+        if host:
+            host.__exit__(None, None, None)
         # This unique server contains only sessions created by this test.
         subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
         if client:

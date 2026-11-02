@@ -193,7 +193,7 @@ def main():
             # through an owned worker for that socket, which starts no server.
             worker_config = temp / 'worker.toml'
             # The worker launches with the same settings as the chooser, as one config does.
-            worker_config.write_text(config.read_text() + f'[master]\nsocket = {socket!r}\n')
+            worker_config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {socket!r}\n')
             stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, env, temp / 'worker.log'))
             screen = ['tmux', '-S', str(temp / 'screen.sock')]
             subprocess.run([*screen, '-f', '/dev/null', 'new-session', '-d', '-x', '160', '-y', '40', '-e',

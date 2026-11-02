@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         worker_config = Path(temp) / 'worker.toml'
         relay = Path(temp) / 'relay.sock'
         (Path(temp) / 'relay.py').write_text(RELAY)
-        worker_config.write_text(f'[master]\nsocket = {json.dumps(socket)}\nproject = "mission"\n\n'
+        worker_config.write_text(f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n[master]\nproject = "mission"\n\n'
                                  '[plugins.canvas-relay]\ncommand = '
                                  f'{json.dumps([sys.executable, str(Path(temp) / "relay.py"), str(relay)])}\n')
         worker_log = Path(temp) / 'worker.log'

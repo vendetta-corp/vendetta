@@ -14,6 +14,8 @@ import tempfile
 import termios
 import time
 
+import owned_worker
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--socket', help='Use an owned session on an existing server')
 parser.add_argument('--measure-only', action='store_true')
@@ -27,7 +29,7 @@ env.pop('TMUX_PANE', None)
 prefix = ['tmux', '-S', args.socket] if args.socket else ['tmux', '-L', name]
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 48, 180, 0, 0))
-client = None
+client = host = None
 owned = False
 
 
@@ -78,6 +80,8 @@ while True:
                       '-x', '180', '-y', '48', '-P', '-F', '#{pane_id}', 'python3', str(fixture))
         owned = True
         socket = tmux('display-message', '-p', '-t', target, '#{socket_path}')
+        host = owned_worker.tmux_host(binary, socket, env, temp)
+        host.__enter__()
         config = temp / 'config.toml'
         config.write_text('view = "all"\nicons = "text"\n[history]\nenabled = false\n'
                           '[preview]\n' + (f'fps = {args.fps}\n' if args.fps else ''))
@@ -122,6 +126,8 @@ while True:
         tmux('send-keys', '-t', chooser, 'q')
         print('PASS animated preview, source dimensions/process, toggle and resume', flush=True)
     finally:
+        if host:
+            host.__exit__(None, None, None)
         if client:
             subprocess.run([*prefix, 'detach-client', '-t', os.ttyname(slave)], env=env, capture_output=True)
             client.wait(timeout=5)

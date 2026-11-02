@@ -91,7 +91,7 @@ def main():
             tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(root), '-x', '100', '-y', '30')
             # Schedules go through the owned worker, as in the app.
             worker_config = root / 'worker.toml'
-            worker_config.write_text(f'[master]\nsocket = {socket!r}\n')
+            worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n')
             stack.enter_context(owned_worker.worker(binary, socket, worker_config, env, root / 'worker.log'))
             for identifier, project in [('alpha-job', 'alpha'), ('missing-job', 'missing')]:
                 schedule('add', '--id', identifier, '--cron', '0 9 * * *', '--provider', 'codex',

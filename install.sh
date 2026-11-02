@@ -134,7 +134,6 @@ main() {
     install_binary target/release/muxscope "$HOME/.local/bin/muxscope"
     install_binary target/release/muxscope-messaging "$HOME/.local/bin/muxscope-messaging"
     install_binary target/release/muxscope-hud-kitty "$HOME/.local/bin/muxscope-hud-kitty"
-    install_binary target/release/muxscope-tabs "$HOME/.local/bin/muxscope-tabs"
     install_binary target/release/muxscope-host-tmux "$HOME/.local/bin/muxscope-host-tmux"
     install_binary target/release/muxscope-host-kitty "$HOME/.local/bin/muxscope-host-kitty"
     install_binary target/release/muxscope-dictation "$HOME/.local/bin/muxscope-dictation"

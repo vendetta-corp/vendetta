@@ -30,33 +30,17 @@ impl MasterStart {
     }
 }
 
-/// The core-owned `[master]` table: which tmux server and project hold the
-/// Master agent, how to start it, and the session capability profiles.
+/// The core-owned `[master]` table: which project holds the Master agent, how
+/// to start it, and the session capability profiles.
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Master {
-    pub socket: Option<PathBuf>,
     pub project: String,
     pub start: Option<MasterStart>,
     pub sessions: SessionSettings,
 }
 
-/// tmux's default server socket for this user, whether or not it is running.
-pub fn default_tmux_socket() -> PathBuf {
-    let directory = std::env::var_os("TMUX_TMPDIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
-    let uid = crate::process::uid();
-    directory.join(format!("tmux-{uid}")).join("default")
-}
-
 impl Master {
-    /// The tmux server that hosts managed agents and the Master.
-    pub fn tmux_socket(&self) -> PathBuf {
-        self.socket.clone().unwrap_or_else(default_tmux_socket)
-    }
-
     pub fn validate(&self) -> Result<()> {
         self.sessions.validate()?;
         if let Some(start) = &self.start {
