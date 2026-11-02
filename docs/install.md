@@ -8,7 +8,7 @@ what you use:
 | For | You need |
 | --- | --- |
 | Building on Linux | A C toolchain, pkg-config, clang, and the ALSA and PipeWire development files (dictation links them) |
-| tmux panes, previews, and managed agents | tmux 3.3+; 3.5+ for the recommended `extended-keys-format`. Tested with 3.8. |
+| tmux panes, previews, and managed agents | tmux 3.3+; 3.5+ for the recommended `extended-keys-format`. Tested with 3.5a and 3.8. |
 | The web client | [Bun](https://bun.sh) at install time |
 | The Hyprland HUD and dictation frontend | GTK 4.20+ and gtk4-layer-shell |
 | Icons | A Nerd Font, optional; every glyph has a text fallback |

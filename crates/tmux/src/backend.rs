@@ -9,10 +9,10 @@ use muxscope_host::{
 /// Pane IDs, newest first, recorded by the focus hooks `muxscope-host-tmux` sets.
 const FOCUS_OPTION: &str = "@muxscope-focus";
 
-const VIEWPORTS: &str = "#{client_name}\x1f#{client_pid}\x1f#{pane_id}\x1f#{session_id}\x1f#{session_name}\x1f#{window_id}\x1f#{client_activity}\x1f#{client_width}\x1f#{client_height}\x1f#{client_termname}\x1f#{pane_tty}";
+const VIEWPORTS: &str = "#{client_name}\t#{client_pid}\t#{pane_id}\t#{session_id}\t#{session_name}\t#{window_id}\t#{client_activity}\t#{client_width}\t#{client_height}\t#{client_termname}\t#{pane_tty}";
 
 fn viewport(line: &str) -> Option<Viewport> {
-    let fields: Vec<_> = line.split('\x1f').collect();
+    let fields: Vec<_> = line.split('\t').collect();
     let [
         id,
         pid,
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn a_client_record_becomes_a_viewport() {
-        let line = "/dev/pts/1\x1f42\x1f%3\x1f$1\x1fproject\x1f@2\x1f99\x1f120\x1f40\x1fxterm-kitty\x1f/dev/pts/9";
+        let line = "/dev/pts/1\t42\t%3\t$1\tproject\t@2\t99\t120\t40\txterm-kitty\t/dev/pts/9";
         let viewport = viewport(line).unwrap();
         assert_eq!(viewport.id, "/dev/pts/1");
         assert_eq!(viewport.pid, 42);

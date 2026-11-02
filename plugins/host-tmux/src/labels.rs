@@ -58,11 +58,11 @@ fn publish(tmux: &Tmux, labels: &HashMap<String, String>) -> Result<()> {
         "list-windows",
         "-a",
         "-F",
-        &format!("#{{window_id}}\x1f#{{{LABEL}}}"),
+        &format!("#{{window_id}}\t#{{{LABEL}}}"),
     ])?;
     let mut seen = HashSet::new();
     for line in windows.lines() {
-        let Some((window, previous)) = line.split_once('\x1f') else {
+        let Some((window, previous)) = line.split_once('\t') else {
             continue;
         };
         if !seen.insert(window) {

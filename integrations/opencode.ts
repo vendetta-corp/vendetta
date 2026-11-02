@@ -355,10 +355,10 @@ const muxscope: Plugin = async ({ client, directory }) => {
     let managed = false;
     if (tmuxIdentity) try {
       const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
-      const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
+      const location = execFileSync("tmux", ["-u", "-S", socket, "display-message", "-p",
         "-t", `${tmuxIdentity.tmux_session}:.${tmuxIdentity.pane}`,
-        "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_title}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}"],
-        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\x1f");
+        "#{session_id}\t#{pane_id}\t#{session_name}\t#{window_index}: #{s/\t/ /:window_name}\t#{pane_title}\t#{pane_pid}\t#{@muxscope_agents}\t#{@muxscope_launch}"],
+        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\t");
       if (location[0] === tmuxIdentity.tmux_session && location[1] === tmuxIdentity.pane) {
         managed = managedProject(location[6], location[7], location[5]) !== undefined;
         project = (location[6] || location[7]) && !managed ? "" : location[2] ?? "";

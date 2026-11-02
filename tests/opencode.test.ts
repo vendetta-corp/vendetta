@@ -154,10 +154,10 @@ test("opencode journals only validated managed provenance and preserves physical
     const previousPath = process.env.PATH;
     const response = join(dir, "location");
     writeFileSync(join(dir, "tmux"), `#!/bin/sh
-[ "$#" = 7 ] && [ "$1" = -S ] && [ "$2" = /tmp/test-socket ] &&
-[ "$3" = display-message ] && [ "$4" = -p ] && [ "$5" = -t ] &&
-[ "$6" = '$0:.%98' ] || exit 1
-case "$7" in *'#{@muxscope_agents}'*) ;; *) exit 1;; esac
+[ "$#" = 8 ] && [ "$1" = -u ] && [ "$2" = -S ] && [ "$3" = /tmp/test-socket ] &&
+[ "$4" = display-message ] && [ "$5" = -p ] && [ "$6" = -t ] &&
+[ "$7" = '$0:.%98' ] || exit 1
+case "$8" in *'#{@muxscope_agents}'*) ;; *) exit 1;; esac
 exec /bin/cat '${response}'
 `, { mode: 0o700 });
     process.env.PATH = dir;
@@ -181,7 +181,7 @@ exec /bin/cat '${response}'
     try {
       for (const item of cases) {
         writeFileSync(response, [item.session ?? "$0", item.pane ?? "%98", item.physical ?? "physical",
-          "2: agent", "Agent title", String(process.pid), item.owner, item.metadata].join("\x1f") + "\n");
+          "2: agent", "Agent title", String(process.pid), item.owner, item.metadata].join("\t") + "\n");
         await emit("session.created", { info: { id: "root" } });
         await emit("session.status", { sessionID: "root", status: { type: "busy" } });
         expect(history().at(-1)).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%98",

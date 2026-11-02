@@ -355,9 +355,9 @@ export default function muxscope(pi: ExtensionAPI) {
     let project = server ? "" : logicalProject(cwd), tab = "";
     let managed = false;
     if (server) try {
-      const location = execFileSync("tmux", ["-S", socket, "display-message", "-p",
-        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\x1f#{pane_id}\x1f#{session_name}\x1f#{window_index}: #{window_name}\x1f#{pane_pid}\x1f#{@muxscope_agents}\x1f#{@muxscope_launch}"],
-        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\x1f");
+      const location = execFileSync("tmux", ["-u", "-S", socket, "display-message", "-p",
+        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\t#{pane_id}\t#{session_name}\t#{window_index}: #{s/\t/ /:window_name}\t#{pane_pid}\t#{@muxscope_agents}\t#{@muxscope_launch}"],
+        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\t");
       if (location[0] === tmuxSession && location[1] === pane) {
         managed = managedProject(location[5], location[6], location[4]) !== undefined;
         project = (location[5] || location[6]) && !managed ? "" : location[2] ?? "";
