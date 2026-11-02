@@ -55,6 +55,13 @@ pub(crate) fn watch(tmux_socket: &Path, topics: &[muxscope_protocol::Topic]) -> 
     Ok(server)
 }
 
+/// A connection of its own for one call that can take a while, such as
+/// starting a manager, which waits for it to take its brief: the worker
+/// serves a connection's calls in turn, so the shared one never waits.
+pub(crate) fn dedicated(tmux_socket: &Path) -> Result<Server> {
+    Server::connect(tmux_socket)
+}
+
 /// The chooser's one connection, reopened after the worker restarts. Handles
 /// such as agent IDs belong to a connection, so each action lists and acts on
 /// the same one.

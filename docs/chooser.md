@@ -35,6 +35,23 @@ badge:
 Titles come from the terminal title, so Codex conversation names and omp titles
 stay live and searchable. `?` shows the legend.
 
+### Managers
+
+A [manager](master.md#managers) is marked `nf-fa-sitemap` (fallback ⚑), and the
+agents it manages are listed beneath it, wherever they run; one from another project
+is named with its project. When the manager's row is not shown (its project folded,
+filtered out, or exited), they stay where they run.
+
+- Tag agents and press **n** to start a new manager for them, in the first one's
+  project. **Request** is its first task, and optional.
+- With nothing tagged, **n** asks for the type, Agent or Manager. A manager needs a
+  host; one started from the chooser in a plain terminal window cannot.
+- Tag agents, select another, and press **m**: the selected agent manages them.
+- **M** takes the selected or tagged agents out of their team.
+
+Managers are told who joined or left. A change stands even when its manager could
+not be told; the footer says why.
+
 ### Keys
 
 | Key | Action |
@@ -52,7 +69,7 @@ stay live and searchable. `?` shows the legend.
 | ! | Only agents that need you |
 | e | Hide or show exited conversations in the tree and history; remembered |
 | g | Switch focus between the tree and history |
-| n / N | New agent / new ordinary session |
+| n / N | New agent, or a manager for the tagged agents / new ordinary session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
 | w, Alt+w | [Overview](overview.md#overview) |
@@ -61,9 +78,11 @@ stay live and searchable. `?` shows the legend.
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
 | +, = / - / Space | Expand all / collapse all / toggle branch |
 | O / r | Cycle sort / reverse |
-| t / T / Ctrl+t | Select (tag) rows for X or S / tag visible / clear tags |
+| t / T / Ctrl+t | Select (tag) rows for X, S, n, m, or M / tag visible / clear tags |
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |
 | S | Stop the selected or tagged agents; conversations stay restorable, and an agent with an open question or approval is left running |
+| m | Make the selected agent the manager of the tagged agents |
+| M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
 | R | Rename the selected agent (an exited row, or a tab or pane showing one agent) for every client, or a session, tab, or pane title, starting from its current name; an agent saved with an empty name gets its own title back |
 | Ctrl+u | Clear the text being typed: search, rename, or a form field |
 | b | Open the terminal's own chooser |

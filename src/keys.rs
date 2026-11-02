@@ -77,6 +77,8 @@ actions! {
     CloseTagged: "Close the tagged rows" => ["X"],
     Stop: "Stop the selected or tagged agents; conversations stay restorable" => ["S"],
     Rename: "Rename the selected agent, or a session, tab, or pane title" => ["R"],
+    Absorb: "Make the selected agent the manager of the tagged agents" => ["m"],
+    Release: "Release the selected or tagged agents from their manager; a manager's team dissolves" => ["M"],
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
@@ -350,6 +352,20 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::FocusMaster, Vec::new());
         }
+        // The team keys yield to a tree action already bound to theirs; the
+        // board's own keys share them.
+        for (action, key) in [(Action::Absorb, "m"), (Action::Release, "M")] {
+            if !overrides.bindings.contains_key(&action)
+                && overrides
+                    .bindings
+                    .iter()
+                    .filter(|(bound, _)| !BOARD.contains(bound))
+                    .flat_map(|(_, values)| values)
+                    .any(|value| parse(value).ok() == parse(key).ok())
+            {
+                keys.bindings.insert(action, Vec::new());
+            }
+        }
         for (action, values) in overrides.bindings {
             let values = values
                 .into_iter()
@@ -572,6 +588,8 @@ impl Keys {
                     CloseTagged,
                     Stop,
                     Rename,
+                    Absorb,
+                    Release,
                     Native,
                 ],
             ),
@@ -729,6 +747,28 @@ mod tests {
     }
 
     #[test]
+    fn team_keys_act_in_the_tree_only_and_yield_to_a_custom_binding() {
+        let keys = Keys::default();
+        let char = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::empty());
+        assert_eq!(keys.action(char('m')), Some(Action::Absorb));
+        assert_eq!(keys.action(char('M')), Some(Action::Release));
+        assert_eq!(keys.board_action(char('M')), Some(Action::MoveFrame));
+        assert!((10..1000).all(|i| !keys.hint(i, 1000).starts_with('m')));
+        // The example config's board keys keep the tree's.
+        let keys: Keys = toml::from_str("move_window = ['m']\nmove_frame = ['M']").unwrap();
+        assert_eq!(keys.label(Action::Absorb), "m");
+        assert_eq!(keys.label(Action::Release), "M");
+        // A tree action already on m or M keeps it.
+        let legacy: Keys = toml::from_str("search = ['m']\npreview = ['M']").unwrap();
+        assert_eq!(legacy.label(Action::Absorb), "");
+        assert_eq!(legacy.label(Action::Release), "");
+        assert_eq!(legacy.action(char('m')), Some(Action::Search));
+        let keys: Keys = toml::from_str("absorb = ['A']\nrelease = []").unwrap();
+        assert_eq!(keys.action(char('A')), Some(Action::Absorb));
+        assert_eq!(keys.action(char('M')), None);
+    }
+
+    #[test]
     fn stop_default_yields_to_an_existing_custom_s() {
         let legacy: Keys = toml::from_str("down = ['S']").unwrap();
         assert_eq!(legacy.label(Action::Stop), "");
@@ -818,7 +858,8 @@ mod tests {
         // + expands every branch in the tree and zooms in on the board.
         assert_eq!(keys.action(char('+')), Some(Action::ExpandAll));
         assert_eq!(keys.board_action(char('+')), Some(Action::ZoomIn));
-        assert_eq!(keys.action(char('m')), None);
+        // m makes a manager in the tree and moves a window on the board.
+        assert_eq!(keys.action(char('m')), Some(Action::Absorb));
         assert_eq!(keys.board_action(char('m')), Some(Action::MoveWindow));
         // The board takes the tree's shared keys as they are.
         assert_eq!(keys.board_action(char('j')), Some(Action::Down));
@@ -829,8 +870,8 @@ mod tests {
         );
         // Tree-only keys mean nothing on the board.
         assert_eq!(keys.board_action(char('/')), None);
-        // Board letters stay hint prefixes in the tree.
-        for letter in ['m', 'u', 'z', 'o', 'i', 'a'] {
+        // Board letters the tree leaves alone stay hint prefixes there.
+        for letter in ['u', 'z', 'o', 'i', 'a'] {
             assert!(keys.prefixes.contains(letter), "{letter}");
         }
         // A board key may reuse a tree-only key, never one the board shares.

@@ -30,6 +30,8 @@ const BLUE: Color = Color::Rgb(137, 180, 250);
 const GREEN: Color = Color::Rgb(166, 227, 161);
 const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
+/// A manager's mark: its agents are listed beneath it.
+const MANAGER: Color = Color::Rgb(245, 194, 231);
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
 
@@ -93,6 +95,120 @@ impl Row {
         }
     }
 }
+
+/// Who manages whom, as the worker lists its agents and their history.
+#[derive(Clone, Debug, Default)]
+struct Teams {
+    /// Each live agent's conversation, by provider and PID.
+    live: HashMap<(Provider, u32), String>,
+    /// Conversations that manage a team.
+    managers: HashSet<String>,
+    /// Each member's manager, by conversation.
+    managed_by: HashMap<String, String>,
+    /// Each listed conversation's name: its title, else its provider.
+    names: HashMap<String, String>,
+}
+
+impl Teams {
+    /// The places `list_agents` and `list_history` give each conversation.
+    fn listed(agents: &[serde_json::Value], history: &[serde_json::Value]) -> Self {
+        let mut teams = Self::default();
+        for value in agents.iter().chain(history) {
+            let Some(key) = value["conversation_key"]
+                .as_str()
+                .filter(|key| !key.is_empty())
+            else {
+                continue;
+            };
+            if value["manager"] == true {
+                teams.managers.insert(key.to_owned());
+            }
+            if let Some(manager) = value["managed_by"].as_str() {
+                teams.managed_by.insert(key.to_owned(), manager.to_owned());
+            }
+            let title = value["title"].as_str().unwrap_or_default();
+            let name = if title.is_empty() {
+                Provider::parse(value["provider"].as_str().unwrap_or_default())
+                    .map_or("agent", crate::dialog::provider_name)
+            } else {
+                title
+            };
+            teams
+                .names
+                .entry(key.to_owned())
+                .or_insert_with(|| clean(name));
+        }
+        for value in agents {
+            if let (Some(provider), Some(pid), Some(key)) = (
+                Provider::parse(value["provider"].as_str().unwrap_or_default()),
+                value["pid"]
+                    .as_u64()
+                    .and_then(|pid| u32::try_from(pid).ok()),
+                value["conversation_key"].as_str(),
+            ) {
+                teams.live.insert((provider, pid), key.to_owned());
+            }
+        }
+        teams
+    }
+
+    /// A live agent's conversation.
+    fn key(&self, agent: &crate::codex::Agent) -> Option<&str> {
+        self.live
+            .get(&(agent.provider, agent.pid))
+            .map(String::as_str)
+    }
+
+    /// The manager of a live agent, when it is a member of a team.
+    fn manager_of(&self, agent: &crate::codex::Agent) -> Option<&str> {
+        self.managed_by.get(self.key(agent)?).map(String::as_str)
+    }
+
+    fn manages(&self, agent: &crate::codex::Agent) -> bool {
+        self.key(agent)
+            .is_some_and(|key| self.managers.contains(key))
+    }
+
+    /// A conversation's name, for confirmations.
+    fn name(&self, key: &str) -> String {
+        self.names
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| "an agent no longer listed".into())
+    }
+
+    /// How many members a manager's team has.
+    fn members(&self, manager: &str) -> usize {
+        self.managed_by
+            .values()
+            .filter(|key| *key == manager)
+            .count()
+    }
+}
+
+/// An agent a team action names: its conversation, and what the chooser
+/// knows of it to refuse what the worker would.
+#[derive(Clone, Debug)]
+struct TeamAgent {
+    key: String,
+    name: String,
+    project: String,
+    cwd: String,
+    provider: Option<Provider>,
+    master: bool,
+    manager: bool,
+    managed_by: Option<String>,
+}
+
+/// The row a manager's members show beneath: its pane, or its agent outside tmux.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Anchor {
+    Pane(usize),
+    Hostless(usize),
+}
+
+/// A team change's outcome: what happened and a warning, or why not.
+type TeamOutcome = Result<(String, Option<String>), String>;
 
 fn project_key(project: &str, panes: &[Pane]) -> String {
     panes
@@ -217,6 +333,13 @@ enum Mode {
         deletion: Deletion,
     },
     Stop(Vec<StopTarget>),
+    /// Confirming that `manager` manages the tagged `members`.
+    Absorb {
+        manager: TeamAgent,
+        members: Vec<TeamAgent>,
+    },
+    /// Confirming that these agents leave their teams, and managers' teams dissolve.
+    Release(Vec<TeamAgent>),
 }
 
 /// A live agent to stop, pinned by PID and process start.
@@ -469,8 +592,14 @@ struct App {
     schedule_manager: Option<crate::scheduling_ui::Manager>,
     /// Stop results arrive here while agents shut down.
     stopping: Option<mpsc::Receiver<(bool, String)>>,
+    /// Who manages whom, as the worker lists it.
+    teams: Teams,
+    /// A team change's outcome arrives here.
+    team_change: Option<mpsc::Receiver<TeamOutcome>>,
     /// A completed action's outcome, shown in the footer until the next key.
     notice: String,
+    /// A completed action's caveat, such as a manager that was not told.
+    warning: String,
     /// Why the worker, which the chooser's actions go through, is unavailable.
     worker_error: Option<String>,
     hub: crate::tasks_ui::Hub,
@@ -681,7 +810,10 @@ impl App {
             scheduler_running: false,
             schedule_manager: None,
             stopping: None,
+            teams: Teams::default(),
+            team_change: None,
             notice: String::new(),
+            warning: String::new(),
             worker_error: None,
             hub: crate::tasks_ui::Hub::Off,
             hub_refresh: None,
@@ -1704,6 +1836,16 @@ impl App {
                     color(entry.state),
                 ),
             ];
+            if self
+                .teams
+                .managers
+                .contains(&crate::lifecycle::conversation(entry))
+            {
+                spans.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Manager)),
+                    MANAGER,
+                ));
+            }
             let mut label = self.history_label(entry, compact);
             if !compact {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
@@ -1730,6 +1872,12 @@ impl App {
     }
 
     fn is_expanded(&self, key: &str) -> bool {
+        self.expanded_as(key, self.agent_windows.contains(key))
+    }
+
+    /// Whether a row is unfolded; `agent_window` is a tab of several
+    /// panes with an agent the chooser started, open by default with tabs.
+    fn expanded_as(&self, key: &str, agent_window: bool) -> bool {
         // Finished one-time schedules stay folded unless opened or searched.
         if key.ends_with(PAST_SCHEDULES) {
             return !self.query.is_empty() || self.expanded.get(key).copied().unwrap_or(false);
@@ -1740,7 +1888,7 @@ impl App {
         }
         *self.expanded.get(key).unwrap_or(&match self.config.expand {
             Expand::Sessions => false,
-            Expand::Tabs => session || self.agent_windows.contains(key),
+            Expand::Tabs => session || agent_window,
             Expand::Panes => true,
         })
     }
@@ -2024,6 +2172,7 @@ impl App {
             .then_with(|| name_a.cmp(name_b));
             if self.reverse { order.reverse() } else { order }
         });
+        let (nested, moved, moved_hostless) = self.teams_shown(&sessions, &hostless);
         let mut rows = Vec::new();
         for (session, mut members) in sessions {
             members.sort_by_key(|i| (self.panes[*i].window_index, self.panes[*i].index));
@@ -2101,9 +2250,13 @@ impl App {
                 }
             }
             for &index in hostless.get(&session).into_iter().flatten() {
+                if moved_hostless.contains(&index) {
+                    continue;
+                }
                 let agent = &self.unplaced[index].agent;
+                let key = format!("hostless:{}:{}", agent.provider, agent.pid);
                 rows.push(Row {
-                    key: format!("hostless:{}:{}", agent.provider, agent.pid),
+                    key: key.clone(),
                     parent: Some(session.clone()),
                     kind: Kind::Window,
                     pane: None,
@@ -2116,6 +2269,15 @@ impl App {
                         agent.title.clone()
                     },
                 });
+                if let Some(team) = nested.get(&Anchor::Hostless(index)) {
+                    rows.extend(self.member_rows(
+                        team,
+                        &key,
+                        &hostless_projects[index],
+                        &project_keys,
+                        &hostless_projects,
+                    ));
+                }
             }
             let mut windows: std::collections::BTreeMap<(u32, String), Vec<usize>> =
                 std::collections::BTreeMap::new();
@@ -2153,10 +2315,16 @@ impl App {
                         });
                     }
                 }
-                let Some(representative) = window
+                // Members listed beneath their manager leave their own tab.
+                let shown: Vec<usize> = window
+                    .iter()
+                    .copied()
+                    .filter(|i| !moved.contains(i))
+                    .collect();
+                let Some(representative) = shown
                     .iter()
                     .find(|i| self.panes[**i].active)
-                    .or_else(|| window.first())
+                    .or_else(|| shown.first())
                     .copied()
                 else {
                     continue;
@@ -2176,7 +2344,7 @@ impl App {
                 let title = if listed {
                     String::new()
                 } else {
-                    titles(window.iter().flat_map(|i| &self.panes[*i].agents))
+                    titles(shown.iter().flat_map(|i| &self.panes[*i].agents))
                 };
                 rows.push(Row {
                     key: key.clone(),
@@ -2198,17 +2366,30 @@ impl App {
                             String::new()
                         }
                     ),
-                    members: window.clone(),
+                    members: shown.clone(),
                     agents: vec![],
                 });
                 if !self.is_expanded(&key) {
+                    // Folded, the tab is the row of the one manager it shows.
+                    for &i in &shown {
+                        if let Some(team) = nested.get(&Anchor::Pane(i)) {
+                            rows.extend(self.member_rows(
+                                team,
+                                &key,
+                                self.panes[i].project(),
+                                &project_keys,
+                                &hostless_projects,
+                            ));
+                        }
+                    }
                     continue;
                 }
-                for i in window {
+                for i in shown {
                     let p = &self.panes[i];
                     let title = titles(p.agents.iter());
+                    let pane_key = format!("{key}.{}", p.id);
                     rows.push(Row {
-                        key: format!("{key}.{}", p.id),
+                        key: pane_key.clone(),
                         parent: Some(key.clone()),
                         kind: Kind::Pane,
                         pane: Some(i),
@@ -2235,6 +2416,15 @@ impl App {
                         members: vec![i],
                         agents: vec![],
                     });
+                    if let Some(team) = nested.get(&Anchor::Pane(i)) {
+                        rows.extend(self.member_rows(
+                            team,
+                            &pane_key,
+                            p.project(),
+                            &project_keys,
+                            &hostless_projects,
+                        ));
+                    }
                 }
             }
         }
@@ -2245,6 +2435,191 @@ impl App {
             .and_then(|key| self.rows.iter().position(|r| r.key == key))
             .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
         self.keep_visible();
+    }
+
+    /// Which members show beneath their manager, by its row, and so leave
+    /// their own place. A manager's row is shown when its project is
+    /// unfolded: its pane's row, or, folded, its tab's when every other
+    /// agent there is its member; or its row outside tmux. Members show
+    /// beneath it wherever they run, in the tree's order; the rest stay where
+    /// they are.
+    #[allow(clippy::type_complexity)]
+    fn teams_shown(
+        &self,
+        sessions: &[(String, Vec<usize>)],
+        hostless: &HashMap<String, Vec<usize>>,
+    ) -> (
+        HashMap<Anchor, (Vec<usize>, Vec<usize>)>,
+        HashSet<usize>,
+        HashSet<usize>,
+    ) {
+        let mut nested: HashMap<Anchor, (Vec<usize>, Vec<usize>)> = HashMap::new();
+        let (mut moved, mut moved_hostless) = (HashSet::new(), HashSet::new());
+        if self.teams.managed_by.is_empty() {
+            return (nested, moved, moved_hostless);
+        }
+        let mut anchors: HashMap<String, Anchor> = HashMap::new();
+        for (session, members) in sessions {
+            if !self.is_expanded(session) {
+                continue;
+            }
+            let mut windows: std::collections::BTreeMap<(String, String), Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for &i in members {
+                let pane = &self.panes[i];
+                windows
+                    .entry((pane.server.clone(), pane.window.clone()))
+                    .or_default()
+                    .push(i);
+            }
+            for ((server, window), panes) in windows {
+                // As the tree lays the tab out, with every pane it holds.
+                let key = format!("{session}\x1f{server:?}/{window}");
+                let expanded = self.expanded_as(
+                    &key,
+                    panes.len() > 1
+                        && panes
+                            .iter()
+                            .any(|i| self.panes[*i].managed_project.is_some()),
+                );
+                for &i in &panes {
+                    for agent in &self.panes[i].agents {
+                        let Some(manager) = self
+                            .teams
+                            .key(agent)
+                            .filter(|key| self.teams.managers.contains(*key))
+                        else {
+                            continue;
+                        };
+                        let alone = panes.iter().filter(|other| **other != i).all(|other| {
+                            self.panes[*other]
+                                .agents
+                                .iter()
+                                .all(|agent| self.teams.manager_of(agent) == Some(manager))
+                        });
+                        if expanded || alone {
+                            anchors.entry(manager.to_owned()).or_insert(Anchor::Pane(i));
+                        }
+                    }
+                }
+            }
+            for &index in hostless.get(session).into_iter().flatten() {
+                if let Some(manager) = self
+                    .teams
+                    .key(&self.unplaced[index].agent)
+                    .filter(|key| self.teams.managers.contains(*key))
+                {
+                    anchors
+                        .entry(manager.to_owned())
+                        .or_insert(Anchor::Hostless(index));
+                }
+            }
+        }
+        if anchors.is_empty() {
+            return (nested, moved, moved_hostless);
+        }
+        let mut seen = HashSet::new();
+        for (session, members) in sessions {
+            let mut members = members.clone();
+            members.sort_by_key(|i| (self.panes[*i].window_index, self.panes[*i].index));
+            for i in members {
+                let pane = &self.panes[i];
+                let Some(&anchor) = pane
+                    .agents
+                    .iter()
+                    .find_map(|agent| anchors.get(self.teams.manager_of(agent)?))
+                else {
+                    continue;
+                };
+                if anchor == Anchor::Pane(i) {
+                    continue;
+                }
+                // A linked tab shows its panes in each session; list them once.
+                moved.insert(i);
+                if seen.insert((pane.server.clone(), pane.id.clone())) {
+                    nested.entry(anchor).or_default().0.push(i);
+                }
+            }
+            for &index in hostless.get(session).into_iter().flatten() {
+                if let Some(&anchor) = self
+                    .teams
+                    .manager_of(&self.unplaced[index].agent)
+                    .and_then(|manager| anchors.get(manager))
+                {
+                    moved_hostless.insert(index);
+                    nested.entry(anchor).or_default().1.push(index);
+                }
+            }
+        }
+        (nested, moved, moved_hostless)
+    }
+
+    /// The rows of a manager's members beneath its row `parent`, each
+    /// targeting its own pane, named with its project when not the manager's.
+    fn member_rows(
+        &self,
+        (panes, hostless): &(Vec<usize>, Vec<usize>),
+        parent: &str,
+        project: &str,
+        project_keys: &HashMap<&str, String>,
+        hostless_projects: &[String],
+    ) -> Vec<Row> {
+        let named = |own: &str, title: String| {
+            if own == project {
+                title
+            } else {
+                format!("{own} / {title}")
+            }
+        };
+        let mut rows = Vec::new();
+        for &i in panes {
+            let p = &self.panes[i];
+            let mut title = titles(p.agents.iter());
+            if title.is_empty() {
+                title = p.agents.first().map_or_else(
+                    || p.window_name.clone(),
+                    |agent| crate::dialog::provider_name(agent.provider).to_owned(),
+                );
+            }
+            rows.push(Row {
+                // Its own pane row's key, so selection and tags follow it.
+                key: format!(
+                    "{}\x1f{:?}/{}.{}",
+                    project_keys[p.project()],
+                    p.server,
+                    p.window,
+                    p.id
+                ),
+                parent: Some(parent.to_owned()),
+                kind: Kind::Pane,
+                pane: Some(i),
+                archive: None,
+                members: vec![i],
+                agents: vec![],
+                label: named(p.project(), title),
+            });
+        }
+        for &index in hostless {
+            let agent = &self.unplaced[index].agent;
+            rows.push(Row {
+                key: format!("hostless:{}:{}", agent.provider, agent.pid),
+                parent: Some(parent.to_owned()),
+                kind: Kind::Window,
+                pane: None,
+                archive: None,
+                members: vec![],
+                agents: vec![index],
+                label: named(
+                    &hostless_projects[index],
+                    if agent.title.is_empty() {
+                        agent.provider.to_string()
+                    } else {
+                        agent.title.clone()
+                    },
+                ),
+            });
+        }
+        rows
     }
 
     /// While typing a search, the first row whose own name matches every
@@ -2549,6 +2924,356 @@ impl App {
         self.mode = Mode::Stop(targets);
     }
 
+    fn is_master(&self, project: &str) -> bool {
+        !self.config.master.project.is_empty() && project == self.config.master.project
+    }
+
+    /// A live agent as team actions name it, once the worker has listed it.
+    fn team_agent(
+        &self,
+        agent: &crate::codex::Agent,
+        project: &str,
+        cwd: &str,
+    ) -> Option<TeamAgent> {
+        let key = self.teams.key(agent)?.to_owned();
+        Some(TeamAgent {
+            name: if agent.title.is_empty() {
+                crate::dialog::provider_name(agent.provider).to_owned()
+            } else {
+                clean(&agent.title)
+            },
+            project: project.to_owned(),
+            cwd: cwd.to_owned(),
+            provider: Some(agent.provider),
+            master: self.is_master(project),
+            manager: self.teams.managers.contains(&key),
+            managed_by: self.teams.managed_by.get(&key).cloned(),
+            key,
+        })
+    }
+
+    /// A recorded conversation as team actions name it.
+    fn entry_agent(&self, entry: &crate::history::Entry) -> TeamAgent {
+        let key = crate::lifecycle::conversation(entry);
+        let title = clean(&entry.shown_title());
+        let provider = Provider::parse(&entry.provider);
+        TeamAgent {
+            name: if title.is_empty() {
+                provider.map_or_else(
+                    || entry.provider.clone(),
+                    |provider| crate::dialog::provider_name(provider).to_owned(),
+                )
+            } else {
+                title
+            },
+            project: entry.project.clone(),
+            cwd: entry.cwd.clone(),
+            provider,
+            master: self.is_master(&entry.project),
+            manager: self.teams.managers.contains(&key),
+            managed_by: self.teams.managed_by.get(&key).cloned(),
+            key,
+        }
+    }
+
+    /// The agents a tab, pane, or conversation row stands for.
+    fn row_team_agents(&self, row: &Row) -> Vec<TeamAgent> {
+        if row.kind == Kind::Session {
+            return Vec::new();
+        }
+        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
+            return vec![self.entry_agent(entry)];
+        }
+        let mut agents = Vec::new();
+        for &member in &row.members {
+            let pane = &self.panes[member];
+            agents.extend(
+                pane.agents
+                    .iter()
+                    .filter_map(|agent| self.team_agent(agent, pane.project(), &pane.cwd)),
+            );
+        }
+        for &index in &row.agents {
+            let agent = &self.unplaced[index].agent;
+            agents.extend(self.team_agent(agent, &crate::codex::project(&agent.cwd), &agent.cwd));
+        }
+        agents
+    }
+
+    /// The tagged rows' agents in the tree's order, each once.
+    fn tagged_team_agents(&self) -> Vec<TeamAgent> {
+        let mut agents: Vec<TeamAgent> = Vec::new();
+        for row in self.rows.iter().filter(|row| self.tags.contains(&row.key)) {
+            for agent in self.row_team_agents(row) {
+                if !agents.iter().any(|known| known.key == agent.key) {
+                    agents.push(agent);
+                }
+            }
+        }
+        agents
+    }
+
+    /// The selection's agents: the selected history entry's, or the row's.
+    fn selected_team_agents(&self) -> Vec<TeamAgent> {
+        if self.focus == Focus::History {
+            return self
+                .selected_history()
+                .map(|entry| vec![self.entry_agent(entry)])
+                .unwrap_or_default();
+        }
+        self.rows
+            .get(self.selected)
+            .map(|row| self.row_team_agents(row))
+            .unwrap_or_default()
+    }
+
+    /// Why these agents cannot be a new manager's team, if they cannot.
+    fn team_refusal(&self, members: &[TeamAgent]) -> Option<String> {
+        if members.iter().any(|member| member.master) {
+            return Some("The Master never joins a team; untag it.".into());
+        }
+        members.iter().find(|member| member.manager).map(|member| {
+            format!(
+                "{} manages a team, so it cannot join another; untag it, or release its team with {}.",
+                member.name,
+                self.config.keys.label(Action::Release)
+            )
+        })
+    }
+
+    /// Whether a row stands for one agent, a manager.
+    fn manages(&self, row: &Row) -> bool {
+        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
+            return self
+                .teams
+                .managers
+                .contains(&crate::lifecycle::conversation(entry));
+        }
+        if row.kind == Kind::Session {
+            return false;
+        }
+        let mut agents = row_agents(row, &self.panes, &self.unplaced);
+        match (agents.next(), agents.next()) {
+            (Some(agent), None) => self.teams.manages(agent),
+            _ => false,
+        }
+    }
+
+    /// Asks to make the selected agent the manager of the tagged agents.
+    fn absorb_mode(&mut self) {
+        if self.team_change.is_some() {
+            self.error = "A team change is still under way.".into();
+            return;
+        }
+        let keys = &self.config.keys;
+        let members = self.tagged_team_agents();
+        if members.is_empty() {
+            self.error = format!(
+                "Tag the agents to manage with {}, then select their manager and press {}.",
+                keys.label(Action::Tag),
+                keys.label(Action::Absorb)
+            );
+            return;
+        }
+        let manager = match self.selected_team_agents().as_slice() {
+            [manager] => manager.clone(),
+            [] => {
+                self.error = "Select the agent that should manage the tagged ones.".into();
+                return;
+            }
+            _ => {
+                self.error = "The selection shows several agents; select the one that should manage the tagged ones.".into();
+                return;
+            }
+        };
+        let refusal = if manager.master {
+            Some("The Master leads every agent already; it does not manage a team.".into())
+        } else if manager.managed_by.is_some() {
+            Some(format!(
+                "{} is a member of a team; release it with {} before it manages one.",
+                manager.name,
+                keys.label(Action::Release)
+            ))
+        } else if members.iter().any(|member| member.key == manager.key) {
+            Some(format!(
+                "{} is tagged; untag it, or select another agent to manage the tagged ones.",
+                manager.name
+            ))
+        } else {
+            self.team_refusal(&members)
+        };
+        if let Some(refusal) = refusal {
+            self.error = refusal;
+            return;
+        }
+        self.help_scroll = 0;
+        self.mode = Mode::Absorb { manager, members };
+    }
+
+    /// Asks to release the tagged agents, or else the selection's, from
+    /// their teams; a manager among them stops managing.
+    fn release_mode(&mut self) {
+        if self.team_change.is_some() {
+            self.error = "A team change is still under way.".into();
+            return;
+        }
+        let chosen = if self.tags.is_empty() {
+            self.selected_team_agents()
+        } else {
+            self.tagged_team_agents()
+        };
+        let agents: Vec<_> = chosen
+            .into_iter()
+            .filter(|agent| agent.manager || agent.managed_by.is_some())
+            .collect();
+        if agents.is_empty() {
+            self.error = if self.tags.is_empty() {
+                "The selection is in no team."
+            } else {
+                "No tagged agent is in a team."
+            }
+            .into();
+            return;
+        }
+        self.help_scroll = 0;
+        self.mode = Mode::Release(agents);
+    }
+
+    /// The confirmation of a team change: who joins or leaves which team.
+    fn draw_team(&mut self, frame: &mut Frame) {
+        let muted = Style::default().fg(MUTED);
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        let (title, agents, note, color, confirm) = match &self.mode {
+            Mode::Absorb { manager, members } => (
+                format!(
+                    "Make {} the manager of {} tagged agent{}?",
+                    crate::dialog::head(&manager.name, 32),
+                    members.len(),
+                    plural(members.len())
+                ),
+                members.clone(),
+                format!(
+                    "{} Agents in another team move to this one; every agent keeps running.",
+                    if manager.manager {
+                        format!("{} gets a prompt naming who joined.", manager.name)
+                    } else {
+                        format!(
+                            "{} becomes a manager and gets its brief: the manager instructions and its team.",
+                            manager.name
+                        )
+                    }
+                ),
+                BLUE,
+                "make manager",
+            ),
+            Mode::Release(agents) => {
+                let dissolving = agents.iter().filter(|agent| agent.manager).count();
+                let leaving = agents.len() - dissolving;
+                (
+                    match (leaving, dissolving) {
+                        (n, 0) => format!(
+                            "Release {n} agent{} from {} manager?",
+                            plural(n),
+                            if n == 1 { "its" } else { "their" }
+                        ),
+                        (0, n) => format!("Dissolve {n} team{}?", plural(n)),
+                        (a, b) => format!(
+                            "Release {a} agent{} and dissolve {b} team{}?",
+                            plural(a),
+                            plural(b)
+                        ),
+                    },
+                    agents.clone(),
+                    "Every agent keeps running. A manager that keeps its team gets a prompt naming who left; a dissolved team's members go on without a manager.".to_owned(),
+                    crate::dialog::PEACH,
+                    "release",
+                )
+            }
+            _ => return,
+        };
+        let manager = match &self.mode {
+            Mode::Absorb { manager, .. } => Some(manager.key.clone()),
+            _ => None,
+        };
+        let mut lines = Vec::new();
+        for agent in &agents {
+            let (glyph, provider_color) = self.icons.provider(agent.provider);
+            let mut spans = vec![Span::styled(
+                format!("{glyph} "),
+                Style::default().fg(provider_color),
+            )];
+            if agent.manager {
+                spans.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Manager)),
+                    Style::default().fg(MANAGER),
+                ));
+            }
+            spans.push(Span::styled(
+                agent.name.clone(),
+                Style::default().fg(FG).bold(),
+            ));
+            lines.push(Line::from(spans));
+            let place = match (&manager, &agent.managed_by) {
+                (_, None) if agent.manager => {
+                    let count = self.teams.members(&agent.key);
+                    format!(
+                        "stops managing; its {count} member{} go on without it",
+                        plural(count)
+                    )
+                }
+                (Some(manager), Some(other)) if manager == other => "already its member".into(),
+                (_, Some(other)) => format!("leaves {}'s team", self.teams.name(other)),
+                (_, None) => String::new(),
+            };
+            lines.push(Line::styled(
+                if place.is_empty() {
+                    format!("  {}", agent.project)
+                } else {
+                    format!("  {} · {place}", agent.project)
+                },
+                muted,
+            ));
+        }
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(note, muted));
+        let area = frame.area();
+        let width = self.overlay_width(area, 84);
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let count = paragraph.line_count(width.saturating_sub(4)) as u16;
+        let inner = crate::dialog::modal_colored(
+            frame,
+            &title,
+            width,
+            count.saturating_add(5).min(area.height),
+            color,
+        );
+        let areas = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+        self.help_max_scroll = count.saturating_sub(areas[1].height);
+        self.help_scroll = self.help_scroll.min(self.help_max_scroll);
+        frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
+        let keys = &self.config.keys;
+        let mut hints = vec![
+            (keys.label(Action::Confirm), confirm),
+            (keys.label(Action::Cancel), "cancel"),
+        ];
+        if self.help_max_scroll > 0 {
+            hints.push((
+                format!(
+                    "{}/{}",
+                    keys.label(Action::PageUp),
+                    keys.label(Action::PageDown)
+                ),
+                "scroll",
+            ));
+        }
+        frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
+    }
+
     fn draw_stop(&mut self, frame: &mut Frame, targets: &[StopTarget]) {
         let muted = Style::default().fg(MUTED);
         let mut lines = Vec::new();
@@ -2742,6 +3467,11 @@ impl App {
                 }
                 Err(error) => self.error = error.to_string(),
             }
+        } else if chosen.iter().any(|row| row.hostless().is_some()) {
+            self.error = format!(
+                "Agents outside tmux have no terminal here to close; {} stops them.",
+                self.config.keys.label(Action::Stop)
+            );
         }
     }
 
@@ -3029,6 +3759,23 @@ impl App {
         self.keep_visible();
         frame.render_widget(block, tree_rect);
         let jump_hints = self.jump_hints();
+        // Each row one level beneath its parent: a manager's members beneath it.
+        let mut depths: HashMap<&str, usize> = HashMap::new();
+        for row in &self.rows {
+            let depth = row
+                .parent
+                .as_deref()
+                .and_then(|parent| depths.get(parent))
+                .map_or(
+                    match row.kind {
+                        Kind::Session => 0,
+                        Kind::Window => 1,
+                        Kind::Pane => 2,
+                    },
+                    |depth| depth + 1,
+                );
+            depths.insert(&row.key, depth);
+        }
         for (visible, row) in self
             .rows
             .iter()
@@ -3041,13 +3788,7 @@ impl App {
                 && self.selected == self.offset + visible;
             let p = row.pane.and_then(|index| self.panes.get(index));
             let state = states(row, &self.panes, &self.unplaced).min_by_key(|s| s.priority());
-            let indent = match (row.kind, compact) {
-                (Kind::Session, _) => "",
-                (Kind::Window, true) => " ",
-                (Kind::Pane, true) => "  ",
-                (Kind::Window, false) => "  ",
-                (Kind::Pane, false) => "    ",
-            };
+            let indent = " ".repeat(depths[row.key.as_str()] * if compact { 1 } else { 2 });
             let arrow = if row.kind == Kind::Pane
                 || row.archive.is_some()
                 || row.hostless().is_some()
@@ -3178,9 +3919,14 @@ impl App {
                 let (provider, _) = self
                     .icons
                     .provider(Provider::parse(&self.history[archive].provider));
+                let manager = if self.manages(row) {
+                    format!("{} ", self.icons.get(Icon::Manager))
+                } else {
+                    String::new()
+                };
                 frame.render_widget(
                     Paragraph::new(fit(
-                        &format!("{provider} {} (exited)", clean(label)),
+                        &format!("{manager}{provider} {} (exited)", clean(label)),
                         available,
                     ))
                     .style(style.fg(MUTED)),
@@ -3191,7 +3937,7 @@ impl App {
             if state.is_some() {
                 let color = if row.kind == Kind::Session { BLUE } else { FG };
                 let label = clean(label);
-                let badges = summary(
+                let mut badges = summary(
                     row,
                     &self.panes,
                     &self.unplaced,
@@ -3202,6 +3948,12 @@ impl App {
                         &self.large_icons
                     },
                 );
+                if self.manages(row) {
+                    badges.spans.insert(
+                        0,
+                        Span::styled(format!("{} ", self.icons.get(Icon::Manager)), MANAGER),
+                    );
+                }
                 if compact && row.kind == Kind::Session {
                     let badge_width = (badges.width() as u16).min(available / 2);
                     let name_width = available.saturating_sub(badge_width + 1);
@@ -3418,6 +4170,8 @@ impl App {
             self.error.clone()
         } else if let Some(error) = worker_error {
             clean(error)
+        } else if !self.warning.is_empty() {
+            self.warning.clone()
         } else if !self.notice.is_empty() {
             self.notice.clone()
         } else if self.interaction.is_some() {
@@ -3437,9 +4191,21 @@ impl App {
             ])
         } else if !self.tags.is_empty() {
             let keys = &self.config.keys;
+            // Tagged agents can get a manager: a new one, or the selected agent.
+            let agents = !self.tagged_team_agents().is_empty();
+            let team = |action: Action| {
+                if agents {
+                    keys.label(action)
+                } else {
+                    String::new()
+                }
+            };
             crate::dialog::hint_text([
                 (self.tags.len().to_string(), "tagged"),
                 (keys.label(Action::Tag), "tag/untag"),
+                (team(Action::NewAgent), "new manager"),
+                (team(Action::Absorb), "selected manages them"),
+                (team(Action::Release), "release"),
                 (keys.label(Action::CloseTagged), "close tagged"),
                 (keys.label(Action::Stop), "stop tagged"),
                 (keys.label(Action::ClearTags), "clear tags"),
@@ -3472,14 +4238,21 @@ impl App {
                 (Action::Search, "search"),
                 (Action::Attention, "waiting"),
                 (Action::Tag, "select"),
+                (Action::Release, "release from team"),
                 (Action::Stop, "stop"),
                 (Action::Help, "help"),
                 (Action::Quit, "close"),
             ]
             .into_iter()
             .filter(|(action, _)| {
-                !matches!(action, Action::Tasks | Action::Calendar)
-                    || !matches!(self.hub, crate::tasks_ui::Hub::Off)
+                (!matches!(action, Action::Tasks | Action::Calendar)
+                    || !matches!(self.hub, crate::tasks_ui::Hub::Off))
+                    // Release only while the selection is in a team.
+                    && (*action != Action::Release
+                        || self
+                            .selected_team_agents()
+                            .iter()
+                            .any(|agent| agent.manager || agent.managed_by.is_some()))
             })
             .map(|(action, label)| (self.config.keys.label(action), label));
             crate::dialog::hint_text(hints)
@@ -3489,6 +4262,8 @@ impl App {
                 .style(
                     Style::default().fg(if !self.error.is_empty() || worker_error.is_some() {
                         RED
+                    } else if !self.warning.is_empty() {
+                        YELLOW
                     } else if !self.notice.is_empty() {
                         GREEN
                     } else {
@@ -3500,8 +4275,8 @@ impl App {
         );
         match &self.mode {
             Mode::Help => {
-                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n{} manager: the agents it manages are listed beneath it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Manager), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
                 let help = self.help_text(frame.area(), &legend);
                 self.overlay(frame, "Keys", help, 140);
             }
@@ -3519,6 +4294,7 @@ impl App {
                 let targets = targets.clone();
                 self.draw_stop(frame, &targets);
             }
+            Mode::Absorb { .. } | Mode::Release(_) => self.draw_team(frame),
             _ => {}
         }
         // Small dialogs float over the chooser they were opened from.
@@ -3893,6 +4669,85 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
     receiver
 }
 
+/// Puts `members` in `manager`'s team through the worker, which tells the
+/// manager. Never retried: a lost connection leaves the outcome unknown.
+fn assign_team(
+    socket: &std::path::Path,
+    manager: TeamAgent,
+    members: Vec<TeamAgent>,
+) -> mpsc::Receiver<TeamOutcome> {
+    let (sender, receiver) = mpsc::channel();
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let keys: Vec<&str> = members.iter().map(|member| member.key.as_str()).collect();
+        let result = crate::server::shared(&socket)
+            .and_then(|server| {
+                server.call(
+                    "assign_agents",
+                    serde_json::json!({"manager": manager.key, "members": keys}),
+                )
+            })
+            .map(|value| {
+                let joined = value["members"].as_array().map_or(0, Vec::len);
+                let notice = match joined {
+                    0 => format!("The tagged agents were already {}'s team.", manager.name),
+                    1 => format!("{} now manages 1 more agent.", manager.name),
+                    n => format!("{} now manages {n} more agents.", manager.name),
+                };
+                let warning = value["notice_error"]
+                    .as_str()
+                    .filter(|_| value["notified"] != true)
+                    .map(|reason| format!("It was not told: {reason}."));
+                (notice, warning)
+            })
+            .map_err(|error| {
+                format!("Team change failed: {error:#}. Check the tree before trying again.")
+            });
+        let _ = sender.send(result);
+    });
+    receiver
+}
+
+/// Releases `agents` from their teams through the worker, which tells each
+/// manager that keeps its team. Never retried.
+fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Receiver<TeamOutcome> {
+    let (sender, receiver) = mpsc::channel();
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let keys: Vec<&str> = agents.iter().map(|agent| agent.key.as_str()).collect();
+        let result = crate::server::shared(&socket)
+            .and_then(|server| server.call("release_agents", serde_json::json!({"agents": keys})))
+            .map(|value| {
+                let count = |name: &str| value[name].as_array().map_or(0, Vec::len);
+                let plural = |n: usize| if n == 1 { "" } else { "s" };
+                let (released, dismissed) = (count("released"), count("dismissed"));
+                let mut parts = Vec::new();
+                if dismissed > 0 {
+                    parts.push(format!("Dissolved {dismissed} team{}", plural(dismissed)));
+                }
+                if released > 0 || dismissed == 0 {
+                    parts.push(format!(
+                        "{released} agent{} left {} manager{}",
+                        plural(released),
+                        if released == 1 { "its" } else { "their" },
+                        plural(released)
+                    ));
+                }
+                let notice = format!("{}.", parts.join("; "));
+                let warning = value["notice_error"]
+                    .as_str()
+                    .filter(|_| value["notified"] != true)
+                    .map(|reason| format!("A manager was not told: {reason}."));
+                (notice, warning)
+            })
+            .map_err(|error| {
+                format!("Team change failed: {error:#}. Check the tree before trying again.")
+            });
+        let _ = sender.send(result);
+    });
+    receiver
+}
+
 fn chooser_ancestor(pid: u32) -> bool {
     let mut current = std::process::id();
     for _ in 0..128 {
@@ -3957,6 +4812,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         let mut watcher: Option<crate::server::Server> = None;
         let mut listed: Vec<serde_json::Value> = Vec::new();
         let mut history = Vec::new();
+        let mut teams = Teams::default();
         let mut read_at: Option<Instant> = None;
         loop {
             let worker = (|| -> Result<()> {
@@ -3983,10 +4839,10 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         serde_json::json!({"limit": history_config.max_entries}),
                     )?;
                     listed = agents["agents"].as_array().cloned().unwrap_or_default();
-                    history = entries["entries"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
+                    let recorded = entries["entries"].as_array().cloned().unwrap_or_default();
+                    teams = Teams::listed(&listed, &recorded);
+                    history = recorded
+                        .iter()
                         .filter_map(|value| {
                             let mut entry: crate::history::Entry =
                                 serde_json::from_value(value.clone()).ok()?;
@@ -4013,7 +4869,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         "The tmux server changed while refreshing; waiting for a fresh snapshot."
                     );
                     let unplaced = place_agents(&mut panes, &listed);
-                    Ok((panes, unplaced, history.clone(), server))
+                    Ok((panes, unplaced, history.clone(), teams.clone(), server))
                 })
                 .map_err(|e| e.to_string());
             let schedules_observed_at = Instant::now();
@@ -4163,6 +5019,24 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 app.stopping = None;
             }
+            if let Some(changing) = &app.team_change {
+                let outcome = match changing.try_recv() {
+                    Ok(outcome) => Some(outcome),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(
+                        "The team change's outcome is unknown; check the tree before trying again."
+                            .into(),
+                    )),
+                };
+                if let Some(outcome) = outcome {
+                    match outcome {
+                        Ok((notice, None)) => app.notice = notice,
+                        Ok((notice, Some(warning))) => app.warning = format!("{notice} {warning}"),
+                        Err(error) => app.error = error,
+                    }
+                    app.team_change = None;
+                }
+            }
             while let Some(result) = hub_receiver.as_ref().and_then(|r| r.try_recv().ok()) {
                 app.hub = match result {
                     Ok(list) => crate::tasks_ui::Hub::Ready(list),
@@ -4178,7 +5052,16 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 && let Some(Ok(target)) = dialog.poll()
             {
                 app.launched_target = target.map(|target| target.location());
-                app.launch_dialog = None;
+                // A manager without its brief keeps the dialog open to say so.
+                if dialog.manager() && !dialog.warned() {
+                    app.notice = "The new manager has its brief.".into();
+                }
+                if dialog.manager() {
+                    app.tags.clear();
+                }
+                if !dialog.warned() {
+                    app.launch_dialog = None;
+                }
                 app.query.clear();
                 app.agent_filter = View::All;
                 app.attention_only = false;
@@ -4191,6 +5074,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     | Mode::Stop(_)
                     | Mode::Rename(_)
                     | Mode::Name { .. }
+                    | Mode::Absorb { .. }
+                    | Mode::Release(_)
             ) {
                 while let Ok((result, schedules)) = receiver.try_recv() {
                     match schedules {
@@ -4207,10 +5092,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         Err(error) => app.worker_error = Some(error),
                     }
                     match result {
-                        Ok((panes, unplaced, history, server)) => {
+                        Ok((panes, unplaced, history, teams, server)) => {
                             app.server = server;
                             app.panes = panes;
                             app.unplaced = unplaced;
+                            app.teams = teams;
                             app.update_history(history);
                             if let Some((origin, pane)) = initial_project.take() {
                                 let project = app
@@ -4397,6 +5283,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         }
                         app.error.clear();
                         app.notice.clear();
+                        app.warning.clear();
                         screen.key(key, &app.config.keys)
                     }
                     _ => crate::overview_ui::Outcome::Stay,
@@ -4543,6 +5430,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             let action = app.config.keys.action(key);
             app.error.clear();
             app.notice.clear();
+            app.warning.clear();
             if action == Some(Action::Abort) {
                 return Ok(None);
             }
@@ -4809,6 +5697,36 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     }
                     continue;
                 }
+                Mode::Absorb { .. } | Mode::Release(_) => {
+                    match action {
+                        Some(Action::Cancel) => app.mode = Mode::Normal,
+                        Some(Action::PageDown) => {
+                            app.help_scroll =
+                                app.help_scroll.saturating_add(10).min(app.help_max_scroll);
+                        }
+                        Some(Action::PageUp) => {
+                            app.help_scroll = app.help_scroll.saturating_sub(10)
+                        }
+                        Some(Action::Confirm) => {
+                            // One call each; an unknown outcome is never retried.
+                            match std::mem::take(&mut app.mode) {
+                                Mode::Absorb { manager, members } => {
+                                    app.notice = format!("Making {} their manager…", manager.name);
+                                    app.team_change =
+                                        Some(assign_team(hosts.socket(), manager, members));
+                                }
+                                Mode::Release(agents) => {
+                                    app.notice = "Releasing…".into();
+                                    app.team_change = Some(release_team(hosts.socket(), agents));
+                                }
+                                _ => {}
+                            }
+                            app.tags.clear();
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 Mode::Normal => {}
             }
             if app.focus == Focus::History
@@ -4954,12 +5872,26 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     }
                 }
                 Some(Action::NewAgent) => {
-                    let (project, cwd) = match app.launch_place() {
-                        Some(place) => place,
-                        None => (
-                            String::new(),
-                            std::env::current_dir()?.to_string_lossy().into_owned(),
-                        ),
+                    // Tagged agents get a new manager; it starts where the first one runs.
+                    let team = app.tagged_team_agents();
+                    let in_terminal = launch_host.is_none() && crate::terminal::configured();
+                    if !team.is_empty() && in_terminal {
+                        app.error = "A manager starts in its project's Agents tab, and this chooser starts agents in a new terminal window; open the chooser in tmux to start one.".into();
+                        continue;
+                    }
+                    if let Some(refusal) = app.team_refusal(&team) {
+                        app.error = refusal;
+                        continue;
+                    }
+                    let (project, cwd) = match team.first() {
+                        Some(first) => (first.project.clone(), first.cwd.clone()),
+                        None => match app.launch_place() {
+                            Some(place) => place,
+                            None => (
+                                String::new(),
+                                std::env::current_dir()?.to_string_lossy().into_owned(),
+                            ),
+                        },
                     };
                     let provider = crate::harnesses::default_provider();
                     let mut dialog = crate::launch_ui::Dialog::new(
@@ -4970,15 +5902,29 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     // Started from a plain terminal, new agents open beside it.
                     match &launch_host {
                         Some(host) => dialog = dialog.in_host(host.clone()),
-                        None if crate::terminal::configured() => dialog = dialog.in_terminal(),
+                        None if in_terminal => dialog = dialog.in_terminal(),
                         None => {}
+                    }
+                    if !team.is_empty() {
+                        dialog = dialog.managing(
+                            team.into_iter()
+                                .map(|agent| crate::launch_ui::Member {
+                                    name: if agent.project.is_empty() {
+                                        agent.name
+                                    } else {
+                                        format!("{} · {}", agent.name, agent.project)
+                                    },
+                                    key: agent.key,
+                                })
+                                .collect(),
+                        );
                     }
                     dialog.seed_provider(provider);
                     app.launch_dialog = Some(dialog);
                 }
                 Some(Action::Tag) => {
                     if let Some(row) = app.rows.get(app.selected)
-                        && row.pane.is_some()
+                        && (row.pane.is_some() || row.hostless().is_some())
                         && !app.tags.remove(&row.key)
                     {
                         app.tags.insert(row.key.clone());
@@ -4986,7 +5932,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 Some(Action::TagAll) => {
                     for row in app.rows.iter().skip(app.offset).take(app.height) {
-                        if row.pane.is_some() {
+                        if row.pane.is_some() || row.hostless().is_some() {
                             app.tags.insert(row.key.clone());
                         }
                     }
@@ -4994,6 +5940,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 Some(Action::Close) => app.kill_mode(false),
                 Some(Action::CloseTagged) => app.kill_mode(true),
                 Some(Action::Stop) => app.stop_mode(),
+                Some(Action::Absorb) => app.absorb_mode(),
+                Some(Action::Release) => app.release_mode(),
                 Some(Action::Rename) => {
                     if let Some((key, input)) = app.name_subject() {
                         app.mode = Mode::Name { key, input };
@@ -5064,6 +6012,268 @@ mod tests {
         crate::keys::Keys::default().hint(index, count)
     }
     use super::*;
+
+    /// A manager in a tab beside a shell, a member in another tab of its
+    /// project, and a member in another project.
+    fn team_fixture() -> App {
+        let mut app = App::new(Config {
+            view: View::All,
+            icons: crate::icons::Icons::Text,
+            ..Config::default()
+        });
+        app.icons = IconSet::detect(crate::icons::Icons::Text);
+        let agent = |pid: u32, title: &str| crate::codex::Agent {
+            provider: Provider::Omp,
+            title: title.into(),
+            pid,
+            session_id: format!("s-{pid}"),
+            state: State::Idle,
+            question_pending: false,
+            detail: String::new(),
+            updated_ms: 0,
+            source: String::new(),
+            cwd: "/tmp/project".into(),
+        };
+        let mut fixture = panes();
+        let mut other = fixture[2].clone();
+        other.session = "$2".into();
+        other.session_name = "other".into();
+        other.window = "@5".into();
+        other.id = "%9".into();
+        other.pid = 300;
+        other.window_index = 0;
+        other.window_active = true;
+        other.active = true;
+        fixture.push(other);
+        fixture[0].agents.push(agent(200, "Lead"));
+        fixture[2].agents.push(agent(201, "Fix A"));
+        fixture[3].agents.push(agent(202, "Fix B"));
+        app.panes = fixture;
+        let listed = |pid: u32, title: &str, manager: bool, managed_by: Option<&str>| {
+            serde_json::json!({"provider": "omp", "pid": pid, "title": title,
+                "conversation_key": format!("k-{pid}"), "manager": manager,
+                "managed_by": managed_by})
+        };
+        app.teams = Teams::listed(
+            &[
+                listed(200, "Lead", true, None),
+                listed(201, "Fix A", false, Some("k-200")),
+                listed(202, "Fix B", false, Some("k-200")),
+            ],
+            &[],
+        );
+        app.rebuild();
+        app
+    }
+
+    fn row_of(app: &App, label: &str) -> usize {
+        app.rows
+            .iter()
+            .position(|row| row.label.contains(label))
+            .unwrap_or_else(|| panic!("no row {label}"))
+    }
+
+    #[test]
+    fn members_nest_beneath_their_manager_and_leave_their_own_place() {
+        let mut app = team_fixture();
+        let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+        // The folded tab shows only the manager besides a shell, so it is the
+        // manager's row; members follow it in the tree's order, the other
+        // project's named. That project keeps its header.
+        assert_eq!(
+            labels,
+            ["other", "project", "0: Lead *", "other / Fix B", "Fix A"]
+        );
+        let tab = app.rows[2].key.clone();
+        for member in [3, 4] {
+            assert_eq!(app.rows[member].parent.as_ref(), Some(&tab));
+            assert_eq!(app.rows[member].kind, Kind::Pane);
+        }
+        // Each member's own tab is gone, and opening its row opens its pane.
+        assert!(!labels.iter().any(|label| label.starts_with("1:")));
+        for (row, pane) in [(4, 2), (3, 3)] {
+            app.selected = row;
+            assert_eq!(app.selected_target(), Some(app.panes[pane].location()));
+            assert_eq!(
+                app.selected_pane().map(|pane| pane.id.as_str()),
+                Some(app.panes[pane].id.as_str())
+            );
+        }
+        // Project headers still show each agent running in them.
+        assert_eq!(app.rows[1].members.len(), 3);
+        assert!(app.rows[0].members.contains(&3));
+        // One level deeper than the manager's row, with its mark.
+        let screen = rendered(&mut app, 120, 30);
+        let line = |text: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains(text))
+                .unwrap_or_else(|| panic!("{text} not drawn:\n{screen}"))
+                .to_owned()
+        };
+        let indent = |line: String| {
+            line.chars()
+                .position(|c| matches!(c, '▸' | '└' | '▾'))
+                .unwrap()
+        };
+        assert_eq!(indent(line("Fix A")), indent(line("Lead")) + 2);
+        assert!(line("Lead").contains("⚑ "), "{}", line("Lead"));
+        assert!(!line("Fix A").contains('⚑'));
+        // Compact, one column a level.
+        let compact = rendered(&mut app, 60, 20);
+        let compact_line = |text: &str| {
+            compact
+                .lines()
+                .find(|line| line.contains(text))
+                .unwrap_or_else(|| panic!("{text} not drawn compact:\n{compact}"))
+                .to_owned()
+        };
+        assert_eq!(
+            indent(compact_line("other / Fix B")),
+            indent(compact_line("Lead")) + 1
+        );
+        // Unfolded, the manager's pane is its row; its members go beneath it.
+        app.expanded.insert(tab.clone(), true);
+        app.rebuild();
+        let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "other",
+                "project",
+                "0: tab 0 *",
+                "Lead *",
+                "other / Fix B",
+                "Fix A",
+                "1 %1  fish"
+            ]
+        );
+        assert_eq!(app.rows[5].parent, Some(app.rows[3].key.clone()));
+        let screen = rendered(&mut app, 120, 30);
+        let line = |text: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains(text))
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(indent(line("Fix A")), indent(line("Lead")) + 2);
+        // Released, members are back in their own tabs.
+        app.teams.managed_by.clear();
+        app.teams.managers.clear();
+        app.rebuild();
+        let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "other",
+                "0: Fix B *",
+                "project",
+                "0: tab 0 *",
+                "Lead *",
+                "1 %1  fish",
+                "1: Fix A"
+            ]
+        );
+    }
+
+    #[test]
+    fn members_stay_in_place_when_their_manager_is_not_shown() {
+        // Searched away.
+        let mut app = team_fixture();
+        app.query = "fix".into();
+        app.rebuild();
+        assert!(app.rows.iter().any(|row| row.label == "1: Fix A"));
+        assert!(app.rows.iter().all(|row| row.label != "Fix A"));
+        // Its project folded.
+        let mut app = team_fixture();
+        app.expanded
+            .insert(app.rows[row_of(&app, "project")].key.clone(), false);
+        app.rebuild();
+        let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(labels, ["other", "0: Fix B *", "project"]);
+        // Its folded tab shows another agent that is not its member.
+        let mut app = team_fixture();
+        let stranger = crate::codex::Agent {
+            pid: 203,
+            title: "Stranger".into(),
+            ..app.panes[0].agents[0].clone()
+        };
+        app.panes[1].agents.push(stranger);
+        app.rebuild();
+        assert!(app.rows.iter().any(|row| row.label == "1: Fix A"));
+        assert!(app.rows.iter().all(|row| !row.label.contains(" / Fix B")));
+    }
+
+    #[test]
+    fn team_actions_refuse_what_the_worker_would() {
+        let mut app = team_fixture();
+        let lead = row_of(&app, "Lead");
+        // Nothing tagged.
+        app.selected = lead;
+        app.absorb_mode();
+        assert!(app.error.starts_with("Tag the agents"), "{}", app.error);
+        // A member cannot manage, nor the Master; a manager cannot join.
+        let fix_a = app.rows[row_of(&app, "Fix A")].key.clone();
+        app.tags.insert(fix_a.clone());
+        app.selected = row_of(&app, "Fix B");
+        app.absorb_mode();
+        assert!(app.error.contains("is a member of a team"), "{}", app.error);
+        app.tags.insert(app.rows[lead].key.clone());
+        app.selected = row_of(&app, "Fix A");
+        app.error.clear();
+        app.release_mode();
+        assert!(matches!(&app.mode, Mode::Release(agents) if agents.len() == 2));
+        app.mode = Mode::Normal;
+        assert!(
+            app.team_refusal(&app.tagged_team_agents())
+                .unwrap()
+                .contains("Lead manages a team")
+        );
+        // The selected manager takes the tagged agents.
+        app.tags.clear();
+        app.tags.insert(fix_a);
+        app.selected = lead;
+        app.absorb_mode();
+        let Mode::Absorb { manager, members } = &app.mode else {
+            panic!("no confirmation: {}", app.error);
+        };
+        assert_eq!(manager.key, "k-200");
+        assert_eq!(
+            members.iter().map(|m| m.key.as_str()).collect::<Vec<_>>(),
+            ["k-201"]
+        );
+        let screen = rendered(&mut app, 120, 30);
+        assert!(
+            screen.contains("Make Lead the manager of 1 tagged agent?"),
+            "{screen}"
+        );
+        assert!(screen.contains("already its member"), "{screen}");
+        // Releasing a manager dissolves its team.
+        app.mode = Mode::Normal;
+        app.tags.clear();
+        app.release_mode();
+        let screen = rendered(&mut app, 120, 30);
+        assert!(screen.contains("Dissolve 1 team?"), "{screen}");
+        assert!(
+            screen.contains("its 2 members go on without it"),
+            "{screen}"
+        );
+        // The Master never manages.
+        app.mode = Mode::Normal;
+        app.config.master.project = "other".into();
+        app.teams.managers.clear();
+        app.teams.managed_by.clear();
+        app.rebuild();
+        app.tags.insert(app.rows[row_of(&app, "Fix A")].key.clone());
+        app.selected = row_of(&app, "Fix B");
+        app.absorb_mode();
+        assert!(
+            app.error.contains("The Master leads every agent"),
+            "{}",
+            app.error
+        );
+    }
 
     #[test]
     fn renaming_a_row_with_one_agent_names_its_conversation() {

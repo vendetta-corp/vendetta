@@ -419,7 +419,8 @@ controls an owned agent in a plain terminal outside every tmux server, and
 `python3 tests/tmux_control.py`, which controls harmless fixture agents on an owned
 tmux server through an owned worker.
 Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns, and
-releases fixture agents through an owned worker on an owned tmux server.
+releases fixture agents through an owned worker on an owned tmux server, and
+`python3 tests/tmux_teams.py`, which checks the chooser nests, absorbs, and releases them.
 `muxscope agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
 with the CLI, answering its native questions, using an isolated model configuration and
 synthetic loopback model traffic.
