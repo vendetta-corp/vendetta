@@ -5,7 +5,7 @@
 ![A tmux status bar with agent titles and status icons in its tabs](images/tabs.png)
 
 These are [plugins](plugins.md) of the notification worker (`muxscope notify start`). They follow
-the tmux server in `[master] socket`, or tmux's default server.
+the tmux server in `[plugins.host-tmux] socket`, or tmux's default server.
 
 ## Kitty HUD (Hyprland)
 
@@ -124,14 +124,21 @@ to the corner.
 
 ## Agent titles in tmux tabs
 
-With `[plugins.tabs]` in the config (an empty table is enough), and the worker
-restarted, `muxscope tabs start` publishes `@muxscope-tab-label` on each window
-that holds an agent. The label has provider and status icons plus the title; several agents in
-one tab appear in pane order, and a window of managed agents reads `Agents`. It works
-over SSH and leaves window names untouched.
+With `tab_labels` in the [tmux host's](terminals.md#tmux) table, and the worker
+restarted, the tmux host publishes `@muxscope-tab-label` on each window that holds an
+agent. The label has provider and status icons plus the title; several agents in one tab
+appear in pane order, and a window of managed agents reads `Agents`. It works over SSH
+and leaves window names untouched.
+
+```toml
+[plugins.host-tmux]
+tab_labels = true
+tab_label_width = 42   # title width in columns, 8–200
+```
+
+Show the label in your window format:
 
 ```tmux
-run-shell -b '"$HOME/.local/bin/muxscope" tabs start'
 set -g window-status-format '#I #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
 set -g window-status-current-format '#I #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
 ```
@@ -144,5 +151,4 @@ set -g @catppuccin_window_text ' #{?@muxscope-tab-label,#{@muxscope-tab-label},#
 set -g @catppuccin_window_current_text ' #{?@muxscope-tab-label,#{@muxscope-tab-label},#{=/42/...:#{window_name} #{b:pane_current_path}}}'
 ```
 
-`[plugins.tabs] title_width = 42` sets the title width in columns (8–200).
-`muxscope tabs stop` clears the labels.
+Stopping the worker, or `tab_labels = false` and a worker restart, clears the labels.

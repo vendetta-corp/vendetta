@@ -41,7 +41,7 @@ pub(crate) fn load_config() -> Result<Config> {
 }
 
 pub(crate) fn ensure_socket(config: &Config, socket: &std::path::Path) -> Result<()> {
-    let configured = config.master.tmux_socket();
+    let configured = config.tmux_socket();
     let resolve =
         |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     ensure!(
@@ -415,7 +415,7 @@ mod tests {
         config.personal_hub.executable = executable;
         config.personal_hub.vault = directory.path().join("vault with spaces;literal");
         config.master.project = "exact-master".into();
-        config.master.socket = Some(directory.path().join("owned.sock"));
+        config.set_tmux_socket(&directory.path().join("owned.sock"));
         (directory, config)
     }
 
@@ -529,7 +529,7 @@ mod tests {
         config.personal_hub.vault = "/vault".into();
         assert!(validate(&config).is_err());
         config.master.project = "master".into();
-        config.master.socket = Some("/tmp/owned-test-socket".into());
+        config.set_tmux_socket("/tmp/owned-test-socket".as_ref());
         assert!(validate(&config).is_ok());
         config.personal_hub.poll_seconds = 0;
         assert!(validate(&config).is_err());

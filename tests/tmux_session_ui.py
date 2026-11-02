@@ -18,6 +18,8 @@ import tempfile
 import termios
 import time
 
+import owned_worker
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -192,6 +194,8 @@ def main():
             assert Path('/proc', receipt[4], 'comm').read_text().strip() == 'sh', receipt
             return receipt
 
+        host = owned_worker.tmux_host(binary, socket, env, root)
+        host.__enter__()
         try:
             tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(project),
                  '-x', '160', '-y', '44', '/bin/sh', '-i')
@@ -330,6 +334,7 @@ def main():
                     os.close(slave)
             subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            host.__exit__(None, None, None)
 
 
 if __name__ == '__main__':

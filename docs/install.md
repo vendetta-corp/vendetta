@@ -21,8 +21,8 @@ bash install.sh
 
 `install.sh` puts these in `~/.local/bin`:
 
-- `muxscope`, `muxscope-messaging`, `muxscope-tabs`, `muxscope-hud-kitty`, and
-  `muxscope-dictation`, with the `muxscope-aider` and `claude-master` launchers;
+- `muxscope`, `muxscope-messaging`, `muxscope-host-tmux`, `muxscope-host-kitty`,
+  `muxscope-hud-kitty`, and `muxscope-dictation`, with the `muxscope-aider` and `claude-master` launchers;
 - `muxscope-hud`, on macOS and on Linux with GTK layer shell, and
   `muxscope-dictation-hyprland` on the latter.
 
@@ -157,8 +157,9 @@ and socket, so the right terminal switches when several clients are attached.
 If Alt+s does nothing, check `tmux list-keys -T root | grep M-s` for another binding.
 For a prefix binding, use `bind-key s` with the same command.
 
-The worker serves one tmux server: tmux's default, or the one in `[master] socket`. A
-chooser on any other server says so instead of opening.
+tmux needs `[plugins.host-tmux]` in your config, which a new install's config has. The
+worker serves one tmux server: tmux's default, or the one in `[plugins.host-tmux] socket`.
+A chooser on any other server says so instead of opening.
 
 - **Alt+w** opens the [overview](overview.md#overview); Esc closes it.
 - **Alt+Shift+A** selects the running Master inside an open chooser. Otherwise it

@@ -158,7 +158,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         # provider session files from the test's own data directory.
         ENV["XDG_DATA_HOME"] = str(Path(temp) / "provider-data")
         worker_config = Path(temp) / "worker.toml"
-        worker_config.write_text(f"[master]\nsocket = {socket!r}\n")
+        worker_config.write_text(f"[plugins.host-tmux]\nsocket = {socket!r}\n")
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, Path(temp) / "worker.log"))
         server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         beta = tmux("display-message", "-p", "-t", "beta:terminal", "#{pane_id}")

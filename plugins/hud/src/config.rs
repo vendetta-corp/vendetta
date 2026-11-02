@@ -2,7 +2,7 @@
 //! shared `[master]` socket, and its own `[plugins.hud]` table with its
 //! sections, top to bottom. The same table serves every desktop.
 use anyhow::{Result, ensure};
-use muxscope_protocol::Master;
+use muxscope_protocol::HostTmux;
 use muxscope_ui_common::{icons::Icons, plugin::load_config};
 use serde::Deserialize;
 use std::{
@@ -223,7 +223,6 @@ fn interval() -> u64 {
 #[serde(default)]
 struct File {
     icons: Option<Icons>,
-    master: Master,
     plugins: Plugins,
 }
 
@@ -232,6 +231,8 @@ struct File {
 struct Plugins {
     #[serde(rename = "hud")]
     hud: Hud,
+    #[serde(rename = "host-tmux")]
+    tmux: HostTmux,
     #[serde(flatten)]
     _others: toml::Table,
 }
@@ -330,11 +331,8 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
             section.id()
         );
     }
-    let socket = file.master.tmux_socket();
-    ensure!(
-        socket.is_absolute(),
-        "master.socket must be an absolute tmux socket path"
-    );
+    file.plugins.tmux.validate()?;
+    let socket = file.plugins.tmux.tmux_socket();
     Ok(Loaded {
         icons: file.icons.unwrap_or(Icons::Auto),
         socket,
@@ -352,7 +350,7 @@ mod tests {
         let path = directory.path().join("config.toml");
         std::fs::write(
             &path,
-            "icons = 'text'\n[master]\nsocket = '/tmp/tmux.sock'\n\
+            "icons = 'text'\n[plugins.host-tmux]\nsocket = '/tmp/tmux.sock'\n\
              [plugins.hud]\nmonitor = 'DP-2'\nlayer = 'overlay'\nplatform = 'hyprland'\nopacity = 0.8\nfont_size = 15\n\
              collapse = 'hover'\n\
              [[plugins.hud.sections]]\ntype = 'todo'\nmax = 4\n\

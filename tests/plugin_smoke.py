@@ -50,8 +50,8 @@ class Smoke:
         config.parent.mkdir(parents=True, exist_ok=True)
         base = re.sub(re.escape(MARK) + r'.*?' + re.escape(END) + r'\n', '',
                       config.read_text() if config.exists() else '', flags=re.S)
-        if not re.search(r'^\[master\]', base, re.M):
-            base += f'\n[master]\nsocket = {json.dumps(socket)}\n'
+        if not re.search(r'^\[plugins\.host-tmux\]', base, re.M):
+            base += f'\n[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
         command = [str(unit_binary), '--exact', test, '--ignored', '--nocapture']
         config.write_text(base + f'{MARK}\n[plugins.messaging]\ncommand = {json.dumps(command)}\n{END}\n')
         runtime = root / 'runtime'

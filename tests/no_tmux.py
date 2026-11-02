@@ -43,16 +43,27 @@ def main():
         env.update(XDG_STATE_HOME=str(temp / 'state'), PATH=str(alone))
         socket = temp / 'never-ran/default'
         config = temp / 'config.toml'
-        config.write_text(f'icons = "text"\n[master]\nsocket = {json.dumps(str(socket))}\n')
+        config.write_text('icons = "text"\n')
         control = owned_worker.control_socket(env)
+
+        def no_panes():
+            shown = subprocess.run([str(binary), '--socket', str(socket), '--config', str(config), 'snapshot'],
+                                   env=env, capture_output=True, text=True, timeout=30)
+            assert shown.returncode == 0 and json.loads(shown.stdout) == [], (shown.stdout, shown.stderr)
+
         with owned_worker.worker(binary, socket, config, env, temp / 'worker.log'):
             wait_for(control.exists, 'The worker never served its socket')
             assert 'agents' in call(control, 'list_agents')
             print('PASS the worker answers with tmux absent and its socket folder missing')
-            shown = subprocess.run([str(binary), '--socket', str(socket), '--config', str(config), 'snapshot'],
-                                   env=env, capture_output=True, text=True, timeout=30)
-            assert shown.returncode == 0 and json.loads(shown.stdout) == [], (shown.stdout, shown.stderr)
+            no_panes()
             print('PASS no host means no panes, not an error')
+        # A new install's config turns the tmux host on, whether or not tmux is there.
+        shutil.copy(BINARY.with_name('muxscope-host-tmux'), alone / 'muxscope-host-tmux')
+        config.write_text('icons = "text"\n' + owned_worker.tmux_table(socket))
+        with owned_worker.worker(binary, socket, config, env, temp / 'worker.log'):
+            assert 'agents' in call(control, 'list_agents')
+            no_panes()
+            print('PASS the tmux host runs without tmux and shows no panes')
         assert not socket.parent.exists(), 'Muxscope created tmux\'s socket folder'
 
 

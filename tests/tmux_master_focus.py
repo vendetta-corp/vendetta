@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         socket = tmux("display-message", "-p", "#{socket_path}")
         # The chooser finds agents through an owned worker serving this server.
         worker_config = temp / "worker.toml"
-        worker_config.write_text(f'[master]\nproject = "z-custom-master"\nsocket = {socket!r}\n')
+        worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n[master]\nproject = "z-custom-master"\n')
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / "worker.log"))
         # The Master is called Master wherever it is listed, and keeps that name.
         rpc = hostless_mcp.Rpc(socket, ENV, worker_config)
@@ -243,7 +243,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         send(first_fd, b"\x1bD")
         time.sleep(0.5)
         assert current(first_client) == f"z-custom-master:{target}", "M-D left for a pane without an agent"
-        result = subprocess.run([str(BINARY), "--socket", socket, "last-agent", "--client", first_client],
+        result = subprocess.run([str(BINARY), "--socket", socket, "--config", str(config),
+                                 "last-agent", "--client", first_client],
                                 env=ENV, text=True, capture_output=True, timeout=10)
         assert result.returncode == 0 and not result.stderr, result.stderr
         print("PASS M-D toggles the exact client between recent live agents")

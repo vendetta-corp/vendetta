@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn links_come_from_the_app_endpoint_s_public_url() {
-        let app = "[master]\nsocket = '/tmp/muxscope-page-test.sock'\n\
+        let app = "[plugins.host-tmux]\nsocket = '/tmp/muxscope-page-test.sock'\n\
                    [plugins.messaging.app]\npublic_url = 'wss://arch.example.ts.net:8743/v1'\n";
         assert_eq!(
             public_url(&config(app)).as_deref(),

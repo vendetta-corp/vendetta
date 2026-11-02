@@ -233,7 +233,7 @@ There is no App Store build of the iPhone app yet;
   and overview       messaging ── Telegram    an agent you trust,
   in your terminal   │            Discord     through local MCP
                      │            web, iPhone
-                     hud, tabs, dictation
+                     tmux, Kitty, hud, dictation
 ```
 
 - Agents are identified by process, not by pane: boot, PID, and start time. A reused PID

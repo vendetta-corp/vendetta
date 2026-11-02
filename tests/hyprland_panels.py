@@ -180,8 +180,10 @@ class Owned:
         self.config = root / 'config/muxscope/config.toml'
         self.config.write_text(f'''
 icons = "text"
-[master]
+[plugins.host-tmux]
 socket = {json.dumps(self.socket)}
+
+[master]
 project = "panels-master"
 
 [personal_hub]

@@ -572,7 +572,7 @@ def main():
         (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
         tmux = root / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
-            f'[master]\nsocket = "{tmux}"\nproject = "smoke-master"\n'
+            f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "smoke-master"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         command = [str(binary), '--socket', str(tmux), 'notify']

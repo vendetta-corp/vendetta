@@ -439,7 +439,7 @@ def main():
         config = temp / 'config.toml'
         config.write_text(
             'icons = "text"\nfocus = "tree"\n[harnesses]\ndefault = "codex"\n'
-            f'[master]\nsocket = {json.dumps(socket)}\n'
+            f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
             '[launch]\nhost = "kitty"\n'
             f'[plugins.host-kitty]\ncommand = [{json.dumps(str(HOST_PLUGIN))}]\n'
             f'sockets = ["unix:{kitty.socket}"]\ntab_labels = true\n')

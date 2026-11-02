@@ -17,19 +17,18 @@ messaging is explicitly configured.
 - `src/canvas.rs` and `src/canvas_ui.rs`: the worker's `canvas` layout, and the chooser's board: frames, windows with their panes' live terminals, launch lines, zoom, minimap, selection by direction, and moves.
 - `crates/host`: `muxscope-host`, what a terminal or multiplexer provides, in neutral terms: the pane model, `Backend`, viewports, the global key table (`keys.rs`), and the socket protocol a host serves (`rpc.rs`).
 - `src/host.rs`: `Hosts`, every host of this user behind `Backend`, routing by the kind in a server identity and showing a pane through whichever viewport can; the `Host` trait the core's launch rules run on. `Control` and schedule dispatch use only this. A launch with no place to follow goes to `[launch] host`.
-- `plugins/host-tmux`: the `muxscope-host-tmux` program, tmux as a host, started on demand by whichever process needs it and ended with it.
+- `plugins/host-tmux`: the `muxscope-host-tmux` plugin, tmux as a host for the worker's tmux server (`[plugins.host-tmux] socket`), with `labels.rs`, its optional tab labels.
 - `plugins/host-kitty`: the `muxscope-host-kitty` plugin, Kitty as a host over its remote control: `tree.rs` maps Kitty windows to panes, `discover.rs` finds running Kitties, `labels.rs` titles tabs, and `kitten.py` runs inside Kitty to route the global keys, open the chooser's panel, and type guarded input.
 - `docs/terminals.md`: the tmux, Kitty, and combined setups.
 - `src/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `crates/tmux`: the `muxscope-tmux` crate, the tmux host: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
-- `src/navigation.rs`: chooser and CLI navigation that needs agents: the Master, an agent's exact pane, the previous agent, and project headers. `muxscope-hud-kitty` and `muxscope-tabs` remain tmux frontends.
+- `src/navigation.rs`: chooser and CLI navigation that needs agents: the Master, an agent's exact pane, the previous agent, and project headers. `muxscope-hud-kitty` remains a tmux frontend.
 - `src/codex.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 - `src/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `sessions.rs` finds a conversation's session file and the provider executable; `mod.rs` dispatches by `Provider` and exposes capabilities.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
-- `src/hud_kitty.rs` and `src/tabs.rs`: the `hud-kitty`/`tabs` start, stop, and toggle commands; they set the tmux option the plugins watch.
+- `src/hud_kitty.rs`: the `hud-kitty` start, stop, and toggle commands; they set the tmux option the plugin watches.
 - `plugins/hud-kitty`: the `muxscope-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, and the `view` renderer.
-- `plugins/tabs`: the `muxscope-tabs` plugin: optional tmux tab labels from the core's agent list.
 - `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser visibility records, Hyprland access, runtime files, and the plugin feed shared by the chooser and presentation plugins.
 - `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, plugin lifetime and status.
 - `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.
@@ -80,8 +79,9 @@ messaging is explicitly configured.
   git project, controlled through native channels and signals, and never targeted
   by tmux commands; agents inside another tmux server stay unlisted, as do those
   outside whose environment names another state directory, such as an owned
-  test's fixtures. One worker and scheduler serve each user; `master.socket`
-  only picks the tmux host.
+  test's fixtures. One worker and scheduler serve each user. tmux is the
+  `host-tmux` plugin the worker supervises, like any host; its `socket` picks
+  the one tmux server, and a process naming another tmux server uses no tmux host.
 
 - Messaging is a plugin process supervised by the existing notification worker,
   never a separate daemon or an OMP Telegram plugin; it reaches agents only through
@@ -332,8 +332,8 @@ messaging is explicitly configured.
   column, dragged by any header, keeps its place, kept on screen, in a file
   under the state directory. Test it without changing the user's focus or moving the
   pointer.
-- Tab labels are opt-in through `muxscope tabs start`, independent of the HUD or
-  desktop. Publish only the owned per-window `@muxscope-tab-label`; preserve names,
+- tmux tab labels are opt-in through `[plugins.host-tmux] tab_labels`, independent
+  of the HUD or desktop. Publish only the owned per-window `@muxscope-tab-label`; preserve names,
   automatic renaming, layouts, bindings, and theme formats. Clear labels when
   agents exit or monitoring stops. Dedupe linked panes; show multiple agents in
   pane order. Keep title text literal and set Muxscope's text foreground explicitly
@@ -467,7 +467,9 @@ Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the render
 status bar on isolated servers without requiring a desktop.
 Chooser tests run an owned worker (`tests/owned_worker.py`) on their isolated
 state, since the chooser gets agents and history and acts through it; give the
-worker a config whose `[master] socket` names the test's server.
+worker a config whose `[plugins.host-tmux] socket` names the test's server. Every
+process reaches tmux through that worker's host, so tests of tmux alone start one too:
+`owned_worker.tmux_host`, which `tests/tmux_mcp.py`'s `Rpc` starts on its own.
 The tests use isolated servers. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
 The live popup binding launches the installed binary even when the test's

@@ -44,7 +44,6 @@ mod screen;
 mod server;
 mod session_profiles;
 mod session_ui;
-mod tabs;
 mod tasks_ui;
 mod terminal;
 mod titles;
@@ -134,11 +133,6 @@ enum Action {
     HudKitty {
         #[command(subcommand)]
         command: hud_kitty::Command,
-    },
-    /// Supply live agent labels for tmux's tab bar.
-    Tabs {
-        #[command(subcommand)]
-        command: tabs::Command,
     },
     /// Tools for the pages agents write for the Muxscope app.
     Page {
@@ -280,14 +274,18 @@ fn main() -> Result<()> {
         return notifications::command(cli.config, command);
     }
     let config = config::Config::load(cli.config.clone())?;
-    master_start::configure(&config.master, cli.config.clone())?;
+    master_start::configure(
+        &config.master,
+        config.host_tmux().socket.as_deref(),
+        cli.config.clone(),
+    )?;
     harnesses::configure(&config.harnesses)?;
     terminal::configure(&config.launch)?;
     if let Some(Action::Page { command }) = cli.command {
         return pages::command(&config, command);
     }
     if let Some(Action::Schedule { command }) = cli.command {
-        let socket = cli.socket.unwrap_or_else(|| config.master.tmux_socket());
+        let socket = cli.socket.unwrap_or_else(|| config.tmux_socket());
         return scheduling::command(Some(socket), *command);
     }
     if let Some(Action::Notify { command }) = cli.command {
@@ -300,7 +298,7 @@ fn main() -> Result<()> {
     let socket = cli.socket.clone().or_else(|| {
         std::env::var_os("TMUX")
             .is_none()
-            .then(|| config.master.tmux_socket())
+            .then(|| config.tmux_socket())
     });
     let hosts = host::open(socket)?;
     match cli.command {
@@ -364,9 +362,6 @@ fn main() -> Result<()> {
         }
         Some(Action::HudKitty { command }) => {
             hud_kitty::command(host::Host::socket(hosts.as_ref()), cli.config, command)
-        }
-        Some(Action::Tabs { command }) => {
-            tabs::command(host::Host::socket(hosts.as_ref()), cli.config, command)
         }
         _ => {
             let mut config = config;

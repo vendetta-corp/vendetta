@@ -1,7 +1,86 @@
-use muxscope_protocol::{AgentInfo, State};
-use muxscope_ui_common::icons::IconSet;
+//! `tab_labels`: tmux windows titled after their agents. Publishes only the
+//! per-window `@muxscope-tab-label` option, which a theme's window format reads.
+use anyhow::{Result, ensure};
+use muxscope_protocol::{AgentInfo, Heartbeat, State};
+use muxscope_tmux::Tmux;
+use muxscope_ui_common::{
+    icons::IconSet,
+    plugin::{Feed, terminating},
+};
 use ratatui::text::Span;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    time::{Duration, Instant},
+};
+
+const LABEL: &str = "@muxscope-tab-label";
+const TICK: Duration = Duration::from_millis(200);
+/// How often published labels are reconciled with tmux, which also repairs
+/// labels that were cleared or changed externally.
+const RECONCILE: Duration = Duration::from_secs(1);
+
+/// Label windows until the worker ends this plugin, then leave none behind.
+pub fn run(tmux: &Tmux, icons: &IconSet, width: usize) -> Result<()> {
+    let result = label(tmux, icons, width);
+    let _ = publish(tmux, &HashMap::new());
+    result
+}
+
+fn label(tmux: &Tmux, icons: &IconSet, width: usize) -> Result<()> {
+    let mut feed = Feed::connect("host-tmux")?;
+    let heartbeat = Heartbeat::new("Tab labels", Duration::from_secs(120));
+    let mut agents: Vec<AgentInfo> = Vec::new();
+    let mut published: Option<HashMap<String, String>> = None;
+    let mut reconciled = Instant::now() - RECONCILE;
+    while !terminating() {
+        heartbeat.beat();
+        feed.wait(TICK)?;
+        ensure!(!feed.closed(), "Control connection closed");
+        if feed.dirty() {
+            match feed.agents() {
+                Ok(next) => agents = next,
+                Err(error) => eprintln!("muxscope-host-tmux: {error:#}"),
+            }
+        }
+        let labels = labels(&agents, icons, width);
+        if published.as_ref() != Some(&labels) || reconciled.elapsed() >= RECONCILE {
+            if publish(tmux, &labels).is_ok() {
+                published = Some(labels);
+            }
+            reconciled = Instant::now();
+        }
+    }
+    Ok(())
+}
+
+fn publish(tmux: &Tmux, labels: &HashMap<String, String>) -> Result<()> {
+    let windows = tmux.call(&[
+        "list-windows",
+        "-a",
+        "-F",
+        &format!("#{{window_id}}\x1f#{{{LABEL}}}"),
+    ])?;
+    let mut seen = HashSet::new();
+    for line in windows.lines() {
+        let Some((window, previous)) = line.split_once('\x1f') else {
+            continue;
+        };
+        if !seen.insert(window) {
+            continue;
+        }
+        let next = labels.get(window).map(String::as_str).unwrap_or_default();
+        if previous != next {
+            // Windows can close between discovery and publishing. The next pass
+            // reconciles labels, including cleared or externally changed options.
+            let _ = if next.is_empty() {
+                tmux.call(&["set-option", "-wuq", "-t", window, LABEL])
+            } else {
+                tmux.call(&["set-option", "-w", "-t", window, LABEL, next])
+            };
+        }
+    }
+    Ok(())
+}
 
 pub fn title(value: &str, width: usize) -> String {
     let clean: String = value.chars().filter(|c| !c.is_control()).collect();

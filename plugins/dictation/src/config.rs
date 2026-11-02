@@ -122,7 +122,7 @@ mod tests {
         let path = directory.path().join("config.toml");
         std::fs::write(
             &path,
-            "[master]\nproject = 'muxscope-master'\nsocket = '/tmp/x'\n\
+            "[master]\nproject = 'muxscope-master'\n\
              [plugins.dictation]\n[plugins.dictation.recording]\nmax_seconds = 60\n\
              [plugins.dictation.frontend]\ncommand = ['muxscope-dictation-hyprland']\n\
              paste_delay_ms = 20\n[plugins.hud-kitty]\nmax_agents = 3\n",

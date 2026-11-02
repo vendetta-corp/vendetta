@@ -22,9 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(not(test))]
-use std::sync::LazyLock;
-
 /// Bring the desktop window of a pane forward where its host cannot; on
 /// Wayland a terminal may not raise itself. Best effort: focus moved inside it.
 fn raise(backend: &dyn Backend, location: &TerminalRef) {
@@ -99,64 +96,28 @@ pub(crate) fn open(socket: Option<PathBuf>) -> Result<Arc<Hosts>> {
     Ok(Arc::new(Hosts::new(resolve_socket(socket)?)))
 }
 
-/// The tmux hosts this process started, one per socket.
-#[cfg(not(test))]
-static STARTED: LazyLock<Mutex<HashMap<PathBuf, muxscope_host::rpc::Started>>> =
-    LazyLock::new(Mutex::default);
-
-/// This process's tmux host for `socket`; `None` without the program, which
-/// is what a machine with no tmux looks like. A host that will not start is
-/// an error, never a server with no panes.
-#[cfg(not(test))]
-fn tmux_host(socket: &Path) -> Result<Option<Arc<dyn Backend>>> {
-    let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(host) = started.get_mut(socket) {
-        if host.running() {
-            return Ok(Some(host.backend()));
-        }
-        started.remove(socket);
-    }
-    let Some(program) = sibling_program("muxscope-host-tmux") else {
-        return Ok(None);
-    };
-    let path = muxscope_host::rpc::private_socket(&format!("tmux-{:x}", socket_hash(socket)))?;
-    let host = muxscope_host::rpc::Started::start(
-        &program,
-        &[std::ffi::OsStr::new("--socket"), socket.as_os_str()],
-        &path,
-    )?;
-    let backend: Arc<dyn Backend> = host.backend();
-    started.insert(socket.to_owned(), host);
-    Ok(Some(backend))
-}
-
+/// Unit tests reach tmux in this process, never the hosts the owner runs.
 #[cfg(test)]
-fn tmux_host(socket: &Path) -> Result<Option<Arc<dyn Backend>>> {
-    Ok(Some(Arc::new(muxscope_tmux::Tmux {
+fn local_tmux(socket: &Path) -> Option<Arc<dyn Backend>> {
+    Some(Arc::new(muxscope_tmux::Tmux {
         socket: socket.to_owned(),
-    })))
+    }))
 }
 
 #[cfg(not(test))]
-fn socket_hash(socket: &Path) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    socket.hash(&mut hash);
-    hash.finish()
+fn local_tmux(_: &Path) -> Option<Arc<dyn Backend>> {
+    None
 }
 
-/// A program installed beside this one, else on the PATH.
-#[cfg(not(test))]
-fn sibling_program(name: &str) -> Option<PathBuf> {
-    let beside = std::env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name(name))
-        .filter(|path| path.is_file());
-    beside.or_else(|| {
-        std::env::split_paths(&std::env::var_os("PATH")?)
-            .map(|directory| directory.join(name))
-            .find(|path| path.is_file())
-    })
+/// Whether a tmux host serves the server at `socket`. A process names one tmux
+/// server and never acts on another; a host that cannot say serves none.
+fn serves(remote: &muxscope_host::rpc::Remote, socket: &Path) -> bool {
+    let Ok(key) = remote.server_key() else {
+        return false;
+    };
+    let address = muxscope_host::server_parts(&key).map_or(key.as_str(), |(address, ..)| address);
+    let canonical = |path: &Path| muxscope_host::canonical_socket(path).ok();
+    canonical(Path::new(address)).is_some_and(|served| Some(served) == canonical(socket))
 }
 
 /// The hosts of an already resolved `socket`.
@@ -165,8 +126,8 @@ pub(crate) fn at(socket: &Path) -> Arc<Hosts> {
 }
 
 /// Every host of this user. `socket` scopes the Master, Personal Hub, and the
-/// launches the scheduler makes. tmux runs in this process; other hosts are
-/// plugins found by their sockets, rechecked at most once a second.
+/// launches the scheduler makes. Hosts are plugins the worker runs, found by
+/// their sockets, rechecked at most once a second.
 #[derive(Clone)]
 pub(crate) struct Hosts {
     socket: PathBuf,
@@ -218,19 +179,15 @@ impl Hosts {
                 .then(muxscope_host::rpc::Remote::discover)
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|remote| {
+                    remote.kind() != muxscope_host::TMUX || serves(remote, &self.socket)
+                })
                 .map(|remote| Arc::new(remote) as Arc<dyn Backend>)
                 .collect();
             inventory.checked = Some(Instant::now());
         }
-        let mut backends: Vec<Arc<dyn Backend>> =
-            tmux_host(&self.socket).ok().flatten().into_iter().collect();
-        backends.extend(
-            inventory
-                .remotes
-                .iter()
-                .filter(|remote| remote.kind() != muxscope_host::TMUX)
-                .cloned(),
-        );
+        let mut backends: Vec<Arc<dyn Backend>> = local_tmux(&self.socket).into_iter().collect();
+        backends.extend(inventory.remotes.iter().cloned());
         backends
     }
 
@@ -654,7 +611,6 @@ impl Host for Hosts {
     }
 
     fn panes(&self) -> Result<Vec<Pane>> {
-        tmux_host(&self.socket).context("The tmux host would not start")?;
         let backends = self.backends();
         let mut panes = Vec::new();
         let mut viewports = Vec::new();
@@ -665,8 +621,7 @@ impl Host for Hosts {
                     self.remember_panes(&kind, &found);
                     found
                 }
-                Err(_) if kind != muxscope_host::TMUX => self.last_panes(&kind),
-                Err(error) => return Err(error),
+                Err(_) => self.last_panes(&kind),
             };
             if backends.len() > 1 {
                 viewports.extend(

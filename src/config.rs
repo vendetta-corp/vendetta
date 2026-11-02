@@ -274,6 +274,29 @@ pub(crate) fn path(explicit: Option<PathBuf>) -> Result<Option<PathBuf>> {
 }
 
 impl Config {
+    /// What the core reads of `[plugins.host-tmux]`, which `load` validated.
+    pub fn host_tmux(&self) -> muxscope_protocol::HostTmux {
+        self.plugins
+            .get(muxscope_protocol::HOST_TMUX)
+            .and_then(|plugin| plugin.settings().ok())
+            .unwrap_or_default()
+    }
+
+    /// The tmux server Muxscope uses: `[plugins.host-tmux] socket`, else tmux's default.
+    pub fn tmux_socket(&self) -> PathBuf {
+        self.host_tmux().tmux_socket()
+    }
+
+    /// For tests: `[plugins.host-tmux] socket`.
+    #[cfg(test)]
+    pub(crate) fn set_tmux_socket(&mut self, socket: &std::path::Path) {
+        let table = format!("socket = {:?}", socket.display().to_string());
+        self.plugins.insert(
+            muxscope_protocol::HOST_TMUX.into(),
+            toml::from_str(&table).unwrap(),
+        );
+    }
+
     pub fn load(path: Option<PathBuf>) -> Result<Self> {
         let explicit = path.is_some();
         let path = path.unwrap_or_else(default_path);

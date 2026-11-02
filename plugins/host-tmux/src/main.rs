@@ -1,35 +1,35 @@
-//! tmux as a Muxscope host. A Muxscope process needing a tmux server starts this
-//! beside it and talks to it over the host protocol until it closes stdin; no
-//! worker is needed, and a machine without this program has no tmux host. `keys`
-//! prints the bindings for Muxscope's shortcuts.
-use anyhow::{Context, Result};
+//! tmux as a Muxscope host, supervised by the notification worker: serves the
+//! host protocol for the worker's tmux server until the worker goes away, and
+//! with `tab_labels` titles tmux windows after their agents. `keys` prints the
+//! bindings for Muxscope's shortcuts.
+mod labels;
+
+use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use muxscope_host::keys::{GlobalKeys, tmux_key};
 use muxscope_tmux::Tmux;
+use muxscope_ui_common::{
+    icons::{IconSet, Icons},
+    plugin::{load_config, terminating, watch_termination},
+};
 use serde::Deserialize;
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 #[derive(Parser)]
 #[command(
     name = "muxscope-host-tmux",
     version,
-    about = "tmux as a Muxscope host"
+    about = "tmux as a Muxscope host; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
     #[arg(long)]
     config: Option<PathBuf>,
-    /// The tmux server's socket.
-    #[arg(long)]
-    socket: Option<PathBuf>,
-    /// Serve the host protocol here until stdin closes.
-    #[arg(long)]
-    serve: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -40,10 +40,51 @@ enum Command {
     Keys,
 }
 
+/// `[plugins.host-tmux]`.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    /// Read by the worker, which only supervises an enabled plugin.
+    #[serde(rename = "enabled")]
+    _enabled: bool,
+    #[serde(rename = "command")]
+    _command: Option<Vec<String>>,
+    /// Read by the core, which tells this plugin the server it serves.
+    #[serde(rename = "socket")]
+    _socket: Option<PathBuf>,
+    /// Title windows after the agents in them.
+    tab_labels: bool,
+    /// The longest title in a label, in columns.
+    tab_label_width: u16,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            _enabled: true,
+            _command: None,
+            _socket: None,
+            tab_labels: false,
+            tab_label_width: 42,
+        }
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Config {
+    icons: Option<Icons>,
     global_keys: GlobalKeys,
+    plugins: Plugins,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Plugins {
+    #[serde(rename = "host-tmux")]
+    tmux: Settings,
+    #[serde(flatten)]
+    _others: toml::Table,
 }
 
 fn main() {
@@ -55,25 +96,39 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    let config: Config = load_config(cli.config.as_deref())?;
     if let Some(Command::Keys) = cli.command {
-        let (path, _) = muxscope_protocol::config_path(cli.config.clone());
-        let config: Config = match fs::read_to_string(&path) {
-            Ok(text) => {
-                toml::from_str(&text).with_context(|| format!("Read {}", path.display()))?
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Config::default(),
-            Err(error) => return Err(error.into()),
-        };
         print!("{}", keys(&config.global_keys, cli.config.as_deref())?);
         return Ok(());
     }
-    let path = cli.serve.context("Say where to serve with --serve")?;
-    let tmux = Tmux::new(cli.socket)?;
-    muxscope_host::rpc::serve_at(&path, Arc::new(tmux))?;
-    // The process that started this holds the other end of stdin.
-    let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    let settings = config.plugins.tmux;
+    ensure!(
+        (8..=200).contains(&settings.tab_label_width),
+        "plugins.host-tmux.tab_label_width must be 8..200"
+    );
+    muxscope_protocol::exit_on_panic();
+    watch_termination()?;
+    let client = muxscope_protocol::Client::from_env("host-tmux")?;
+    // The worker's server, so every Muxscope process agrees on it.
+    let socket = client.welcome().tmux_socket.clone();
+    let tmux = Tmux::new(Some(socket.clone()))?;
+    let path = muxscope_host::rpc::serve(Arc::new(tmux))?;
+    client.call("report_health", serde_json::json!({"state": "running"}))?;
+    let result = if settings.tab_labels {
+        let icons = IconSet::detect(config.icons.unwrap_or(Icons::Auto));
+        labels::run(
+            &Tmux::new(Some(socket))?,
+            &icons,
+            settings.tab_label_width.into(),
+        )
+    } else {
+        while !terminating() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    };
     let _ = fs::remove_file(path);
-    Ok(())
+    result.context("Tab labels")
 }
 
 /// The tmux.conf lines for every global key.
@@ -120,6 +175,21 @@ fn keys(table: &GlobalKeys, config: Option<&Path>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_belong_to_the_plugin_and_typos_are_refused() {
+        let config: Config = toml::from_str(
+            "icons = 'text'\n[plugins.host-tmux]\nsocket = '/tmp/x'\nenabled = true\n\
+             tab_labels = true\ntab_label_width = 30\n[plugins.other]\nanything = 1\n",
+        )
+        .unwrap();
+        assert!(config.plugins.tmux.tab_labels);
+        assert_eq!(config.plugins.tmux.tab_label_width, 30);
+        let defaults: Config = toml::from_str("[plugins.host-tmux]\n").unwrap();
+        assert!(!defaults.plugins.tmux.tab_labels);
+        assert_eq!(defaults.plugins.tmux.tab_label_width, 42);
+        assert!(toml::from_str::<Config>("[plugins.host-tmux]\ntab_label = true\n").is_err());
+    }
 
     #[test]
     fn bindings_cover_every_action_from_the_table() {

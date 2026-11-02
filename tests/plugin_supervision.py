@@ -19,7 +19,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGINS = ('alert-log', 'hud-kitty', 'messaging', 'tabs')
+PLUGINS = ('alert-log', 'host-tmux', 'hud-kitty', 'messaging')
 
 
 def wait_for(predicate, description, timeout=20):
@@ -57,7 +57,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
     binary = parser.parse_args().binary.resolve(strict=True)
-    for name in ('messaging', 'hud-kitty', 'tabs'):
+    for name in ('messaging', 'hud-kitty', 'host-tmux'):
         assert (binary.parent / f'muxscope-{name}').is_file(), f'Build muxscope-{name} beside muxscope'
     with tempfile.TemporaryDirectory(prefix='muxscope-plugin-supervision-', dir='/tmp') as temporary:
         root = Path(temporary)
@@ -73,7 +73,7 @@ def main():
         example.write_text(re.search(r'```python\n(.*?)```', (ROOT / 'docs/plugins.md').read_text(), re.S).group(1))
         alerts = root / 'alerts.log'
         (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
-            f'[master]\nsocket = "{socket}"\n[plugins.messaging]\n[plugins.hud-kitty]\n[plugins.tabs]\n'
+            f'[plugins.host-tmux]\nsocket = "{socket}"\n[plugins.messaging]\n[plugins.hud-kitty]\n'
             f'[plugins.alert-log]\ncommand = ["{sys.executable}", "{example}"]\npath = "{alerts}"\n')
         command = [str(binary), '--socket', str(socket), 'notify']
         log = (root / 'worker.log').open('w')
@@ -100,7 +100,7 @@ def main():
         try:
             wait_for(running, 'Plugin did not report running')
             first = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
-            print('PASS worker supervises muxscope-messaging, muxscope-hud-kitty, muxscope-tabs, and the documented example and reports their health')
+            print('PASS worker supervises muxscope-messaging, muxscope-hud-kitty, muxscope-host-tmux, and the documented example and reports their health')
 
             alert_test()
             wait_for(lambda: logged() == 1, 'The documented plugin did not log the alert')

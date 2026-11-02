@@ -5,8 +5,8 @@
 ## Using the chooser
 
 Press **Alt+s** ([set it up](terminals.md)), or run `muxscope` in any terminal. Agents
-outside every host are listed too (see [Without a host](#without-a-host)). Use
-`--socket PATH` for a tmux server other than tmux's default.
+outside every host are listed too (see [Without a host](#without-a-host)). tmux is the
+server in [`[plugins.host-tmux]`](terminals.md#tmux).
 
 The default view lists agents grouped by project, with projects expanded to tabs.
 The project you opened it from is selected, and it stays listed even when it has no

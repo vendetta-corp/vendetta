@@ -69,8 +69,9 @@ Open: typing into a focused popup, which the spike could not test without taking
 ## Status
 
 Phases 1 to 6 are built. `tests/kitty_host.py` runs Kitty alone and with tmux on an owned
-hidden Kitty and tmux server. As built, `muxscope-host-tmux` is started on demand by the
-process that needs it rather than by the worker, so nothing needs a worker to reach tmux.
+hidden Kitty and tmux server. `muxscope-host-tmux` is a plugin the worker supervises, as
+`muxscope-host-kitty` is: `[plugins.host-tmux]` turns it on, its `socket` replaced
+`[master] socket`, and its `tab_labels` replaced the `muxscope-tabs` plugin.
 
 Not done:
 
@@ -80,8 +81,8 @@ Not done:
 - Typing into the floating panel has not run: testing it takes the owner's focus. Its
   overlay fallback is tested.
 - Restoring an exited Kitty agent has no end-to-end test.
-- `muxscope-hud-kitty` and `muxscope-tabs` still read tmux directly, so they need it;
-  `[plugins.hud]` and `tab_labels` serve Kitty.
+- `muxscope-hud-kitty` still reads tmux directly, so it needs it; `[plugins.hud]` serves
+  Kitty.
 - Previous-agent recency is per host, not merged, since tmux records no times.
 
 ## Phases

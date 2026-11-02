@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Exercise stdio MCP against harmless agents on an owned, isolated tmux server."""
+import atexit
 import fcntl
 import json
 import os
 from pathlib import Path
 import pty
 import select
+import shutil
 import signal
+import socket as sockets
 import struct
 import subprocess
 import sys
@@ -14,6 +17,9 @@ import tempfile
 import termios
 import threading
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
 
 # An agent Muxscope launched with a profile runs tests with its own launch
 # marker; fixture agents inheriting it would need a snapshot the test lacks.
@@ -32,6 +38,44 @@ DEFAULT_ARGS = {
 }
 
 OBSERVED_SERVERS = {}
+# Owned workers serving a test's tmux host, by the host's socket.
+TMUX_HOSTS = {}
+
+
+def ensure_tmux_host(socket, env):
+    """Muxscope reaches tmux only through the host a worker supervises. Start an
+    owned one serving `socket` for `env`'s state unless one already answers."""
+    state = env.get('XDG_STATE_HOME')
+    assert state and Path(state).resolve() != (Path.home() / '.local/state').resolve(), \
+        'Isolate XDG_STATE_HOME before starting Muxscope'
+    path = owned_worker.host_socket(env)
+    if path in TMUX_HOSTS:
+        return
+    with sockets.socket(sockets.AF_UNIX) as probe:
+        try:
+            probe.connect(str(path))
+            return
+        except OSError:
+            pass
+    directory = tempfile.mkdtemp(prefix='muxscope-tmux-host-')
+    host = owned_worker.tmux_host(BINARY, socket, env, directory)
+    host.__enter__()
+    TMUX_HOSTS[path] = (host, directory)
+
+
+def stop_tmux_host(env):
+    host, directory = TMUX_HOSTS.pop(owned_worker.host_socket(env), (None, None))
+    if host is not None:
+        host.__exit__(None, None, None)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+@atexit.register
+def stop_tmux_hosts():
+    for host, directory in TMUX_HOSTS.values():
+        host.__exit__(None, None, None)
+        shutil.rmtree(directory, ignore_errors=True)
+    TMUX_HOSTS.clear()
 
 
 def physical_tmux(receipt):
@@ -42,6 +86,7 @@ def physical_tmux(receipt):
 
 
 def cleanup_servers(socket, env):
+    stop_tmux_host(env)
     observed = OBSERVED_SERVERS.pop(socket, set())
     panes = subprocess.run(['tmux', '-S', socket, 'list-panes', '-a', '-F', '#{pane_pid}'], env=env,
                            capture_output=True, text=True, timeout=10).stdout.split()
@@ -103,6 +148,7 @@ def atomic_json(path, value):
 
 class Rpc:
     def __init__(self, socket, env, stderr, drain, config=None):
+        ensure_tmux_host(socket, env)
         command = [str(BINARY), '--socket', socket]
         self.socket = socket
         if config is not None:

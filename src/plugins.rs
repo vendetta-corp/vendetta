@@ -32,11 +32,17 @@ const SHUTDOWN: Duration = Duration::from_secs(20);
 /// without a configured command.
 pub(crate) const MESSAGING: &str = "messaging";
 pub(crate) const HUD_KITTY: &str = "hud-kitty";
-pub(crate) const TABS: &str = "tabs";
 const DICTATION: &str = "dictation";
 const HUD: &str = "hud";
 const HOST_KITTY: &str = "host-kitty";
-const BUILTIN: [&str; 6] = [MESSAGING, HUD_KITTY, TABS, DICTATION, HUD, HOST_KITTY];
+const BUILTIN: [&str; 6] = [
+    MESSAGING,
+    HUD_KITTY,
+    DICTATION,
+    HUD,
+    HOST_KITTY,
+    muxscope_protocol::HOST_TMUX,
+];
 
 #[derive(Clone, Deserialize)]
 pub struct Plugin {
@@ -55,6 +61,11 @@ fn enabled() -> bool {
 }
 
 impl Plugin {
+    /// The plugin's own table as `T`.
+    pub(crate) fn settings<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        Ok(toml::Value::Table(self.settings.clone()).try_into()?)
+    }
+
     /// A value from the plugin's own table, by its key path.
     pub(crate) fn setting(&self, path: &[&str]) -> Option<&toml::Value> {
         let (first, rest) = path.split_first()?;
@@ -104,10 +115,10 @@ pub(crate) fn require(config: &Config, name: &str, socket: &Path) -> Result<()> 
         plugin.enabled,
         "The {name} plugin is disabled by plugins.{name}.enabled in your config"
     );
-    let served = muxscope_host::canonical_socket(&config.master.tmux_socket())?;
+    let served = muxscope_host::canonical_socket(&config.tmux_socket())?;
     ensure!(
         served == socket,
-        "The notification worker serves plugins only for its tmux server (master.socket, or tmux's default); run this against that server"
+        "The notification worker serves plugins only for its tmux server (plugins.host-tmux.socket, or tmux's default); run this against that server"
     );
     Ok(())
 }
@@ -138,14 +149,12 @@ pub fn validate(config: &Config) -> Result<()> {
             );
         }
     }
-    ensure!(
-        config
-            .master
-            .socket
-            .as_ref()
-            .is_none_or(|path| path.is_absolute()),
-        "master.socket must be an absolute tmux socket path"
-    );
+    if let Some(plugin) = config.plugins.get(muxscope_protocol::HOST_TMUX) {
+        plugin
+            .settings::<muxscope_protocol::HostTmux>()
+            .context("plugins.host-tmux.socket must be a path")?
+            .validate()?;
+    }
     Ok(())
 }
 
@@ -356,7 +365,7 @@ mod tests {
     #[test]
     fn plugin_tables_are_opaque_except_command_and_enabled() {
         let config = load(
-            "[master]\nsocket = '/tmp/muxscope-plugin-test.sock'\n\
+            "[plugins.host-tmux]\nsocket = '/tmp/muxscope-plugin-test.sock'\n\
              [plugins.messaging]\ntelegram = { owner_id = 1 }\nanything = [1, 2]\n\
              [plugins.other]\ncommand = ['other-plugin', '--flag']\nenabled = false\n",
         )
@@ -368,7 +377,11 @@ mod tests {
             enabled_plugins(&config)
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            ["messaging"]
+            ["host-tmux", "messaging"]
+        );
+        assert_eq!(
+            config.tmux_socket(),
+            PathBuf::from("/tmp/muxscope-plugin-test.sock")
         );
         assert!(
             config.plugins["messaging"].argv("messaging").unwrap()[0]
@@ -381,22 +394,24 @@ mod tests {
     }
 
     #[test]
-    fn enabled_plugins_need_a_command_and_an_absolute_socket() {
+    fn enabled_plugins_need_a_command_and_the_tmux_socket_must_be_absolute() {
         load("[plugins.messaging]\n").unwrap();
-        assert!(load("[master]\nsocket = 'relative'\n[plugins.messaging]\n").is_err());
-        assert!(load("[master]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\n").is_err());
+        assert!(load("[plugins.host-tmux]\nsocket = 'relative'\n[plugins.messaging]\n").is_err());
+        assert!(load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\n").is_err());
         assert!(
-            load("[master]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = []\n").is_err()
+            load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = []\n")
+                .is_err()
         );
         assert!(load("[plugins.Bad_Name]\nenabled = false\n").is_err());
         load("[plugins.unknown]\nenabled = false\n").unwrap();
-        load("[master]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = ['x']\n").unwrap();
+        load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = ['x']\n")
+            .unwrap();
         load("").unwrap();
     }
 
     fn supervised_config(directory: &Path, script: &str) -> Config {
         load(&format!(
-            "[master]\nsocket = '{}'\n[plugins.fake]\ncommand = ['/bin/sh', '-c', '{}', 'fake']\n",
+            "[plugins.host-tmux]\nsocket = '{}'\n[plugins.fake]\ncommand = ['/bin/sh', '-c', '{}', 'fake']\n",
             directory.join("tmux.sock").display(),
             script.replace('\'', "'\\''")
         ))
@@ -475,7 +490,7 @@ mod tests {
     fn a_plugin_that_cannot_be_executed_never_registers() {
         let directory = crate::test_support::tempdir().unwrap();
         let config = load(&format!(
-            "[master]\nsocket = '{}'\n[plugins.fake]\ncommand = ['{}']\n",
+            "[plugins.host-tmux]\nsocket = '{}'\n[plugins.fake]\ncommand = ['{}']\n",
             directory.path().join("tmux.sock").display(),
             directory.path().join("missing-plugin").display()
         ))

@@ -130,7 +130,7 @@ min_width = 60
         original = tmux('display-message', '-p', '-t', pane, '#{pane_width}x#{pane_height}:#{pane_pid}')
         # The chooser gets its agents and history from a worker on this state.
         env['XDG_STATE_HOME'] = str(state)
-        config.write_text(config.read_text() + f'[master]\nsocket = {json.dumps(socket)}\n')
+        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
         worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
         worker.__enter__()
         popup = subprocess.Popen([str(args.binary), '--socket', socket, '--client', client,

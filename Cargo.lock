@@ -2031,7 +2031,10 @@ dependencies = [
  "muxscope-host",
  "muxscope-protocol",
  "muxscope-tmux",
+ "muxscope-ui-common",
+ "ratatui",
  "serde",
+ "serde_json",
  "toml 0.9.12+spec-1.1.0",
 ]
 
@@ -2145,19 +2148,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
-]
-
-[[package]]
-name = "muxscope-tabs"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "muxscope-protocol",
- "muxscope-ui-common",
- "ratatui",
- "serde",
- "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]

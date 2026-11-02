@@ -13,8 +13,8 @@ plugin can ask but never decide.
 | `messaging` | Telegram, Discord, and the endpoint the iPhone and web apps connect to | `[plugins.messaging]` and a `telegram`, `discord`, or `app` table | [Messaging](messaging.md), [apps](apps.md) |
 | `hud` | Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Muxscope app | `[plugins.hud]` | [Desktop HUD](hud.md#desktop-hud) |
 | `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `muxscope hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
+| `host-tmux` | tmux as a terminal host: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.host-tmux]` | [Terminals](terminals.md#tmux) |
 | `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
-| `tabs` | Agent titles and status icons in tmux tabs | `[plugins.tabs]`, then `muxscope tabs start` | [Tab labels](hud.md#agent-titles-in-tmux-tabs) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]` and a shortcut that runs `muxscope-dictation toggle` | [Dictation](voice.md#dictation) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
@@ -34,7 +34,7 @@ different thing: they run inside an agent to report its status. See
 Each plugin is a table in `~/.config/muxscope/config.toml`:
 
 ```toml
-[plugins.tabs]            # enough for a plugin that ships with Muxscope
+[plugins.host-tmux]       # enough for a plugin that ships with Muxscope
 
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log", "--verbose"]  # argv, not a shell line
@@ -288,7 +288,7 @@ fn main() -> Result<()> {
 For other methods, `muxscope_protocol::Client` has `call`, `call_timeout`, `subscribe`,
 and `next_event`, and `uncertain(&error)` tells you when a request must not be repeated.
 `muxscope_ui_common::plugin::load_config` parses the config file the worker named.
-[plugins/tabs](../plugins/tabs/src/main.rs) is the smallest real plugin to read.
+[plugins/host-tmux](../plugins/host-tmux/src/main.rs) is the smallest real plugin to read.
 
 ## Troubleshooting
 
@@ -307,7 +307,7 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 2. Add the name to `BUILTIN` in `src/plugins.rs`, so that it needs no `command`.
 3. Install the binary from `install.sh`.
 4. Have its config reject unknown keys while accepting `command` and `enabled`, as
-   [the tabs plugin's](../plugins/tabs/src/config.rs) does.
+   [the tmux host's](../plugins/host-tmux/src/main.rs) does.
 5. Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a host
