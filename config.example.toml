@@ -32,13 +32,13 @@ keep_finished = 20
 # Managed launches/restores auto-approve ordinary tools by default.
 # Codex YOLO also disables its sandbox. Use only with trusted projects/access.
 # Native tokens are literal; omitted args/env use defaults, []/{} remove injections.
-# Restart notification/scheduler workers and reconnect MCP after changes.
+# Restart notification/scheduler workers after changes.
 # [launch]
 # The terminal host for launches with no place to follow: schedules, messaging, and
 # the Master. "tmux" by default, or "kitty" with [plugins.host-kitty]. See docs/terminals.md.
 # host = "tmux"
 # Start agents outside every host in a new window of this terminal: the chooser's `n`
-# when it runs outside them, and MCP create_agent with placement = "terminal". The
+# when it runs outside them, and `muxscope agent create --placement terminal`. The
 # agent command is appended and {cwd} becomes its directory.
 # terminal = ["kitty", "--detach", "--directory", "{cwd}"]
 
@@ -69,7 +69,7 @@ keep_finished = 20
 
 [harnesses]
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
-# used by MCP create_agent without a provider, and listed first in Telegram.
+# used by `muxscope agent create` without --provider, and listed first in Telegram.
 default = "claude"
 [harnesses.codex]
 args = ["--dangerously-bypass-approvals-and-sandbox"]
@@ -152,15 +152,12 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [master.start]
 # cwd = "/home/you/.local/share/muxscope/master" # Existing absolute directory.
 # command = ["/home/you/.local/bin/omp-master"] # argv, not a shell command.
-# Claude uses the same start command seam, with the official native UI.
-# Explicit setup (never changes the existing OMP Master or global Claude settings):
-# muxscope --socket /absolute/tmux.sock install-master-mcp --provider claude --path ~/.local/share/muxscope/claude-master/mcp.json
-# The parent directory must already exist, be owned/private (0700), without symlinks.
-# The destination must not exist. Then use the installed launcher, which resumes
-# the newest allowed conversation and appends ~/.config/muxscope/master-prompt.md:
+# Claude uses the same start command seam, with the official native UI. The
+# installed launcher runs it with no MCP servers, resumes the newest allowed
+# conversation, and appends ~/.config/muxscope/master-prompt.md:
 # command = ["/home/you/.local/bin/claude-master", "--dangerously-skip-permissions"]
-# --strict-mcp-config is exclusive, not additive; provider-managed MCP policy can
-# still override native CLI settings. No trust, permission or authentication is granted.
+# Provider-managed MCP policy can still override native CLI settings. No trust,
+# permission or authentication is granted. The Master controls agents with `muxscope agent`.
 # Reuses a live Master; waits up to 30s, without answering local approvals/questions.
 # [plugins.messaging.idle_timeout]
 # enabled = true
@@ -299,8 +296,8 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # can clear a dispatch block; consumed one-time intents still never replay.
 # Manual captures/pending edits are durably claimed once for master interpretation.
 # Submission is not Telegram delivery or completion. Uncertain intents never replay.
-# Personal MCP tools require configured master process ancestry. Same-user stdio
-# is not an OS security boundary; context/change tools expose project knowledge only.
+# `muxscope hub` task operations require configured master process ancestry. Same-user
+# processes are not an OS security boundary; context/change tools expose project knowledge only.
 # Adapter uses literal argv, a 15-second deadline and 8 MiB request/response bounds.
 
 # Optional speech to text, offered by the worker to its plugins: messaging voice

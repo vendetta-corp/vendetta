@@ -13,14 +13,14 @@ import sys
 import tempfile
 import time
 
-import tmux_mcp
+import tmux_control
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
+    parser.add_argument('--binary', type=Path, default=tmux_control.BINARY)
     args = parser.parse_args()
-    tmux_mcp.BINARY = args.binary.resolve()
+    tmux_control.BINARY = args.binary.resolve()
     with tempfile.TemporaryDirectory(prefix='muxscope-native-capacity-') as temporary:
         root = Path(temporary)
         (root / 'bin').mkdir()
@@ -62,14 +62,11 @@ def main():
             raise AssertionError(f'Expected {count} provider execs, got {records()}')
 
         def create(project, failure=False):
-            result = rpc.request('tools/call', {'name': 'create_agent', 'arguments': {
-                'provider': 'codex', 'cwd': str(root), 'project': project}})
+            arguments = {'provider': 'codex', 'cwd': str(root), 'project': project}
             if failure:
-                assert result.get('isError'), result
-                return result
-            assert not result.get('isError'), result
-            receipt = result['structuredContent']
-            assert tmux_mcp.physical_tmux(receipt)[-1] == socket
+                return rpc.call('create_agent', arguments, error=True)
+            receipt = rpc.call('create_agent', arguments)
+            assert tmux_control.physical_tmux(receipt)[-1] == socket
             assert tmux('display-message', '-p', '-t', receipt['pane'], '#{window_index}') == '0'
             return receipt
 
@@ -87,67 +84,64 @@ def main():
             environment_before = tmux('show-environment', '-g')
             sessions_before = {name: tmux('show-environment', '-t', '=' + name)
                                for name in ('capacity', 'no-room')}
-            with (root / 'mcp.log').open('wb') as log:
-                rpc = tmux_mcp.Rpc(socket, env, log, lambda: None, config)
-                rpc.initialize()
-                first = create('capacity')
-                wait_count(1)
-                tmux('set-option', '-w', '-t', first['window'], 'window-size', 'manual')
-                tmux('resize-window', '-t', first['window'], '-x', '80', '-y', '24')
-                tmux('select-window', '-t', first['window'])
-                for count in range(2, 33):
-                    receipt = create('capacity')
-                    wait_count(count)
-                    assert receipt['window'] == first['window']
-                    assert tmux('display-message', '-p', '-t', first['window'], '#{pane_id}:#{window_zoomed_flag}') == first['pane'] + ':1', \
-                        'Background capacity launch changed selection or exposed split panes'
-                    assert tmux('display-message', '-p', '-t', first['window'], '#{window_width}x#{window_height}') == '80x24'
-                assert len(tmux('list-panes', '-t', first['window'], '-F', '#{pane_id}').splitlines()) == 32
-                assert tmux('display-message', '-p', '-t', ordinary, '#{window_id}:#{pane_pid}') == original
-                for record in records():
-                    assert tmux_mcp.process_start(record['pid']) == record['start']
-                    assert record['literal'] == literal and record['unset'] == 'global-present', record
-                    assert 'OWNED_SECRET_CANARY' not in tmux('display-message', '-p', '-t', record['pane'], '#{pane_start_command}'), \
-                        'Captured secret environment leaked into pane_start_command'
-                    metadata = json.loads(tmux('show-options', '-pqv', '-t', record['pane'], '@muxscope_launch'))
-                    assert metadata['pid'] == record['pid'] and metadata['start'] == record['start']
-                tiny = create('no-room')
-                wait_count(33)
-                assert records()[-1]['literal'] == 'second-session' and records()[-1]['unset'] is None, records()[-1]
-                assert 'second-session' not in tmux('display-message', '-p', '-t', tiny['pane'], '#{pane_start_command}')
-                assert tmux('show-environment', '-g') == environment_before
-                assert {name: tmux('show-environment', '-t', '=' + name)
-                        for name in ('capacity', 'no-room')} == sessions_before
-                tmux('set-option', '-w', '-t', tiny['window'], 'window-size', 'manual')
-                tmux('resize-window', '-t', tiny['window'], '-x', '1', '-y', '1')
-                assert tmux('display-message', '-p', '-t', tiny['window'], '#{window_width}x#{window_height}') == '1x1'
-                before = tmux('list-panes', '-a', '-F', '#{session_id}:#{window_id}.#{pane_id}:#{pane_pid}')
-                environment = tmux('show-environment', '-g')
-                selected = tmux('display-message', '-p', '-t', first['window'], '#{pane_id}:#{window_zoomed_flag}')
-                create('no-room', failure=True)
-                assert tmux('list-panes', '-a', '-F', '#{session_id}:#{window_id}.#{pane_id}:#{pane_pid}') == before
-                assert tmux('show-environment', '-g') == environment
-                assert tmux('display-message', '-p', '-t', first['window'], '#{pane_id}:#{window_zoomed_flag}') == selected
-                # A wrongly released gate is observable even if its process starts just after the error.
-                time.sleep(.2)
-                assert len(records()) == 33, 'Failed no-room launch executed a provider'
-                literal_project = 'literal-#{pid};'
-                named = create(literal_project)
-                another = create(literal_project)
-                wait_count(35)
-                assert tmux('display-message', '-p', '-t', named['pane'], '#{session_name}') == literal_project
-                assert named['tmux_session_id'] == another['tmux_session_id']
-                assert named['window'] == another['window'] and named['pane'] != another['pane']
-                rpc.close()
-                rpc = None
-                print('PASS 32 native agents at 80x24, selected fullscreen agent/PID preservation, '
-                      'exact launch provenance, secret-safe literal target-session env and unset inheritance, '
-                      'no-room failure atomicity and unreleased provider gate')
+            rpc = tmux_control.Worker(socket, env, config=config)
+            first = create('capacity')
+            wait_count(1)
+            tmux('set-option', '-w', '-t', first['window'], 'window-size', 'manual')
+            tmux('resize-window', '-t', first['window'], '-x', '80', '-y', '24')
+            tmux('select-window', '-t', first['window'])
+            for count in range(2, 33):
+                receipt = create('capacity')
+                wait_count(count)
+                assert receipt['window'] == first['window']
+                assert tmux('display-message', '-p', '-t', first['window'], '#{pane_id}:#{window_zoomed_flag}') == first['pane'] + ':1', \
+                    'Background capacity launch changed selection or exposed split panes'
+                assert tmux('display-message', '-p', '-t', first['window'], '#{window_width}x#{window_height}') == '80x24'
+            assert len(tmux('list-panes', '-t', first['window'], '-F', '#{pane_id}').splitlines()) == 32
+            assert tmux('display-message', '-p', '-t', ordinary, '#{window_id}:#{pane_pid}') == original
+            for record in records():
+                assert tmux_control.process_start(record['pid']) == record['start']
+                assert record['literal'] == literal and record['unset'] == 'global-present', record
+                assert 'OWNED_SECRET_CANARY' not in tmux('display-message', '-p', '-t', record['pane'], '#{pane_start_command}'), \
+                    'Captured secret environment leaked into pane_start_command'
+                metadata = json.loads(tmux('show-options', '-pqv', '-t', record['pane'], '@muxscope_launch'))
+                assert metadata['pid'] == record['pid'] and metadata['start'] == record['start']
+            tiny = create('no-room')
+            wait_count(33)
+            assert records()[-1]['literal'] == 'second-session' and records()[-1]['unset'] is None, records()[-1]
+            assert 'second-session' not in tmux('display-message', '-p', '-t', tiny['pane'], '#{pane_start_command}')
+            assert tmux('show-environment', '-g') == environment_before
+            assert {name: tmux('show-environment', '-t', '=' + name)
+                    for name in ('capacity', 'no-room')} == sessions_before
+            tmux('set-option', '-w', '-t', tiny['window'], 'window-size', 'manual')
+            tmux('resize-window', '-t', tiny['window'], '-x', '1', '-y', '1')
+            assert tmux('display-message', '-p', '-t', tiny['window'], '#{window_width}x#{window_height}') == '1x1'
+            before = tmux('list-panes', '-a', '-F', '#{session_id}:#{window_id}.#{pane_id}:#{pane_pid}')
+            environment = tmux('show-environment', '-g')
+            selected = tmux('display-message', '-p', '-t', first['window'], '#{pane_id}:#{window_zoomed_flag}')
+            create('no-room', failure=True)
+            assert tmux('list-panes', '-a', '-F', '#{session_id}:#{window_id}.#{pane_id}:#{pane_pid}') == before
+            assert tmux('show-environment', '-g') == environment
+            assert tmux('display-message', '-p', '-t', first['window'], '#{pane_id}:#{window_zoomed_flag}') == selected
+            # A wrongly released gate is observable even if its process starts just after the error.
+            time.sleep(.2)
+            assert len(records()) == 33, 'Failed no-room launch executed a provider'
+            literal_project = 'literal-#{pid};'
+            named = create(literal_project)
+            another = create(literal_project)
+            wait_count(35)
+            assert tmux('display-message', '-p', '-t', named['pane'], '#{session_name}') == literal_project
+            assert named['tmux_session_id'] == another['tmux_session_id']
+            assert named['window'] == another['window'] and named['pane'] != another['pane']
+            rpc.close()
+            rpc = None
+            print('PASS 32 native agents at 80x24, selected fullscreen agent/PID preservation, '
+                  'exact launch provenance, secret-safe literal target-session env and unset inheritance, '
+                  'no-room failure atomicity and unreleased provider gate')
         finally:
-            if rpc is not None and rpc.process.poll() is None:
-                rpc.process.terminate()
-                rpc.process.wait(timeout=5)
-            tmux_mcp.cleanup_servers(socket, env)
+            if rpc is not None:
+                rpc.close()
+            tmux_control.cleanup_servers(socket, env)
 
 
 if __name__ == '__main__':

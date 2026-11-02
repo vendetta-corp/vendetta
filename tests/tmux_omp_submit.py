@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check MCP prompt submission in real OMP with owned tmux and loopback model traffic.
+"""Check prompt submission through the worker in real OMP with owned tmux and loopback model traffic.
 
 Requires ImageMagick's magick for provider-normalized image-content checks.
 """
@@ -18,7 +18,7 @@ import threading
 import time
 import zlib
 
-import tmux_mcp
+import tmux_control
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,10 +64,10 @@ def assert_model_image_batch(actual, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
-    parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
+    parser.add_argument('--binary', type=Path, default=tmux_control.BINARY)
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
-    tmux_mcp.BINARY = args.binary.resolve()
+    tmux_control.BINARY = args.binary.resolve()
     requests = []
     held = threading.Event()
     release = threading.Event()
@@ -148,207 +148,202 @@ def main():
         try:
             subprocess.run(tmux + ['new-session', '-d', '-s', target, '-x', '140', '-y', '40'] + command,
                            env=env, check=True)
-            with (directory / 'mcp.log').open('wb') as errors:
-                rpc = tmux_mcp.Rpc(socket, env, errors, lambda: None)
-                rpc.initialize()
+            rpc = tmux_control.Worker(socket, env)
 
-                def call(name, arguments=None):
-                    result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
-                    assert not result.get('isError'), result
-                    return json.loads(result['content'][0]['text'])
+            call = rpc.call
 
-                def idle():
-                    return next((agent for agent in call('list_agents')['agents']
-                                 if agent['state'] in ('idle', 'input')), None)
+            def idle():
+                return next((agent for agent in call('list_agents')['agents']
+                             if agent['state'] in ('idle', 'input')), None)
 
-                def screen():
-                    return subprocess.check_output(tmux + ['capture-pane', '-p', '-S', '-100', '-t', target],
-                                                   env=env).decode()
+            def screen():
+                return subprocess.check_output(tmux + ['capture-pane', '-p', '-S', '-100', '-t', target],
+                                               env=env).decode()
 
-                wait_for(idle, 'OMP did not become ready')
-                boundary = ('Owned boundary line.\n' * 4000)[:65536 - len('BOUNDARY_SENTINEL')] + 'BOUNDARY_SENTINEL'
-                prompts = ['Submit this exact owned prompt once.',
-                           '\n'.join(f'Owned line {n}: literal #{{pane_id}}; λ.' for n in range(150)),
-                           boundary]
-                for number, prompt in enumerate(prompts, 1):
-                    agent = wait_for(idle, 'OMP did not return to input')
-                    receipt = call('send_message', {'id': agent['id'], 'text': prompt})
-                    assert receipt['submitted'] is True, receipt
-                    wait_for(lambda: len(requests) >= number,
-                             f'Prompt {number} was pasted but not submitted')
-                    user = next(message for message in reversed(requests[number - 1]['messages'])
-                                if message['role'] == 'user')
-                    content = user['content']
-                    assert (content == prompt if isinstance(content, str) else
-                            any(block.get('type') == 'text' and block.get('text') == prompt
-                                for block in content)), 'Prompt was changed during submission'
-                    wait_for(lambda: f'OWNED_SUBMISSION_CONFIRMED_{number}' in screen(),
-                             'Native OMP did not render the completed response')
-                    assert len(requests) == number, 'Prompt was submitted more than once'
-                    assert not subprocess.check_output(tmux + ['list-buffers'], env=env).strip(), \
-                        'Temporary paste buffer leaked'
-                    print(f'PASS real OMP submission {number}: exact text, one turn, rendered reply')
-                for request in requests[:len(prompts)]:
-                    system = json.dumps([message for message in request['messages']
-                                         if message['role'] in ('system', 'developer')])
-                    assert system.count('Read the `muxscope` skill') == 1, \
-                        f'The muxscope note is not in the system prompt once: {system[-600:]}'
-                print('PASS real OMP: every turn\'s system prompt points at the muxscope skill once')
-                agent = wait_for(idle, 'OMP did not become ready for the running-input check')
-                call('send_message', {'id': agent['id'], 'text': 'Start the owned held response.'})
-                assert held.wait(10), 'Owned model request did not start'
-                running = wait_for(lambda: next((item for item in call('list_agents')['agents']
-                                                 if item['state'] == 'running'), None),
-                                   'OMP did not report running')
-                steering = 'Owned running steering prompt.'
-                receipt = call('send_message', {'id': running['id'], 'text': steering})
-                assert receipt['submitted'], receipt
-                release.set()
-                wait_for(lambda: len(requests) == 5, 'OMP did not consume the running prompt')
-                user = next(message for message in reversed(requests[4]['messages'])
+            wait_for(idle, 'OMP did not become ready')
+            boundary = ('Owned boundary line.\n' * 4000)[:65536 - len('BOUNDARY_SENTINEL')] + 'BOUNDARY_SENTINEL'
+            prompts = ['Submit this exact owned prompt once.',
+                       '\n'.join(f'Owned line {n}: literal #{{pane_id}}; λ.' for n in range(150)),
+                       boundary]
+            for number, prompt in enumerate(prompts, 1):
+                agent = wait_for(idle, 'OMP did not return to input')
+                receipt = call('send_message', {'id': agent['id'], 'text': prompt})
+                assert receipt['submitted'] is True, receipt
+                wait_for(lambda: len(requests) >= number,
+                         f'Prompt {number} was pasted but not submitted')
+                user = next(message for message in reversed(requests[number - 1]['messages'])
                             if message['role'] == 'user')
                 content = user['content']
-                texts = [content] if isinstance(content, str) else [
-                    block['text'] for block in content if block.get('type') == 'text']
-                # OMP adds its native interjection envelope around running input.
-                assert any((text == steering or text.endswith('\n' + steering))
-                           and text.count(steering) == 1 for text in texts), \
-                    'Running prompt was changed or duplicated'
-                wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_5' in screen(),
-                         'OMP did not render the running prompt response')
-                assert len(requests) == 5, 'Running prompt was replayed'
-                print('PASS real running OMP: normal prompt submission, exact model input, rendered reply')
-                agent = wait_for(idle, 'OMP did not become ready for photo verification')
-                held.clear()
-                release.clear()
-                call('send_message', {'id': agent['id'], 'text': 'Start the owned image response.'})
-                assert held.wait(10), 'Owned image request did not start'
-                wait_for(lambda: any(item['id'] == agent['id'] and item['state'] == 'running'
-                                     for item in call('list_agents')['agents']),
-                         'OMP did not report running before photo input')
-                start = tmux_mcp.process_start(agent['pid'])
-                bridge = directory / 'state/muxscope/interactive' / f'omp-{agent["pid"]}-{start}.sock'
-                wait_for(bridge.exists, 'Native OMP image bridge did not start')
-                def photo(color):
-                    def chunk(kind, data):
-                        return struct.pack('>I', len(data)) + kind + data + struct.pack(
-                            '>I', zlib.crc32(kind + data))
-                    header = struct.pack('>IIBBBBB', 8, 8, 8, 2, 0, 0, 0)
-                    pixels = (b'\0' + bytes(color) * 8) * 8
-                    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(
-                        b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b'')
-                    return {'mime_type': 'image/png', 'data': base64.b64encode(png).decode()}
+                assert (content == prompt if isinstance(content, str) else
+                        any(block.get('type') == 'text' and block.get('text') == prompt
+                            for block in content)), 'Prompt was changed during submission'
+                wait_for(lambda: f'OWNED_SUBMISSION_CONFIRMED_{number}' in screen(),
+                         'Native OMP did not render the completed response')
+                assert len(requests) == number, 'Prompt was submitted more than once'
+                assert not subprocess.check_output(tmux + ['list-buffers'], env=env).strip(), \
+                    'Temporary paste buffer leaked'
+                print(f'PASS real OMP submission {number}: exact text, one turn, rendered reply')
+            for request in requests[:len(prompts)]:
+                system = json.dumps([message for message in request['messages']
+                                     if message['role'] in ('system', 'developer')])
+                assert system.count('Read the `muxscope` skill') == 1, \
+                    f'The muxscope note is not in the system prompt once: {system[-600:]}'
+            print('PASS real OMP: every turn\'s system prompt points at the muxscope skill once')
+            agent = wait_for(idle, 'OMP did not become ready for the running-input check')
+            call('send_message', {'id': agent['id'], 'text': 'Start the owned held response.'})
+            assert held.wait(10), 'Owned model request did not start'
+            running = wait_for(lambda: next((item for item in call('list_agents')['agents']
+                                             if item['state'] == 'running'), None),
+                               'OMP did not report running')
+            steering = 'Owned running steering prompt.'
+            receipt = call('send_message', {'id': running['id'], 'text': steering})
+            assert receipt['submitted'], receipt
+            release.set()
+            wait_for(lambda: len(requests) == 5, 'OMP did not consume the running prompt')
+            user = next(message for message in reversed(requests[4]['messages'])
+                        if message['role'] == 'user')
+            content = user['content']
+            texts = [content] if isinstance(content, str) else [
+                block['text'] for block in content if block.get('type') == 'text']
+            # OMP adds its native interjection envelope around running input.
+            assert any((text == steering or text.endswith('\n' + steering))
+                       and text.count(steering) == 1 for text in texts), \
+                'Running prompt was changed or duplicated'
+            wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_5' in screen(),
+                     'OMP did not render the running prompt response')
+            assert len(requests) == 5, 'Running prompt was replayed'
+            print('PASS real running OMP: normal prompt submission, exact model input, rendered reply')
+            agent = wait_for(idle, 'OMP did not become ready for photo verification')
+            held.clear()
+            release.clear()
+            call('send_message', {'id': agent['id'], 'text': 'Start the owned image response.'})
+            assert held.wait(10), 'Owned image request did not start'
+            wait_for(lambda: any(item['id'] == agent['id'] and item['state'] == 'running'
+                                 for item in call('list_agents')['agents']),
+                     'OMP did not report running before photo input')
+            start = tmux_control.process_start(agent['pid'])
+            bridge = directory / 'state/muxscope/interactive' / f'omp-{agent["pid"]}-{start}.sock'
+            wait_for(bridge.exists, 'Native OMP image bridge did not start')
+            def photo(color):
+                def chunk(kind, data):
+                    return struct.pack('>I', len(data)) + kind + data + struct.pack(
+                        '>I', zlib.crc32(kind + data))
+                header = struct.pack('>IIBBBBB', 8, 8, 8, 2, 0, 0, 0)
+                pixels = (b'\0' + bytes(color) * 8) * 8
+                png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(
+                    b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b'')
+                return {'mime_type': 'image/png', 'data': base64.b64encode(png).decode()}
 
-                photos = [photo((index * 25, 255 - index * 25, index * 17)) for index in range(10)]
-                caption = 'Original ten-photo caption.\nCompare every photo in the supplied order.'
-                with socket_module.socket(socket_module.AF_UNIX) as connection:
-                    connection.settimeout(10)
-                    connection.connect(str(bridge))
-                    connection.sendall((json.dumps({
-                        'v': 1, 'identity': {'provider': 'omp', 'pid': agent['pid'],
-                                             'process_start': start, 'session_id': agent['session_id']},
-                        'op': 'image', 'images': photos,
-                        'text': caption,
-                    }) + '\n').encode())
-                    with connection.makefile('rb') as response:
-                        receipt = json.loads(response.readline())
-                assert receipt.get('ok') and receipt.get('submitted'), receipt
-                release.set()
-                wait_for(lambda: len(requests) == 7, 'Running image did not reach the native model request')
-                content = next(message['content'] for message in reversed(requests[6]['messages'])
-                               if message['role'] == 'user')
-                assert isinstance(content, list), 'Image was converted to plain text'
-                assert any(block.get('type') == 'text'
-                           and (block['text'] == caption or block['text'].endswith('\n' + caption))
-                           and block['text'].count(caption) == 1
-                           for block in content), 'Native image caption was changed or duplicated'
-                images = [block['image_url']['url'] for block in content if block.get('type') == 'image_url']
-                expected_images = [f'data:{photo["mime_type"]};base64,{photo["data"]}' for photo in photos]
-                assert_model_image_batch(images, expected_images)
-                wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_7' in screen(),
-                         'OMP did not render the running image response')
-                assert len(requests) == 7, 'Native image batch was replayed'
-                print('PASS real running OMP photo batch: ten ordered image contents and caption reach model once')
-                agent = wait_for(idle, 'OMP did not become ready for native queue verification')
-                held.clear()
-                release.clear()
-                call('send_message', {'id': agent['id'], 'text': 'Start the owned queue response.'})
-                assert held.wait(10), 'Owned queue request did not start'
-                running = wait_for(lambda: next((item for item in call('list_agents')['agents']
-                                                 if item['id'] == agent['id'] and item['state'] == 'running'), None),
-                                   'OMP did not report running before queue input')
-                queued = 'Owned queued follow-up, after this turn.'
-                receipt = call('send_message', {'id': running['id'], 'text': '/queue ' + queued})
-                assert receipt['submitted'], receipt
-                wait_for(lambda: queued in screen(), 'OMP did not display the queued prompt')
-                assert len(requests) == 8, 'Queue started before the current response completed'
-                release.set()
-                wait_for(lambda: len(requests) == 9, 'OMP did not consume its queued prompt')
-                messages = requests[8]['messages']
-                user = next(message for message in reversed(messages) if message['role'] == 'user')
-                content = user['content']
-                texts = [content] if isinstance(content, str) else [
-                    block['text'] for block in content if block.get('type') == 'text']
-                assert texts == [queued], 'Queue command reached the model literally or became steering input'
-                assert any(message['role'] == 'assistant' and 'OWNED_SUBMISSION_CONFIRMED_8' in str(message['content'])
-                           for message in messages), 'Queue interrupted the preceding response'
-                wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_9' in screen(), 'Queued response was not rendered')
-                assert len(requests) == 9, 'Queued prompt was replayed'
-                print('PASS native OMP /queue: waits for completion, exact follow-up, no steering or replay')
-                agent = wait_for(idle, 'OMP did not become ready for continuation verification')
-                held.clear()
-                release.clear()
-                lifecycle_start = len(lifecycle.read_text().splitlines()) if lifecycle.exists() else 0
-                call('send_message', {'id': agent['id'], 'text': 'Start the owned automatic continuation check.'})
-                assert held.wait(15), 'Empty response did not trigger the held automatic continuation'
-                assert len(requests) == 11
-                wait_for(lambda: lifecycle.exists() and any(json.loads(line)['willContinue']
-                         for line in lifecycle.read_text().splitlines()[lifecycle_start:]),
-                         'OMP did not publish the nonterminal completion event: ' + lifecycle.read_text())
-                current = next(item for item in call('list_agents')['agents'] if item['id'] == agent['id'])
-                assert current['state'] == 'running', 'Nonterminal agent_end hid an active continuation'
-                release.set()
-                wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_11' in screen(), 'Continuation did not complete')
-                wait_for(idle, 'True completion did not restore the ready state')
-                print('PASS real OMP automatic continuation stays running across nonterminal agent_end')
-                agent = wait_for(idle, 'OMP did not become ready for interrupt verification')
-                assert call('interrupt_agent', {'id': agent['id']}) == {
-                    'id': agent['id'], 'interrupt_sent': False, 'rejected': True, 'reason': 'not_running',
-                }, 'An idle OMP took an interrupt'
-                held.clear()
-                release.clear()
-                call('send_message', {'id': agent['id'], 'text': 'Start the owned interrupt check.'})
-                assert held.wait(10), 'Owned interrupt request did not start'
-                running = wait_for(lambda: next((item for item in call('list_agents')['agents']
-                                                 if item['id'] == agent['id'] and item['state'] == 'running'), None),
-                                   'OMP did not report running before the interrupt')
-                assert call('interrupt_agent', {'id': running['id']}) == {
-                    'id': running['id'], 'interrupt_sent': True,
-                }
-                wait_for(idle, 'The interrupted OMP turn stayed running')
-                assert len(requests) == 12, 'The interrupted turn went on'
-                release.set()
-                print('PASS real OMP interrupt ends the running turn natively and the agent waits for a prompt')
-                agent = wait_for(idle, 'OMP did not become ready for shutdown verification')
-                transcripts = {path: path.stat().st_size
-                               for path in (directory / 'sessions').rglob('*.jsonl')}
-                assert transcripts, 'OMP did not persist its owned conversation'
-                held.clear()
-                release.clear()
-                call('send_message', {'id': agent['id'], 'text': 'Start the owned shutdown check.'})
-                assert held.wait(10), 'Owned shutdown request did not start'
-                wait_for(lambda: any(item['id'] == agent['id'] and item['state'] == 'running'
-                                     for item in call('list_agents')['agents']),
-                         'OMP did not report running before shutdown')
-                assert call('close_agent', {'id': agent['id']})['terminated'] is True
-                release.set()
-                wait_for(lambda: not Path(f'/proc/{agent["pid"]}').exists(),
-                         'OMP process survived shutdown')
-                assert all(path.exists() and path.stat().st_size >= size
-                           for path, size in transcripts.items()), 'Shutdown removed conversation data'
-                print('PASS real running OMP: confirmed process exit with conversation files preserved')
-                rpc.close()
-                rpc = None
+            photos = [photo((index * 25, 255 - index * 25, index * 17)) for index in range(10)]
+            caption = 'Original ten-photo caption.\nCompare every photo in the supplied order.'
+            with socket_module.socket(socket_module.AF_UNIX) as connection:
+                connection.settimeout(10)
+                connection.connect(str(bridge))
+                connection.sendall((json.dumps({
+                    'v': 1, 'identity': {'provider': 'omp', 'pid': agent['pid'],
+                                         'process_start': start, 'session_id': agent['session_id']},
+                    'op': 'image', 'images': photos,
+                    'text': caption,
+                }) + '\n').encode())
+                with connection.makefile('rb') as response:
+                    receipt = json.loads(response.readline())
+            assert receipt.get('ok') and receipt.get('submitted'), receipt
+            release.set()
+            wait_for(lambda: len(requests) == 7, 'Running image did not reach the native model request')
+            content = next(message['content'] for message in reversed(requests[6]['messages'])
+                           if message['role'] == 'user')
+            assert isinstance(content, list), 'Image was converted to plain text'
+            assert any(block.get('type') == 'text'
+                       and (block['text'] == caption or block['text'].endswith('\n' + caption))
+                       and block['text'].count(caption) == 1
+                       for block in content), 'Native image caption was changed or duplicated'
+            images = [block['image_url']['url'] for block in content if block.get('type') == 'image_url']
+            expected_images = [f'data:{photo["mime_type"]};base64,{photo["data"]}' for photo in photos]
+            assert_model_image_batch(images, expected_images)
+            wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_7' in screen(),
+                     'OMP did not render the running image response')
+            assert len(requests) == 7, 'Native image batch was replayed'
+            print('PASS real running OMP photo batch: ten ordered image contents and caption reach model once')
+            agent = wait_for(idle, 'OMP did not become ready for native queue verification')
+            held.clear()
+            release.clear()
+            call('send_message', {'id': agent['id'], 'text': 'Start the owned queue response.'})
+            assert held.wait(10), 'Owned queue request did not start'
+            running = wait_for(lambda: next((item for item in call('list_agents')['agents']
+                                             if item['id'] == agent['id'] and item['state'] == 'running'), None),
+                               'OMP did not report running before queue input')
+            queued = 'Owned queued follow-up, after this turn.'
+            receipt = call('send_message', {'id': running['id'], 'text': '/queue ' + queued})
+            assert receipt['submitted'], receipt
+            wait_for(lambda: queued in screen(), 'OMP did not display the queued prompt')
+            assert len(requests) == 8, 'Queue started before the current response completed'
+            release.set()
+            wait_for(lambda: len(requests) == 9, 'OMP did not consume its queued prompt')
+            messages = requests[8]['messages']
+            user = next(message for message in reversed(messages) if message['role'] == 'user')
+            content = user['content']
+            texts = [content] if isinstance(content, str) else [
+                block['text'] for block in content if block.get('type') == 'text']
+            assert texts == [queued], 'Queue command reached the model literally or became steering input'
+            assert any(message['role'] == 'assistant' and 'OWNED_SUBMISSION_CONFIRMED_8' in str(message['content'])
+                       for message in messages), 'Queue interrupted the preceding response'
+            wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_9' in screen(), 'Queued response was not rendered')
+            assert len(requests) == 9, 'Queued prompt was replayed'
+            print('PASS native OMP /queue: waits for completion, exact follow-up, no steering or replay')
+            agent = wait_for(idle, 'OMP did not become ready for continuation verification')
+            held.clear()
+            release.clear()
+            lifecycle_start = len(lifecycle.read_text().splitlines()) if lifecycle.exists() else 0
+            call('send_message', {'id': agent['id'], 'text': 'Start the owned automatic continuation check.'})
+            assert held.wait(15), 'Empty response did not trigger the held automatic continuation'
+            assert len(requests) == 11
+            wait_for(lambda: lifecycle.exists() and any(json.loads(line)['willContinue']
+                     for line in lifecycle.read_text().splitlines()[lifecycle_start:]),
+                     'OMP did not publish the nonterminal completion event: ' + lifecycle.read_text())
+            current = next(item for item in call('list_agents')['agents'] if item['id'] == agent['id'])
+            assert current['state'] == 'running', 'Nonterminal agent_end hid an active continuation'
+            release.set()
+            wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_11' in screen(), 'Continuation did not complete')
+            wait_for(idle, 'True completion did not restore the ready state')
+            print('PASS real OMP automatic continuation stays running across nonterminal agent_end')
+            agent = wait_for(idle, 'OMP did not become ready for interrupt verification')
+            assert call('interrupt_agent', {'id': agent['id']}) == {
+                'id': agent['id'], 'interrupt_sent': False, 'rejected': True, 'reason': 'not_running',
+            }, 'An idle OMP took an interrupt'
+            held.clear()
+            release.clear()
+            call('send_message', {'id': agent['id'], 'text': 'Start the owned interrupt check.'})
+            assert held.wait(10), 'Owned interrupt request did not start'
+            running = wait_for(lambda: next((item for item in call('list_agents')['agents']
+                                             if item['id'] == agent['id'] and item['state'] == 'running'), None),
+                               'OMP did not report running before the interrupt')
+            assert call('interrupt_agent', {'id': running['id']}) == {
+                'id': running['id'], 'interrupt_sent': True,
+            }
+            wait_for(idle, 'The interrupted OMP turn stayed running')
+            assert len(requests) == 12, 'The interrupted turn went on'
+            release.set()
+            print('PASS real OMP interrupt ends the running turn natively and the agent waits for a prompt')
+            agent = wait_for(idle, 'OMP did not become ready for shutdown verification')
+            transcripts = {path: path.stat().st_size
+                           for path in (directory / 'sessions').rglob('*.jsonl')}
+            assert transcripts, 'OMP did not persist its owned conversation'
+            held.clear()
+            release.clear()
+            call('send_message', {'id': agent['id'], 'text': 'Start the owned shutdown check.'})
+            assert held.wait(10), 'Owned shutdown request did not start'
+            wait_for(lambda: any(item['id'] == agent['id'] and item['state'] == 'running'
+                                 for item in call('list_agents')['agents']),
+                     'OMP did not report running before shutdown')
+            assert call('close_agent', {'id': agent['id']})['terminated'] is True
+            release.set()
+            wait_for(lambda: not Path(f'/proc/{agent["pid"]}').exists(),
+                     'OMP process survived shutdown')
+            assert all(path.exists() and path.stat().st_size >= size
+                       for path, size in transcripts.items()), 'Shutdown removed conversation data'
+            print('PASS real running OMP: confirmed process exit with conversation files preserved')
+            rpc.close()
+            rpc = None
         finally:
             release.set()
             if rpc:

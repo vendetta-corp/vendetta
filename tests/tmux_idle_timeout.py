@@ -22,7 +22,7 @@ import termios
 import threading
 import time
 
-import tmux_mcp
+import tmux_control
 from tmux_message_resume import wait_for
 import plugin_smoke
 from tmux_telegram_lifecycle import tiny_png
@@ -34,10 +34,10 @@ TEST = 'router::lifecycle_smoke::telegram_owned_idle_timeout_smoke'
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
+    parser.add_argument('--binary', type=Path, default=tmux_control.BINARY)
     parser.add_argument('--test-binary', type=Path)
     args = parser.parse_args()
-    tmux_mcp.BINARY = args.binary.resolve()
+    tmux_control.BINARY = args.binary.resolve()
     unit = plugin_smoke.test_binary(args.test_binary, TEST)
     omp, real_tmux = shutil.which('omp'), shutil.which('tmux')
     assert omp and real_tmux
@@ -196,16 +196,12 @@ def main():
             wait_for(lambda: os.ttyname(client_slave) in subprocess.check_output(
                 tmux + ['list-clients', '-F', '#{client_name}'], env=env, text=True),
                 'Ordinary project client did not attach')
-            with (root / 'mcp.log').open('wb') as mcp_log, (root / 'smoke.log').open('w+') as smoke_log:
-                rpc = tmux_mcp.Rpc(socket, env, mcp_log, drain)
-                rpc.initialize()
-                def call(name, arguments=None):
-                    result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
-                    assert not result.get('isError'), result
-                    return json.loads(result['content'][0]['text'])
+            with (root / 'smoke.log').open('w+') as smoke_log:
+                rpc = tmux_control.Worker(socket, env, drain)
+                call = rpc.call
                 launch = call('create_agent', {'provider': 'omp', 'cwd': str(root / 'project'), 'project': 'owned-project'})
                 pane = launch['pane']
-                assert tmux_mcp.physical_tmux(launch)[-1] == socket
+                assert tmux_control.physical_tmux(launch)[-1] == socket
                 def ready():
                     return next((a for a in call('list_agents')['agents'] if a['pane'] == pane
                                  and a['server_key'] == launch['server_key']
@@ -228,7 +224,7 @@ def main():
                 def start():
                     # The test is the messaging plugin of an owned worker on this tmux socket.
                     (root / 'status.json').unlink(missing_ok=True)
-                    return plugin_smoke.Smoke(binary=tmux_mcp.BINARY, root=root, env=smoke_env,
+                    return plugin_smoke.Smoke(binary=tmux_control.BINARY, root=root, env=smoke_env,
                                               socket=socket, unit_binary=unit, test=TEST, log=smoke_log)
                 smoke = start()
                 def status():
@@ -329,8 +325,8 @@ def main():
                 assert resumed['pid'] != old_pid and resumed['managed']
                 assert resumed['project'] == 'owned-project'
                 assert (resumed['server_key'], resumed['pane']) != (seed['server_key'], pane)
-                assert tmux_mcp.physical_tmux(resumed)[-1] == socket
-                tmux_mcp.OBSERVED_SERVERS.setdefault(socket, set()).add(resumed['server_key'])
+                assert tmux_control.physical_tmux(resumed)[-1] == socket
+                tmux_control.OBSERVED_SERVERS.setdefault(socket, set()).add(resumed['server_key'])
                 assert status()['topics'][0]['destination'] == topic['destination']
                 assert windows() == original_windows
                 assert sum(m == 'createForumTopic' for m, _ in calls) == 1
@@ -365,7 +361,7 @@ def main():
                 client.wait(timeout=5)
             os.close(client_master)
             os.close(client_slave)
-            tmux_mcp.cleanup_servers(socket, env)
+            tmux_control.cleanup_servers(socket, env)
             for server in servers:
                 server.shutdown()
                 server.server_close()

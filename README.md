@@ -136,10 +136,10 @@ the optional Personal Hub. [Scheduling](docs/scheduling.md) · [Tasks](docs/task
 
 ### A Master agent
 
-`muxscope mcp` is a local MCP server that lets one trusted agent list the others, read
-them, assign them work, start and resume them, and manage schedules. It has no shell,
-keystroke, or approval tool. Talk to the Master from any client, by voice too.
-[Master and MCP](docs/master.md)
+`muxscope agent` lets one trusted agent list the others, read them, assign them work,
+answer their questions, start and resume them, and, with `muxscope schedule`, manage
+schedules. It has no shell, keystroke, or approval command. Talk to the Master from any
+client, by voice too. [Master and agent control](docs/master.md)
 
 ### Dictation
 
@@ -223,7 +223,7 @@ There is no App Store build of the iPhone app yet;
       ▼                   ▼                   ▼
   Chooser            Plugins it supervises    Master
   and overview       messaging ── Telegram    an agent you trust,
-  in your terminal   │            Discord     through local MCP
+  in your terminal   │            Discord     through muxscope agent
                      │            web, iPhone
                      tmux, Kitty, hud, dictation
 ```
@@ -267,7 +267,7 @@ There is no App Store build of the iPhone app yet;
 | [Panels and tabs](docs/hud.md) | Desktop HUD, Kitty HUD, tmux tab labels, [custom sections](docs/hud-sections.md) |
 | [Notifications](docs/notifications.md) | HUD, desktop, and ntfy alerts, running the worker |
 | [Scheduling](docs/scheduling.md) | Cron and one-time prompts, targets, failures |
-| [Master and MCP](docs/master.md) | The MCP tools and running a Master |
+| [Master and agent control](docs/master.md) | `muxscope agent` and running a Master |
 | [Transcription and dictation](docs/voice.md) | Speech providers and desktop dictation |
 | [Tasks](docs/tasks.md) | Personal Hub and the task screens |
 | [Configuration](docs/configuration.md) | Settings, shortcuts, how status is detected |
@@ -315,7 +315,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun test tests/omp.test.ts tests/opencode.test.ts
 cargo build --release --locked
 python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
-python3 tests/hostless_mcp.py    # agents in a plain terminal, no tmux server
+python3 tests/hostless_control.py # agents in a plain terminal, no tmux server
 python3 tests/page_template.py   # the pages skill's starter, in headless Chrome
 (cd web && bun install && bun run check && bun run test && bun run e2e)
 swift test --package-path ios/Packages/MuxscopeKit

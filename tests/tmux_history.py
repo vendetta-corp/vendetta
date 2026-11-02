@@ -16,7 +16,7 @@ import tempfile
 import termios
 import time
 
-from tmux_mcp import assert_native_launch
+from tmux_control import assert_native_launch
 import owned_worker
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()

@@ -21,7 +21,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import tmux_mcp  # noqa: E402
+import tmux_control  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -198,74 +198,69 @@ def main():
              'claude', '--permission-mode', 'default')
         screen = lambda: tmux('capture-pane', '-p', '-t', 'interrupt')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
-        with (root / 'mcp.log').open('wb') as errors:
-            rpc = tmux_mcp.Rpc(socket, env, errors, lambda: None)
-            rpc.initialize()
+        rpc = tmux_control.Worker(socket, env)
 
-            def call(name, arguments=None):
-                result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
-                assert not result.get('isError'), result
-                return json.loads(result['content'][0]['text'])
+        call = rpc.call
 
-            def claude(state):
-                return next((agent for agent in call('list_agents')['agents']
-                             if agent['provider'] == 'claude' and agent['state'] == state), None)
+        def claude(state):
+            return next((agent for agent in call('list_agents')['agents']
+                         if agent['provider'] == 'claude' and agent['state'] == state), None)
 
-            agent = wait(lambda: claude('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
-            refused = call('interrupt_agent', {'id': agent['id']})
-            assert refused == {'id': agent['id'], 'interrupt_sent': False, 'rejected': True,
-                               'reason': 'not_running'}, refused
-            print('PASS an idle session refuses the interrupt and nothing is sent')
+        agent = wait(lambda: claude('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        refused = call('interrupt_agent', {'id': agent['id']})
+        assert refused == {'id': agent['id'], 'interrupt_sent': False, 'rejected': True,
+                           'reason': 'not_running'}, refused
+        print('PASS an idle session refuses the interrupt and nothing is sent')
 
-            receipt = call('send_message', {'id': agent['id'], 'text': THINKING})
-            assert receipt.get('submitted') is True, receipt
-            assert answering.wait(60), f'The model was never asked:\n{screen()}\n{kinds}'
-            agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
-            started = time.monotonic()
-            receipt = call('interrupt_agent', {'id': agent['id']})
-            assert receipt == {'id': agent['id'], 'interrupt_sent': True}, receipt
-            agent = wait(lambda: claude('idle'), lambda: f'The interrupted answer stayed busy:\n{screen()}')
-            print(f'PASS a turn still answering ends at the interrupt, idle {time.monotonic() - started:.1f}s later')
+        receipt = call('send_message', {'id': agent['id'], 'text': THINKING})
+        assert receipt.get('submitted') is True, receipt
+        assert answering.wait(60), f'The model was never asked:\n{screen()}\n{kinds}'
+        agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
+        started = time.monotonic()
+        receipt = call('interrupt_agent', {'id': agent['id']})
+        assert receipt == {'id': agent['id'], 'interrupt_sent': True}, receipt
+        agent = wait(lambda: claude('idle'), lambda: f'The interrupted answer stayed busy:\n{screen()}')
+        print(f'PASS a turn still answering ends at the interrupt, idle {time.monotonic() - started:.1f}s later')
 
-            receipt = call('send_message', {'id': agent['id'], 'text': WORKING})
-            assert receipt.get('submitted') is True, receipt
-            wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
-            agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
-            started = time.monotonic()
-            receipt = call('interrupt_agent', {'id': agent['id']})
-            assert receipt == {'id': agent['id'], 'interrupt_sent': True}, receipt
-            agent = wait(lambda: claude('idle'), lambda: f'The interrupted tool turn stayed busy:\n{screen()}')
-            wait(lambda: not slow_tool_running(), lambda: 'The interrupted tool kept running:\n' + subprocess.run(
-                ['pgrep', '-af', MARKER], capture_output=True, text=True).stdout + screen())
-            assert 'tool-result' not in kinds, f'The interrupted tool turn went on: {kinds}'
-            print(f'PASS a running tool stops at the interrupt, idle {time.monotonic() - started:.1f}s later')
+        receipt = call('send_message', {'id': agent['id'], 'text': WORKING})
+        assert receipt.get('submitted') is True, receipt
+        wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
+        agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
+        started = time.monotonic()
+        receipt = call('interrupt_agent', {'id': agent['id']})
+        assert receipt == {'id': agent['id'], 'interrupt_sent': True}, receipt
+        agent = wait(lambda: claude('idle'), lambda: f'The interrupted tool turn stayed busy:\n{screen()}')
+        wait(lambda: not slow_tool_running(), lambda: 'The interrupted tool kept running:\n' + subprocess.run(
+            ['pgrep', '-af', MARKER], capture_output=True, text=True).stdout + screen())
+        assert 'tool-result' not in kinds, f'The interrupted tool turn went on: {kinds}'
+        print(f'PASS a running tool stops at the interrupt, idle {time.monotonic() - started:.1f}s later')
 
-            receipt = call('send_message', {'id': agent['id'], 'text': AFTER})
-            assert receipt.get('submitted') is True, receipt
-            wait(lambda: REPLY in screen(), lambda: f'The next prompt did not run:\n{screen()}\n{kinds}', timeout=60)
-            print('PASS the session takes its next prompt after both interrupts')
+        receipt = call('send_message', {'id': agent['id'], 'text': AFTER})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: REPLY in screen(), lambda: f'The next prompt did not run:\n{screen()}\n{kinds}', timeout=60)
+        print('PASS the session takes its next prompt after both interrupts')
 
-            receipt = call('send_message', {'id': agent['id'], 'text': ESCAPED})
-            assert receipt.get('submitted') is True, receipt
-            wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
-            wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
-            # The owner presses Escape in the session's own (owned) terminal.
-            tmux('send-keys', '-t', 'interrupt', 'Escape')
-            wait(lambda: not slow_tool_running(), lambda: f'Escape did not stop the tool:\n{screen()}')
-            agent = wait(lambda: claude('idle'), lambda: f'After Escape the session never read idle: {call("list_agents")}\n{screen()}')
-            assert 'escaped-result' not in kinds, f'The escaped tool turn went on: {kinds}'
-            # Claude's own rule: a person's Stop stands until they type.
-            receipt = call('send_message', {'id': agent['id'], 'text': LATER})
-            assert receipt == {'id': agent['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
-            assert 'later' not in kinds, kinds
-            tmux('send-keys', '-t', 'interrupt', '-l', TYPED)
-            wait(lambda: TYPED in screen(), lambda: f'The typed prompt did not show:\n{screen()}')
-            tmux('send-keys', '-t', 'interrupt', 'Enter')
-            wait(lambda: TYPED_REPLY in screen(), lambda: f'The typed prompt did not run:\n{screen()}\n{kinds}', timeout=60)
-            agent = wait(lambda: claude('idle'), lambda: f'After the typed prompt the session never read idle:\n{screen()}')
-            receipt = call('send_message', {'id': agent['id'], 'text': LATER})
-            assert receipt.get('submitted') is True, f'After typing, Muxscope\'s prompt was refused: {receipt}\n{screen()}'
-            wait(lambda: LATER_REPLY in screen(), lambda: f'Muxscope\'s prompt after typing did not run:\n{screen()}\n{kinds}', timeout=60)
+        receipt = call('send_message', {'id': agent['id'], 'text': ESCAPED})
+        assert receipt.get('submitted') is True, receipt
+        wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
+        # The owner presses Escape in the session's own (owned) terminal.
+        tmux('send-keys', '-t', 'interrupt', 'Escape')
+        wait(lambda: not slow_tool_running(), lambda: f'Escape did not stop the tool:\n{screen()}')
+        agent = wait(lambda: claude('idle'), lambda: f'After Escape the session never read idle: {call("list_agents")}\n{screen()}')
+        assert 'escaped-result' not in kinds, f'The escaped tool turn went on: {kinds}'
+        # Claude's own rule: a person's Stop stands until they type.
+        receipt = call('send_message', {'id': agent['id'], 'text': LATER})
+        assert receipt == {'id': agent['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
+        assert 'later' not in kinds, kinds
+        tmux('send-keys', '-t', 'interrupt', '-l', TYPED)
+        wait(lambda: TYPED in screen(), lambda: f'The typed prompt did not show:\n{screen()}')
+        tmux('send-keys', '-t', 'interrupt', 'Enter')
+        wait(lambda: TYPED_REPLY in screen(), lambda: f'The typed prompt did not run:\n{screen()}\n{kinds}', timeout=60)
+        agent = wait(lambda: claude('idle'), lambda: f'After the typed prompt the session never read idle:\n{screen()}')
+        receipt = call('send_message', {'id': agent['id'], 'text': LATER})
+        assert receipt.get('submitted') is True, f'After typing, Muxscope\'s prompt was refused: {receipt}\n{screen()}'
+        wait(lambda: LATER_REPLY in screen(), lambda: f'Muxscope\'s prompt after typing did not run:\n{screen()}\n{kinds}', timeout=60)
         print('PASS after Escape in the terminal, Muxscope says Claude holds its prompts, and sends again once one is typed there')
     finally:
         released.set()

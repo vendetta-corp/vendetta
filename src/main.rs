@@ -1,3 +1,4 @@
+mod agent_cli;
 mod alerts;
 mod canvas;
 mod canvas_ui;
@@ -20,9 +21,7 @@ mod keys;
 mod launch;
 mod launch_ui;
 mod lifecycle;
-mod master_mcp_install;
 mod master_start;
-mod mcp;
 mod mcp_control;
 mod mcp_messages;
 mod names;
@@ -103,8 +102,18 @@ enum Action {
     },
     /// Print a live snapshot as JSON.
     Snapshot,
-    /// Serve local agent-control tools over MCP stdio.
-    Mcp,
+    #[command(about = agent_cli::ABOUT, long_about = agent_cli::LONG_ABOUT)]
+    Agent {
+        #[command(subcommand)]
+        command: agent_cli::Command,
+    },
+    /// The Personal Hub, for the configured Master: REQUEST is a JSON object,
+    /// "-" reads it from stdin.
+    Hub {
+        #[arg(value_enum)]
+        operation: agent_cli::HubOperation,
+        request: Option<String>,
+    },
     /// Start the configured Master through the shared guarded managed launcher.
     MasterStart,
     /// Open the existing configured Master terminal without launching an agent.
@@ -180,15 +189,6 @@ enum Action {
     InstallHooks,
     /// Install the omp lifecycle extension in ~/.omp/agent/extensions/.
     InstallOmp,
-    /// Update OMP Master MCP, or explicitly create a private native Claude MCP config.
-    InstallMasterMcp {
-        /// The Master's provider: omp's config is updated, Claude's is a new file.
-        #[arg(long, value_enum, default_value = "omp")]
-        provider: session_profiles::Provider,
-        /// Fresh file in an existing private directory; required for Claude.
-        #[arg(long)]
-        path: Option<PathBuf>,
-    },
     /// Install the native Claude Code integration, preserving unrelated settings.
     InstallClaude,
     /// Merge observer hooks into ~/.gemini/settings.json, preserving settings.
@@ -234,6 +234,12 @@ fn main() -> Result<()> {
         };
         return alerts::command(&timer.into(), "Timer");
     }
+    if let Some(Action::Agent { command }) = cli.command {
+        return agent_cli::command(command);
+    }
+    if let Some(Action::Hub { operation, request }) = cli.command {
+        return agent_cli::hub(operation, request);
+    }
     if let Some(Action::Hook { provider }) = &cli.command {
         let _ = hooks::record(*provider);
         return Ok(());
@@ -243,14 +249,6 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallOmp)) {
         return hooks::install_omp();
-    }
-    if let Some(Action::InstallMasterMcp { provider, path }) = &cli.command {
-        return master_mcp_install::install_provider(
-            *provider,
-            path.as_deref(),
-            cli.socket.as_deref(),
-            cli.config.as_deref(),
-        );
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
         return claude_install::install();
@@ -308,7 +306,6 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&panes)?);
             Ok(())
         }
-        Some(Action::Mcp) => mcp::run(hosts),
         Some(Action::MasterFocus) => {
             let client = hosts.current_viewport(cli.client.as_deref())?;
             if let Some(client) = client.as_deref()

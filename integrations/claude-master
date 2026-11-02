@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Run the native Claude Code master; Muxscope owns messaging.
 
-Usage: claude-master [--mcp-config PATH] [--prompt-file PATH] [CLAUDE ARGS...]
+Usage: claude-master [--prompt-file PATH] [CLAUDE ARGS...]
 
 The working directory is the Master workspace (Muxscope's master.start.cwd).
 Unrecognized arguments, such as --dangerously-skip-permissions or --model,
 are passed to claude literally. --resume PATH_OR_ID selects an exact
 conversation; otherwise the newest allowed conversation in the workspace resumes.
+The Master runs with no MCP servers; it controls agents with `muxscope agent`.
 """
 import fcntl
 import json
@@ -16,8 +17,8 @@ import re
 import sys
 
 
-def conversation_key(socket, session_id):
-    parts = (socket, 'claude', session_id)
+def conversation_key(session_id):
+    parts = ('claude', session_id)
     return 'muxscope:conversation:v1/' + '/'.join(
         f'{len(part.encode())}:{part}' for part in parts)
 
@@ -41,7 +42,7 @@ def transcript_session(path, workspace):
     return None
 
 
-def session_arguments(projects, workspace, state_dir, socket, explicit=None):
+def session_arguments(projects, workspace, state_dir, explicit=None):
     """Select an exact allowed conversation; never resume a tombstone."""
     bound = set()
     excluded = set()
@@ -75,7 +76,7 @@ def session_arguments(projects, workspace, state_dir, socket, explicit=None):
         session = transcript_session(path, workspace)
         if session is None:
             continue
-        key = conversation_key(socket, session)
+        key = conversation_key(session)
         if key not in excluded:
             candidates.append((key in bound, path.stat().st_mtime_ns, session))
     if explicit is not None and not candidates:
@@ -98,29 +99,24 @@ def main():
     data_dir = Path(os.environ.get('XDG_DATA_HOME', str(home / '.local/share'))) / 'muxscope'
     config_dir = Path(os.environ.get('XDG_CONFIG_HOME', str(home / '.config'))) / 'muxscope'
     state_dir = Path(os.environ.get('XDG_STATE_HOME', str(home / '.local/state')))
-    extra, mcp_config = option(sys.argv[1:], '--mcp-config')
-    extra, prompt_file = option(extra, '--prompt-file')
+    extra, prompt_file = option(sys.argv[1:], '--prompt-file')
     extra, explicit = option(extra, '--resume')
-    mcp_config = Path(mcp_config) if mcp_config else data_dir / 'claude-master/mcp.json'
     prompt_file = Path(prompt_file) if prompt_file else config_dir / 'master-prompt.md'
     workspace = Path.cwd()
-    if not mcp_config.is_absolute() or not mcp_config.is_file():
-        raise RuntimeError('Master MCP configuration is not installed')
     if not prompt_file.is_file():
         raise RuntimeError('Master prompt file is missing')
-    args = json.loads(mcp_config.read_text())['mcpServers']['muxscope']['args']
-    socket = str(Path(args[args.index('--socket') + 1]).resolve())
-    lock = (mcp_config.parent / 'master.lock').open('a')
+    (data_dir / 'claude-master').mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = (data_dir / 'claude-master/master.lock').open('a')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         print('The dedicated master is already running.', file=sys.stderr)
         return 73
     resume = session_arguments(
-        home / '.claude/projects', workspace, state_dir / 'muxscope/notifications', socket, explicit)
-    # --mcp-config is variadic: the following flag terminates its values.
+        home / '.claude/projects', workspace, state_dir / 'muxscope/notifications', explicit)
+    # No MCP servers: --strict-mcp-config without --mcp-config loads none.
     # Rebuild the system prompt on resume so prompt edits take effect.
-    command = ['claude', '--mcp-config', str(mcp_config), '--strict-mcp-config',
+    command = ['claude', '--strict-mcp-config',
                '--append-system-prompt-file', str(prompt_file),
                '--system-prompt-snapshot', 'off', *resume, *extra]
     # Claude replaces this process and keeps the singleton lock for its lifetime.

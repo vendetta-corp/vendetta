@@ -169,7 +169,6 @@ main() {
     if [ ! -e "$prompt_path" ]; then
         install -m 644 integrations/master-prompt.md "$prompt_path"
     fi
-    "$HOME/.local/bin/muxscope" install-master-mcp
     # Providers are optional: one that is missing or too old must not stop the rest.
     local integration
     for integration in install-hooks install-omp install-claude install-opencode install-gemini; do

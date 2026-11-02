@@ -21,7 +21,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import tmux_mcp  # noqa: E402
+import tmux_control  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -162,53 +162,46 @@ def main():
              'claude', '--permission-mode', 'default')
         screen = lambda: tmux('capture-pane', '-p', '-t', 'permission')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
-        with (root / 'mcp.log').open('wb') as errors:
-            rpc = tmux_mcp.Rpc(socket, env, errors, lambda: None)
-            rpc.initialize()
+        rpc = tmux_control.Worker(socket, env)
 
-            def call(name, arguments=None):
-                result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
-                assert not result.get('isError'), result
-                return json.loads(result['content'][0]['text'])
+        call = rpc.call
 
-            def claude():
-                return next((agent for agent in call('list_agents')['agents']
-                             if agent['provider'] == 'claude'), None)
+        def claude():
+            return next((agent for agent in call('list_agents')['agents']
+                         if agent['provider'] == 'claude'), None)
 
-            def state(expected):
-                agent = claude()
-                return agent if agent and agent['state'] == expected else None
+        def state(expected):
+            agent = claude()
+            return agent if agent and agent['state'] == expected else None
 
-            def refused(agent):
-                result = rpc.request('tools/call', {'name': 'send_message',
-                                                    'arguments': {'id': agent['id'], 'text': 'SYNTHETIC REFUSED'}})
-                text = result['content'][0]['text']
-                assert result.get('isError') or json.loads(text).get('submitted') is not True, result
-                assert 'approval' in text.lower(), text
+        def refused(agent):
+            frame = rpc.receive(rpc.send('send_message', {'id': agent['id'], 'text': 'SYNTHETIC REFUSED'}))
+            assert frame.get('error') or frame['result'].get('submitted') is not True, frame
+            assert 'approval' in json.dumps(frame).lower(), frame
 
-            def asks(reason):
-                wait(lambda: DIALOG in screen(), lambda: f'No permission dialog {reason}:\n{screen()}', timeout=60)
-                agent = wait(lambda: state('approval'),
-                             lambda: f'An open dialog {reason} did not read as an approval: {claude()}\n{screen()}')
-                refused(agent)
-                # Declined, as in the terminal; the dialog is never approved.
-                tmux('send-keys', '-t', 'permission', 'Escape')
-                wait(lambda: DIALOG not in screen(), lambda: f'The dialog {reason} stayed open:\n{screen()}')
+        def asks(reason):
+            wait(lambda: DIALOG in screen(), lambda: f'No permission dialog {reason}:\n{screen()}', timeout=60)
+            agent = wait(lambda: state('approval'),
+                         lambda: f'An open dialog {reason} did not read as an approval: {claude()}\n{screen()}')
+            refused(agent)
+            # Declined, as in the terminal; the dialog is never approved.
+            tmux('send-keys', '-t', 'permission', 'Escape')
+            wait(lambda: DIALOG not in screen(), lambda: f'The dialog {reason} stayed open:\n{screen()}')
 
-            agent = wait(lambda: state('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
-            receipt = call('send_message', {'id': agent['id'], 'text': ROOT_PROMPT})
-            assert receipt.get('submitted') is True, receipt
-            asks('in the main loop')
-            # Declining interrupts the main turn, as Escape does.
-            agent = wait(lambda: state('idle'), lambda: f'Declined, the session did not read idle: {claude()}\n{screen()}')
+        agent = wait(lambda: state('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        receipt = call('send_message', {'id': agent['id'], 'text': ROOT_PROMPT})
+        assert receipt.get('submitted') is True, receipt
+        asks('in the main loop')
+        # Declining interrupts the main turn, as Escape does.
+        agent = wait(lambda: state('idle'), lambda: f'Declined, the session did not read idle: {claude()}\n{screen()}')
 
-            receipt = call('send_message', {'id': agent['id'], 'text': SUB_PROMPT})
-            assert receipt.get('submitted') is True, receipt
-            wait(lambda: SUB_LAUNCHED in screen(), lambda: f'The subagent was not launched:\n{screen()}', timeout=60)
-            # The main turn has ended; only the subagent's dialog holds the session.
-            asks('in a background subagent')
-            wait(lambda: state('idle'), lambda: f'Declined, the session did not read idle: {claude()}\n{screen()}', timeout=60)
-            assert not (project / 'owned-root.txt').exists() and not (project / 'owned-subagent.txt').exists()
+        receipt = call('send_message', {'id': agent['id'], 'text': SUB_PROMPT})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: SUB_LAUNCHED in screen(), lambda: f'The subagent was not launched:\n{screen()}', timeout=60)
+        # The main turn has ended; only the subagent's dialog holds the session.
+        asks('in a background subagent')
+        wait(lambda: state('idle'), lambda: f'Declined, the session did not read idle: {claude()}\n{screen()}', timeout=60)
+        assert not (project / 'owned-root.txt').exists() and not (project / 'owned-subagent.txt').exists()
         print('PASS an open permission dialog, the session\'s or a background subagent\'s, reads as an approval')
     finally:
         if rpc is not None:

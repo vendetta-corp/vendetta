@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def install(source, destination, *, success=True):
     result = subprocess.run(
         ["bash", "-c", 'source "$1"; install_binary "$2" "$3"',
-         "mcp-install-smoke", str(ROOT / "install.sh"), str(source), str(destination)],
+         "install-binary-smoke", str(ROOT / "install.sh"), str(source), str(destination)],
         capture_output=True, text=True,
     )
     assert (result.returncode == 0) == success, result.stderr

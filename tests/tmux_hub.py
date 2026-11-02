@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise private Hub authorization from real MCP children in isolated tmux panes."""
+"""Exercise private Hub authorization from real `muxscope hub` children in isolated tmux panes."""
 import ctypes
 import json
 import os
@@ -11,8 +11,8 @@ import sys
 import tempfile
 import time
 
-from tmux_mcp import Rpc, atomic_json, process_start
-import tmux_mcp
+from tmux_control import Worker, atomic_json, process_start
+import tmux_control
 
 
 def wait_for(check, description):
@@ -37,30 +37,25 @@ def agent(root, role, socket, binary):
         'session_id': role, 'session_file': str(session), 'state': 'idle',
         'detail': 'Isolated Hub authorization fixture', 'updated_ms': int(time.time() * 1000),
     })
-    tmux_mcp.BINARY = binary
-    physical_socket = os.environ['TMUX'].rsplit(',', 2)[0]
-    rpc = Rpc(physical_socket, os.environ.copy(), subprocess.DEVNULL, lambda: None, root / 'config.toml')
     def stop(signum, frame):
         raise SystemExit(0)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
-    try:
-        rpc.initialize()
-        (directory / 'ready').touch()
-        while True:
-            for request in directory.glob('request-*.json'):
-                response = directory / request.name.replace('request-', 'response-', 1)
-                if response.exists():
-                    continue
-                args = json.loads(request.read_text())
-                atomic_json(response, rpc.request('tools/call', args))
-            time.sleep(.02)
-    finally:
-        rpc.close()
+    (directory / 'ready').touch()
+    while True:
+        for request in directory.glob('request-*.json'):
+            response = directory / request.name.replace('request-', 'response-', 1)
+            if response.exists():
+                continue
+            # The agent runs the CLI, as its shell would.
+            done = subprocess.run([str(binary), 'hub', json.loads(request.read_text())['operation']],
+                                  capture_output=True, text=True, timeout=30)
+            atomic_json(response, {'code': done.returncode, 'stdout': done.stdout, 'stderr': done.stderr})
+        time.sleep(.02)
 
 
 def main():
-    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else tmux_mcp.BINARY
+    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else tmux_control.BINARY
     assert binary.is_file(), f'Build muxscope first: {binary}'
     script = Path(__file__).resolve()
     with tempfile.TemporaryDirectory(prefix='muxscope-hub-auth-') as temporary:
@@ -122,7 +117,7 @@ def main():
             nonlocal sequence
             sequence += 1
             directory = root / role
-            atomic_json(directory / f'request-{sequence}.json', {'name': 'hub_snapshot', 'arguments': {}})
+            atomic_json(directory / f'request-{sequence}.json', {'operation': 'snapshot'})
             response = directory / f'response-{sequence}.json'
             wait_for(response.exists, f'{role} Hub response')
             return json.loads(response.read_text())
@@ -130,39 +125,36 @@ def main():
             # Multiple argv bypasses default-shell -c: fish otherwise remains
             # the pane root with sh as its child, correctly failing the guard.
             tmux('new-session', '-d', '-s', 'hub-master', '-c', str(root), '/bin/sh', '-i')
-            tmux_mcp.BINARY = binary
-            control = Rpc(socket, env, subprocess.DEVNULL, lambda: None, root / 'config.toml')
-            control.initialize()
-            receipt = control.request('tools/call', {'name': 'create_agent', 'arguments': {
-                'provider': 'omp', 'cwd': str(root), 'project': 'hub-master'}})
-            assert not receipt.get('isError'), receipt
-            placement = receipt['structuredContent']
-            assert tmux_mcp.physical_tmux(placement)[-1] == socket
+            tmux_control.BINARY = binary
+            control = Worker(socket, env, config=root / 'config.toml')
+            placement = control.call('create_agent', {
+                'provider': 'omp', 'cwd': str(root), 'project': 'hub-master'})
+            assert tmux_control.physical_tmux(placement)[-1] == socket
             assert tmux('display-message', '-p', '-t', placement['pane'], '#{session_name}:#{window_index}') == 'hub-master:0'
             wait_for(lambda: (root / 'master/ready').exists(), 'native Master ready')
-            agents = control.request('tools/call', {'name': 'list_agents', 'arguments': {}})['structuredContent']['agents']
+            agents = control.call('list_agents')['agents']
             assert len(agents) == 1 and agents[0]['server_key'] == placement['server_key'], agents
             assert agents[0]['project'] == 'hub-master', agents
-            # The MCP is a real descendant of Master. Its completed ps child is
-            # present in the process snapshot but cannot be read from /proc.
+            # The command is a real descendant of the Master, and the worker
+            # checks its ancestry, not its own.
             result = call('master')
-            assert not result.get('isError'), (result, public_processes())
-            payload = json.loads(result['content'][0]['text'])
+            assert result['code'] == 0, (result, public_processes())
+            payload = json.loads(result['stdout'])
             assert payload['tasks'] == [{'id': 'private-fixture-task'}], payload
             launch('worker', 'hub-worker')
             denied = call('worker')
-            assert denied.get('isError'), denied
-            assert 'master process ancestry' in denied['content'][0]['text'].lower(), denied
+            assert denied['code'] == 1, denied
+            assert 'master process ancestry' in denied['stderr'].lower(), denied
             launch('duplicate', 'hub-master', window=True)
             ambiguous = call('master')
-            assert ambiguous.get('isError'), ambiguous
-            assert 'ambiguous' in ambiguous['content'][0]['text'].lower(), ambiguous
+            assert ambiguous['code'] == 1, ambiguous
+            assert 'ambiguous' in ambiguous['stderr'].lower(), ambiguous
             assert (root / 'backend-calls').read_text().splitlines() == ['snapshot']
             print('PASS: Master-child Hub access; worker denied; duplicate Master denied; denied calls never reached backend')
         finally:
             if control:
                 control.close()
-            tmux_mcp.cleanup_servers(socket, env)
+            tmux_control.cleanup_servers(socket, env)
 
 
 if __name__ == '__main__':

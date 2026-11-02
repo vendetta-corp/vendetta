@@ -18,7 +18,7 @@ import tempfile
 import time
 
 import owned_worker
-from hostless_mcp import BINARY, Rpc, wait_for
+from hostless_control import BINARY, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST_PLUGIN = ROOT / 'target/release/muxscope-host-kitty'
@@ -134,10 +134,7 @@ def snapshot(env, socket, config):
 
 
 def kitty_only(kitty, host, env, socket, config, temp, project):
-    rpc = Rpc(socket, env, config)
-    rpc.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
-                               'clientInfo': {'name': 'kitty-host-test', 'version': '1'}})
-    rpc.notify('notifications/initialized')
+    rpc = owned_worker.Control(env)
     created = rpc.call('create_agent', {'provider': 'codex', 'project': 'site', 'cwd': str(project), 'host': 'kitty'})
     assert created['placement'] == 'managed' and created['pane'].startswith('%k'), created
     assert created['server_key'].startswith('kitty:'), created
@@ -408,10 +405,7 @@ def with_tmux(kitty, env, socket, config, temp):
     print('PASS a Kitty viewport opens a tmux agent through its client, with no extra tab')
 
     # Agents of both hosts together: each names its own, and a schedule still dispatches.
-    rpc = Rpc(socket, env, config)
-    rpc.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
-                               'clientInfo': {'name': 'kitty-host-test', 'version': '1'}})
-    rpc.notify('notifications/initialized')
+    rpc = owned_worker.Control(env)
     agents = wait_for(lambda: (found := rpc.call('list_agents')['agents']) and
                       any(a['pane'] == target for a in found) and any(a['pane'].startswith('%k') for a in found) and found,
                       'Agents of both hosts were not listed')

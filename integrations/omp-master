@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 
-def session_arguments(agent_dir, workspace, state_dir, socket, explicit=None):
+def session_arguments(agent_dir, workspace, state_dir, explicit=None):
     """Select an exact allowed conversation; never resume a tombstone."""
     bound = set()
     excluded = set()
@@ -53,7 +53,7 @@ def session_arguments(agent_dir, workspace, state_dir, socket, explicit=None):
         identity = header.get('id')
         if not isinstance(identity, str) or not identity:
             continue
-        parts = (socket, 'omp', identity)
+        parts = ('omp', identity)
         key = 'muxscope:conversation:v1/' + '/'.join(
             f'{len(part.encode())}:{part}' for part in parts)
         if key not in excluded:
@@ -72,13 +72,10 @@ def main():
     workspace = Path(override) if override is not None else data_dir / 'master'
     if override is not None and (not workspace.is_absolute() or not workspace.is_dir()):
         raise RuntimeError('Master cwd override must be an existing absolute directory')
-    if not (agent_dir / 'mcp.json').is_file():
+    if not (agent_dir / 'config.yml').is_file():
         raise RuntimeError('Master profile is not installed')
     if override is None:
         workspace.mkdir(parents=True, exist_ok=True)
-    config = json.loads((agent_dir / 'mcp.json').read_text())
-    mcp_args = config['mcpServers']['muxscope']['args']
-    socket = str(Path(mcp_args[mcp_args.index('--socket') + 1]).resolve())
     state_dir = Path(os.environ.get('XDG_STATE_HOME', str(home / '.local/state')))
     with (agent_dir / 'master.lock').open('a') as lock:
         try:
@@ -95,12 +92,12 @@ def main():
             explicit = extra[index + 1]
             extra = extra[:index] + extra[index + 2:]
         resume = session_arguments(
-            agent_dir, workspace, state_dir / 'muxscope/notifications', socket, explicit)
+            agent_dir, workspace, state_dir / 'muxscope/notifications', explicit)
         subprocess.run(['systemctl', '--user', 'start', 'muxscope-auth-broker.service'], check=True)
         env = dict(os.environ, OMP_PROFILE='muxscope-master',
                    OMP_AUTH_BROKER_URL='http://127.0.0.1:18765')
         env.pop('PI_CONFIG_FILES', None)
-        instructions = ('You are the dedicated Muxscope master. Coordinate coding agents through the Muxscope MCP. '
+        instructions = ('You are the dedicated Muxscope master. Coordinate coding agents with the muxscope agent CLI; see muxscope agent --help. '
                         'Your role is session orchestration, not doing the delegated work yourself. Route substantive '
                         'research, technical advice, investigations, implementation, and configuration tasks to agent '
                         'sessions through Muxscope, even when the user phrases them as questions or asks for options. '
@@ -121,7 +118,7 @@ def main():
                         'Muxscope places managed launches and resumes in native panes inside the pinned Agents tab of their project session. '
                         'Do not create placement windows yourself. '
                         'Manually started and existing live agents stay where they are; never move them by title or cwd. '
-                        'Use Muxscope agent handles for control; physical targets require their returned server_key. '
+                        'Name agents by the process_key or conversation_key muxscope agent list prints. '
                         'Use durable conversation identities for routing and logical projects for grouping. '
                         'Prefer reusing an existing agent conversation whose actual task context is relevant to the request. '
                         'A matching directory or repository alone is not sufficient; never force unrelated work into '

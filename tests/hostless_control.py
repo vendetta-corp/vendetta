@@ -50,46 +50,9 @@ while True:
 '''
 
 
-class Rpc:
-    def __init__(self, socket, env, config):
-        self.process = subprocess.Popen([str(BINARY), '--socket', socket, '--config', str(config), 'mcp'],
-                                        env=env,
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        self.sequence = 0
-        self.buffer = bytearray()
-
-    def request(self, method, params=None):
-        self.sequence += 1
-        message = {'jsonrpc': '2.0', 'id': self.sequence, 'method': method}
-        if params is not None:
-            message['params'] = params
-        self.process.stdin.write(json.dumps(message).encode() + b'\n')
-        self.process.stdin.flush()
-        deadline = time.monotonic() + 30
-        while b'\n' not in self.buffer:
-            assert time.monotonic() < deadline, f'MCP response timed out for {method}'
-            if select.select([self.process.stdout], [], [], .05)[0]:
-                chunk = os.read(self.process.stdout.fileno(), 65536)
-                assert chunk, f'MCP closed stdout (exit={self.process.poll()})'
-                self.buffer.extend(chunk)
-        line, _, rest = self.buffer.partition(b'\n')
-        self.buffer = bytearray(rest)
-        response = json.loads(line)
-        assert response.get('id') == self.sequence and 'error' not in response, response
-        return response['result']
-
-    def notify(self, method):
-        self.process.stdin.write(json.dumps({'jsonrpc': '2.0', 'method': method}).encode() + b'\n')
-        self.process.stdin.flush()
-
-    def call(self, name, arguments=None, *, error=False):
-        result = self.request('tools/call', {'name': name, 'arguments': arguments or {}})
-        assert result.get('isError', False) is error, result
-        return result if error else result['structuredContent']
-
-    def close(self):
-        self.process.stdin.close()
-        assert self.process.wait(timeout=5) == 0
+def cli(env, *arguments):
+    """`muxscope ARGUMENTS`, as an agent's shell runs it."""
+    return subprocess.run([str(BINARY), *arguments], env=env, capture_output=True, text=True, timeout=30)
 
 
 def wait_for(predicate, message, timeout=10):
@@ -146,10 +109,12 @@ def main():
             subprocess.run([sys.executable, str(launcher), str(hooks), str(ready), str(received)],
                            cwd=workdir, env=env, check=True, timeout=10)
             pid = int(wait_for(lambda: ready.exists() and ready.read_text(), 'fixture did not start'))
-            rpc = Rpc(socket, env, config)
-            rpc.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
-                                       'clientInfo': {'name': 'muxscope-hostless-test', 'version': '1'}})
-            rpc.notify('notifications/initialized')
+            # An owned worker for a tmux server that is not running, which it
+            # never starts, with the settings the chooser uses, as one config does.
+            worker_config = temp / 'worker.toml'
+            worker_config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {socket!r}\n')
+            stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, env, temp / 'worker.log'))
+            rpc = owned_worker.Control(env)
             agent = wait_for(lambda: next((agent for agent in rpc.call('list_agents')['agents']
                                            if agent['pid'] == pid), None),
                              'agent outside tmux was not listed')
@@ -177,7 +142,7 @@ def main():
             sent = rpc.call('send_message', {'id': agent['id'], 'text': 'must not be typed'})
             assert sent['submitted'] is False and sent['reason'] == 'no_terminal', sent
             unread = rpc.call('read_agent', {'id': agent['id']}, error=True)
-            assert 'no terminal' in json.dumps(unread['content']), unread
+            assert 'no terminal' in unread, unread
             # A readiness check answers from native state, with no terminal text.
             checked = rpc.call('read_agent', {'id': agent['id'], 'lines': 1, 'check_input': True})
             assert checked == {'id': agent['id'], 'text': '', 'truncated': False, 'untrusted': True,
@@ -186,15 +151,15 @@ def main():
             assert interrupted['interrupt_sent'] is False and interrupted['rejected'] is True, interrupted
             time.sleep(.2)
             assert not received.exists() or received.read_bytes() == b'', 'terminal input reached the agent'
+            refused = cli(env, 'agent', 'send', agent['process_key'], 'must not be typed either')
+            assert refused.returncode == 1, refused
+            assert json.loads(refused.stdout) == {'submitted': False, 'rejected': True,
+                                                  'reason': 'no_terminal'}, refused
             print('PASS terminal input, capture, and interrupt reject without a host; readiness checks answer')
 
             # The chooser renders in an owned tmux used only as a screen; its
             # own --socket names a server that is not running. It lists agents
-            # through an owned worker for that socket, which starts no server.
-            worker_config = temp / 'worker.toml'
-            # The worker launches with the same settings as the chooser, as one config does.
-            worker_config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {socket!r}\n')
-            stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, env, temp / 'worker.log'))
+            # through the owned worker for that socket, which starts no server.
             screen = ['tmux', '-S', str(temp / 'screen.sock')]
             subprocess.run([*screen, '-f', '/dev/null', 'new-session', '-d', '-x', '160', '-y', '40', '-e',
                             f'XDG_STATE_HOME={state}', '-e', f'PATH={env["PATH"]}',
@@ -242,21 +207,21 @@ def main():
             print('PASS the chooser lists, previews, records, renames, and launches agents outside tmux with no tmux server')
 
             # An alert from outside every agent is the root chat's, set through the worker.
-            tools = {tool['name']: tool for tool in rpc.request('tools/list')['tools']}
-            assert tools['alert']['inputSchema']['required'] == ['text'], tools['alert']
-            alert = rpc.call('alert', {'text': 'Hostless alert', 'in': '1h', 'sound': 'bell'})
-            assert alert['conversation_key'] is None and alert['id'] > 0, alert
-            assert abs(alert['at_ms'] - (time.time() + 3600) * 1000) < 60_000, alert
-            for bad in ({'text': ''}, {'text': 'x', 'in': '2d'}, {'text': 'x', 'at': 'noon'},
-                        {'text': 'x', 'in': '1m', 'at': '10:00'}, {'text': 'x', 'sound': 'siren'}):
-                rpc.call('alert', bad, error=True)
-            timer = rpc.call('timer', {'duration': '25m', 'text': 'Back to work'})
-            assert timer['conversation_key'] is None and timer['id'] > alert['id'], timer
-            for id in (alert['id'], timer['id']):
-                assert rpc.call('cancel_alert', {'id': id}) == {'id': id}
-            rpc.call('cancel_alert', {'id': timer['id']}, error=True)
-            rpc.call('timer', {'duration': '2d'}, error=True)
-            print('PASS the alert and timer tools set alerts through the worker for the root chat, and cancel them')
+            alert = cli(env, 'alert', 'Hostless alert', '--in', '1h', '--sound', 'bell')
+            assert alert.returncode == 0 and 'in the root chat' in alert.stdout, alert
+            alert_id = int(alert.stdout.split()[1])
+            for bad in (['', ], ['x', '--in', '2d'], ['x', '--at', 'noon'],
+                        ['x', '--in', '1m', '--at', '10:00'], ['x', '--sound', 'siren']):
+                assert cli(env, 'alert', *bad).returncode != 0, bad
+            timer = cli(env, 'timer', '25m', 'Back to work')
+            assert timer.returncode == 0 and 'in the root chat' in timer.stdout, timer
+            timer_id = int(timer.stdout.split()[1])
+            assert timer_id > alert_id, (alert, timer)
+            for id in (alert_id, timer_id):
+                assert cli(env, 'alert', '--cancel', str(id)).returncode == 0
+            assert cli(env, 'alert', '--cancel', str(timer_id)).returncode != 0
+            assert cli(env, 'timer', '2d').returncode != 0
+            print('PASS muxscope alert and timer set alerts through the worker for the root chat, and cancel them')
 
             rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir), 'project': 'x',
                                       'placement': 'terminal'}, error=True)
@@ -272,13 +237,13 @@ def main():
             assert record['tmux'] is None and record['pane'] is None, record
             print('PASS create_agent opens a configured terminal outside tmux')
 
-            # Guarded, as a chat's /stop asks.
-            closed = rpc.call('close_agent', {'id': agent['id'], 'guard_state': True})
-            assert closed == {'id': agent['id'], 'terminated': True}, closed
+            # Guarded, as a chat's /stop asks, by the agent's key.
+            closed = cli(env, 'agent', 'close', agent['process_key'], '--guard-state')
+            assert closed.returncode == 0 and json.loads(closed.stdout) == {'terminated': True}, closed
             assert not Path(f'/proc/{pid}').exists() or \
                 Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z'
             pid = None
-            print('PASS close_agent stops the exact process without a host')
+            print('PASS muxscope agent close stops the exact process without a host')
         finally:
             stack.close()
             if rpc is not None:
@@ -288,7 +253,7 @@ def main():
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            assert not Path(socket).exists(), 'MCP started a tmux server'
+            assert not Path(socket).exists(), 'Muxscope started a tmux server'
 
 
 if __name__ == '__main__':

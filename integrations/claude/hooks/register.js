@@ -1,5 +1,4 @@
 import { NativeBridge, ComposerReadiness } from './bridge.js';
-import { McpKeeper } from './mcp.js';
 import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
@@ -20,7 +19,6 @@ function nativeApi($) {
     },
     prompt: { submit: input => $.prompt.submit(input) },
     turn: { abort: input => $.turn.abort(input) },
-    mcp: { call: (server, tool, args) => $.mcp.call(server, tool, args) },
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     model: { complete: request => $.model.complete(request) },
     agent: { list: () => $.agent.list() },
@@ -43,7 +41,6 @@ const OWNER_NOTE = 'The owner may follow and answer this session away from this 
 export const register = on => {
   const bridge = new NativeBridge();
   const readiness = new ComposerReadiness();
-  const keeper = new McpKeeper();
   const continuation = new Continuation();
   let turn = null;
   const bind = async api => {
@@ -60,9 +57,6 @@ export const register = on => {
     await bridge.markTitled(api);
     await bind(api);
     await bridge.flushHeld(api);
-    // Only the Muxscope Master is started with the Muxscope MCP server.
-    if (await $.env.get('MUXSCOPE_MASTER_CWD'))
-      keeper.start(api, () => bridge.state === 'idle' && bridge.tools.size === 0 && !bridge.suspended);
     // Startup/resume alone does not prove an idle native input surface.
     return result;
   });
@@ -83,7 +77,6 @@ export const register = on => {
     finally {
       if (e.reason !== 'clear') {
         bridge.enabled = false;
-        keeper.stop();
         bridge.timer?.cancel();
         bridge.pollTimer?.cancel();
         void bridge.child?.return().catch(() => {});

@@ -539,7 +539,7 @@ fn validate(schedule: &Schedule) -> Result<()> {
             .as_deref()
             .is_none_or(|id| !ephemeral_handle(id))
             && !ephemeral_handle(&schedule.tmux_session),
-        "Use exact provider session_id and tmux session name, never MCP selection handles"
+        "Use exact provider session_id and tmux session name, never agent selection handles"
     );
     ensure!(
         schedule.session_id.is_some()

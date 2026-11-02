@@ -20,10 +20,6 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../integrations/claude/hooks/bridge.js"),
     ),
     (
-        "hooks/mcp.js",
-        include_str!("../integrations/claude/hooks/mcp.js"),
-    ),
-    (
         "hooks/continuation.js",
         include_str!("../integrations/claude/hooks/continuation.js"),
     ),

@@ -116,8 +116,7 @@ running processes keep their old code until restarted:
 - On Linux, restart the notification worker.
 - Restart omp, OpenCode, and Claude Code agents to load their updated integrations.
 
-Codex and Gemini hooks use the new binary on their next event, and MCP servers replace
-themselves with it between requests.
+Codex and Gemini hooks use the new binary on their next event.
 
 ### macOS
 
