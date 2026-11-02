@@ -321,8 +321,8 @@ def shortcuts(kitty, env, socket, config, temp):
     kitty_conf = Path(env['XDG_CONFIG_HOME']) / 'kitty/kitty.conf'
     wait_for(lambda: f'include {keys}' in kitty_conf.read_text(), 'kitty.conf does not include the shortcuts')
     for action in ('chooser', 'history', 'overview', 'master', 'previous', 'agents'):
-        wait_for(lambda: f' {action} auto ' in mappings(), f'Kitty does not map {action}')
-    assert 'route alt+s chooser auto ' in mappings() and 'allow_remote_control socket-only' in keys.read_text()
+        wait_for(lambda: f' {action} overlay ' in mappings(), f'Kitty does not map {action}')
+    assert 'route alt+s chooser overlay ' in mappings() and 'allow_remote_control socket-only' in keys.read_text()
     tmux = ['tmux', '-S', socket]
     bound = lambda key: subprocess.run([*tmux, 'list-keys', '-T', 'root', key], env=env,
                                        capture_output=True, text=True).stdout
@@ -336,12 +336,25 @@ def shortcuts(kitty, env, socket, config, temp):
     with Path(config).open('a') as settings:
         settings.write('[plugins.host-kitty.keys]\nchooser = "alt+x"\nagents = ""\n'
                        '[plugins.host-tmux.keys]\nchooser = "alt+x"\n')
-    wait_for(lambda: 'route alt+x chooser auto ' in mappings(), 'Kitty did not take the new key')
+    wait_for(lambda: 'route alt+x chooser overlay ' in mappings(), 'Kitty did not take the new key')
     assert 'route alt+s chooser' not in mappings() and ' agents ' not in mappings(), mappings()
     wait_for(lambda: 'muxscope' in bound('M-x'), 'tmux did not take the new key')
     assert not bound('M-s'), bound('M-s')
     assert kitty_conf.read_text().count('include ') == 1, kitty_conf.read_text()
     print('PASS a changed key reaches Kitty and tmux without a restart, and the old one is gone')
+
+
+def desktop_key(kitty, env, socket, config):
+    """A desktop-wide key in a focused Kitty acts as Kitty's own mapping there."""
+    before = {w['id'] for w in kitty.windows()}
+    muxscope(env, socket, config, 'shortcut', 'chooser', '--key', 'alt+s', '--window', str(kitty.pid))
+    overlay = wait_for(lambda: next((w['id'] for w in kitty.windows() if w['id'] not in before
+                                     and w['user_vars'].get('muxscope_chooser')), None),
+                       'The desktop key did not open the chooser in Kitty')
+    wait_for(lambda: len(kitty.text(overlay).strip()) > 40, 'The chooser drew nothing')
+    kitty.run('send-text', '--match', f'id:{overlay}', 'q')
+    wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'The chooser did not close')
+    print('PASS a desktop-wide key in a Kitty window opens the chooser there, as its own key would')
 
 
 def with_tmux(kitty, env, socket, config, temp):
@@ -468,7 +481,8 @@ def main():
             f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
             '[launch]\nhost = "kitty"\n'
             f'[plugins.host-kitty]\ncommand = [{json.dumps(str(HOST_PLUGIN))}]\n'
-            f'sockets = ["unix:{kitty.socket}"]\ntab_labels = true\n')
+            # A panel would take the owner's focus; the overlay stays in the owned Kitty.
+            f'sockets = ["unix:{kitty.socket}"]\ntab_labels = true\npopup = "overlay"\n')
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
                 path = host_socket(env)
@@ -478,6 +492,7 @@ def main():
                 wait_for(lambda: host.call('panes'), 'The host listed nothing')
                 kitty_only(kitty, host, env, socket, config, temp, project)
                 key_routing(kitty, env, socket, config, temp)
+                desktop_key(kitty, env, socket, config)
                 with_tmux(kitty, env, socket, config, temp)
                 shortcuts(kitty, env, socket, config, temp)
         except BaseException:

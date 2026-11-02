@@ -43,6 +43,7 @@ mod screen;
 mod server;
 mod session_profiles;
 mod session_ui;
+mod shortcut;
 mod tasks_ui;
 mod terminal;
 mod titles;
@@ -123,6 +124,16 @@ enum Action {
     LastAgent,
     /// Open this project's Agents on this exact client.
     AgentsFocus,
+    /// A desktop-wide shortcut, run where the owner is; the shortcuts plugin binds these.
+    Shortcut {
+        action: shortcut::Action,
+        /// The key that ran it, which a terminal passes on unchanged.
+        #[arg(long)]
+        key: String,
+        /// The desktop window's process; the focused window's by default.
+        #[arg(long, hide = true)]
+        window: Option<u32>,
+    },
     /// Open the live agent in an exact tmux pane, such as %12, on the client.
     AgentFocus {
         /// The agent's exact tmux pane, such as %12.
@@ -342,6 +353,11 @@ fn main() -> Result<()> {
             println!("{}", receipt);
             Ok(())
         }
+        Some(Action::Shortcut {
+            action,
+            key,
+            window,
+        }) => shortcut::command(&hosts, cli.config.as_deref(), &config, action, &key, window),
         Some(Action::AgentsFocus) => {
             let client = hosts
                 .current_viewport(cli.client.as_deref())?

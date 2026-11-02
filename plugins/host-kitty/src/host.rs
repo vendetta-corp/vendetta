@@ -728,6 +728,45 @@ impl Backend for Kitty {
         Ok(())
     }
 
+    /// The key as Kitty's own mapping would have taken it, in the focused
+    /// window of the Kitty that is the desktop's focused window.
+    fn shortcut(&self, window: u32, key: &str, action: &str, program: &[String]) -> Result<bool> {
+        let Some(instance) = self.instance_with_pid(window) else {
+            return Ok(false);
+        };
+        let mut args: Vec<String> = vec![
+            "route".into(),
+            key.into(),
+            action.into(),
+            self.popup.clone(),
+        ];
+        args.extend(program.iter().cloned());
+        let answer = rc::call(
+            &instance.socket,
+            "kitten",
+            json!({"kitten": self.kitten()?, "args": args, "match": "recent:0"}),
+        )?;
+        kitten_answer(&answer)?;
+        Ok(true)
+    }
+
+    /// A panel over the focused desktop window, started by the Kitty used last:
+    /// a panel needs a Kitty to start it, not one in front.
+    fn float(&self, command: &[String]) -> Result<bool> {
+        let Ok(instance) = self.first_instance() else {
+            return Ok(false);
+        };
+        let mut args: Vec<String> = vec!["popup".into(), "panel".into()];
+        args.extend(command.iter().cloned());
+        let answer = rc::call(
+            &instance.socket,
+            "kitten",
+            json!({"kitten": self.kitten()?, "args": args}),
+        )?;
+        kitten_answer(&answer)?;
+        Ok(true)
+    }
+
     fn native_chooser(&self, viewport: Option<&str>) -> Result<()> {
         let socket = match viewport {
             Some(viewport) => parse_viewport(viewport)?.0.to_owned(),
