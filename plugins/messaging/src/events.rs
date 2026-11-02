@@ -80,7 +80,7 @@ impl Router {
                 | Event::Notifications
                 | Event::Canvas
                 | Event::Teams
-                | Event::Shortcuts => {}
+                | Event::Actions => {}
             }
         }
     }

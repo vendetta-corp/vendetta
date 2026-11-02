@@ -133,6 +133,9 @@ enum Action {
         /// The desktop window's process; the focused window's by default.
         #[arg(long, hide = true)]
         window: Option<u32>,
+        /// The host to use whatever has focus, such as kitty.
+        #[arg(long)]
+        host: Option<String>,
     },
     /// Open the live agent in an exact tmux pane, such as %12, on the client.
     AgentFocus {
@@ -357,7 +360,16 @@ fn main() -> Result<()> {
             action,
             key,
             window,
-        }) => shortcut::command(&hosts, cli.config.as_deref(), &config, action, &key, window),
+            host,
+        }) => shortcut::command(
+            &hosts,
+            cli.config.as_deref(),
+            &config,
+            action,
+            &key,
+            window,
+            host.as_deref(),
+        ),
         Some(Action::AgentsFocus) => {
             let client = hosts
                 .current_viewport(cli.client.as_deref())?

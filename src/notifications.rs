@@ -583,6 +583,7 @@ fn run(
     let plugins_enabled = crate::plugins::enabled_plugins(&config).next().is_some();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
+            server.offer_actions(crate::shortcut::actions(config_path.as_deref())?);
             if crate::personal_hub::configured(&config) {
                 server.watch_tasks(config.personal_hub.vault.clone());
             }

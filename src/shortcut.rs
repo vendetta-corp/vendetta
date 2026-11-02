@@ -40,11 +40,41 @@ fn focused_window() -> Result<u32> {
 
 /// The `muxscope` a host runs for the key, with the config this one read.
 fn program(config: Option<&Path>) -> Result<Vec<String>> {
-    let mut program = vec![std::env::current_exe()?.to_string_lossy().into_owned()];
+    // A worker outlives the binary an install replaces; name the file there now.
+    let mut program = vec![
+        crate::plugins::sibling("muxscope")?
+            .to_string_lossy()
+            .into_owned(),
+    ];
     if let Some(path) = config {
         program.extend(["--config".to_owned(), path.to_string_lossy().into_owned()]);
     }
     Ok(program)
+}
+
+/// Muxscope's own actions, which the worker offers for desktop-wide keys:
+/// `muxscope:chooser` and the rest, each acting where the owner is.
+pub(crate) fn actions(config: Option<&Path>) -> Result<Vec<muxscope_protocol::Action>> {
+    let program = program(config)?;
+    Ok([
+        (Action::Chooser, "Muxscope chooser"),
+        (Action::History, "Muxscope chooser on its history"),
+        (Action::Overview, "Muxscope overview"),
+        (Action::Master, "Open the Master"),
+        (Action::Previous, "Previous agent"),
+        (Action::Agents, "This project's Agents"),
+    ]
+    .into_iter()
+    .map(|(action, description)| muxscope_protocol::Action {
+        name: format!("muxscope:{}", action.name()),
+        run: program
+            .iter()
+            .cloned()
+            .chain(["shortcut", action.name(), "--key", muxscope_protocol::KEY].map(str::to_owned))
+            .collect(),
+        description: description.into(),
+    })
+    .collect())
 }
 
 pub(crate) fn command(
@@ -54,27 +84,55 @@ pub(crate) fn command(
     action: Action,
     key: &str,
     window: Option<u32>,
+    host: Option<&str>,
 ) -> Result<()> {
     let window = match window {
         Some(window) => window,
         None => focused_window()?,
     };
-    if hosts.shortcut(window, key, action.name(), &program(path)?)? {
-        return Ok(());
-    }
-    let client = hosts.viewport_in(window);
+    let program = program(path)?;
+    let focus = (action == Action::History).then_some(crate::config::Focus::History);
+    let overview = action == Action::Overview;
+    let chooser = || navigation::chooser_command(hosts, None, path, focus, overview);
+    // Where the key acts: in the focused window's own host, else in the
+    // viewport inside that window; `host` names the one to use whatever has focus.
+    let client = match host {
+        None => {
+            if hosts.shortcut(window, key, action.name(), &program)? {
+                return Ok(());
+            }
+            hosts.viewport_in(window)
+        }
+        Some(kind) => {
+            let backend = hosts
+                .backends()
+                .into_iter()
+                .find(|backend| backend.kind() == kind)
+                .with_context(|| format!("The {kind} host is not running"))?;
+            if backend.shortcut(window, key, action.name(), &program)? {
+                return Ok(());
+            }
+            if matches!(action, Action::Chooser | Action::History | Action::Overview) {
+                anyhow::ensure!(
+                    backend.float(&chooser()?)?,
+                    "The {kind} host cannot float the chooser"
+                );
+                return Ok(());
+            }
+            // Its window used last.
+            backend
+                .viewports()?
+                .into_iter()
+                .next()
+                .map(|viewport| viewport.id)
+        }
+    };
     let client = client.as_deref();
     match action {
-        Action::Chooser | Action::History | Action::Overview => {
-            let focus = (action == Action::History).then_some(crate::config::Focus::History);
-            let overview = action == Action::Overview;
-            match client {
-                Some(client) => navigation::popup(hosts, client, path, focus, overview),
-                None => hosts.float(&navigation::chooser_command(
-                    hosts, None, path, focus, overview,
-                )?),
-            }
-        }
+        Action::Chooser | Action::History | Action::Overview => match client {
+            Some(client) => navigation::popup(hosts, client, path, focus, overview),
+            None => hosts.float(&chooser()?),
+        },
         Action::Master => {
             if let Some(client) = client
                 && crate::visibility::forward_master(hosts, client)?

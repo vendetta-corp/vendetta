@@ -124,8 +124,9 @@ struct Hub {
     notified: u64,
     /// Agents' alerts, pending and recently fired, kept in memory only.
     alerts: crate::alerts::Alerts,
-    /// The desktop-wide keys each plugin's connection asks for, with its name.
-    shortcuts: std::collections::BTreeMap<u64, (String, Vec<muxscope_protocol::Shortcut>)>,
+    /// The actions for desktop-wide keys each plugin's connection offers, with
+    /// its name; the worker's own under [`OWN_ACTIONS`].
+    actions: std::collections::BTreeMap<u64, (String, Vec<muxscope_protocol::Action>)>,
 }
 
 impl Hub {
@@ -182,6 +183,14 @@ impl Server {
     /// Publish `tasks` events when this personal hub vault's tasks or inbox change.
     pub(crate) fn watch_tasks(&self, vault: PathBuf) {
         self.hub.lock().unwrap().vault = Some(vault);
+    }
+
+    /// The worker's own actions for desktop-wide keys, listed before any plugin's.
+    pub(crate) fn offer_actions(&self, actions: Vec<muxscope_protocol::Action>) {
+        let mut hub = self.hub.lock().unwrap();
+        hub.actions
+            .insert(OWN_ACTIONS, ("muxscope".into(), actions));
+        hub.publish(&Event::Actions);
     }
 
     /// Offer speech to text to supervised plugins through `transcribe`.
@@ -451,10 +460,8 @@ fn serve(
                     report_dictation(hub, supervision.plugin(peer_pid), connection, params)
                 }
                 "dictation_state" => Ok(dictation_state(hub)),
-                "set_shortcuts" => {
-                    set_shortcuts(hub, supervision.plugin(peer_pid), connection, params)
-                }
-                "shortcuts" => shortcuts(hub, supervision.plugin(peer_pid)),
+                "set_actions" => set_actions(hub, supervision.plugin(peer_pid), connection, params),
+                "actions" => Ok(actions(hub)),
                 "test_notification" => {
                     notify(
                         hub,
@@ -489,8 +496,8 @@ fn serve(
     }
     // A dictation outlives no plugin that reported it, nor do its keys.
     let mut hub = hub.lock().unwrap();
-    if hub.shortcuts.remove(&connection).is_some() {
-        hub.publish(&Event::Shortcuts);
+    if hub.actions.remove(&connection).is_some() {
+        hub.publish(&Event::Actions);
     }
     if hub
         .dictation
@@ -618,54 +625,53 @@ fn report_dictation(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ShortcutsRequest {
-    shortcuts: Vec<muxscope_protocol::Shortcut>,
+struct ActionsRequest {
+    actions: Vec<muxscope_protocol::Action>,
 }
 
-/// A supervised plugin's desktop-wide keys, replacing those it asked for
-/// before; its connection owns them until it ends.
-fn set_shortcuts(
+/// Where the worker's own actions live among the connections'.
+const OWN_ACTIONS: u64 = u64::MAX;
+
+/// A supervised plugin's actions for desktop-wide keys, replacing those it
+/// offered before; its connection owns them until it ends.
+fn set_actions(
     hub: &Mutex<Hub>,
     plugin: Option<String>,
     connection: u64,
     params: Value,
 ) -> Result<Value> {
-    let plugin = plugin.context("set_shortcuts is only available to supervised plugins")?;
-    let request: ShortcutsRequest = serde_json::from_value(params)?;
+    let plugin = plugin.context("set_actions is only available to supervised plugins")?;
+    let request: ActionsRequest = serde_json::from_value(params)?;
     ensure!(
-        request.shortcuts.len() <= muxscope_protocol::MAX_SHORTCUTS
-            && request
-                .shortcuts
-                .iter()
-                .all(muxscope_protocol::Shortcut::valid),
-        "Name each key as alt+s or super+shift+g, with a command to run"
+        request.actions.len() <= muxscope_protocol::MAX_ACTIONS
+            && request.actions.iter().all(muxscope_protocol::Action::valid),
+        "Name each action as namespace:action, with a command to run"
     );
     let mut hub = hub.lock().unwrap();
-    if request.shortcuts.is_empty() {
-        hub.shortcuts.remove(&connection);
+    if request.actions.is_empty() {
+        hub.actions.remove(&connection);
     } else {
-        hub.shortcuts
-            .insert(connection, (plugin, request.shortcuts));
+        hub.actions.insert(connection, (plugin, request.actions));
     }
-    hub.publish(&Event::Shortcuts);
+    hub.publish(&Event::Actions);
     Ok(json!({}))
 }
 
-/// Every plugin's desktop-wide keys, for the plugin that binds them.
-fn shortcuts(hub: &Mutex<Hub>, plugin: Option<String>) -> Result<Value> {
-    plugin.context("shortcuts is only available to supervised plugins")?;
+/// Every action offered, the worker's first, for the plugin that binds keys
+/// to them.
+fn actions(hub: &Mutex<Hub>) -> Value {
     let hub = hub.lock().unwrap();
-    let listed: Vec<Value> = hub
-        .shortcuts
-        .values()
-        .flat_map(|(plugin, keys)| {
-            keys.iter().map(move |shortcut| {
-                json!({"plugin": plugin, "key": shortcut.key, "run": shortcut.run,
-                    "description": shortcut.description})
+    let own = hub.actions.get(&OWN_ACTIONS).into_iter();
+    let listed: Vec<Value> = own
+        .chain(hub.actions.range(..OWN_ACTIONS).map(|(_, offered)| offered))
+        .flat_map(|(plugin, actions)| {
+            actions.iter().map(move |action| {
+                json!({"plugin": plugin, "name": action.name, "run": action.run,
+                    "description": action.description})
             })
         })
         .collect();
-    Ok(json!({"shortcuts": listed}))
+    json!({"actions": listed})
 }
 
 /// The latest dictation and how long ago it was reported.
@@ -1374,7 +1380,7 @@ mod tests {
     }
 
     #[test]
-    fn plugins_ask_for_desktop_keys_that_end_with_them() {
+    fn plugins_offer_actions_that_end_with_them() {
         let directory = crate::test_support::tempdir().unwrap();
         let supervision = Supervision::default();
         let server = Server::bind(
@@ -1384,45 +1390,51 @@ mod tests {
         )
         .unwrap();
         let connect = |name| Client::connect(server.path(), name).unwrap();
-        let keys = json!({"shortcuts": [{"key": "super+shift+ctrl+alt+g",
+        let offered = json!({"actions": [{"name": "dictation:toggle",
             "run": ["/bin/muxscope-dictation", "toggle"], "description": "Toggle dictation"}]});
-        // Only a plugin the worker started asks for keys or reads them.
+        // Only a plugin the worker started offers actions; anyone may read them.
         assert!(
             connect("dictation")
-                .call("set_shortcuts", keys.clone())
+                .call("set_actions", offered.clone())
                 .is_err()
         );
-        assert!(connect("shortcuts").call("shortcuts", json!({})).is_err());
+        server.offer_actions(vec![muxscope_protocol::Action {
+            name: "muxscope:chooser".into(),
+            run: vec!["/bin/muxscope".into(), "shortcut".into(), "chooser".into()],
+            description: "Muxscope: chooser".into(),
+        }]);
+        let binder = connect("shortcuts");
+        binder.subscribe(&[Topic::Actions]).unwrap();
         let pid = std::process::id();
         supervision.trust("dictation", pid, crate::codex::process_start(pid));
-        let binder = connect("shortcuts");
-        binder.subscribe(&[Topic::Shortcuts]).unwrap();
         let plugin = connect("dictation");
-        plugin.call("set_shortcuts", keys.clone()).unwrap();
+        plugin.call("set_actions", offered.clone()).unwrap();
         assert_eq!(
             binder.next_event(Duration::from_secs(5)).unwrap(),
-            Some(Event::Shortcuts)
+            Some(Event::Actions)
         );
-        let listed = binder.call("shortcuts", json!({})).unwrap();
-        assert_eq!(listed["shortcuts"][0]["plugin"], "dictation");
-        assert_eq!(listed["shortcuts"][0]["run"][1], "toggle");
+        let listed = binder.call("actions", json!({})).unwrap();
+        // The worker's own come first.
+        assert_eq!(listed["actions"][0]["name"], "muxscope:chooser");
+        assert_eq!(listed["actions"][0]["plugin"], "muxscope");
+        assert_eq!(listed["actions"][1]["plugin"], "dictation");
+        assert_eq!(listed["actions"][1]["run"][1], "toggle");
         for bad in [
-            json!({"shortcuts": [{"key": "Alt+S", "run": ["x"], "description": ""}]}),
-            json!({"shortcuts": [{"key": "alt+s", "run": [], "description": ""}]}),
-            json!({"shortcuts": [{"key": "alt+s", "run": ["x"], "description": "a\nb"}]}),
+            json!({"actions": [{"name": "toggle", "run": ["x"], "description": ""}]}),
+            json!({"actions": [{"name": "dictation:toggle", "run": [], "description": ""}]}),
+            json!({"actions": [{"name": "dictation:toggle", "run": ["x"], "description": "a\nb"}]}),
+            json!({"actions": [{"name": "dictation:toggle", "key": "alt+s", "run": ["x"], "description": ""}]}),
         ] {
-            assert!(plugin.call("set_shortcuts", bad).is_err());
+            assert!(plugin.call("set_actions", bad).is_err());
         }
-        // The keys end with the plugin that asked for them.
+        // A plugin's actions end with it; the worker's stay.
         drop(plugin);
         assert_eq!(
             binder.next_event(Duration::from_secs(5)).unwrap(),
-            Some(Event::Shortcuts)
+            Some(Event::Actions)
         );
-        assert_eq!(
-            binder.call("shortcuts", json!({})).unwrap(),
-            json!({"shortcuts": []})
-        );
+        let listed = binder.call("actions", json!({})).unwrap();
+        assert_eq!(listed["actions"].as_array().unwrap().len(), 1);
     }
 
     #[test]

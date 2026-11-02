@@ -68,6 +68,50 @@ fn load(path: Option<&Path>) -> Result<Config> {
     }
 }
 
+/// The actions this plugin offers for desktop-wide keys: Muxscope's, always
+/// in Kitty, whatever window has focus.
+fn actions(explicit: Option<PathBuf>) -> Result<Vec<muxscope_protocol::Action>> {
+    let (config, named) = muxscope_protocol::config_path(explicit);
+    let mut program = vec![
+        std::env::current_exe()?
+            .with_file_name("muxscope")
+            .to_string_lossy()
+            .into_owned(),
+    ];
+    if named {
+        program.extend(["--config".to_owned(), config.to_string_lossy().into_owned()]);
+    }
+    Ok([
+        ("chooser", "Muxscope chooser in Kitty"),
+        ("history", "Muxscope chooser on its history, in Kitty"),
+        ("overview", "Muxscope overview in Kitty"),
+        ("master", "Open the Master in Kitty"),
+        ("previous", "Previous agent, in Kitty"),
+        ("agents", "This project's Agents, in Kitty"),
+    ]
+    .into_iter()
+    .map(|(action, description)| muxscope_protocol::Action {
+        name: format!("kitty:{action}"),
+        run: program
+            .iter()
+            .cloned()
+            .chain(
+                [
+                    "shortcut",
+                    action,
+                    "--key",
+                    muxscope_protocol::KEY,
+                    "--host",
+                    host::KIND,
+                ]
+                .map(str::to_owned),
+            )
+            .collect(),
+        description: description.into(),
+    })
+    .collect())
+}
+
 /// Where the kitten lives: Kitty loads it from a file.
 fn write_kitten() -> Result<PathBuf> {
     let directory = muxscope_protocol::state_directory().join("kitty");
@@ -100,6 +144,10 @@ fn run() -> Result<()> {
     let socket = muxscope_host::rpc::serve(backend.clone())?;
     let client = Arc::new(muxscope_protocol::Client::from_env("host-kitty")?);
     client.call("report_health", serde_json::json!({"state": "running"}))?;
+    client.call(
+        "set_actions",
+        serde_json::json!({ "actions": actions(cli.config.clone())? }),
+    )?;
     let shortcuts = shortcuts::Shortcuts::new(backend.clone(), cli.config)?;
     std::thread::Builder::new()
         .name("shortcuts".into())

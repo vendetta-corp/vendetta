@@ -356,6 +356,25 @@ def desktop_key(kitty, env, socket, config):
     wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'The chooser did not close')
     print('PASS a desktop-wide key in a Kitty window opens the chooser there, as its own key would')
 
+    # The worker offers Muxscope's actions, and the Kitty host its own, by name.
+    control = owned_worker.Control(env, 'kitty-host-test')
+    offered = wait_for(lambda: {action['name']: action for action in control.call('actions')['actions']}
+                       if any(action['name'] == 'kitty:chooser' for action in control.call('actions')['actions'])
+                       else None, 'The Kitty host offered no actions')
+    control.close()
+    assert offered['muxscope:chooser']['plugin'] == 'muxscope', offered
+    assert offered['kitty:agents']['plugin'] == 'host-kitty', offered
+    run = [word.replace('{key}', 'alt+s') for word in offered['kitty:chooser']['run']]
+    assert run[-2:] == ['--host', 'kitty'], run
+    before = {w['id'] for w in kitty.windows()}
+    subprocess.run([*run, '--window', str(kitty.pid)], env=env, check=True, timeout=30)
+    overlay = wait_for(lambda: next((w['id'] for w in kitty.windows() if w['id'] not in before
+                                     and w['user_vars'].get('muxscope_chooser')), None),
+                       'kitty:chooser did not open the chooser in Kitty')
+    kitty.run('send-text', '--match', f'id:{overlay}', 'q')
+    wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'The chooser did not close')
+    print('PASS the worker and the Kitty host offer their actions, and kitty:chooser opens in Kitty')
+
 
 def with_tmux(kitty, env, socket, config, temp):
     tmux = ['tmux', '-S', socket, '-f', '/dev/null']
