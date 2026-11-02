@@ -36,13 +36,14 @@ const groups = [
 const topics: Record<string, J> = {
   master: { id: "master", title: "Master", state: "idle", master: true, read: "0", created_ms: now - 600 * minute },
   // Running, with a tool call in flight: live state that never shows in its messages.
-  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
-  t2: { id: "t2", title: "Fix the HUD resize", state: "question", group: "g-mux", master: false, read: "0", created_ms: now - 200 * minute },
+  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managed_by: "t2", read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
+  // A manager: Web client parity and Resumed audit are its team.
+  t2: { id: "t2", title: "Fix the HUD resize", state: "question", group: "g-mux", master: false, manager: true, read: "0", created_ms: now - 200 * minute },
   t3: { id: "t3", title: "Release notes", state: "approval", group: "g-mux", master: false, read: "0", created_ms: now - 300 * minute },
   t4: { id: "t4", title: "Checkout copy", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 400 * minute },
   t5: { id: "t5", title: "Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
   // A long conversation being resumed: its provider has reported nothing yet.
-  t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, read: "0", created_ms: now - 1 * minute },
+  t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, managed_by: "t2", read: "0", created_ms: now - 1 * minute },
   // Two pages pinned, the training log last; its fixtures follow the others'.
   t7: { id: "t7", title: "Training coach", state: "idle", group: "g-coach", master: false, read: "0", created_ms: now - 60 * minute },
   // Ended, after starting Release notes: on the canvas so that chain is whole.
@@ -386,9 +387,9 @@ let schedules: J[] = [
 ];
 let schedulerRunning = true;
 
-/** Test hooks: how long a request waits before it is handled, by "<type>.<action>" or "<type>"; "launch", how long a started or resumed agent takes to appear; and "narration", how far apart narration pieces come. */
+/** Test hooks: how long a request waits before it is handled, by "<type>.<action>" or "<type>"; "launch", how long a started or resumed agent takes to appear; "brief", how long a new manager takes its brief; and "narration", how far apart narration pieces come. */
 const delays: Record<string, number> = {};
-/** Test hook: requests refused with this message, by "<type>.<action>"; "narrate" fails after `after` pieces. */
+/** Test hook: requests refused with this message, by "<type>.<action>"; "narrate" fails after `after` pieces; "brief" and "notice" leave a new manager without its brief, or a manager untold of its team's change, for this reason. */
 const failures: Record<string, { message: string; after: number }> = {};
 /** Conversations resumed into new chats, by chat. */
 const resumed: Record<string, string> = {};
@@ -1132,9 +1133,15 @@ function screens(list: J[]): J {
 
 const sockets = new Set<any>();
 
+/** A chat as the server sends it: `manager` always, `managed_by` only while that manager has a chat. */
+function wireTopic(t: J): J {
+  const { managed_by, ...rest } = t;
+  return { ...rest, manager: t.manager === true, ...(managed_by && topics[managed_by] ? { managed_by } : {}) };
+}
+
 function emit(frame: J) {
   seq += 1;
-  const text = JSON.stringify({ ...frame, seq });
+  const text = JSON.stringify({ ...(frame.type === "topic" ? { ...frame, topic: wireTopic(frame.topic) } : frame), seq });
   log.push({ seq, frame: text });
   if (log.length > 500) log.shift();
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
@@ -1149,7 +1156,7 @@ function snapshot(known: Set<string> = new Set()): J {
     epoch,
     seq,
     groups,
-    topics: Object.values(topics),
+    topics: Object.values(topics).map(wireTopic),
     messages: messages.filter((m) => !(m.history && m.same?.length && m.same.every((key: string) => known.has(key)))),
     root_read: "0",
     queues: Object.entries(queues).map(([topic, q]) => ({ topic, ...q })),
@@ -1260,6 +1267,50 @@ function withReferences(text: string, mentions: J[]): string {
   });
   return lines.length ? `${text}\n\nMuxscope references:\n${lines.join("\n")}` : text;
 }
+
+// MARK: Teams, as the worker keeps them: on each chat, `manager` and `managed_by`.
+
+/** Why the worker refuses this team change, nothing changed; none when it goes ahead. */
+function teamRefusal(manager: J | undefined, members: J[]): string | undefined {
+  if (manager?.master) return "The Master never manages a team";
+  if (manager?.managed_by && topics[manager.managed_by]) return "A member of a team cannot manage one; release it from its manager first";
+  for (const member of members) {
+    if (member.master) return "The Master is never in a team";
+    if (manager && member.id === manager.id) return "An agent cannot manage itself";
+    if (member.manager) return "A manager cannot join another team; release its own members first";
+  }
+  return undefined;
+}
+
+/** The chats these topic IDs name, or none when one names no chat. */
+function chatsOf(ids: unknown): J[] | undefined {
+  if (!Array.isArray(ids)) return undefined;
+  const found = ids.map((id) => topics[id]);
+  return found.every(Boolean) ? found : undefined;
+}
+
+/** Makes `manager` one and moves `members` into its team; each chat that changed is sent again. */
+function join(manager: J, members: J[]): J[] {
+  if (!manager.manager) {
+    manager.manager = true;
+    emit({ type: "topic", topic: manager });
+  }
+  const joined = members.filter((m) => m.managed_by !== manager.id);
+  for (const member of joined) {
+    member.managed_by = manager.id;
+    emit({ type: "topic", topic: member });
+  }
+  return joined;
+}
+
+/** What the worker tells a manager whose team changed, unless a notice is set to fail. */
+function notice(manager: J, text: string): J {
+  if (failures.notice) return { notified: false, notice_error: failures.notice.message };
+  emit({ type: "message", message: add({ topic: manager.id, from: "owner", ts: Date.now(), text, format: "plain", outcome: "accepted" }) });
+  return { notified: true };
+}
+
+const conversationKey = (t: J) => resumed[t.id] ?? `k-${t.id}`;
 
 function handle(ws: any, frame: J) {
   switch (frame.type) {
@@ -1659,19 +1710,81 @@ function handle(ws: any, frame: J) {
           return ok(screens(list));
         }
         case "create": {
-          const project = frame.args?.project ?? "project";
+          const args = frame.args ?? {};
+          const managing = args.manager === true;
+          if (!managing && (args.members !== undefined || args.task !== undefined)) return fail("members and task need manager");
+          const team = managing ? chatsOf(args.members ?? []) : [];
+          if (!team) return fail("A chosen chat has no agent conversation");
+          const refused = teamRefusal(undefined, team);
+          if (refused) return fail(refused);
+          const project = args.project ?? "project";
           const g = groups.find((x) => x.name === project) ?? { id: "g-" + newId(), name: project };
           if (!groups.includes(g)) {
             groups.push(g);
             emit({ type: "group", group: g });
           }
           const topicId = "t" + newId();
+          const receipt = { target: "%99", server_key: "srv", launch_token: "tok", conversation_key: `k-${topicId}` };
+          const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
           later(() => {
-            topics[topicId] = { id: topicId, title: `New ${frame.args?.provider ?? "agent"}`, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
+            topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
             emit({ type: "topic", topic: topics[topicId] });
-            later(() => topics[topicId] && setState(topicId, "idle"), 1500);
+            if (!managing) return later(() => topics[topicId] && setState(topicId, "idle"), 1500);
+            // A manager's team is recorded at launch; Muxscope answers once it has taken its brief.
+            join(topics[topicId], team.filter((m) => topics[m.id]));
+            later(() => {
+              if (!topics[topicId]) return;
+              setState(topicId, "idle");
+              if (failures.brief) return ok({ ...receipt, briefed: false, brief_error: failures.brief.message });
+              const names = team.map((m) => m.title).join(", ") || "none yet";
+              const brief = `You manage agents in ${project}. Your team: ${names}.${typeof args.task === "string" && args.task.trim() ? `\n\nThe owner asks:\n${args.task.trim()}` : ""}`;
+              emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: brief, format: "plain", outcome: "accepted" }) });
+              ok({ ...receipt, briefed: true });
+            }, delays.brief ?? 800);
           }, delays.launch ?? 1200);
-          return ok({ target: "%99", server_key: "srv", launch_token: "tok" });
+          return managing ? undefined : ok(receipt);
+        }
+        case "assign": {
+          const manager = topics[frame.args?.manager];
+          const members = chatsOf(frame.args?.members);
+          if (!manager || !members?.length) return fail("A chosen chat has no agent conversation");
+          const refused = teamRefusal(manager, members);
+          if (refused) return fail(refused);
+          const joined = join(manager, members);
+          const told = joined.length ? notice(manager, `These agents joined your team: ${joined.map((m) => m.title).join(", ")}.`) : { notified: true };
+          return ok({ manager: conversationKey(manager), members: joined.map(conversationKey), ...told });
+        }
+        case "release": {
+          const chosen = chatsOf(frame.args?.topics);
+          if (!chosen?.length) return fail("A chosen chat has no agent conversation");
+          const released: string[] = [];
+          const dismissed: string[] = [];
+          const told = new Map<string, string[]>();
+          for (const t of chosen) {
+            if (t.manager) {
+              for (const member of Object.values(topics).filter((m) => m.managed_by === t.id)) {
+                delete member.managed_by;
+                emit({ type: "topic", topic: member });
+                released.push(conversationKey(member));
+              }
+              t.manager = false;
+              emit({ type: "topic", topic: t });
+              dismissed.push(conversationKey(t));
+              told.set(t.id, []);
+            } else if (t.managed_by && topics[t.managed_by]) {
+              const manager = t.managed_by;
+              delete t.managed_by;
+              emit({ type: "topic", topic: t });
+              released.push(conversationKey(t));
+              told.set(manager, [...(told.get(manager) ?? []), t.title]);
+            }
+          }
+          let result: J = { notified: true };
+          for (const [manager, left] of told) {
+            const one = notice(topics[manager], left.length ? `These agents left your team: ${left.join(", ")}.` : "You no longer manage a team.");
+            if (!one.notified) result = one;
+          }
+          return ok({ released, dismissed, ...result });
         }
         case "resume": {
           const entry = historyEntries().find((e) => e.id === frame.args?.id);
@@ -1726,9 +1839,14 @@ if (process.env.MOCK_DEMO) {
   agent("t5", "Upgrade to React 19", "running", "g-web", [{ name: "Edit", detail: "src/routes/checkout.tsx" }]);
   agent("t6", "Postgres 17 upgrade", "running", "g-infra", [{ name: "Bash", detail: "pg_upgrade --check" }]);
   agent("t7", "Nightly dependency audit", "idle", "g-infra");
-  Object.assign(providers, { master: "claude", t1: "claude", t2: "omp", t4: "codex", t3: "claude", t5: "codex", t6: "omp", t7: "claude" });
+  // A manager with its team: rate limiting and the PR review answer to it.
+  agent("t8", "API release lead", "running", "g-api", [{ name: "Bash", detail: "muxscope agent team" }]);
+  topics.t8.manager = true;
+  topics.t2.managed_by = "t8";
+  topics.t4.managed_by = "t8";
+  Object.assign(providers, { master: "claude", t1: "claude", t2: "omp", t4: "codex", t3: "claude", t5: "codex", t6: "omp", t7: "claude", t8: "claude" });
   for (const k of Object.keys(parents)) delete parents[k];
-  Object.assign(parents, { "k-t1": "k-master", "k-t3": "k-master", "k-t6": "k-master", "k-t2": "k-t1", "k-t4": "k-t1", "k-t5": "k-t3", "k-t7": "note:nightly-audit:infra" });
+  Object.assign(parents, { "k-t1": "k-master", "k-t3": "k-master", "k-t6": "k-master", "k-t8": "k-master", "k-t2": "k-t1", "k-t4": "k-t1", "k-t5": "k-t3", "k-t7": "note:nightly-audit:infra" });
   chatless.length = 0;
   outsideTmux.clear();
   for (const k of Object.keys(endedPeeks)) delete endedPeeks[k];
@@ -1823,6 +1941,20 @@ if (process.env.MOCK_DEMO) {
       ["Compatibility check", "active"],
       ["Rehearse the upgrade", "pending"],
       ["Write the runbook", "pending"],
+    ]),
+  });
+
+  said("t8", 26, "owner", "You manage agents in atlas-api. Your team: Add rate limiting, Review open PRs.\n\nThe owner asks:\nGet 2.4 ready to ship by Friday.");
+  add({
+    topic: "t8",
+    from: "agent",
+    ts: now - 3 * minute,
+    format: "progress",
+    text: "Rate limiting is waiting on your call about the backend; the PR review is done. Checking which reviewed PRs block the release.\n\n⏺ Bash(muxscope agent team)",
+    plan: plan([
+      ["Read the team's progress", "done"],
+      ["Sort out what blocks 2.4", "active"],
+      ["Report to the owner", "pending"],
     ]),
   });
 

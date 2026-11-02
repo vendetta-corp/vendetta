@@ -1,12 +1,13 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquarePen, SquareTerminal, StopCircle, Trash2, X } from "lucide-react";
+import { AudioLines, CalendarClock, Check, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
 import { type DeletionPlan, type HistoryEntry, type Launch, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
 import { countIn } from "../kit/tasks";
+import { between, count, inTeams, managerChoices, teamSize } from "../kit/teams";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
@@ -87,6 +88,39 @@ export const renameConfirmation = (topic: string): Confirmation => ({
   onConfirm: (name) => store.renameAgent(topic, name),
 });
 
+/** Ends a manager's team; its members keep running on their own. */
+export const stopManagingConfirmation = (topic: Topic): Confirmation => {
+  const name = chat.displayName(store.state, topic.id);
+  const size = teamSize(store.state, topic.id);
+  return {
+    title: `Dissolve ${name}’s team?`,
+    message: `${size ? `${count(size, "agent")} leave the team and keep running on their own.` : "Its team is empty."} ${name} is told.`,
+    confirm: "Stop Managing",
+    onConfirm: () => void store.releaseAgents([topic.id]),
+  };
+};
+
+/** Takes the chosen members out of their teams, and dissolves the teams of the chosen managers once confirmed. */
+function removeFromManager(chosen: string[], onConfirm: (c: Confirmation) => void) {
+  const { members, managers } = inTeams(store.state, chosen);
+  const topics = [...new Set([...members, ...managers].map((t) => t.id))];
+  const release = async () => {
+    if ((await store.releaseAgents(topics)).kind === "done") store.endSelecting();
+  };
+  if (!managers.length) return void release();
+  const name = (id: string) => chat.displayName(store.state, id);
+  onConfirm({
+    title: managers.length === 1 ? `Dissolve ${name(managers[0].id)}’s team?` : `Dissolve ${managers.length} teams?`,
+    items: [
+      ...managers.map((m) => `${name(m.id)}: ${count(teamSize(store.state, m.id), "agent")}`),
+      ...members.filter((m) => !managers.some((x) => x.id === m.managedBy)).map((m) => `${name(m.id)} leaves ${name(m.managedBy ?? "")}`),
+    ],
+    message: "Their agents keep running on their own. Each manager is told.",
+    confirm: "Remove from Manager",
+    onConfirm: () => void release(),
+  });
+}
+
 export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   title: `Resume ${entry.title}?`,
   message: `Restores the conversation in a new pane of ${entry.project || "its project"}'s Agents window.`,
@@ -114,7 +148,7 @@ export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionP
  */
 export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void, { interrupt = false, open }: { interrupt?: boolean; open?: () => void } = {}) {
   const pinned = useApp((s) => s.pins.chats.includes(topic.id));
-  const count = useApp((s) => chat.unread(s.state, topic.id));
+  const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   const stopping = useApp((s) => s.stopping.has(topic.id));
   const interrupting = useApp((s) => s.interrupting.has(topic.id));
   const menu = useMenu();
@@ -152,13 +186,17 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) };
       case "picture":
         return { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) };
+      case "removeFromManager":
+        return { label: "Remove from Manager", icon: <UserRoundMinus size={15} />, onSelect: () => void store.releaseAgents([topic.id]) };
+      case "stopManaging":
+        return { label: "Stop Managing", icon: <UsersRound size={15} />, onSelect: () => onConfirm(stopManagingConfirmation(topic)) };
       case "stop":
         return { label: "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
       case "delete":
         return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) };
     }
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: count > 0, master: topic.master, live: topic.state !== "exited" }).map((action) => (action === RULE ? separator : item(action)));
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager }).map((action) => (action === RULE ? separator : item(action)));
   return {
     onContextMenu: menu.fromContext,
     /** Opens the menu on a press held on the row. */
@@ -188,6 +226,20 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
 
 export type ChatActions = ReturnType<typeof useChatActions>;
 
+/** A manager's mark beside its name, with its team's size. */
+function ManagerMark({ topic }: { topic: string }) {
+  const size = useApp((s) => teamSize(s.state, topic));
+  const label = `Manager of ${count(size, "agent")}`;
+  return (
+    <span className="row__manager" role="img" aria-label={label} title={label}>
+      <UsersRound size={12} aria-hidden />
+      <span className="num" aria-hidden>
+        {size}
+      </span>
+    </span>
+  );
+}
+
 export const TopicRow = memo(function TopicRow({
   topic,
   title,
@@ -195,6 +247,8 @@ export const TopicRow = memo(function TopicRow({
   selected,
   onConfirm,
   query,
+  depth = 0,
+  onPick,
 }: {
   topic: Topic;
   title: string;
@@ -202,43 +256,80 @@ export const TopicRow = memo(function TopicRow({
   selected: boolean;
   onConfirm: (c: Confirmation) => void;
   query: string;
+  /** 1 beneath its manager. */
+  depth?: 0 | 1;
+  /** Chooses the row while the list selects agents; without it, the row is never chosen. */
+  onPick?: (topic: string, event: React.MouseEvent) => void;
 }) {
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const count = useApp((s) => chat.unread(s.state, topic.id));
   const draft = useApp((s) => s.drafts[topic.id]);
   const busy = useApp((s) => (s.stopping.has(topic.id) ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
+  const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
+  const checked = useApp((s) => !!s.selection?.includes(topic.id));
   const actions = useChatActions(topic, title, onConfirm);
   const subtitle = needsAttention(topic.state) || draft ? undefined : latest && topic.state !== "starting" ? preview(latest) : stateLabel[topic.state];
-  return (
-    <div className={cx("row", selected && "is-selected", count > 0 && "is-unread", topic.master && "row--master")} onContextMenu={actions.onContextMenu} onPointerDown={actions.onPointerDown}>
-      <a className="row__link" href={`#/topic/${encodeURIComponent(topic.id)}`} aria-current={selected ? "page" : undefined}>
-        <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} />
-        <span className="row__body">
-          <span className="row__top">
-            <span className="row__title">{highlight(title, query)}</span>
-            {busy && <Spinner size={12} label={busy} className="row__busy" />}
-            {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
-            {latest && <span className="row__time num">{relative(latest.ts)}</span>}
-          </span>
-          <span className="row__bottom">
-            {needsAttention(topic.state) ? (
-              <span className={cx("chip", topic.state === "approval" ? "chip--alarm" : "chip--ask")}>
-                <StateDot state={topic.state} size={7} />
-                {stateLabel[topic.state]}
-              </span>
-            ) : draft ? (
-              <span className="row__subtitle">
-                <span className="row__draft">Draft:</span> {draft}
-              </span>
-            ) : (
-              <span className="row__subtitle">{subtitle}</span>
-            )}
-            <UnreadBadge count={count} />
-          </span>
+  const body = (
+    <>
+      {selecting && (
+        <span className={cx("check", checked && "is-on")} aria-hidden>
+          {checked && <Check size={12} strokeWidth={2.5} />}
         </span>
-      </a>
-      {actions.voice("row__voice")}
-      {actions.more("row__more")}
+      )}
+      <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} />
+      <span className="row__body">
+        <span className="row__top">
+          {topic.manager && !topic.master && <ManagerMark topic={topic.id} />}
+          <span className="row__title">{highlight(title, query)}</span>
+            {busy && <Spinner size={12} label={busy} className="row__busy" />}
+          {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
+          {latest && <span className="row__time num">{relative(latest.ts)}</span>}
+        </span>
+        <span className="row__bottom">
+          {needsAttention(topic.state) ? (
+            <span className={cx("chip", topic.state === "approval" ? "chip--alarm" : "chip--ask")}>
+              <StateDot state={topic.state} size={7} />
+              {stateLabel[topic.state]}
+            </span>
+          ) : draft ? (
+            <span className="row__subtitle">
+              <span className="row__draft">Draft:</span> {draft}
+            </span>
+          ) : (
+            <span className="row__subtitle">{subtitle}</span>
+          )}
+          <UnreadBadge count={count} />
+        </span>
+      </span>
+    </>
+  );
+  return (
+    <div
+      // While choosing, only the chosen rows stand out.
+      className={cx("row", selected && !selecting && "is-selected", count > 0 && "is-unread", topic.master && "row--master", depth === 1 && "row--member", checked && selecting && "is-checked")}
+      onContextMenu={selecting ? undefined : actions.onContextMenu}
+      onPointerDown={selecting ? undefined : actions.onPointerDown}
+    >
+      {selecting ? (
+        <button
+          type="button"
+          className="row__link"
+          role="checkbox"
+          aria-checked={checked}
+          aria-label={`Select ${title}`}
+          // Shift chooses a range, never the text between.
+          onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+          onClick={(e) => onPick?.(topic.id, e)}
+        >
+          {body}
+        </button>
+      ) : (
+        <a className="row__link" href={`#/topic/${encodeURIComponent(topic.id)}`} aria-current={selected ? "page" : undefined}>
+          {body}
+        </a>
+      )}
+      {!selecting && actions.voice("row__voice")}
+      {!selecting && actions.more("row__more")}
       {actions.layers}
     </div>
   );
@@ -246,7 +337,8 @@ export const TopicRow = memo(function TopicRow({
 
 /** An agent started from here, until its chat appears. */
 export function LaunchRow({ launch }: { launch: Launch }) {
-  const title = `New ${launch.provider ? (PROVIDER_NAMES[launch.provider] ?? launch.provider) : "agent"}`;
+  const provider = launch.provider ? (PROVIDER_NAMES[launch.provider] ?? launch.provider) : undefined;
+  const title = launch.manager ? `New ${provider ? `${provider} manager` : "manager"}` : `New ${provider ?? "agent"}`;
   return (
     <div className="row row--launch" aria-busy="true">
       <span className="row__link">
@@ -424,6 +516,17 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
     if (searching && !s.history && s.isOnline) store.refreshHistory();
   }, [searching, s]);
   const empty = !tree.master && !tree.sections.length && !query;
+  const folded = (section: chat.TreeSection) => !query && s.collapsedProjects.includes(section.title);
+  const limitOf = (section: chat.TreeSection) => (searching || s.projectLimit <= 0 ? section.rows.length : s.projectLimit);
+  /** The agents' rows as listed, for choosing a range of them. */
+  const order = useRef<string[]>([]);
+  order.current = titles ? tree.sections.flatMap((section) => (folded(section) ? [] : section.rows.slice(0, limitOf(section)).map((row) => row.topic.id))) : [];
+  const anchor = useRef<string>(undefined);
+  const pick = useCallback((topic: string, event: React.MouseEvent) => {
+    if (event.shiftKey && anchor.current) return store.select(between(order.current, anchor.current, topic), true);
+    store.select([topic], !store.selection?.includes(topic));
+    anchor.current = topic;
+  }, []);
   return (
     <div className="list">
       {hits.length > 0 && (
@@ -445,19 +548,29 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
       )}
       {titles &&
         tree.sections.map((section) => {
-          const folded = !query && s.collapsedProjects.includes(section.title);
-          const limit = searching || s.projectLimit <= 0 ? section.topics.length : s.projectLimit;
+          const hidden = folded(section);
+          const limit = limitOf(section);
           return (
             <section key={section.id} className="group" aria-label={section.title}>
-              <ProjectHeader section={section} collapsed={folded} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
-              {!folded && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
-              {!folded &&
-                section.topics
+              <ProjectHeader section={section} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
+              {!hidden && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
+              {!hidden &&
+                section.rows
                   .slice(0, limit)
-                  .map((topic) => (
-                    <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={s.pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={onConfirm} query={query} />
+                  .map(({ topic, depth }) => (
+                    <TopicRow
+                      key={topic.id}
+                      topic={topic}
+                      title={topic.title}
+                      pinned={s.pins.chats.includes(topic.id)}
+                      selected={selected === topic.id}
+                      onConfirm={onConfirm}
+                      query={query}
+                      depth={depth}
+                      onPick={pick}
+                    />
                   ))}
-              {!folded && section.topics.length > limit && (
+              {!hidden && section.topics.length > limit && (
                 <a className="see-all" href={`#/${routePath({ kind: "project", project: section.title })}`}>
                   <Layers size={15} aria-hidden /> See all {section.topics.length} agents
                 </a>
@@ -508,27 +621,91 @@ function snippet(text: string, query: string): string {
   return "…" + flat.slice(at - 30, at + 110);
 }
 
-/** Starts an agent in any project, including ones without agents right now. */
-export function NewAgentDialog({ project, onClose }: { project?: string; onClose: () => void }) {
+type AgentKind = "agent" | "manager";
+
+/** Live agents in each project, wherever the list shows them. */
+function liveIn(state: chat.ChatState): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const topic of Object.values(state.topics)) {
+    if (topic.master || topic.state === "exited") continue;
+    const name = (topic.group && state.groups[topic.group]?.name) || "Other";
+    map.set(name, (map.get(name) ?? 0) + 1);
+  }
+  return map;
+}
+
+/**
+ * Starts an agent in any project, including ones without agents right now, or a
+ * manager: with a team of chosen chats, and the owner's request for it. An agent
+ * starts when its project is picked; a manager once the owner says so, so its
+ * request can be written first.
+ */
+export function NewAgentDialog({ project, members: chosen, manager = false, onClose }: { project?: string; members?: string[]; manager?: boolean; onClose: () => void }) {
   const projects = useApp((s) => s.projects);
   const projectsError = useApp((s) => s.projectsError);
   const projectsLoading = useApp((s) => s.projectsLoading);
   const live = useApp((s) => s.state);
+  const [members, setMembers] = useState<string[]>(() => chosen ?? []);
+  const [kind, setKind] = useState<AgentKind>(manager || members.length ? "manager" : "agent");
+  // A team's manager starts where its first agent runs, unless a project was named.
   const [query, setQuery] = useState(project ?? "");
+  const [place, setPlace] = useState<string | undefined>(() => {
+    const first = chosen?.map((id) => live.topics[id]).find(Boolean);
+    return project ?? ((first?.group && live.groups[first.group]?.name) || undefined);
+  });
+  const [request, setRequest] = useState("");
   const [provider, setProvider] = useState<string>(() => readLocal("newAgentProvider", ""));
   const [starting, setStarting] = useState<string | null>(null);
   useEffect(() => {
     store.refreshProjects();
   }, []);
-  const counts = useMemo(() => {
-    const map = new Map<string, number>();
-    // Live agents only: exited chats are not.
-    for (const section of chat.tree(live, "", false).sections) map.set(section.title, section.topics.length);
-    return map;
-  }, [live]);
+  const counts = useMemo(() => liveIn(live), [live]);
   const shown = (projects ?? []).filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const managing = kind === "manager";
+  const chosenProject = projects?.find((p) => p.name === place);
+  const start = async (p: { name: string; cwd: string }) => {
+    setStarting(p.name);
+    const outcome = managing
+      ? await store.createAgent({ project: p.name, cwd: p.cwd, provider: provider || undefined, manager: true, members, task: request })
+      : await store.createAgent({ project: p.name, cwd: p.cwd, provider: provider || undefined });
+    setStarting(null);
+    if (outcome.kind === "failed") return;
+    // Whatever was chosen for its team is in it now, or the owner checks the list.
+    if (managing && chosen) store.endSelecting();
+    if (outcome.kind === "done") onClose();
+  };
   return (
-    <Dialog title="New agent" onClose={onClose}>
+    <Dialog
+      title={managing ? "New manager" : "New agent"}
+      onClose={onClose}
+      footer={
+        managing && (
+          <>
+            {starting !== null && <span className="muted small dialog__note">It reads its brief before Muxscope answers.</span>}
+            <Button onClick={onClose}>{starting !== null ? "Close" : "Cancel"}</Button>
+            <Button variant="primary" busy={starting !== null} disabled={!chosenProject} onClick={() => chosenProject && start(chosenProject)}>
+              Start manager
+            </Button>
+          </>
+        )
+      }
+    >
+      {!members.length && (
+        <div className="field">
+          <span className="field__label" aria-hidden>
+            Type
+          </span>
+          <Segmented
+            label="Type"
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: "agent", label: "Agent" },
+              { value: "manager", label: "Manager", title: "An agent that runs a team of agents in a project" },
+            ]}
+          />
+        </div>
+      )}
       <label className="field">
         <span className="field__label">Provider</span>
         <Segmented
@@ -541,14 +718,56 @@ export function NewAgentDialog({ project, onClose }: { project?: string; onClose
           options={["", ...LAUNCHABLE_PROVIDERS].map((p) => ({ value: p, label: PROVIDER_NAMES[p] ?? p }))}
         />
       </label>
+      {managing && (
+        <div className="field">
+          <span className="field__label">Team</span>
+          {members.length ? (
+            <ul className="team-list" aria-label="Team">
+              {members.map((id) => {
+                const topic = live.topics[id];
+                const name = chat.displayName(live, id);
+                const where = topic?.group ? live.groups[topic.group]?.name : undefined;
+                return (
+                  <li key={id} className="team-list__item">
+                    <Avatar name={name} state={topic?.state} avatar={topic?.avatar} size={22} />
+                    <span className="team-list__name">{name}</span>
+                    {where && <span className="team-list__project mono muted">{where}</span>}
+                    <Button variant="ghost" size="sm" label={`Remove ${name}`} icon={<X size={14} />} disabled={starting !== null} onClick={() => setMembers(members.filter((m) => m !== id))} />
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="muted small">No agents yet. It can start its own, or take some with Add to Manager.</p>
+          )}
+        </div>
+      )}
+      {managing && (
+        <label className="field">
+          <span className="field__label">Request</span>
+          <textarea
+            value={request}
+            onChange={(e) => setRequest(e.target.value)}
+            rows={4}
+            placeholder="What the team should get done (optional)"
+            disabled={starting !== null}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && chosenProject && starting === null) {
+                e.preventDefault();
+                void start(chosenProject);
+              }
+            }}
+          />
+        </label>
+      )}
       <label className="field">
         <span className="field__label">Project</span>
         <span className="search">
           <Search size={15} aria-hidden />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a project" aria-label="Find a project" autoFocus />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a project" aria-label="Find a project" autoFocus={!managing} />
         </span>
       </label>
-      <div className="project-picker" role="list">
+      <div className="project-picker" role={managing ? "radiogroup" : "list"} aria-label="Projects">
         {!projects &&
           (projectsError && !projectsLoading ? (
             <Empty title="Projects unavailable" action={<Button onClick={() => store.refreshProjects()}>Try again</Button>}>
@@ -563,27 +782,79 @@ export function NewAgentDialog({ project, onClose }: { project?: string; onClose
         {shown.map((p) => (
           <button
             type="button"
-            role="listitem"
+            role={managing ? "radio" : "listitem"}
+            aria-checked={managing ? place === p.name : undefined}
             key={p.name}
-            className="project-option"
+            className={cx("project-option", managing && place === p.name && "is-chosen")}
             disabled={starting !== null}
-            onClick={async () => {
-              setStarting(p.name);
-              const outcome = await store.createAgent({ project: p.name, cwd: p.cwd, provider: provider || undefined });
-              setStarting(null);
-              if (outcome.kind === "done") onClose();
-            }}
+            onClick={() => (managing ? setPlace(p.name) : void start(p))}
           >
             <Folder size={18} aria-hidden />
             <span className="project-option__text">
               <span>{p.name}</span>
               <span className="mono muted">{p.cwd.replace(/^\/home\/[^/]+/, "~")}</span>
             </span>
-            {starting === p.name ? <Spinner label={`Starting an agent in ${p.name}`} /> : counts.get(p.name) ? <span className="muted small num">{counts.get(p.name)} live</span> : null}
+            {!managing && starting === p.name ? (
+              <Spinner label={`Starting an agent in ${p.name}`} />
+            ) : managing && place === p.name ? (
+              <Check size={16} className="project-option__check" aria-hidden />
+            ) : counts.get(p.name) ? (
+              <span className="muted small num">{counts.get(p.name)} live</span>
+            ) : null}
           </button>
         ))}
       </div>
-      <p className="muted small">New agents open in the project’s Agents window. Approvals still need you at the terminal.</p>
+      <p className="muted small">
+        {managing ? "Managers open in the project’s Agents window and run their team from there." : "New agents open in the project’s Agents window."} Approvals still need you at the terminal.
+      </p>
+    </Dialog>
+  );
+}
+
+/** Puts the chosen agents in the team of an agent the owner picks: never the Master, a member of a team, or one of them. */
+export function AddToManagerDialog({ members, onClose }: { members: string[]; onClose: () => void }) {
+  const state = useApp((s) => s.state);
+  const [query, setQuery] = useState("");
+  const [adding, setAdding] = useState<string | null>(null);
+  const choices = useMemo(() => managerChoices(state, members), [state, members]);
+  const q = query.trim().toLowerCase();
+  const shown = choices.filter((t) => !q || t.title.toLowerCase().includes(q) || (t.group && state.groups[t.group]?.name.toLowerCase().includes(q)));
+  const names = members.map((id) => chat.displayName(state, id));
+  const add = async (manager: string) => {
+    setAdding(manager);
+    const outcome = await store.assignAgents(manager, members);
+    setAdding(null);
+    if (outcome.kind === "failed") return;
+    store.endSelecting();
+    onClose();
+  };
+  return (
+    <Dialog title="Add to Manager" onClose={onClose}>
+      <p className="muted small">Choose who manages {names.length <= 3 ? names.join(", ") : count(names.length, "agent")}. Muxscope tells it about them.</p>
+      <span className="search">
+        <Search size={15} aria-hidden />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an agent" aria-label="Find an agent" autoFocus />
+      </span>
+      <div className="project-picker" role="list" aria-label="Agents">
+        {!shown.length && <p className="muted">{choices.length ? "No agent matches." : "No agent can take them: members of a team never manage one."}</p>}
+        {shown.map((topic) => {
+          const where = topic.group ? state.groups[topic.group]?.name : undefined;
+          const size = teamSize(state, topic.id);
+          return (
+            <button type="button" role="listitem" key={topic.id} className="project-option" disabled={adding !== null} onClick={() => void add(topic.id)}>
+              <Avatar name={topic.title} state={topic.state} avatar={topic.avatar} size={28} />
+              <span className="project-option__text">
+                <span>{topic.title}</span>
+                <span className="mono muted">
+                  {where ?? "Other"}
+                  {topic.manager && ` · manages ${count(size, "agent")}`}
+                </span>
+              </span>
+              {adding === topic.id ? <Spinner label={`Adding to ${topic.title}`} /> : topic.manager ? <UsersRound size={16} aria-label="Manager" /> : null}
+            </button>
+          );
+        })}
+      </div>
     </Dialog>
   );
 }
@@ -623,6 +894,41 @@ export function PinsDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** What the owner can do with the agents chosen on the chat list. */
+function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: readonly string[]; onNewManager: (members: string[]) => void; onAddTo: (members: string[]) => void; onConfirm: (c: Confirmation) => void }) {
+  const state = useApp((s) => s.state);
+  // Chats that went away are no longer chosen.
+  const ids = chosen.filter((id) => state.topics[id]);
+  const { members, managers } = inTeams(state, ids);
+  const blocked = managers.length > 0 ? "A manager cannot join a team" : undefined;
+  return (
+    <div className="selection-bar" role="toolbar" aria-label="Selected agents">
+      <div className="selection-bar__head">
+        <span className="selection-bar__count num" role="status">
+          {ids.length ? `${ids.length} selected` : "Select agents"}
+        </span>
+        <Button variant="ghost" size="sm" onClick={() => store.endSelecting()}>
+          Done
+        </Button>
+      </div>
+      <div className="selection-bar__actions">
+        <Button size="sm" icon={<UsersRound size={14} />} disabled={!!blocked} title={blocked} onClick={() => onNewManager(ids)}>
+          New Manager
+        </Button>
+        <Button size="sm" icon={<UserRoundPlus size={14} />} disabled={!ids.length || !!blocked} title={blocked} onClick={() => onAddTo(ids)}>
+          Add to Manager…
+        </Button>
+        {(members.length > 0 || managers.length > 0) && (
+          <Button size="sm" icon={<UserRoundMinus size={14} />} onClick={() => removeFromManager(ids, onConfirm)}>
+            Remove from Manager
+          </Button>
+        )}
+      </div>
+      {blocked && <p className="selection-bar__note muted small">Managers can’t join a team.</p>}
+    </div>
+  );
+}
+
 /** One of the screens beside the chats, named as well as drawn. */
 function NavItem({ label, icon, count, current, onClick }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void }) {
   return (
@@ -644,8 +950,10 @@ export function Sidebar() {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SearchScope>("all");
   const [tab, setTabState] = useState<Tab>(() => readLocal("homeTab", "chats"));
-  const [newAgent, setNewAgent] = useState<{ project?: string } | null>(null);
+  const [newAgent, setNewAgent] = useState<{ project?: string; members?: string[]; manager?: boolean } | null>(null);
+  const [addingTo, setAddingTo] = useState<string[] | null>(null);
   const [pins, setPins] = useState(false);
+  const selection = useApp((s) => s.selection);
   const [confirm, setConfirm] = useState<Confirmation>();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -660,7 +968,20 @@ export function Sidebar() {
   const setTab = (value: Tab) => {
     setTabState(value);
     writeLocal("homeTab", value);
+    // Agents are chosen on the chat list only.
+    if (value !== "chats") store.endSelecting();
   };
+  const selecting = !!selection && tab === "chats";
+  useEffect(() => {
+    if (!selecting) return;
+    const key = (event: KeyboardEvent) => {
+      // Escape closes an open dialog or menu first, and clears a search before that.
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], .menu-layer")) return;
+      store.endSelecting();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [selecting]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -685,6 +1006,17 @@ export function Sidebar() {
         <div className="sidebar__actions">
           <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
           <Button variant="ghost" label="New agent" icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />
+          <Button
+            variant="ghost"
+            label={selecting ? "Stop selecting" : "Select agents"}
+            icon={<SquareCheck size={16} />}
+            pressed={selecting}
+            onClick={() => {
+              if (selecting) return store.endSelecting();
+              setTab("chats");
+              store.startSelecting();
+            }}
+          />
           <Button variant="ghost" label="More" icon={<MoreHorizontal size={16} />} onClick={more.fromButton} />
         </div>
         {more.at && (
@@ -735,7 +1067,11 @@ export function Sidebar() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setQuery("");
+              if (e.key === "Escape" && query) {
+                // The search clears first; selecting goes on.
+                e.preventDefault();
+                setQuery("");
+              }
               // Enter opens the top result; Down moves into the results.
               const first = query.trim() ? list.current?.querySelector<HTMLElement>("a.hit, .row__link") : null;
               if (first && (e.key === "Enter" || e.key === "ArrowDown")) {
@@ -781,7 +1117,9 @@ export function Sidebar() {
       <div className="sidebar__list" ref={list}>
         {tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} /> : <HistoryList query={query} onResume={onResume} onConfirm={setConfirm} />}
       </div>
-      {newAgent && <NewAgentDialog project={newAgent.project} onClose={() => setNewAgent(null)} />}
+      {selecting && <SelectionBar chosen={selection} onNewManager={(members) => setNewAgent({ members, manager: true })} onAddTo={setAddingTo} onConfirm={setConfirm} />}
+      {newAgent && <NewAgentDialog project={newAgent.project} members={newAgent.members} manager={newAgent.manager} onClose={() => setNewAgent(null)} />}
+      {addingTo && <AddToManagerDialog members={addingTo} onClose={() => setAddingTo(null)} />}
       {pins && <PinsDialog onClose={() => setPins(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </nav>

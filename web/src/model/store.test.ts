@@ -343,3 +343,117 @@ describe("alerts", () => {
     expect(store.toast?.text).toBe("coach: Start the next set");
   });
 });
+
+describe("managers and their teams", () => {
+  const features = { personal_hub: false, narration: false, narration_rewrite: false };
+  const topic = (id: string, title: string, fields: Record<string, unknown> = {}) => ({ id, title, state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0, ...fields });
+
+  function synced() {
+    const connection = connected();
+    connection.receive({
+      type: "snapshot",
+      epoch: "e",
+      seq: 1,
+      device: "d",
+      features,
+      groups: [{ id: "g1", name: "muxscope" }],
+      topics: [topic("lead", "Lead", { manager: true }), topic("a", "Alpha", { managed_by: "lead" }), topic("c", "Charlie"), { ...topic("tm", "Master"), master: true }],
+      messages: [],
+      root_read: "0",
+      queues: [],
+    });
+    return connection;
+  }
+
+  it("starts a manager with its team and request, waiting minutes for its brief while its row shows starting", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, sent, receive } = synced();
+      const started = store.createAgent({ project: "muxscope", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "  Ship 2.4  " });
+      expect(sent[0]).toMatchObject({ type: "agents", action: "create", args: { project: "muxscope", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "Ship 2.4" } });
+      expect(store.launches).toMatchObject([{ project: "muxscope", manager: true }]);
+      // Longer than any other call waits.
+      vi.advanceTimersByTime(199_000);
+      expect(store.launches).toHaveLength(1);
+      receive({ type: "agents_result", request: sent[0].request, action: "create", ok: true, value: { conversation_key: "k-new", briefed: true } });
+      expect(await started).toMatchObject({ kind: "done" });
+      expect(store.toast).toMatchObject({ text: "Started a manager in muxscope", error: false });
+      // Its chat ends the placeholder.
+      receive({ type: "topic", seq: 2, topic: topic("new", "New manager", { manager: true }) });
+      expect(store.launches).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves out an empty team and request, and warns when the manager did not take its brief", async () => {
+    const { store, sent, receive } = synced();
+    const started = store.createAgent({ project: "muxscope", cwd: "/p/mux", manager: true, members: [], task: "  " });
+    expect(sent[0].args).toEqual({ project: "muxscope", cwd: "/p/mux", manager: true });
+    receive({ type: "agents_result", request: sent[0].request, action: "create", ok: true, value: { briefed: false, brief_error: "It did not take input within 30 seconds" } });
+    expect(await started).toMatchObject({ kind: "done" });
+    expect(store.toast).toMatchObject({ warning: true, error: false });
+    expect(store.toast?.text).toContain("It did not take input within 30 seconds");
+  });
+
+  it("drops a refused manager's row at once", async () => {
+    const { store, sent, receive } = synced();
+    const started = store.createAgent({ project: "muxscope", cwd: "/p/mux", manager: true, members: ["lead"] });
+    receive({ type: "agents_result", request: sent[0].request, action: "create", ok: false, uncertain: false, message: "A manager cannot join another team" });
+    expect(await started).toMatchObject({ kind: "failed" });
+    expect(store.launches).toEqual([]);
+    expect(store.toast).toMatchObject({ text: "A manager cannot join another team", error: true });
+  });
+
+  it("starts a plain agent as before, without team arguments", async () => {
+    const { store, sent } = synced();
+    void store.createAgent({ project: "muxscope", cwd: "/p/mux" });
+    expect(sent[0].args).toEqual({ project: "muxscope", cwd: "/p/mux" });
+    expect(store.launches).toEqual([]);
+  });
+
+  it("adds chats to a manager's team, warning when the manager was not told", async () => {
+    const { store, sent, receive } = synced();
+    const added = store.assignAgents("lead", ["c"]);
+    expect(sent[0]).toMatchObject({ type: "agents", action: "assign", args: { manager: "lead", members: ["c"] } });
+    receive({ type: "agents_result", request: sent[0].request, action: "assign", ok: true, value: { manager: "k-lead", members: ["k-c"], notified: true } });
+    expect(await added).toMatchObject({ kind: "done" });
+    expect(store.toast).toMatchObject({ text: "Added 1 agent to Lead", error: false });
+    const untold = store.assignAgents("lead", ["c"]);
+    receive({ type: "agents_result", request: sent[1].request, action: "assign", ok: true, value: { manager: "k-lead", members: ["k-c"], notified: false, notice_error: "Lead is waiting on an approval" } });
+    await untold;
+    expect(store.toast).toMatchObject({ warning: true });
+    expect(store.toast?.text).toContain("Lead is waiting on an approval");
+    const refused = store.assignAgents("a", ["c"]);
+    receive({ type: "agents_result", request: sent[2].request, action: "assign", ok: false, uncertain: false, message: "A member of a team cannot manage one" });
+    expect(await refused).toMatchObject({ kind: "failed" });
+    expect(store.toast).toMatchObject({ text: "A member of a team cannot manage one", error: true });
+  });
+
+  it("takes chats out of their teams and dissolves teams", async () => {
+    const { store, sent, receive } = synced();
+    const left = store.releaseAgents(["a"]);
+    expect(sent[0]).toMatchObject({ type: "agents", action: "release", args: { topics: ["a"] } });
+    receive({ type: "agents_result", request: sent[0].request, action: "release", ok: true, value: { released: ["k-a"], dismissed: [], notified: true } });
+    await left;
+    expect(store.toast?.text).toBe("Removed 1 agent from its manager");
+    const dissolved = store.releaseAgents(["lead"]);
+    receive({ type: "agents_result", request: sent[1].request, action: "release", ok: true, value: { released: ["k-a"], dismissed: ["k-lead"], notified: false, notice_error: "Offline" } });
+    await dissolved;
+    expect(store.toast).toMatchObject({ warning: true });
+    expect(store.toast?.text).toContain("Dissolved 1 team");
+  });
+
+  it("selects agents, never the Master, and stops selecting", () => {
+    const { store } = synced();
+    expect(store.selection).toBeUndefined();
+    store.startSelecting(["tm", "a"]);
+    expect(store.selection).toEqual(["a"]);
+    store.select(["c", "a", "tm"], true);
+    expect(store.selection).toEqual(["a", "c"]);
+    store.select(["a"], false);
+    expect(store.selection).toEqual(["c"]);
+    store.endSelecting();
+    expect(store.selection).toBeUndefined();
+  });
+});

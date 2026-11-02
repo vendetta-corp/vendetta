@@ -9,7 +9,7 @@ function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">)
   return { ts: 0, kind: "text", text: "", format: "plain", ...fields };
 }
 
-const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "coach", state: "idle", master: false, read: "0", created_ms: 0, ...fields });
+const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "coach", state: "idle", master: false, manager: false, read: "0", created_ms: 0, ...fields });
 
 describe("pinned pages", () => {
   it("reads a chat's pins in the order they were pinned, leaving out broken ones", () => {

@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
 import type * as Wire from "../kit/wire";
-import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, preview } from "../kit/models";
+import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, obj, preview, str } from "../kit/models";
 import { type SchedulerStatus, type TimingPreview, parsePreview, parseStatus } from "../kit/schedules";
 import {
   type DeletionPlan,
@@ -25,6 +25,7 @@ import {
 } from "../kit/support";
 import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
+import { count, selectable } from "../kit/teams";
 import { type Overview, parseOverview } from "../kit/overview";
 import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, boardArgs, canvasMode, parseCanvas, sameSizes } from "../kit/canvas";
 import { type Screen, parseScreens } from "../kit/screen";
@@ -40,6 +41,8 @@ import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, persistence, readLocal, writeLocal } from "./storage";
 
 const FETCH_PREFIX = "fetch:";
+/** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
+export const MANAGER_TIMEOUT = 210;
 
 export type Route =
   | { kind: "home" }
@@ -137,6 +140,8 @@ export interface Toast {
   id: number;
   text: string;
   error: boolean;
+  /** Done, but with something the owner should know, such as a manager that was not told. */
+  warning?: true;
 }
 
 /** A chat's slash commands: the last list and when it came, and whether one is on its way. */
@@ -214,6 +219,8 @@ export class AppStore {
   resuming: ReadonlyMap<string, Resuming> = new Map();
   /** Agents started here whose chats have not appeared yet. */
   launches: Launch[] = [];
+  /** The agents chosen on the chat list while selecting, in the order chosen; none while not selecting. */
+  selection?: readonly string[];
   /** Chats whose new names Muxscope has not confirmed yet. */
   renaming: ReadonlySet<string> = new Set();
   /** Chats whose agents are being stopped, until Muxscope answers. */
@@ -1026,7 +1033,15 @@ export class AppStore {
   }
 
   showToast(text: string, error = false) {
-    const toast = { id: ++toastSeq, text, error };
+    this.toastFor({ id: ++toastSeq, text, error }, 2800);
+  }
+
+  /** Something that worked, but not wholly, such as a manager that did not get its brief; it stays longer. */
+  showWarning(text: string) {
+    this.toastFor({ id: ++toastSeq, text, error: false, warning: true }, 9000);
+  }
+
+  private toastFor(toast: Toast, ms: number) {
     this.toast = toast;
     this.changed();
     setTimeout(() => {
@@ -1034,7 +1049,7 @@ export class AppStore {
         this.toast = undefined;
         this.changed();
       }
-    }, 2800);
+    }, ms);
   }
 
   dismissToast() {
@@ -1322,7 +1337,9 @@ export class AppStore {
     for (const section of tree.sections) {
       for (const topic of section.topics) {
         const entry = entries.get(topic.id);
-        found.push(agentMention(topic.id, displayName(this.state, topic.id), section.title, entry?.provider));
+        // A member listed beneath its manager may run in another project.
+        const project = (topic.group && this.state.groups[topic.group]?.name) || section.title;
+        found.push(agentMention(topic.id, displayName(this.state, topic.id), project, entry?.provider));
       }
     }
     for (const task of this.tasks?.tasks ?? []) if (task.status !== "done" && task.status !== "canceled") found.push(taskMention(task));
@@ -1483,8 +1500,14 @@ export class AppStore {
     return true;
   }
 
-  /** Starts a new agent in a project's Agents window. Launches are never retried. */
-  async createAgent(args: { project: string; cwd: string; provider?: string }): Promise<RequestOutcome> {
+  /**
+   * Starts a new agent in a project's Agents window. Launches are never retried.
+   * A manager also takes `members`, chats to put in its team, and `task`, the
+   * owner's request; Muxscope answers once it has its brief, which can take
+   * minutes, so its row shows starting from the start.
+   */
+  async createAgent(args: { project: string; cwd: string; provider?: string; manager?: boolean; members?: string[]; task?: string }): Promise<RequestOutcome> {
+    if (args.manager) return this.createManager(args);
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
     if (args.provider) payload.provider = args.provider;
     const known = Object.keys(this.state.topics);
@@ -1498,6 +1521,84 @@ export class AppStore {
     } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
     return outcome;
+  }
+
+  private async createManager(args: { project: string; cwd: string; provider?: string; members?: string[]; task?: string }): Promise<RequestOutcome> {
+    const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd, manager: true };
+    if (args.provider) payload.provider = args.provider;
+    if (args.members?.length) payload.members = args.members;
+    const task = args.task?.trim();
+    if (task) payload.task = task;
+    const since = Date.now();
+    const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(this.state.topics), manager: true, until: since + MANAGER_TIMEOUT * 1000 };
+    this.launches = [...this.launches, launch];
+    this.changed();
+    const outcome = await this.call("agents", "create", payload, MANAGER_TIMEOUT);
+    // Refused: nothing started. Otherwise its row waits a while longer for its chat.
+    const until = Date.now() + LAUNCH_WAIT;
+    this.launches = outcome.kind === "failed" ? this.launches.filter((l) => l.id !== launch.id) : this.launches.map((l) => (l.id === launch.id ? { ...l, until } : l));
+    this.settleStarting();
+    setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
+    if (outcome.kind === "done") {
+      const value = obj(outcome.value);
+      if (value.briefed === false) this.showWarning(`The manager in ${args.project} started without its brief: ${str(value.brief_error) ?? "it did not take it"}. Tell it what to do in its chat.`);
+      else this.showToast(`Started a manager in ${args.project}`);
+    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} The manager may have started; check the list before trying again.`, true);
+    this.changed();
+    return outcome;
+  }
+
+  /** Puts chats in the team of the agent behind `manager`, which Muxscope tells. Never retried. */
+  async assignAgents(manager: string, members: string[]): Promise<RequestOutcome> {
+    const outcome = await this.call("agents", "assign", { manager, members }, 60);
+    const name = displayName(this.state, manager);
+    if (outcome.kind === "done") {
+      const value = obj(outcome.value);
+      const joined = Array.isArray(value.members) ? value.members.length : members.length;
+      const done = `Added ${count(joined, "agent")} to ${name}`;
+      if (value.notified === false) this.showWarning(`${done}, but ${name} was not told: ${str(value.notice_error) ?? "the notice was refused"}.`);
+      else this.showToast(done);
+    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} The team may have changed; check the list before trying again.`, true);
+    return outcome;
+  }
+
+  /** Takes chats out of their teams, and dissolves the teams of managers among them; their managers are told. Never retried. */
+  async releaseAgents(topics: string[]): Promise<RequestOutcome> {
+    const outcome = await this.call("agents", "release", { topics }, 60);
+    if (outcome.kind === "done") {
+      const value = obj(outcome.value);
+      const released = Array.isArray(value.released) ? value.released.length : 0;
+      const dismissed = Array.isArray(value.dismissed) ? value.dismissed.length : 0;
+      const done = dismissed ? `Dissolved ${count(dismissed, "team")}` : `Removed ${count(released, "agent")} from ${released === 1 ? "its" : "their"} manager`;
+      if (value.notified === false) this.showWarning(`${done}, but the manager was not told: ${str(value.notice_error) ?? "the notice was refused"}.`);
+      else this.showToast(done);
+    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} The team may have changed; check the list before trying again.`, true);
+    return outcome;
+  }
+
+  // MARK: Selection
+
+  /** Starts choosing agents on the chat list, with these chosen. */
+  startSelecting(chosen: string[] = []) {
+    this.selection = chosen.filter((id) => selectable(this.state.topics[id]));
+    this.changed();
+  }
+
+  endSelecting() {
+    if (!this.selection) return;
+    this.selection = undefined;
+    this.changed();
+  }
+
+  /** Chooses these agents, or with `on` false leaves them out; the Master never. */
+  select(ids: string[], on: boolean) {
+    const current = this.selection ?? [];
+    const chosen = ids.filter((id) => selectable(this.state.topics[id]));
+    this.selection = on ? [...current, ...chosen.filter((id) => !current.includes(id))] : current.filter((id) => !chosen.includes(id));
+    this.changed();
   }
 
   /** Names a chat's agent for every app; an empty name restores its own title.

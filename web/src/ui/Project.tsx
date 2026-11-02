@@ -26,17 +26,19 @@ export function Project({ project }: { project: string }) {
   useEffect(() => {
     if (online) store.refreshHistory();
   }, [online]);
-  const topics = useMemo(() => arrange(chat.tree(state), pins).sections.find((s) => s.title === project)?.topics ?? [], [state, pins, project]);
-  const live = topics.filter((t) => t.state !== "exited");
-  const exited = topics.filter((t) => t.state === "exited");
+  // As the chat list shows the project: members beneath their managers, wherever they run.
+  const rows = useMemo(() => arrange(chat.tree(state), pins).sections.find((s) => s.title === project)?.rows ?? [], [state, pins, project]);
+  const topics = rows.map((r) => r.topic);
+  const live = chat.keepRows(rows, (t) => t.state !== "exited");
+  const exited = chat.keepRows(rows, (t) => t.state === "exited");
   // Exited conversations without a chat here, ready to resume.
   const resumable = (history ?? []).filter((e) => e.exited && e.project === project && !(e.topic && topics.some((t) => t.id === e.topic))).map((e) => shownEntry(e, resuming, state.topics));
   // Earlier conversations come from history; nothing reads as missing before it loads.
   const loadingHistory = !history && !historyError;
   const pinned = pins.projects.includes(project);
   const selected = route.kind === "topic" ? route.topic : undefined;
-  const row = (topic: (typeof topics)[number]) => (
-    <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={setConfirm} query="" />
+  const row = ({ topic, depth }: chat.TreeRow) => (
+    <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={setConfirm} query="" depth={depth} />
   );
   return (
     <main className="screen screen--project" aria-label={project}>

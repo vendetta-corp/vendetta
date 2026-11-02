@@ -2,6 +2,7 @@
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as chat from "./kit/chatState";
+import { arrange } from "./kit/support";
 import { store, useApp } from "./model/store";
 import { Home } from "./ui/Canvas";
 import { Chat } from "./ui/Chat";
@@ -29,15 +30,15 @@ function Toast() {
   const toast = useApp((s) => s.toast);
   if (!toast) return null;
   return (
-    <div className={cx("toast", toast.error && "toast--error")} role={toast.error ? "alert" : "status"} onClick={() => store.dismissToast()}>
+    <div className={cx("toast", toast.error && "toast--error", toast.warning && "toast--warning")} role={toast.error || toast.warning ? "alert" : "status"} onClick={() => store.dismissToast()}>
       {toast.text}
     </div>
   );
 }
 
-/** Chats in the list's order, for stepping with the keyboard. */
+/** Chats in the list's order, members beneath their managers, for stepping with the keyboard. */
 function orderedTopics(): string[] {
-  const tree = chat.tree(store.view, "", store.showExited);
+  const tree = arrange(chat.tree(store.view, "", store.showExited), store.pins);
   return [...(tree.master ? [tree.master.id] : []), ...tree.sections.flatMap((s) => (store.collapsedProjects.includes(s.title) ? [] : s.topics.map((t) => t.id)))];
 }
 

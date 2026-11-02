@@ -1,7 +1,7 @@
 // Pairing links, reconnect timing, and the agents tools' results.
 import { type AgentState, arr, obj, str } from "./models";
 import type * as Wire from "./wire";
-import type { ChatState, Tree } from "./chatState";
+import { type ChatState, type Tree, teams, withRows } from "./chatState";
 
 export interface PairingLink {
   url: string;
@@ -180,6 +180,10 @@ export interface Launch {
   since: number;
   /** The chats there were when it started; a new one in its project is its own. */
   known: string[];
+  /** A manager, which Muxscope answers for only once it has its brief. */
+  manager?: true;
+  /** When it stops showing without its chat, if not two minutes after `since`. */
+  until?: number;
 }
 
 /** How long a started agent shows without its chat. */
@@ -187,14 +191,15 @@ export const LAUNCH_WAIT = 120_000;
 
 /**
  * Launches still waiting for their chats: each new chat in a project ends the
- * oldest launch there, and two minutes end any. The same list when none ended.
+ * oldest launch there, and two minutes (or a launch's own `until`) end any. The
+ * same list when none ended.
  */
 export function pendingLaunches(launches: Launch[], state: Pick<ChatState, "groups" | "topics">, now = Date.now()): Launch[] {
   if (!launches.length) return launches;
   const claimed: string[] = [];
   const kept: Launch[] = [];
   for (const launch of [...launches].sort((a, b) => a.since - b.since)) {
-    if (now - launch.since >= LAUNCH_WAIT) continue;
+    if (now >= (launch.until ?? launch.since + LAUNCH_WAIT)) continue;
     const chat = Object.values(state.topics).find(
       (t) => !t.master && t.group && state.groups[t.group]?.name === launch.project && !launch.known.includes(t.id) && !claimed.includes(t.id),
     );
@@ -211,7 +216,7 @@ export function withLaunches(tree: Tree, launches: Launch[]): Tree {
   const of = (project: string) => launches.filter((l) => l.project === project);
   const sections = tree.sections.map((section) => (of(section.title).length ? { ...section, launches: of(section.title) } : section));
   const fresh = [...new Set(launches.map((l) => l.project))].filter((project) => !tree.sections.some((s) => s.title === project));
-  return { ...tree, sections: [...fresh.map((project) => ({ id: `launch:${project}`, title: project, topics: [], launches: of(project) })), ...sections] };
+  return { ...tree, sections: [...fresh.map((project) => ({ id: `launch:${project}`, title: project, rows: [], topics: [], launches: of(project) })), ...sections] };
 }
 
 export function historyMatches(entry: HistoryEntry, query: string): boolean {
@@ -228,15 +233,21 @@ export interface Pins {
   chats: string[];
 }
 
-/** Pinned projects first in pin order, then the rest; inside each, pinned chats first in pin order. */
+/**
+ * Pinned projects first in pin order, then the rest; inside each, pinned chats first
+ * in pin order. A team moves as one, as early as its first pinned chat, with its
+ * pinned members first beneath its manager.
+ */
 export function arrange(tree: Tree, pins: Pins): Tree {
   const rank = (id: string, order: string[]) => {
     const index = order.indexOf(id);
     return index < 0 ? Number.MAX_SAFE_INTEGER : index;
   };
+  /** Stable: unpinned ones keep their order. */
+  const pinnedFirst = <T>(list: T[], at: (item: T) => number) => list.map((item, index) => ({ item, index, at: at(item) })).sort((a, b) => a.at - b.at || a.index - b.index).map((x) => x.item);
   const sections = tree.sections.map((section) => {
-    const pinned = section.topics.filter((t) => pins.chats.includes(t.id)).sort((a, b) => rank(a.id, pins.chats) - rank(b.id, pins.chats));
-    return { ...section, topics: [...pinned, ...section.topics.filter((t) => !pins.chats.includes(t.id))] };
+    const blocks = teams(section.rows).map(([lead, ...members]) => [lead, ...pinnedFirst(members, (row) => rank(row.topic.id, pins.chats))]);
+    return withRows(section, pinnedFirst(blocks, (block) => Math.min(...block.map((row) => rank(row.topic.id, pins.chats)))).flat());
   });
   const top = sections.filter((s) => pins.projects.includes(s.title)).sort((a, b) => rank(a.title, pins.projects) - rank(b.title, pins.projects));
   return { master: tree.master, sections: [...top, ...sections.filter((s) => !pins.projects.includes(s.title))] };
