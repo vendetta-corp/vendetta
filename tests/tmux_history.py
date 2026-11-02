@@ -901,7 +901,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             ]
             (history_dir / f"header-{index}.json").write_text(json.dumps(project_archives))
             subprocess.run(
-                [str(BINARY), "--socket", socket, "schedule", "add",
+                [str(BINARY), "--socket", socket, "--config", str(worker_config), "schedule", "add",
                  "--id", f"header-cron-{index}", "--cron", "0 0 29 2 *",
                  "--provider", "codex", "--new", "--cwd", str(workdir),
                  "--tmux-session", project, "--prompt", "Owned header fixture; never dispatch"],

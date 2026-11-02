@@ -38,10 +38,11 @@ pub enum Icon {
     Microphone,
     Bell,
     Clock,
+    Manager,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 23] = [
+const GLYPHS: [(&str, &str); 24] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{f185}", "Claude"),   // nf-fa-sun_o
@@ -65,6 +66,7 @@ const GLYPHS: [(&str, &str); 23] = [
     ("\u{f130}", "●"),        // nf-fa-microphone
     ("\u{f0f3}", "◉"),        // nf-fa-bell
     ("\u{f017}", "◷"),        // nf-fa-clock_o
+    ("\u{f0e8}", "⚑"),        // nf-fa-sitemap
 ];
 
 pub struct IconSet {
@@ -194,6 +196,7 @@ mod tests {
         let icons = IconSet::resolve(Icons::Auto, |_| false);
         assert_eq!(icons.get(Icon::Pi), "pi");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
+        assert_eq!(icons.get(Icon::Manager), "⚑");
         assert_eq!(icons.provider(Provider::OpenCode).0, "OpenCode");
         assert_eq!(icons.provider(Provider::parse("unrecognized")).0, "Agent");
     }
