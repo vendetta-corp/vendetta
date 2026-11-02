@@ -134,19 +134,19 @@ impl Dialog {
             .filter(|p| p.provider.as_str() == PROVIDERS[self.provider].as_str())
     }
 
-    /// The fields shown: the type only when nothing was tagged, and the
-    /// request only for a manager.
+    /// The fields shown: the type only when nothing was tagged, after the
+    /// fields an ordinary launch has always had, and the request only for a
+    /// manager.
     fn inputs(&self) -> Vec<Input> {
-        let mut inputs = Vec::new();
-        if self.members.is_empty() {
-            inputs.push(Input::Type);
-        }
-        inputs.extend([
+        let mut inputs = vec![
             Input::Provider,
             Input::Project,
             Input::Folder,
             Input::Profile,
-        ]);
+        ];
+        if self.members.is_empty() {
+            inputs.push(Input::Type);
+        }
         if self.manager {
             inputs.push(Input::Request);
         }
@@ -706,9 +706,16 @@ mod tests {
     #[test]
     fn the_type_choice_starts_a_manager_with_an_optional_request() {
         let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
-        assert_eq!(dialog.input(), Input::Type);
+        // An ordinary launch's fields keep their places; the type follows them.
+        assert_eq!(dialog.input(), Input::Provider);
+        let typed = dialog
+            .inputs()
+            .iter()
+            .position(|input| *input == Input::Type);
+        assert_eq!(typed, Some(4));
         assert!(!dialog.inputs().contains(&Input::Request));
         assert!(dialog.arguments().unwrap().get("manager").is_none());
+        dialog.field = 4;
         press(&mut dialog, KeyCode::Right);
         assert!(dialog.manager());
         assert_eq!(dialog.inputs().last(), Some(&Input::Request));
@@ -724,7 +731,7 @@ mod tests {
         assert_eq!(dialog.task, "Plan the\nrelease ");
         assert_eq!(dialog.arguments().unwrap()["task"], "Plan the\nrelease");
         // Back to an ordinary agent: the request stays unsent.
-        dialog.field = 0;
+        dialog.field = 4;
         press(&mut dialog, KeyCode::Left);
         assert!(!dialog.manager());
         let args = dialog.arguments().unwrap();
@@ -751,6 +758,7 @@ mod tests {
             serde_json::json!(["omp:one", "codex:two"])
         );
         let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+        window.field = 4;
         press(&mut window, KeyCode::Right);
         assert!(!window.manager());
         assert!(
