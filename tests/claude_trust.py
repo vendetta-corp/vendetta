@@ -15,6 +15,8 @@ import tempfile
 import threading
 import time
 
+import tmux_mcp
+
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
 DIALOG = 'Yes, I trust this folder'
@@ -115,6 +117,7 @@ def main():
             socket, tmux = server_for(name)
             tmux('new-session', '-d', '-s', 'fixtures', '-x', '160', '-y', '40')
             (root / f'{name}.toml').write_text(muxscope_config)
+            tmux_mcp.ensure_tmux_host(socket, env)
             mcp = subprocess.Popen([str(BINARY), '--socket', socket, '--config', str(root / f'{name}.toml'),
                                     'mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
 

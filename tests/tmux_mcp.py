@@ -38,8 +38,12 @@ DEFAULT_ARGS = {
 }
 
 OBSERVED_SERVERS = {}
-# Owned workers serving a test's tmux host, by the host's socket.
+# Owned workers serving a test's tmux host, by its state directory.
 TMUX_HOSTS = {}
+
+
+def state_of(env):
+    return Path(env['XDG_STATE_HOME']).resolve()
 
 
 def ensure_tmux_host(socket, env):
@@ -48,31 +52,44 @@ def ensure_tmux_host(socket, env):
     state = env.get('XDG_STATE_HOME')
     assert state and Path(state).resolve() != (Path.home() / '.local/state').resolve(), \
         'Isolate XDG_STATE_HOME before starting Muxscope'
-    path = owned_worker.host_socket(env)
-    if path in TMUX_HOSTS:
-        return
-    with sockets.socket(sockets.AF_UNIX) as probe:
-        try:
-            probe.connect(str(path))
+    if state_of(env) in TMUX_HOSTS:
+        if TMUX_HOSTS[state_of(env)][2] == socket:
             return
-        except OSError:
-            pass
+        # One worker per state directory serves one tmux server.
+        stop_tmux_host(env)
+    else:
+        with sockets.socket(sockets.AF_UNIX) as probe:
+            try:
+                probe.connect(str(owned_worker.host_socket(env)))
+                return  # The test's own worker serves it.
+            except OSError:
+                pass
     directory = tempfile.mkdtemp(prefix='muxscope-tmux-host-')
     host = owned_worker.tmux_host(BINARY, socket, env, directory)
     host.__enter__()
-    TMUX_HOSTS[path] = (host, directory)
+    TMUX_HOSTS[state_of(env)] = (host, directory, socket, env)
 
 
 def stop_tmux_host(env):
-    host, directory = TMUX_HOSTS.pop(owned_worker.host_socket(env), (None, None))
+    host, directory, _, _ = TMUX_HOSTS.pop(state_of(env), (None, None, None, None))
     if host is not None:
         host.__exit__(None, None, None)
         shutil.rmtree(directory, ignore_errors=True)
 
 
+def yield_tmux_host(env):
+    """Stop the owned tmux host of `env`'s state, for another worker of that
+    state to serve tmux; returns the arguments that start it again."""
+    entry = TMUX_HOSTS.get(state_of(env))
+    if entry is None:
+        return None
+    stop_tmux_host(env)
+    return entry[2], entry[3]
+
+
 @atexit.register
 def stop_tmux_hosts():
-    for host, directory in TMUX_HOSTS.values():
+    for host, directory, _, _ in TMUX_HOSTS.values():
         host.__exit__(None, None, None)
         shutil.rmtree(directory, ignore_errors=True)
     TMUX_HOSTS.clear()
