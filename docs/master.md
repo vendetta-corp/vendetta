@@ -29,6 +29,9 @@ itself with the new binary between requests and keeps its session.
 | `read_agent` | Up to 2,000 terminal lines. `check_input` reports whether a prompt would be accepted. |
 | `read_agent_messages` | New completed replies from omp, Codex, and Claude transcripts, by cursor, with tool images from omp and Claude. |
 | `send_message` | Submit a prompt to an agent that is idle, waiting for input, or running (`require_idle` to refuse running). |
+| `read_agent_question`, `answer_agent_question` | Read and answer, or cancel, the question an agent asks through its native question tool (Claude Code, omp, OpenCode). A changed or closed question is refused. Never approvals. |
+| `read_agent_progress`, `read_agent_history`, `read_agent_todos` | A running turn's new text, the newest prompts and replies, and the native todo list. |
+| `agent_info`, `agent_commands` | A conversation's model, context, cost, and limits, and the slash commands `send_message` can run in it. |
 | `interrupt_agent` | End a running turn, as Escape does: natively for Claude Code, omp, and OpenCode, Ctrl+C for others. Refused while a question or approval is open. |
 | `close_agent` | SIGTERM the exact agent once, with owner authorization. |
 | `create_agent`, `resume_agent`, `bind_session_profile` | Launch or restore managed agents, optionally with an omp/Claude profile; `name` titles a new Claude session from the start. |
@@ -41,8 +44,9 @@ itself with the new binary between requests and keeps its session.
 Limits that keep it safe:
 
 - There is no raw shell, keystroke, or approval tool.
-- Writes refuse agents in approval, question, or unknown states, ambiguous panes,
-  stale handles, and the Master's own terminal. `close_agent` refuses those states only
+- Writes refuse agents in approval or unknown states, ambiguous panes, stale
+  handles, and the Master's own terminal; all but `answer_agent_question` refuse an
+  open question too. `close_agent` refuses those states only
   with `guard_state`.
 - `submitted: true` means accepted, not done.
 - An error after dispatch is uncertain; never blindly retry it.
