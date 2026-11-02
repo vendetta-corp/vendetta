@@ -90,8 +90,10 @@ def tmux_host(binary, socket, env, directory):
 def worker(binary, socket, config, env, log):
     if serves(config, 'shortcuts'):
         # Its binds would take the owner's keys on the real desktop.
-        command = ' '.join(tomllib.loads(Path(config).read_text())['plugins']['shortcuts'].get('command', []))
-        assert env.get('HYPRLAND_INSTANCE_SIGNATURE') != os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') \
+        table = tomllib.loads(Path(config).read_text())['plugins']['shortcuts']
+        command = ' '.join(table.get('command', []))
+        assert table.get('platform') == 'macos' \
+            or env.get('HYPRLAND_INSTANCE_SIGNATURE') != os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') \
             or 'HYPRLAND_INSTANCE_SIGNATURE=' in command, 'Give the shortcuts plugin a stand-in Hyprland'
     if serves(config, 'host-kitty'):
         # The Kitty host includes its shortcuts from kitty.conf.

@@ -109,6 +109,8 @@
     private var transientOverlays: [UUID: MacOverlayController] = [:]
     /// The worker's HUD, while it runs; dictations show as its first card.
     private var hud: HUDController?
+    /// The keys `muxscope-shortcuts` serves, while the worker runs.
+    private var shortcuts: ShortcutsController?
     private var lastExternalApplication: NSRunningApplication?
     private var lastError: String?
     private var quitting = false
@@ -122,6 +124,7 @@
         installApplicationTracking()
         installStatusItem()
         hud = HUDController()
+        shortcuts = ShortcutsController { [weak self] in self?.frontmostExternalProcess() }
         hotKey = try GlobalHotKeyController(config: config.hotkey) {
           [weak self] event in
           self?.handleHotKey(event)
@@ -259,6 +262,16 @@
         name: NSWorkspace.didActivateApplicationNotification,
         object: nil
       )
+    }
+
+    /// The app in front, or the one before this app when it is.
+    private func frontmostExternalProcess() -> pid_t? {
+      let frontmost = NSWorkspace.shared.frontmostApplication
+      let application =
+        frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        ? lastExternalApplication
+        : frontmost
+      return application?.processIdentifier
     }
 
     private func rememberExternalApplication(

@@ -1,22 +1,29 @@
 //! Desktop-wide keys, supervised by the notification worker. The worker and
 //! its plugins offer actions by name, such as `muxscope:chooser` or
 //! `dictation:toggle`, and `[plugins.shortcuts.keys]` gives them keys. A key is
-//! bound on Hyprland while its action is offered, again within a second of a
-//! change to either and after Hyprland reloads its config, and the keys end
-//! with this plugin.
+//! bound while its action is offered, again within a second of a change to
+//! either, and the keys end with this plugin: on Hyprland in its Lua state, and
+//! again after Hyprland reloads its config; on macOS by the Muxscope app.
 mod hyprland;
+mod macos;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use clap::Parser;
 use muxscope_host::keys::Applied;
 use muxscope_protocol::{Action, Client, Heartbeat, KEY, Topic};
 use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
-use serde::Deserialize;
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// How often Hyprland hears that the binds are still wanted, and the config is
 /// checked for changes.
 const KEEP: Duration = Duration::from_millis(400);
+/// How soon a key the Mac app says was pressed runs its action.
+const PRESS: Duration = Duration::from_millis(30);
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +46,8 @@ struct Settings {
     _enabled: Option<bool>,
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
+    /// `auto`, `hyprland`, or `macos`.
+    platform: Option<Platform>,
     /// Each action's key, by the action's name.
     keys: BTreeMap<String, String>,
 }
@@ -65,6 +74,82 @@ struct Offered {
     action: Action,
 }
 
+/// One key and the action it runs, as both desktops get it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bind {
+    /// As `alt+s`.
+    pub key: String,
+    pub run: Vec<String>,
+    pub description: String,
+}
+
+/// The desktop that binds the keys.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Platform {
+    Auto,
+    Hyprland,
+    Macos,
+}
+
+impl Platform {
+    fn resolve(self) -> Self {
+        match self {
+            Self::Auto if cfg!(target_os = "macos") => Self::Macos,
+            Self::Auto => Self::Hyprland,
+            chosen => chosen,
+        }
+    }
+
+    /// The binds as this desktop keeps them, in its state file.
+    fn encode(self, binds: &[Bind]) -> Result<String> {
+        match self {
+            Self::Macos => macos::encode(binds),
+            _ => hyprland::encode(binds),
+        }
+    }
+}
+
+/// The keys on one desktop, while this plugin runs.
+enum Desktop {
+    Hyprland,
+    Macos(macos::Hotkeys),
+}
+
+impl Desktop {
+    fn start(platform: Platform) -> Result<Self> {
+        Ok(match platform {
+            Platform::Macos => Self::Macos(macos::Hotkeys::bind(macos::socket()?)?),
+            _ => Self::Hyprland,
+        })
+    }
+
+    /// Whether the desktop still holds what it was last given. On macOS, apps
+    /// that connect get the keys, and the keys they say were pressed run.
+    fn alive(&mut self) -> Result<bool> {
+        match self {
+            Self::Hyprland => Ok(hyprland::alive()),
+            Self::Macos(hotkeys) => hotkeys.tick().map(|()| true),
+        }
+    }
+
+    fn load(&mut self, text: &str) -> Result<()> {
+        match self {
+            Self::Hyprland => hyprland::load(text),
+            Self::Macos(hotkeys) => hotkeys.load(text),
+        }
+    }
+
+    fn stop(&mut self) {
+        match self {
+            Self::Hyprland => {
+                let _ = hyprland::stop();
+            }
+            Self::Macos(hotkeys) => hotkeys.stop(),
+        }
+    }
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("Error: {error:#}");
@@ -75,33 +160,51 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let (path, _) = muxscope_protocol::config_path(cli.config.clone());
-    let _: Config = load_config(cli.config.as_deref())?;
+    let config: Config = load_config(cli.config.as_deref())?;
+    let platform = config
+        .plugins
+        .shortcuts
+        .platform
+        .unwrap_or(Platform::Auto)
+        .resolve();
     muxscope_protocol::exit_on_panic();
     watch_termination()?;
+    let mut desktop = Desktop::start(platform)?;
     let client = Client::from_env("shortcuts")?;
     client.subscribe(&[Topic::Actions, Topic::Resync])?;
     client.call("report_health", serde_json::json!({"state": "running"}))?;
-    let lua = muxscope_protocol::state_directory().join("shortcuts/hyprland.lua");
-    let mut applied = Applied::new(lua, path);
+    let saved = muxscope_protocol::state_directory().join(match platform {
+        Platform::Macos => "shortcuts/macos.json",
+        _ => "shortcuts/hyprland.lua",
+    });
+    let mut applied = Applied::new(saved, path);
     let heartbeat = Heartbeat::new("Shortcuts", Duration::from_secs(120));
+    let wait = match platform {
+        Platform::Macos => PRESS,
+        _ => KEEP,
+    };
     let mut offered = offered(&client)?;
     let mut again = true;
     let mut reported = String::new();
+    let mut absent = BTreeSet::new();
     let result = (|| -> Result<()> {
         while !terminating() {
             heartbeat.beat();
-            if client.next_event(KEEP)?.is_some() {
+            if client.next_event(wait)?.is_some() {
                 client.drain_events()?;
                 offered = self::offered(&client)?;
                 applied.stale();
             }
             ensure!(!client.closed(), "Control connection closed");
             // Hyprland reloading its config drops the binds.
-            again |= !hyprland::alive();
+            again |= !desktop.alive()?;
             let outcome = applied.refresh(
                 again,
-                || render(cli.config.as_deref(), &offered),
-                |_, lua| hyprland::load(lua),
+                || {
+                    let binds = render(cli.config.as_deref(), &offered, &mut absent)?;
+                    platform.encode(&binds)
+                },
+                |_, text| desktop.load(text),
             );
             again = false;
             let message = outcome
@@ -115,7 +218,7 @@ fn run() -> Result<()> {
         }
         Ok(())
     })();
-    let _ = hyprland::stop();
+    desktop.stop();
     result
 }
 
@@ -128,22 +231,26 @@ fn offered(client: &Client) -> Result<Vec<Offered>> {
 /// A key for each action the config names, while it is offered. A key set for
 /// two names is refused, keeping the keys as they were. A name offered twice
 /// goes to the first that offers it; the log says so, and names what nothing
-/// offers now.
-fn render(config: Option<&std::path::Path>, offered: &[Offered]) -> Result<String> {
+/// has offered yet, once each in `absent`.
+fn render(
+    config: Option<&Path>,
+    offered: &[Offered],
+    absent: &mut BTreeSet<String>,
+) -> Result<Vec<Bind>> {
     let config: Config = load_config(config)?;
-    let mut binds: Vec<hyprland::Bind> = Vec::new();
-    let mut absent = Vec::new();
-    for (name, key) in &config.plugins.shortcuts.keys {
+    let keys = &config.plugins.shortcuts.keys;
+    let mut binds = Vec::new();
+    let mut missing = Vec::new();
+    for (name, key) in keys {
         ensure!(
             muxscope_protocol::valid_name(name),
             "plugins.shortcuts.keys names actions as namespace:action, not {name}"
         );
-        let bound =
-            hyprland::key(key).with_context(|| format!("plugins.shortcuts.keys.\"{name}\""))?;
-        if let Some((other, _)) = config
-            .plugins
-            .shortcuts
-            .keys
+        ensure!(
+            muxscope_protocol::valid_key(key),
+            "plugins.shortcuts.keys.\"{name}\" names keys as alt+s or super+shift+g, not {key}"
+        );
+        if let Some((other, _)) = keys
             .iter()
             .find(|(other, other_key)| *other < name && *other_key == key)
         {
@@ -151,7 +258,9 @@ fn render(config: Option<&std::path::Path>, offered: &[Offered]) -> Result<Strin
         }
         let mut offering = offered.iter().filter(|offer| offer.action.name == *name);
         let Some(offer) = offering.next() else {
-            absent.push(name.as_str());
+            if absent.insert(name.clone()) {
+                missing.push(name.as_str());
+            }
             continue;
         };
         if let Some(other) = offering.next() {
@@ -160,7 +269,7 @@ fn render(config: Option<&std::path::Path>, offered: &[Offered]) -> Result<Strin
                 offer.plugin, other.plugin
             );
         }
-        let run: Vec<String> = offer
+        let run = offer
             .action
             .run
             .iter()
@@ -172,19 +281,19 @@ fn render(config: Option<&std::path::Path>, offered: &[Offered]) -> Result<Strin
                 }
             })
             .collect();
-        binds.push(hyprland::Bind {
-            key: bound,
-            command: hyprland::command(&run),
+        binds.push(Bind {
+            key: key.clone(),
+            run,
             description: offer.action.description.clone(),
         });
     }
-    if !absent.is_empty() {
+    if !missing.is_empty() {
         eprintln!(
-            "muxscope-shortcuts: nothing offers {} now",
-            absent.join(", ")
+            "muxscope-shortcuts: nothing offers {} yet",
+            missing.join(", ")
         );
     }
-    Ok(hyprland::arm(&binds))
+    Ok(binds)
 }
 
 #[cfg(test)]
@@ -193,10 +302,8 @@ mod tests {
 
     #[test]
     fn keys_go_to_offered_actions_by_name() {
-        let directory =
-            std::env::temp_dir().join(format!("muxscope-shortcuts-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let config = directory.join("config.toml");
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join("config.toml");
         std::fs::write(
             &config,
             "[plugins.shortcuts.keys]\n\"muxscope:chooser\" = 'alt+s'\n\
@@ -229,7 +336,9 @@ mod tests {
                 &["/bin/muxscope", "--host", "kitty"],
             ),
         ];
-        let lua = render(Some(&config), &offered).unwrap();
+        let mut absent = BTreeSet::new();
+        let binds = render(Some(&config), &offered, &mut absent).unwrap();
+        let lua = Platform::Hyprland.encode(&binds).unwrap();
         assert!(
             lua.contains(r#"hl.bind("ALT + S", hl.dsp.exec_cmd("'/bin/muxscope' 'shortcut' 'chooser' '--key' 'alt+s'")"#),
             "{lua}"
@@ -240,8 +349,16 @@ mod tests {
         assert!(lua.contains(
             r#"hl.bind("SUPER + S", hl.dsp.exec_cmd("'/bin/muxscope' '--host' 'kitty'")"#
         ));
-        // Not offered now: no key.
+        // Not offered now: no key, and noted once.
         assert!(!lua.contains("Escape"), "{lua}");
+        assert!(absent.contains("dictation:cancel"));
+        // The Mac app gets the same keys, as Muxscope writes them.
+        let mac = Platform::Macos.encode(&binds).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<Bind>>(&mac).unwrap(),
+            binds,
+            "{mac}"
+        );
         for bad in [
             "\"muxscope:chooser\" = 'alt+s'\n\"kitty:chooser\" = 'alt+s'",
             "\"chooser\" = 'alt+s'",
@@ -249,8 +366,24 @@ mod tests {
             "togle = 1",
         ] {
             std::fs::write(&config, format!("[plugins.shortcuts.keys]\n{bad}\n")).unwrap();
-            assert!(render(Some(&config), &offered).is_err(), "{bad}");
+            assert!(
+                render(Some(&config), &offered, &mut absent).is_err(),
+                "{bad}"
+            );
         }
-        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn the_platform_is_this_desktop_unless_named() {
+        let expected = if cfg!(target_os = "macos") {
+            Platform::Macos
+        } else {
+            Platform::Hyprland
+        };
+        assert_eq!(Platform::Auto.resolve(), expected);
+        assert_eq!(Platform::Macos.resolve(), Platform::Macos);
+        let config: Config = toml::from_str("[plugins.shortcuts]\nplatform = 'macos'\n").unwrap();
+        assert_eq!(config.plugins.shortcuts.platform, Some(Platform::Macos));
+        assert!(toml::from_str::<Config>("[plugins.shortcuts]\nplatform = 'gnome'\n").is_err());
     }
 }

@@ -11,6 +11,11 @@ the [HUD](../../docs/hud.md#desktop-hud): one card per section, over every windo
 from `muxscope-hud`'s socket. A dictation then shows as the HUD's first card, as
 wide and as opaque as the others, with the rest below it.
 
+With `[plugins.shortcuts]`, the app also holds the [desktop-wide keys](../../docs/terminals.md#anywhere-on-the-desktop)
+`muxscope-shortcuts` serves as global hotkeys, and says which was pressed and which app was
+in front; the plugin runs the action. A key another app already holds is left out, and the
+keys go when the worker does.
+
 ## Build and install
 
 Install Xcode Command Line Tools, Swift 5.10 or newer, and a stable Rust toolchain,

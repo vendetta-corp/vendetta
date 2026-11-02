@@ -68,7 +68,9 @@ keep_finished = 20
 # chooser = "alt+s"
 
 # [plugins.shortcuts]
-# Desktop-wide keys on Hyprland, for actions Muxscope and its plugins offer by name.
+# Desktop-wide keys on Hyprland, or on macOS through the Muxscope app, for actions
+# Muxscope and its plugins offer by name.
+# platform = "auto" # or "hyprland" or "macos"
 # muxscope: actions act where you are: a focused Kitty or tmux takes the key as its own,
 # elsewhere the chooser floats. kitty: actions always use Kitty. See docs/terminals.md.
 # [plugins.shortcuts.keys]

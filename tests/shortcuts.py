@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The shortcuts plugin binds the keys its config gives actions the worker and its
 plugins offer, on a stand-in Hyprland the test owns: again after the config or the
-actions change and after Hyprland reloads, and it removes them as it ends. Nothing
-reaches the owner's desktop."""
+actions change and after Hyprland reloads, and it removes them as it ends. Then the
+same on macOS's terms, with a stand-in for the Muxscope app that holds the keys and
+says which was pressed. Nothing reaches the owner's desktop."""
 import json
 import os
 from pathlib import Path
+import socket as sockets
 import sys
 import tempfile
 import time
@@ -16,11 +18,12 @@ from stand_in_hyprland import Hyprland, wait_for
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
 
-# A plugin that offers one action, and none once `quiet` exists.
+# A plugin that offers one action, which writes the app in front and its key to
+# `ran`, and offers none once `quiet` exists.
 ASKER = r'''
 import json, os, socket, sys, threading, time
 from pathlib import Path
-quiet = Path(sys.argv[1])
+quiet, ran = Path(sys.argv[1]), sys.argv[2]
 control = socket.socket(socket.AF_UNIX)
 control.connect(os.environ['MUXSCOPE_CONTROL_SOCKET'])
 lines = control.makefile('rw')
@@ -33,8 +36,8 @@ def call(method, params):
     answer = json.loads(lines.readline())
     assert 'error' not in answer, answer
 call('hello', {'plugin': 'key-asker', 'protocol': 1})
-call('set_actions', {'actions': [{'name': 'asker:ping', 'run': ['/bin/true', 'pinged', '{key}'],
-                                  'description': 'Offered by a plugin'}]})
+call('set_actions', {'actions': [{'name': 'asker:ping', 'description': 'Offered by a plugin',
+                                  'run': ['/bin/sh', '-c', f'echo "$MUXSCOPE_FOCUSED_PID $0" > {ran}', '{key}']}]})
 call('report_health', {'state': 'running'})
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 while not quiet.exists():
@@ -54,69 +57,135 @@ KEYS = {
 }
 
 
-def main():
-    assert BINARY.is_file() and BINARY.with_name('muxscope-shortcuts').is_file(), 'Build the release binaries first'
+def asker_table(asker, temp):
+    command = [sys.executable, str(asker), str(temp / 'quiet'), str(temp / 'ran')]
+    return f'[plugins.key-asker]\ncommand = {json.dumps(command)}\n'
+
+
+def hyprland():
     with tempfile.TemporaryDirectory(prefix='muxscope-shortcuts-') as temporary:
         temp = Path(temporary)
         runtime = temp / 'runtime'
         runtime.mkdir(mode=0o700)
-        hyprland = Hyprland(runtime)
+        desktop = Hyprland(runtime)
         env = {key: value for key, value in os.environ.items()
                if key not in ('TMUX', 'TMUX_PANE', 'WAYLAND_DISPLAY')}
-        env.update(hyprland.env(), XDG_STATE_HOME=str(temp / 'state'))
+        env.update(desktop.env(), XDG_STATE_HOME=str(temp / 'state'))
         asker = temp / 'asker.py'
         asker.write_text(ASKER)
-        quiet = temp / 'quiet'
         socket = temp / 'tmux.sock'
         config = temp / 'config.toml'
 
         def write(keys):
             table = ''.join(f'{json.dumps(name)} = {json.dumps(key)}\n' for name, key in keys.items())
-            config.write_text(
-                f'[plugins.shortcuts]\n[plugins.shortcuts.keys]\n{table}'
-                f'[plugins.key-asker]\ncommand = {json.dumps([sys.executable, str(asker), str(quiet)])}\n')
+            config.write_text(f'[plugins.shortcuts]\n[plugins.shortcuts.keys]\n{table}' + asker_table(asker, temp))
 
         write(KEYS)
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
-                lua = wait_for(lambda: (last := hyprland.last()) and 'SUPER + SHIFT + CTRL + ALT + G' in last
+                lua = wait_for(lambda: (last := desktop.last()) and 'SUPER + SHIFT + CTRL + ALT + G' in last
                                and last, 'The plugin did not bind the keys of offered actions')
                 program = f"'{BINARY}' '--config' '{config}' 'shortcut' 'chooser' '--key' 'alt+s'"
                 assert f'hl.bind("ALT + S", hl.dsp.exec_cmd("{program}")' in lua, lua
                 for key in ('ALT + D', 'ALT + W', 'ALT + SHIFT + A', 'ALT + SHIFT + D'):
                     assert f'hl.bind("{key}",' in lua, (key, lua)
                 # The key that ran an action fills its {key}; a name nothing offers gets none.
-                assert "'/bin/true' 'pinged' 'super+shift+ctrl+alt+g'" in lua, lua
+                assert "'/bin/sh' '-c'" in lua and "'super+shift+ctrl+alt+g'" in lua, lua
                 assert 'SUPER + F12' not in lua and "'agents'" not in lua, lua
                 saved = Path(env['XDG_STATE_HOME']) / 'muxscope/shortcuts/hyprland.lua'
                 assert saved.read_text() == lua
-                alives = hyprland.alives
-                wait_for(lambda: hyprland.alives >= alives + 3, 'The binds were not kept alive')
+                alives = desktop.alives
+                wait_for(lambda: desktop.alives >= alives + 3, 'The binds were not kept alive')
                 print('PASS the keys of offered actions are bound by name, and kept alive')
 
                 write({**KEYS, 'muxscope:chooser': 'alt+x'})
-                wait_for(lambda: 'hl.bind("ALT + X",' in hyprland.last(), 'A changed key was not bound')
-                assert 'hl.bind("ALT + S",' not in hyprland.last(), hyprland.last()
-                quiet.touch()
-                wait_for(lambda: 'SUPER + SHIFT' not in hyprland.last(), 'An action no longer offered kept its key')
+                wait_for(lambda: 'hl.bind("ALT + X",' in desktop.last(), 'A changed key was not bound')
+                assert 'hl.bind("ALT + S",' not in desktop.last(), desktop.last()
+                (temp / 'quiet').touch()
+                wait_for(lambda: 'SUPER + SHIFT' not in desktop.last(), 'An action no longer offered kept its key')
                 print('PASS a changed key and an action no longer offered are bound again within a second')
 
-                arms = len(hyprland.arms)
+                arms = len(desktop.arms)
                 write({**KEYS, 'muxscope:chooser': 'alt+x', 'muxscope:history': 'alt+x'})
                 time.sleep(2)
-                assert len(hyprland.arms) == arms, 'A key set twice changed the binds'
+                assert len(desktop.arms) == arms, 'A key set twice changed the binds'
                 write({**KEYS, 'muxscope:chooser': 'alt+x'})
-                hyprland.reload()
-                wait_for(lambda: len(hyprland.arms) > arms and hyprland.armed, 'Binds Hyprland dropped did not come back')
+                desktop.reload()
+                wait_for(lambda: len(desktop.arms) > arms and desktop.armed, 'Binds Hyprland dropped did not come back')
                 print('PASS a key set twice keeps the binds, and binds Hyprland dropped come back')
-            assert hyprland.stops >= 1, 'The plugin did not remove its binds as it ended'
+            assert desktop.stops >= 1, 'The plugin did not remove its binds as it ended'
             print('PASS the plugin removes its binds as it ends')
         except BaseException:
             print((temp / 'worker.log').read_text(errors='replace')[-3000:])
-            print('arms:', len(hyprland.arms), 'alives:', hyprland.alives, (hyprland.last() or '')[:600])
+            print('arms:', len(desktop.arms), 'alives:', desktop.alives, (desktop.last() or '')[:600])
             raise
         finally:
-            hyprland.close()
+            desktop.close()
+
+
+def macos():
+    """The keys as the Muxscope app gets them on macOS: a line of keys, again
+    on each change, and a press that runs the action told the app in front."""
+    with tempfile.TemporaryDirectory(prefix='muxscope-shortcuts-mac-') as temporary:
+        temp = Path(temporary)
+        runtime = temp / 'runtime'
+        runtime.mkdir(mode=0o700)
+        env = {key: value for key, value in os.environ.items()
+               if key not in ('TMUX', 'TMUX_PANE', 'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE')}
+        env.update(XDG_RUNTIME_DIR=str(runtime), XDG_STATE_HOME=str(temp / 'state'))
+        asker = temp / 'asker.py'
+        asker.write_text(ASKER)
+        ran = temp / 'ran'
+        config = temp / 'config.toml'
+
+        def write(key):
+            config.write_text(
+                f'[plugins.shortcuts]\nplatform = "macos"\n[plugins.shortcuts.keys]\n'
+                f'"asker:ping" = {json.dumps(key)}\n"muxscope:chooser" = "alt+s"\n' + asker_table(asker, temp))
+
+        write('alt+p')
+        path = runtime / 'muxscope/shortcuts/hotkeys.sock'
+        app = sockets.socket(sockets.AF_UNIX)
+        try:
+            with owned_worker.worker(BINARY, temp / 'tmux.sock', config, env, temp / 'worker.log'):
+                wait_for(lambda: path.exists() and app.connect_ex(str(path)) == 0,
+                         'The plugin served no socket for the app')
+                app.settimeout(15)
+                lines = app.makefile('rw')
+
+                def keys(predicate):
+                    while True:
+                        message = json.loads(lines.readline())
+                        assert message['type'] == 'keys', message
+                        found = {key['key']: key for key in message['keys']}
+                        if predicate(found):
+                            return found
+
+                found = keys(lambda found: 'alt+p' in found)
+                assert found['alt+s']['description'] == 'Muxscope chooser', found
+                assert set(found['alt+p']) == {'id', 'key', 'description'}, 'The app was sent what actions run'
+                lines.write(json.dumps({'type': 'pressed', 'id': found['alt+p']['id'], 'pid': 4242}) + '\n')
+                lines.flush()
+                wait_for(lambda: ran.exists() and ran.read_text() == '4242 alt+p\n',
+                         'A press did not run the action, told the app in front')
+                print('PASS the Mac app gets the keys, and a press runs its action told the app in front')
+                write('alt+o')
+                keys(lambda found: 'alt+o' in found and 'alt+p' not in found)
+                print('PASS a changed key reaches the Mac app within a second')
+            # The worker stopped: the app was told to drop every key, then let go.
+            assert any(json.loads(line)['keys'] == [] for line in lines if line.strip())
+            print('PASS the Mac app drops the keys as the plugin ends')
+        except BaseException:
+            print((temp / 'worker.log').read_text(errors='replace')[-3000:])
+            raise
+        finally:
+            app.close()
+
+
+def main():
+    assert BINARY.is_file() and BINARY.with_name('muxscope-shortcuts').is_file(), 'Build the release binaries first'
+    hyprland()
+    macos()
 
 
 if __name__ == '__main__':
