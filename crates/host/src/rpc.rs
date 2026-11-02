@@ -112,6 +112,15 @@ pub enum Request {
         pid: u32,
         start: String,
     },
+    Shortcut {
+        window: u32,
+        key: String,
+        action: String,
+        program: Vec<String>,
+    },
+    Float {
+        command: Vec<String>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -253,6 +262,13 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
         Request::Press { pane, key } => json(backend.press(&pane, &key)?),
         Request::AttachCommand { location } => json(backend.attach_command(&location)?),
         Request::Placement { pid, start } => json(backend.placement(pid, &start)?),
+        Request::Shortcut {
+            window,
+            key,
+            action,
+            program,
+        } => json(backend.shortcut(window, &key, &action, &program)?),
+        Request::Float { command } => json(backend.float(&command)?),
     }
 }
 
@@ -513,6 +529,21 @@ impl Backend for Remote {
         self.call(&Request::Placement {
             pid,
             start: start.to_owned(),
+        })
+    }
+
+    fn shortcut(&self, window: u32, key: &str, action: &str, program: &[String]) -> Result<bool> {
+        self.call(&Request::Shortcut {
+            window,
+            key: key.to_owned(),
+            action: action.to_owned(),
+            program: program.to_vec(),
+        })
+    }
+
+    fn float(&self, command: &[String]) -> Result<bool> {
+        self.call(&Request::Float {
+            command: command.to_vec(),
         })
     }
 }

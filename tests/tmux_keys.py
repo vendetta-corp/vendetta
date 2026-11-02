@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """The tmux host keeps [plugins.host-tmux.keys] bound in its server: from the start,
 after the table changes, and after the server restarts, on an owned server."""
+import fcntl
 import os
 from pathlib import Path
+import pty
+import select
+import struct
 import subprocess
 import tempfile
+import termios
 import time
 
 import owned_worker
@@ -20,6 +25,50 @@ def wait_for(predicate, description, timeout=15):
             return value
         time.sleep(0.1)
     raise AssertionError(description)
+
+
+def desktop_key(tmux, env, config):
+    """A desktop-wide key in a terminal that runs tmux, with no host of its own,
+    opens tmux's popup on that terminal's client."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 140, 0, 0))
+
+    def terminal():
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    client = subprocess.Popen([*tmux, 'attach-session', '-t', 'keys'], stdin=slave, stdout=slave,
+                              stderr=slave, env=env, preexec_fn=terminal)
+    pressed = None
+    wire = bytearray()
+
+    def drawn():
+        while select.select([master], [], [], 0.1)[0]:
+            try:
+                wire.extend(os.read(master, 65536))
+            except OSError:
+                break
+        return b'MUXSCOPE' in wire
+
+    try:
+        wait_for(lambda: subprocess.run([*tmux, 'list-clients'], env=env, capture_output=True,
+                                        text=True).stdout.strip(), 'The client did not attach')
+        # This process stands for the terminal's desktop window. tmux's popup
+        # returns once it closes.
+        pressed = subprocess.Popen([str(BINARY), '--config', str(config), 'shortcut', 'chooser',
+                                    '--key', 'alt+s', '--window', str(os.getpid())], env=env)
+        wait_for(drawn, 'The desktop key did not open the chooser in the tmux client')
+        os.write(master, b'q')
+        assert pressed.wait(timeout=15) == 0
+        print('PASS a desktop-wide key in a terminal running tmux opens its popup there')
+    finally:
+        if pressed and pressed.poll() is None:
+            pressed.kill()
+        subprocess.run([*tmux, 'detach-client', '-a'], env=env, capture_output=True)
+        subprocess.run([*tmux, 'detach-client'], env=env, capture_output=True)
+        client.wait(timeout=10)
+        os.close(master)
+        os.close(slave)
 
 
 def main():
@@ -53,6 +102,7 @@ def main():
                 generated = Path(env['XDG_STATE_HOME']) / 'muxscope/tmux/muxscope.conf'
                 assert 'bind-key -n M-x ' in generated.read_text()
                 print('PASS the tmux host binds its keys table in its server')
+                desktop_key(tmux, env, config)
                 config.write_text(owned_worker.tmux_table(socket)
                                   + '[plugins.host-tmux.keys]\nchooser = "alt+y"\nagents = ""\n')
                 wait_for(lambda: 'display-popup' in bound('M-y'), 'The changed key was not bound')

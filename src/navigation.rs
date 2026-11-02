@@ -143,22 +143,38 @@ pub(crate) fn popup(
     focus: Option<crate::config::Focus>,
     overview: bool,
 ) -> Result<()> {
-    let executable = std::env::current_exe()?;
-    let executable = executable.to_string_lossy();
-    let socket = hosts.socket().to_string_lossy();
-    let config = config.map(|path| path.to_string_lossy());
-    let mut command = vec![&*executable, "--socket", &socket, "--client", viewport];
-    if let Some(path) = &config {
-        command.extend(["--config", path]);
-    }
-    if let Some(focus) = focus {
-        command.extend(["--focus", focus.argument()]);
-    }
-    if overview {
-        command.push("--overview");
-    }
+    let command = chooser_command(hosts, Some(viewport), config, focus, overview)?;
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
     let title = if overview { " Overview " } else { " Muxscope " };
     hosts.popup(viewport, title, &command)
+}
+
+/// The chooser's argv, for `viewport` or for none.
+pub(crate) fn chooser_command(
+    hosts: &Hosts,
+    viewport: Option<&str>,
+    config: Option<&std::path::Path>,
+    focus: Option<crate::config::Focus>,
+    overview: bool,
+) -> Result<Vec<String>> {
+    let mut command = vec![
+        std::env::current_exe()?.to_string_lossy().into_owned(),
+        "--socket".to_owned(),
+        hosts.socket().to_string_lossy().into_owned(),
+    ];
+    if let Some(viewport) = viewport {
+        command.extend(["--client".to_owned(), viewport.to_owned()]);
+    }
+    if let Some(path) = config {
+        command.extend(["--config".to_owned(), path.to_string_lossy().into_owned()]);
+    }
+    if let Some(focus) = focus {
+        command.extend(["--focus".to_owned(), focus.argument().to_owned()]);
+    }
+    if overview {
+        command.push("--overview".to_owned());
+    }
+    Ok(command)
 }
 
 #[cfg(test)]

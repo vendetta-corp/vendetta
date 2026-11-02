@@ -390,6 +390,25 @@ pub trait Backend: Send + Sync {
 
     /// Where process `pid`, started at `start`, is shown, for its hook's record.
     fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>>;
+
+    /// A desktop-wide `key` for `action`, pressed while the desktop window of
+    /// process `window` has focus: handled there as this host's own key, running
+    /// `program`. False when that window is none of this host's.
+    fn shortcut(
+        &self,
+        _window: u32,
+        _key: &str,
+        _action: &str,
+        _program: &[String],
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Float `command` over the focused desktop window, whatever it is; false
+    /// when this host cannot.
+    fn float(&self, _command: &[String]) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Where a hook's process runs.

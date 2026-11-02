@@ -392,6 +392,52 @@ impl Hosts {
             .collect()
     }
 
+    /// A desktop-wide key in desktop window `window`, taken by the host whose
+    /// window it is; false when none's.
+    pub(crate) fn shortcut(
+        &self,
+        window: u32,
+        key: &str,
+        action: &str,
+        program: &[String],
+    ) -> Result<bool> {
+        for backend in self.backends() {
+            if backend.shortcut(window, key, action, program)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The outermost viewport inside desktop window `window`: its terminal's,
+    /// before a multiplexer's client running in that terminal.
+    pub(crate) fn viewport_in(&self, window: u32) -> Option<String> {
+        // Steps from a viewport's process up to the window's.
+        let depth = |mut pid: u32| {
+            let mut steps = 0;
+            while pid != window && pid > 1 && steps < 64 {
+                pid = muxscope_ui_common::process::info(pid).map_or(0, |(parent, _)| parent);
+                steps += 1;
+            }
+            steps
+        };
+        self.viewports()
+            .into_iter()
+            .filter(|viewport| muxscope_ui_common::desktop::descendant(viewport.pid, window))
+            .min_by_key(|viewport| depth(viewport.pid))
+            .map(|viewport| viewport.id)
+    }
+
+    /// Float `command` over the focused desktop window, through a host that can.
+    pub(crate) fn float(&self, command: &[String]) -> Result<()> {
+        for backend in self.backends() {
+            if backend.float(command)? {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("Nothing here can float the chooser over the desktop; Kitty's host can")
+    }
+
     /// The viewport this process runs in, given an explicit one or found from
     /// its environment.
     pub(crate) fn current_viewport(&self, viewport: Option<&str>) -> Result<Option<String>> {
