@@ -14,7 +14,7 @@ import tempfile
 import termios
 import time
 
-import hostless_mcp
+import hostless_control
 import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,11 +105,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n[master]\nproject = "z-custom-master"\n')
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / "worker.log"))
         # The Master is called Master wherever it is listed, and keeps that name.
-        rpc = hostless_mcp.Rpc(socket, ENV, worker_config)
-        rpc.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                   "clientInfo": {"name": "muxscope-master-test", "version": "1"}})
-        rpc.notify("notifications/initialized")
-        master = hostless_mcp.wait_for(lambda: next((agent for agent in rpc.call("list_agents")["agents"]
+        rpc = owned_worker.Control(ENV)
+        master = hostless_control.wait_for(lambda: next((agent for agent in rpc.call("list_agents")["agents"]
                                                      if agent["pane"] == target), None), "Master was not listed")
         assert master["title"] == "Master", master
         entry = next(entry for entry in rpc.call("list_history")["entries"]

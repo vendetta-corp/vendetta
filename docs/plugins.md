@@ -74,7 +74,7 @@ Often something smaller will do:
 |---|---|
 | Show your own data in the HUD | A [command section](hud-sections.md): a program that prints JSON |
 | Support dictation on another desktop | A [dictation frontend](voice.md#other-desktops) |
-| Let an agent see and drive other agents | [MCP](master.md) |
+| Let an agent see and drive other agents | [`muxscope agent`](master.md) |
 | Run a prompt later or on a schedule | [`muxscope schedule`](scheduling.md) |
 | Sound an alert on your apps from a script | [`muxscope alert`](apps.md) |
 

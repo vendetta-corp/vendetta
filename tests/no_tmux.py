@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 import owned_worker
-from hostless_mcp import BINARY, wait_for
+from hostless_control import BINARY, wait_for
 
 
 def call(path, method, params=None):

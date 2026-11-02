@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-import tmux_mcp
+import tmux_control
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -117,30 +117,12 @@ def main():
             socket, tmux = server_for(name)
             tmux('new-session', '-d', '-s', 'fixtures', '-x', '160', '-y', '40')
             (root / f'{name}.toml').write_text(muxscope_config)
-            tmux_mcp.ensure_tmux_host(socket, env)
-            mcp = subprocess.Popen([str(BINARY), '--socket', socket, '--config', str(root / f'{name}.toml'),
-                                    'mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
-
-            def request(method, identifier=None, params=None):
-                message = {'jsonrpc': '2.0', 'method': method}
-                if identifier is not None:
-                    message['id'] = identifier
-                if params is not None:
-                    message['params'] = params
-                mcp.stdin.write(json.dumps(message) + '\n')
-                mcp.stdin.flush()
-                return json.loads(mcp.stdout.readline()) if identifier is not None else None
-
-            request('initialize', 1, {'protocolVersion': '2025-11-25', 'capabilities': {},
-                                      'clientInfo': {'name': 'claude-trust', 'version': '1'}})
-            request('notifications/initialized')
-            result = request('tools/call', 2, {'name': 'create_agent', 'arguments': {
-                'provider': 'claude', 'cwd': str(managed), 'project': name,
-                'name': 'Trust smoke check'}})['result']
-            assert not result.get('isError'), result
-            target = result['structuredContent']['target']
-            mcp.stdin.close()
-            mcp.wait(10)
+            tmux_control.ensure_tmux_host(socket, env, root / f'{name}.toml')
+            created = subprocess.run([str(BINARY), 'agent', 'create', '--provider', 'claude', '--cwd', str(managed),
+                                      '--project', name, '--name', 'Trust smoke check'],
+                                     capture_output=True, text=True, env=env, timeout=60)
+            assert created.returncode == 0, created
+            target = json.loads(created.stdout)['target']
             screen = lambda: tmux('capture-pane', '-p', '-t', target)
             wait(lambda: '❯' in screen() or DIALOG in screen(), 'Claude did not start')
             time.sleep(1)

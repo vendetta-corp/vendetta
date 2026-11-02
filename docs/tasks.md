@@ -30,8 +30,8 @@ How it works:
 - In the chooser, **`p`** opens your tasks and **`C`** their calendar; project headers show how many are
   open. See [Tasks in the chooser](#tasks-in-the-chooser).
 - The [HUD's to-do section](hud.md#desktop-hud) keeps them on screen.
-- Only the Master can use the hub's task tools (`hub_snapshot`, `hub_mutate`,
-  `hub_resolve`, …).
+- Only the Master can use `muxscope hub snapshot`, `mutate`, and `resolve`: the
+  worker checks that the Master runs the command.
 - A task's text never authorizes calls, messages, or doing the task.
 
 ## Tasks in the chooser

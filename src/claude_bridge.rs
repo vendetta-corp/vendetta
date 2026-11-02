@@ -1328,7 +1328,7 @@ pub(crate) fn run() -> Result<()> {
         json!({"v":1,"control_socket":control.path,"identity":host.identity,"named":named})
     );
     std::io::stdout().flush()?;
-    let executable = crate::mcp::Executable::current()?;
+    let executable = Executable::current()?;
     let mut health_deadline = Instant::now();
     loop {
         if Instant::now() >= health_deadline {
@@ -1380,9 +1380,78 @@ pub(crate) fn run() -> Result<()> {
     }
 }
 
+/// The running muxscope binary, to notice an upgrade replacing it.
+struct Executable {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+impl Executable {
+    fn current() -> std::io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let path = std::env::current_exe()?;
+        // Inspect the running inode, not a replacement racing startup at path.
+        let metadata = muxscope_protocol::process::program(std::process::id())
+            .ok_or_else(|| std::io::Error::other("The running program is unknown"))?;
+        Ok(Self {
+            path,
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        })
+    }
+
+    fn replaced(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&self.path).is_ok_and(|metadata| {
+            metadata.is_file()
+                && metadata.len() > 0
+                && metadata.mode() & 0o111 != 0
+                && (metadata.dev(), metadata.ino()) != (self.dev, self.ino)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn executable_fixture(path: &Path) -> Executable {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        fs::write(path, b"test executable").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        let metadata = fs::metadata(path).unwrap();
+        Executable {
+            path: path.into(),
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        }
+    }
+
+    #[test]
+    fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = crate::test_support::tempdir().unwrap();
+        let executable = executable_fixture(&directory.path().join("muxscope"));
+        assert!(!executable.replaced());
+        let _old = fs::File::open(&executable.path).unwrap();
+        fs::remove_file(&executable.path).unwrap();
+        assert!(!executable.replaced());
+        fs::create_dir(&executable.path).unwrap();
+        assert!(!executable.replaced());
+        fs::remove_dir(&executable.path).unwrap();
+        fs::write(&executable.path, b"").unwrap();
+        fs::set_permissions(&executable.path, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!executable.replaced());
+        fs::write(&executable.path, b"not executable").unwrap();
+        fs::set_permissions(&executable.path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!executable.replaced());
+        let replacement = executable.path.with_extension("new");
+        executable_fixture(&replacement);
+        fs::rename(replacement, &executable.path).unwrap();
+        assert!(executable.replaced());
+    }
+
     #[test]
     fn replaced_installation_keeps_its_path_identity() {
         let installed = Path::new("/home/user/.local/bin/muxscope");

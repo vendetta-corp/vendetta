@@ -17,7 +17,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import tmux_mcp  # noqa: E402
+import tmux_control  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -135,31 +135,26 @@ def main():
         tmux('new-session', '-d', '-s', 'rename', '-x', '160', '-y', '40', '-c', str(project), 'claude')
         screen = lambda: tmux('capture-pane', '-p', '-t', 'rename')
         wait(lambda: '❯' in screen(), f'Claude did not start:\n{screen()}')
-        with (root / 'mcp.log').open('wb') as errors:
-            rpc = tmux_mcp.Rpc(socket, env, errors, lambda: None)
-            rpc.initialize()
+        rpc = tmux_control.Worker(socket, env)
 
-            def call(name, arguments=None):
-                result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
-                assert not result.get('isError'), result
-                return json.loads(result['content'][0]['text'])
+        call = rpc.call
 
-            agent = wait(lambda: next((agent for agent in call('list_agents')['agents']
-                                       if agent['provider'] == 'claude' and agent['state'] == 'idle'), None),
-                         f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
-            receipt = call('send_message', {'id': agent['id'], 'text': PROMPT})
-            assert receipt.get('status', 'accepted') == 'accepted', receipt
+        agent = wait(lambda: next((agent for agent in call('list_agents')['agents']
+                                   if agent['provider'] == 'claude' and agent['state'] == 'idle'), None),
+                     f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        receipt = call('send_message', {'id': agent['id'], 'text': PROMPT})
+        assert receipt.get('status', 'accepted') == 'accepted', receipt
 
-            # Claude shows a session's name on its prompt box's top border; a
-            # /rename still queued shows only as text.
-            renamed = lambda: any(line.startswith('─') and TITLE in line for line in screen().splitlines())
+        # Claude shows a session's name on its prompt box's top border; a
+        # /rename still queued shows only as text.
+        renamed = lambda: any(line.startswith('─') and TITLE in line for line in screen().splitlines())
 
-            wait(lambda: 'turn' in kinds, f'The prompt never ran:\n{screen()}', timeout=60)
-            # The first turn is still open: the rename did not wait for it.
-            wait(renamed, f'The session was not renamed while its first turn ran:\n{screen()}', timeout=20)
-            assert kinds.index('title') < kinds.index('turn'), kinds
-            release.set()
-            wait(lambda: REPLY in screen(), f'The first turn did not finish:\n{screen()}', timeout=60)
+        wait(lambda: 'turn' in kinds, f'The prompt never ran:\n{screen()}', timeout=60)
+        # The first turn is still open: the rename did not wait for it.
+        wait(renamed, f'The session was not renamed while its first turn ran:\n{screen()}', timeout=20)
+        assert kinds.index('title') < kinds.index('turn'), kinds
+        release.set()
+        wait(lambda: REPLY in screen(), f'The first turn did not finish:\n{screen()}', timeout=60)
         print('PASS a session started by hand is renamed from its first Muxscope prompt before that prompt runs')
     finally:
         release.set()

@@ -17,7 +17,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import tmux_mcp  # noqa: E402
+import tmux_control  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -140,34 +140,29 @@ def main():
         screen = lambda: tmux('capture-pane', '-p', '-t', 'reload')
         wait(lambda: '❯' in screen(), f'Claude did not start:\n{screen()}')
         helpers = lambda: set((root / 'state/muxscope').glob('claude-native-*.json'))
-        with (root / 'mcp.log').open('wb') as errors:
-            rpc = tmux_mcp.Rpc(socket, env, errors, lambda: None)
-            rpc.initialize()
+        rpc = tmux_control.Worker(socket, env)
 
-            def call(name, arguments=None):
-                result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
-                assert not result.get('isError'), result
-                return json.loads(result['content'][0]['text'])
+        call = rpc.call
 
-            idle = lambda: next((agent for agent in call('list_agents')['agents']
-                                 if agent['provider'] == 'claude' and agent['state'] == 'idle'), None)
-            agent = wait(idle, f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
-            receipt = call('send_message', {'id': agent['id'], 'text': PROMPT})
-            assert receipt.get('submitted') is True, receipt
-            wait(lambda: 'turn' in kinds, f'The first prompt never ran:\n{screen()}', timeout=60)
-            before = helpers()
-            # An update rewrites the Mod while the turn runs.
-            bridge = config / 'skills/muxscope/hooks/bridge.js'
-            bridge.write_text(bridge.read_text() + '\n// An owned test change.\n')
-            release.set()
-            wait(lambda: REPLY in screen(), f'The first turn did not finish:\n{screen()}', timeout=60)
-            # Claude reloads a Mod changed mid-turn once the turn ends.
-            wait(lambda: helpers() - before, f'The Mod did not reload:\n{screen()}', timeout=60)
-            # Nothing touches the terminal: the reloaded Mod must take input again.
-            agent = wait(idle, f'Claude did not take input again after the Mod reloaded mid-turn:\n{screen()}', timeout=30)
-            receipt = call('send_message', {'id': agent['id'], 'text': SECOND})
-            assert receipt.get('submitted') is True, receipt
-            wait(lambda: SECOND_REPLY in screen(), f'The second prompt did not run:\n{screen()}', timeout=60)
+        idle = lambda: next((agent for agent in call('list_agents')['agents']
+                             if agent['provider'] == 'claude' and agent['state'] == 'idle'), None)
+        agent = wait(idle, f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        receipt = call('send_message', {'id': agent['id'], 'text': PROMPT})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: 'turn' in kinds, f'The first prompt never ran:\n{screen()}', timeout=60)
+        before = helpers()
+        # An update rewrites the Mod while the turn runs.
+        bridge = config / 'skills/muxscope/hooks/bridge.js'
+        bridge.write_text(bridge.read_text() + '\n// An owned test change.\n')
+        release.set()
+        wait(lambda: REPLY in screen(), f'The first turn did not finish:\n{screen()}', timeout=60)
+        # Claude reloads a Mod changed mid-turn once the turn ends.
+        wait(lambda: helpers() - before, f'The Mod did not reload:\n{screen()}', timeout=60)
+        # Nothing touches the terminal: the reloaded Mod must take input again.
+        agent = wait(idle, f'Claude did not take input again after the Mod reloaded mid-turn:\n{screen()}', timeout=30)
+        receipt = call('send_message', {'id': agent['id'], 'text': SECOND})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: SECOND_REPLY in screen(), f'The second prompt did not run:\n{screen()}', timeout=60)
         print('PASS a Claude session takes Muxscope input again after its Mod reloads mid-turn, untouched')
     finally:
         release.set()

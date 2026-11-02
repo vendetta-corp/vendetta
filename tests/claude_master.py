@@ -34,18 +34,17 @@ class Selection(unittest.TestCase):
         self.directory.mkdir(parents=True)
         self.state = root / 'state'
         self.state.mkdir()
-        self.socket = str(root / 'owned.sock')
 
     def tearDown(self):
         self.temporary.cleanup()
 
     def checkpoint(self, *topics):
         (self.state / 'messaging-test.json').write_text(json.dumps({'version': 1, 'topics': [
-            {'provider': provider, 'conversation_key': launcher.conversation_key(self.socket, session), **flags}
+            {'provider': provider, 'conversation_key': launcher.conversation_key(session), **flags}
             for provider, session, flags in topics]}))
 
     def select(self, explicit=None):
-        return launcher.session_arguments(self.projects, self.workspace, self.state, self.socket, explicit)
+        return launcher.session_arguments(self.projects, self.workspace, self.state, explicit)
 
     def test_prefers_bound_then_newest_and_never_tombstones(self):
         self.assertEqual(self.select(), [])
@@ -70,23 +69,29 @@ class Selection(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.select(rejected)
 
-    def test_launch_argv_is_native_strict_and_forwards_literal_flags(self):
-        mcp = Path(self.temporary.name) / 'claude-master/mcp.json'
-        mcp.parent.mkdir()
-        mcp.write_text(json.dumps({'mcpServers': {'muxscope': {'args': ['--socket', self.socket, 'mcp']}}}))
+    def test_keys_are_the_cores_conversation_keys(self):
+        # muxscope_protocol::conversation_key: the provider and its session.
+        self.assertEqual(launcher.conversation_key('abc-é'),
+                         'muxscope:conversation:v1/6:claude/6:abc-é')
+
+    def test_launch_argv_is_native_without_mcp_and_forwards_literal_flags(self):
         prompt = Path(self.temporary.name) / 'prompt.md'
         prompt.write_text('Be the Master.\n')
         executed = []
-        with patch.object(launcher.sys, 'argv', ['claude-master', '--mcp-config', str(mcp), '--prompt-file',
+        with patch.object(launcher.sys, 'argv', ['claude-master', '--prompt-file',
                                                 str(prompt), '--dangerously-skip-permissions']), \
              patch.object(launcher.Path, 'cwd', return_value=self.workspace), \
              patch.object(launcher.Path, 'home', return_value=Path(self.temporary.name)), \
-             patch.dict(launcher.os.environ, {'XDG_STATE_HOME': str(self.state)}), \
+             patch.dict(launcher.os.environ, {'XDG_STATE_HOME': str(self.state),
+                                              'XDG_DATA_HOME': self.temporary.name}), \
              patch.object(launcher.os, 'execvp', side_effect=lambda file, argv: executed.append(argv)):
             launcher.main()
-        self.assertEqual(executed, [['claude', '--mcp-config', str(mcp), '--strict-mcp-config',
+        self.assertEqual(executed, [['claude', '--strict-mcp-config',
                                      '--append-system-prompt-file', str(prompt), '--system-prompt-snapshot', 'off',
                                      '--dangerously-skip-permissions']])
+        lock = Path(self.temporary.name) / 'muxscope/claude-master/master.lock'
+        self.assertTrue(lock.is_file())
+        self.assertEqual(lock.parent.stat().st_mode & 0o777, 0o700)
 
 
 if __name__ == '__main__':

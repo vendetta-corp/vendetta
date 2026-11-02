@@ -288,7 +288,7 @@ pub(crate) fn caller(
     None
 }
 
-/// Arguments of `muxscope alert` and the `alert` MCP tool.
+/// Arguments of `muxscope alert`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
@@ -301,7 +301,7 @@ pub(crate) struct Request {
     pub sound: Sound,
 }
 
-/// Arguments of `muxscope timer` and the `timer` MCP tool: an alert set
+/// Arguments of `muxscope timer`: an alert set
 /// `duration` ahead.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

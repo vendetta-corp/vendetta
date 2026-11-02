@@ -36,7 +36,7 @@ import zlib
 import wave
 
 import plugin_smoke
-import tmux_mcp
+import tmux_control
 from tmux_message_resume import wait_for
 from tmux_omp_submit import assert_model_image_batch
 
@@ -97,7 +97,7 @@ def tiny_png(index):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
+    parser.add_argument('--binary', type=Path, default=tmux_control.BINARY)
     parser.add_argument('--test-binary', type=Path)
     parser.add_argument('--omp', default=shutil.which('omp'))
     args = parser.parse_args()
@@ -105,7 +105,7 @@ def main():
     real_tmux = shutil.which('tmux')
     assert real_tmux, 'tmux must be installed'
     unit_binary = plugin_smoke.test_binary(args.test_binary, TEST)
-    tmux_mcp.BINARY = args.binary.resolve()
+    tmux_control.BINARY = args.binary.resolve()
     model_requests, api_requests, updates, errors = [], [], [], []
     messages = {}
     initial_bindings = {}
@@ -527,14 +527,11 @@ def main():
                 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'lifecycle:{index}',
                 '-c', str(root / 'project'), str(root / 'bin/omp')], env=env, text=True).strip()
                      for index in (2, 3)]
-            with (root / 'mcp.log').open('wb') as mcp_log, (root / 'smoke.log').open('w+') as smoke_log:
-                rpc = tmux_mcp.Rpc(socket, env, mcp_log, lambda: None)
-                rpc.initialize()
+            with (root / 'smoke.log').open('w+') as smoke_log:
+                rpc = tmux_control.Worker(socket, env)
 
                 def call(name, arguments=None):
-                    result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
-                    assert not result.get('isError'), result
-                    return json.loads(result['content'][0]['text'])
+                    return rpc.call(name, arguments)
 
                 def manual_windows(session):
                     return subprocess.check_output(tmux + [
@@ -544,8 +541,8 @@ def main():
 
                 def assert_managed(agent, project):
                     assert agent['project'] == project, agent
-                    tmux_mcp.OBSERVED_SERVERS.setdefault(socket, set()).add(agent['server_key'])
-                    transport = tmux_mcp.physical_tmux(agent)
+                    tmux_control.OBSERVED_SERVERS.setdefault(socket, set()).add(agent['server_key'])
+                    transport = tmux_control.physical_tmux(agent)
                     assert transport[-1] == socket, 'Managed agent escaped the native server'
                     name, index, owner = subprocess.check_output(transport + [
                         'display-message', '-p', '-t', agent['pane'],
@@ -592,7 +589,7 @@ def main():
                     """The test is the messaging plugin of an owned worker serving this tmux socket."""
                     (root / 'status.json').unlink(missing_ok=True)
                     return plugin_smoke.Smoke(
-                        binary=tmux_mcp.BINARY, root=root, env=smoke_env, socket=socket,
+                        binary=tmux_control.BINARY, root=root, env=smoke_env, socket=socket,
                         unit_binary=unit_binary, test=test, log=smoke_log, extra_env=extra_env)
 
                 smoke = run_smoke(TEST)
@@ -1336,7 +1333,7 @@ def main():
                 chooser = subprocess.check_output(tmux + [
                     'new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:',
                     'env', 'XDG_RUNTIME_DIR=' + smoke.env['XDG_RUNTIME_DIR'],
-                    str(tmux_mcp.BINARY), '--socket', socket, '--client', client_name,
+                    str(tmux_control.BINARY), '--socket', socket, '--client', client_name,
                     '--config', str(config)], env=env, text=True).strip()
                 subprocess.run(tmux + ['switch-client', '-c', client_name, '-t', chooser],
                                env=env, check=True)
@@ -1411,29 +1408,25 @@ def main():
                     env=env, text=True).strip() == 'sh', 'Owned Master shell did not become idle')
                 master_windows = manual_windows('owned-master')
                 create = {'provider': 'omp', 'project': 'owned-master', 'cwd': str(root / 'project')}
-                with (root / 'second-mcp.log').open('wb') as second_log:
-                    other_rpc = tmux_mcp.Rpc(socket, env, second_log, lambda: None)
-                    other_rpc.initialize()
-                    try:
-                        barrier = threading.Barrier(2)
+                other_rpc = tmux_control.Worker(socket, env)
+                try:
+                    barrier = threading.Barrier(2)
 
-                        def create_master(connection):
-                            barrier.wait(timeout=5)
-                            return connection.request('tools/call', {
-                                'name': 'create_agent', 'arguments': create})
+                    def create_master(connection):
+                        barrier.wait(timeout=5)
+                        return connection.receive(connection.send('create_agent', create))
 
-                        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                            results = list(pool.map(create_master, (rpc, other_rpc)))
-                        assert sum(not result.get('isError') for result in results) == 1, results
-                        rejected = next(result for result in results if result.get('isError'))
-                        assert 'master' in rejected['content'][0]['text'].lower(), rejected
-                        receipt = next(result['structuredContent'] for result in results
-                                       if not result.get('isError'))
-                        assert receipt['placement'] == 'managed', receipt
-                        assert_managed(receipt, 'owned-master')
-                        assert manual_windows('owned-master') == master_windows
-                    finally:
-                        other_rpc.close()
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                        results = list(pool.map(create_master, (rpc, other_rpc)))
+                    assert sum(result.get('error') is None for result in results) == 1, results
+                    rejected = next(result for result in results if result.get('error') is not None)
+                    assert 'master' in rejected['error'].lower(), rejected
+                    receipt = next(result['result'] for result in results if result.get('error') is None)
+                    assert receipt['placement'] == 'managed', receipt
+                    assert_managed(receipt, 'owned-master')
+                    assert manual_windows('owned-master') == master_windows
+                finally:
+                    other_rpc.close()
 
                 def live_master():
                     agents = call('list_agents')['agents']
@@ -1542,10 +1535,8 @@ def main():
                 # Exact old-conversation restore must not create another Master.
                 archived = next(h for h in call('list_history')['entries']
                                 if h['session_id'] == retired['session_id'] and h['exited'])
-                rejected = rpc.request('tools/call', {
-                    'name': 'resume_agent', 'arguments': {'id': archived['id']}})
-                assert rejected.get('isError'), rejected
-                scheduled = [str(tmux_mcp.BINARY), '--socket', socket, 'schedule']
+                rpc.call('resume_agent', {'id': archived['id']}, error=True)
+                scheduled = [str(tmux_control.BINARY), '--socket', socket, 'schedule']
                 subprocess.run(scheduled + [
                     'add', '--id', 'old-master', '--cron', '* * * * *',
                     '--provider', 'omp', '--session-id', retired['session_id'],
@@ -2058,8 +2049,7 @@ def main():
                         config_path = root / 'config/muxscope/config.toml'
                         config_path.write_text(config_path.read_text() + '\n[harnesses.omp]\nargs = []\n')
                         rpc.close()
-                        rpc = tmux_mcp.Rpc(socket, env, mcp_log, lambda: None)
-                        rpc.initialize()
+                        rpc = tmux_control.Worker(socket, env)
                     placement = call('create_agent', {
                         'provider': 'omp', 'project': 'yolo-enabled' if enabled else 'yolo-disabled',
                         'cwd': str(root / 'project'),
@@ -2105,7 +2095,7 @@ def main():
                 print((root / 'smoke.log').read_text())
             if rpc is not None:
                 rpc.close()
-            tmux_mcp.cleanup_servers(socket, env)
+            tmux_control.cleanup_servers(socket, env)
             for server in servers:
                 server.shutdown()
                 server.server_close()

@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import socket as sockets
 import subprocess
 import time
@@ -114,3 +115,88 @@ def worker(binary, socket, config, env, log):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+
+
+
+class Control:
+    """A client of the owned worker's control socket, as `muxscope agent`, the
+    chooser, the apps, and messaging are. Handles from `list_agents` and
+    `list_history` are valid only on the connection that listed them.
+    `idle` runs while a reply is awaited, such as to drain a test's terminal."""
+
+    def __init__(self, env, name='test', idle=None):
+        self.env = env
+        self.name = name
+        self.idle = idle or (lambda: None)
+        self.connect()
+
+    def connect(self):
+        deadline = time.monotonic() + 30
+        while True:
+            self.socket = sockets.socket(sockets.AF_UNIX)
+            try:
+                self.socket.connect(str(control_socket(self.env)))
+                break
+            except OSError:
+                self.socket.close()
+                assert time.monotonic() < deadline, 'The owned worker\'s control socket is unavailable'
+                self.idle()
+                time.sleep(.05)
+        self.socket.setblocking(False)
+        self.buffer = bytearray()
+        self.sequence = 0
+        self.call('hello', {'plugin': self.name, 'protocol': 1})
+
+    def closed(self):
+        """The worker ended this connection, as when a test replaces it."""
+        try:
+            return self.socket.recv(1, sockets.MSG_PEEK) == b''
+        except BlockingIOError:
+            return False
+        except OSError:
+            return True
+
+    def send(self, method, params=None):
+        """Write a request without waiting; `receive` takes its reply. A
+        connection the worker ended is replaced first, which invalidates its
+        handles, as a new `muxscope agent` command's would be."""
+        if method != 'hello' and not self.buffer and self.closed():
+            self.socket.close()
+            self.connect()
+        self.sequence += 1
+        frame = {'type': 'request', 'id': self.sequence, 'method': method, 'params': params or {}}
+        self.socket.setblocking(True)
+        try:
+            self.socket.sendall(json.dumps(frame).encode() + b'\n')
+        finally:
+            self.socket.setblocking(False)
+        return self.sequence
+
+    def receive(self, request, timeout=60):
+        """The reply to `request`: a frame with `result` or `error`."""
+        deadline = time.monotonic() + timeout
+        while True:
+            while b'\n' in self.buffer:
+                line, _, rest = self.buffer.partition(b'\n')
+                self.buffer = bytearray(rest)
+                frame = json.loads(line)
+                if frame.get('type') == 'response' and frame.get('id') == request:
+                    return frame
+            self.idle()
+            assert time.monotonic() < deadline, f'The worker did not answer request {request}'
+            if select.select([self.socket], [], [], .05)[0]:
+                chunk = self.socket.recv(1 << 20)
+                assert chunk, 'The worker closed the control connection'
+                self.buffer.extend(chunk)
+
+    def call(self, method, params=None, *, error=False, timeout=60):
+        """The method's result; with `error`, assert it fails and return its message."""
+        frame = self.receive(self.send(method, params), timeout)
+        if error:
+            assert frame.get('error') is not None, frame
+            return frame['error']
+        assert frame.get('error') is None, frame
+        return frame['result']
+
+    def close(self):
+        self.socket.close()

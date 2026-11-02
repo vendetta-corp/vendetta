@@ -100,10 +100,10 @@ project's session if it has one.
 
 - **Enter** raises the agent's terminal window on Hyprland.
 - The preview shows its details instead of the screen.
-- Messaging, MCP, questions, images, prompts to and interrupting Claude Code, omp,
+- Messaging, `muxscope agent`, questions, images, prompts to and interrupting Claude Code, omp,
   and OpenCode, Claude's slash commands, and stopping work as in tmux.
 - Prompts to Codex, Gemini, and Aider, other providers' slash commands, and
-  interrupting those agents type into the terminal, and `read_agent` captures it, so
+  interrupting those agents type into the terminal, and `muxscope agent read` captures it, so
   they need a host.
 - An agent inside a tmux server other than Muxscope's stays unlisted.
 
@@ -116,7 +116,7 @@ terminal = ["kitty", "--detach", "--directory", "{cwd}"]
 ```
 
 When the chooser itself runs outside every host, **`n`** then opens a new window of that
-terminal. MCP `create_agent` does the same with `"placement": "terminal"`.
+terminal. `muxscope agent create --placement terminal` does the same.
 Schedules, Telegram, Discord, and the Master start agents in the host `[launch] host`
 names, tmux by default.
 

@@ -222,23 +222,11 @@ command = ["python3", {json.dumps(str(root / 'dictation.py'))}, {json.dumps(str(
                        env=self.env, check=True)
 
     def agents(self, binary):
-        """The projects of the agents the owned worker lists, through `muxscope mcp`."""
-        requests = [
-            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-11-25', 'capabilities': {},
-                'clientInfo': {'name': 'muxscope-panels-test', 'version': '1'}}},
-            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
-            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
-             'params': {'name': 'list_agents', 'arguments': {}}},
-        ]
-        result = subprocess.run([str(binary), '--socket', self.socket, '--config', str(self.config), 'mcp'],
-                                input=''.join(json.dumps(request) + '\n' for request in requests),
-                                env=self.env, capture_output=True, text=True, timeout=20)
-        for line in result.stdout.splitlines():
-            message = json.loads(line)
-            if message.get('id') == 2:
-                return {agent['project'] for agent in message['result']['structuredContent']['agents']}
-        raise AssertionError(f'list_agents did not answer: {result.stderr[-2000:]}')
+        """The projects of the agents the owned worker lists, through `muxscope agent list`."""
+        result = subprocess.run([str(binary), 'agent', 'list'], env=self.env, capture_output=True,
+                                text=True, timeout=20)
+        assert result.returncode == 0, f'muxscope agent list failed: {result.stderr[-2000:]}'
+        return {agent['project'] for agent in json.loads(result.stdout)['agents']}
 
 
 def smoke(owned, binary):

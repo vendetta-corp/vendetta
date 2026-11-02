@@ -23,7 +23,7 @@ import threading
 import time
 import uuid
 
-import tmux_mcp
+import tmux_control
 from tmux_omp_submit import wait_for
 
 
@@ -40,13 +40,13 @@ def user_texts(request):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
-    parser.add_argument('--binary', type=Path, default=tmux_mcp.BINARY)
+    parser.add_argument('--binary', type=Path, default=tmux_control.BINARY)
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     real_omp = Path(args.omp).resolve()
     assert real_omp.is_file(), real_omp
-    tmux_mcp.BINARY = args.binary.resolve()
-    assert tmux_mcp.BINARY.is_file(), 'Build the integrated binary before running this smoke'
+    tmux_control.BINARY = args.binary.resolve()
+    assert tmux_control.BINARY.is_file(), 'Build the integrated binary before running this smoke'
     requests = []
     errors = []
     lock = threading.Lock()
@@ -135,7 +135,7 @@ def main():
         wrapper.chmod(0o755)
         socket = str(directory / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
-        cli = [str(tmux_mcp.BINARY), '--socket', socket, '--config', str(config), 'schedule']
+        cli = [str(tmux_control.BINARY), '--socket', socket, '--config', str(config), 'schedule']
         rpc = None
         foreground = None
 
@@ -148,9 +148,7 @@ def main():
             return result
 
         def call(name, arguments=None):
-            result = rpc.request('tools/call', {'name': name, 'arguments': arguments or {}})
-            assert not result.get('isError'), result
-            return json.loads(result['content'][0]['text'])
+            return rpc.call(name, arguments)
 
         def agents():
             return call('list_agents')['agents']
@@ -200,7 +198,7 @@ def main():
                 env=env, text=True).strip().split('\t')
 
         def assert_managed(agent, project):
-            transport = tmux_mcp.physical_tmux(agent)
+            transport = tmux_control.physical_tmux(agent)
             actual_socket, session, name, attached = pane_location(agent['pane'], transport)
             assert actual_socket == transport[-1] == socket and name == project, agent
             assert attached == '0', (name, attached)
@@ -231,7 +229,7 @@ def main():
             records = schedule('history', '--id', identifier)
             receipt = next(record['receipt'] for record in records
                            if record['receipt']['session_id'] == agent['session_id'])
-            target = subprocess.check_output(tmux_mcp.physical_tmux(agent) + [
+            target = subprocess.check_output(tmux_control.physical_tmux(agent) + [
                 'display-message', '-p', '-t', agent['pane'],
                 '#{session_id}:#{window_id}.#{pane_id}'], env=env, text=True).strip()
             assert receipt['target'] == target, receipt
@@ -256,315 +254,313 @@ def main():
             subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-live', '-x', '140', '-y', '40',
                                    str(wrapper), '--cwd', str(directory / 'project')],
                            env=env, check=True)
-            with (directory / 'mcp.log').open('wb') as mcp_errors:
-                rpc = tmux_mcp.Rpc(socket, env, mcp_errors, lambda: None, config=config)
-                rpc.initialize()
-                original = wait_for(lambda: next((item for item in agents()
-                                                  if item['provider'] == 'omp'
-                                                  and item['session_id']
-                                                  and item['state'] in ('idle', 'input')), None),
-                                    'Owned OMP did not become ready')
-                session_id = original['session_id']
-                original_location = pane_location(original['pane'])
-                assert original_location[2] == 'owned-live', original_location
-                literal = 'Owned cron literal #{pane_id}; $(false) "quotes" \\ λ\nSecond exact line.'
-                before = pane_set()
-                add('live', literal, session_id, target='must-not-be-created')
-                dispatch('live')
-                received(literal, 1)
-                current = wait_for(lambda: ready(session_id), 'Live OMP did not finish')
-                assert (current['pid'], current['pane']) == (original['pid'], original['pane'])
-                assert pane_set() == before, 'Live identity was moved or duplicated'
-                assert pane_location(current['pane']) == original_location, 'Manual agent was moved'
-                assert_receipt('live', current)
-                remove('live')
-                print('PASS existing live durable identity wins placement; literal model input once')
+            rpc = tmux_control.Worker(socket, env, config=config)
+            original = wait_for(lambda: next((item for item in agents()
+                                              if item['provider'] == 'omp'
+                                              and item['session_id']
+                                              and item['state'] in ('idle', 'input')), None),
+                                'Owned OMP did not become ready')
+            session_id = original['session_id']
+            original_location = pane_location(original['pane'])
+            assert original_location[2] == 'owned-live', original_location
+            literal = 'Owned cron literal #{pane_id}; $(false) "quotes" \\ λ\nSecond exact line.'
+            before = pane_set()
+            add('live', literal, session_id, target='must-not-be-created')
+            dispatch('live')
+            received(literal, 1)
+            current = wait_for(lambda: ready(session_id), 'Live OMP did not finish')
+            assert (current['pid'], current['pane']) == (original['pid'], original['pane'])
+            assert pane_set() == before, 'Live identity was moved or duplicated'
+            assert pane_location(current['pane']) == original_location, 'Manual agent was moved'
+            assert_receipt('live', current)
+            remove('live')
+            print('PASS existing live durable identity wins placement; literal model input once')
 
-                call('send_message', {'id': current['id'], 'text': held_prompt})
-                assert held.wait(15), 'Owned held request did not begin'
-                wait_for(lambda: any(item['session_id'] == session_id and item['state'] == 'running'
-                                     for item in agents()), 'Owned OMP did not report running')
-                queued = 'Owned scheduled running input #{pane_id}; λ\nQueued second line.'
-                add('running', queued, session_id)
-                dispatch('running')
-                release.set()
-                received(queued, 1, running=True)
-                current = wait_for(lambda: ready(session_id), 'Queued scheduled input did not finish')
-                assert current['pane'] == original['pane'] and pane_set() == before
-                assert pane_location(current['pane']) == original_location, 'Running manual agent was moved'
-                assert_receipt('running', current)
-                remove('running')
-                print('PASS real running OMP consumes scheduled input once via native queue')
+            call('send_message', {'id': current['id'], 'text': held_prompt})
+            assert held.wait(15), 'Owned held request did not begin'
+            wait_for(lambda: any(item['session_id'] == session_id and item['state'] == 'running'
+                                 for item in agents()), 'Owned OMP did not report running')
+            queued = 'Owned scheduled running input #{pane_id}; λ\nQueued second line.'
+            add('running', queued, session_id)
+            dispatch('running')
+            release.set()
+            received(queued, 1, running=True)
+            current = wait_for(lambda: ready(session_id), 'Queued scheduled input did not finish')
+            assert current['pane'] == original['pane'] and pane_set() == before
+            assert pane_location(current['pane']) == original_location, 'Running manual agent was moved'
+            assert_receipt('running', current)
+            remove('running')
+            print('PASS real running OMP consumes scheduled input once via native queue')
 
-                session_file = wait_for(lambda: transcript(session_id), 'Owned session was not persisted')
-                assert call('close_agent', {'id': current['id']})['terminated']
-                wait_for(lambda: not Path(f'/proc/{current["pid"]}').exists(), 'Owned OMP did not exit')
-                subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-placement'], env=env, check=True)
-                placement = pane_set()
-                placement_windows = subprocess.check_output(
-                    tmux + ['list-windows', '-t', '=owned-placement', '-F', '#{window_id}'],
-                    env=env, text=True).splitlines()
-                placement_processes = subprocess.check_output(
-                    tmux + ['list-panes', '-s', '-t', '=owned-placement', '-F', '#{pane_id} #{pane_pid}'],
-                    env=env, text=True).splitlines()
-                resume_prompt = 'Owned stopped exact identity resume.'
-                add('resume', resume_prompt, session_id, session_file)
-                dispatch('resume')
-                received(resume_prompt, 1)
-                resumed = wait_for(lambda: ready(session_id), 'Exact stopped session did not resume')
-                assert resumed['project'] == 'owned-placement', resumed
-                native_socket = assert_managed(resumed, 'owned-placement')
-                assert_receipt('resume', resumed)
-                assert resumed['pid'] != current['pid'], 'Resume reused dead process identity'
-                assert_native_arguments(resumed, ['--resume', str(session_file)])
-                assert pane_set() == placement | {resumed['pane']}, 'Resume changed unrelated native panes'
-                assert tmux_mcp.physical_tmux(resumed)[-1] == socket, 'Resume escaped the native server'
-                assert set(placement_windows) < set(subprocess.check_output(
-                    tmux + ['list-windows', '-t', '=owned-placement', '-F', '#{window_id}'],
-                    env=env, text=True).splitlines())
-                assert set(placement_processes) < set(subprocess.check_output(
-                    tmux + ['list-panes', '-s', '-t', '=owned-placement', '-F', '#{pane_id} #{pane_pid}'],
-                    env=env, text=True).splitlines())
-                remove('resume')
-                print('PASS stopped exact session resumes in native Agents tab preserving ordinary windows')
+            session_file = wait_for(lambda: transcript(session_id), 'Owned session was not persisted')
+            assert call('close_agent', {'id': current['id']})['terminated']
+            wait_for(lambda: not Path(f'/proc/{current["pid"]}').exists(), 'Owned OMP did not exit')
+            subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-placement'], env=env, check=True)
+            placement = pane_set()
+            placement_windows = subprocess.check_output(
+                tmux + ['list-windows', '-t', '=owned-placement', '-F', '#{window_id}'],
+                env=env, text=True).splitlines()
+            placement_processes = subprocess.check_output(
+                tmux + ['list-panes', '-s', '-t', '=owned-placement', '-F', '#{pane_id} #{pane_pid}'],
+                env=env, text=True).splitlines()
+            resume_prompt = 'Owned stopped exact identity resume.'
+            add('resume', resume_prompt, session_id, session_file)
+            dispatch('resume')
+            received(resume_prompt, 1)
+            resumed = wait_for(lambda: ready(session_id), 'Exact stopped session did not resume')
+            assert resumed['project'] == 'owned-placement', resumed
+            native_socket = assert_managed(resumed, 'owned-placement')
+            assert_receipt('resume', resumed)
+            assert resumed['pid'] != current['pid'], 'Resume reused dead process identity'
+            assert_native_arguments(resumed, ['--resume', str(session_file)])
+            assert pane_set() == placement | {resumed['pane']}, 'Resume changed unrelated native panes'
+            assert tmux_control.physical_tmux(resumed)[-1] == socket, 'Resume escaped the native server'
+            assert set(placement_windows) < set(subprocess.check_output(
+                tmux + ['list-windows', '-t', '=owned-placement', '-F', '#{window_id}'],
+                env=env, text=True).splitlines())
+            assert set(placement_processes) < set(subprocess.check_output(
+                tmux + ['list-panes', '-s', '-t', '=owned-placement', '-F', '#{pane_id} #{pane_pid}'],
+                env=env, text=True).splitlines())
+            remove('resume')
+            print('PASS stopped exact session resumes in native Agents tab preserving ordinary windows')
 
-                missing = str(uuid.uuid4())
-                add('missing', 'Must never reach a model.', missing,
-                    directory / 'sessions/not-present.jsonl', target='must-not-be-created')
-                before = pane_set()
-                with lock:
-                    request_count = len(requests)
-                failed = schedule('run-now', '--id', 'missing', success=False)
-                if failed.returncode == 0:
-                    assert json.loads(failed.stdout) == [{'id': 'missing', 'status': 'failed'}], failed.stdout
-                assert pane_set() == before, 'Unavailable resume created a replacement agent'
-                with lock:
-                    assert len(requests) == request_count, 'Unavailable resume sent model traffic'
-                assert not any(item['session_id'] == missing for item in agents())
-                remove('missing')
-                print('PASS unavailable exact resume fails closed without creating an agent')
+            missing = str(uuid.uuid4())
+            add('missing', 'Must never reach a model.', missing,
+                directory / 'sessions/not-present.jsonl', target='must-not-be-created')
+            before = pane_set()
+            with lock:
+                request_count = len(requests)
+            failed = schedule('run-now', '--id', 'missing', success=False)
+            if failed.returncode == 0:
+                assert json.loads(failed.stdout) == [{'id': 'missing', 'status': 'failed'}], failed.stdout
+            assert pane_set() == before, 'Unavailable resume created a replacement agent'
+            with lock:
+                assert len(requests) == request_count, 'Unavailable resume sent model traffic'
+            assert not any(item['session_id'] == missing for item in agents())
+            remove('missing')
+            print('PASS unavailable exact resume fails closed without creating an agent')
 
-                fresh_prompt = 'Owned always-new occurrence.'
-                add('fresh', fresh_prompt, target='owned-fresh')
-                fresh_ids = []
-                for occurrence in (1, 2):
-                    prior_ids = {item['session_id'] for item in agents()}
-                    dispatch('fresh')
-                    received(fresh_prompt, occurrence)
-                    fresh = wait_for(lambda: next((item for item in agents()
-                                                   if item['session_id'] not in prior_ids
-                                                   and item['project'] == 'owned-fresh'
-                                                   and item['state'] in ('idle', 'input')), None),
-                                     'New mode did not produce a fresh ready session')
-                    assert_native_arguments(fresh, [])
-                    assert assert_managed(fresh, 'owned-fresh') == native_socket
-                    assert_receipt('fresh', fresh)
-                    assert subprocess.run(tmux + ['has-session', '-t', '=owned-fresh'],
-                                          env=env, capture_output=True).returncode == 0, \
-                        'New managed launch did not create its native project session'
-                    fresh_ids.append(fresh['session_id'])
-                assert len(set(fresh_ids)) == 2 and session_id not in fresh_ids
-                remove('fresh')
-                print('PASS new mode creates distinct durable sessions each occurrence in native Agents tab')
-
-                # Removing a stopped project must recreate that real project
-                # and its owned Agents tab on the next exact resume.
-                assert call('close_agent', {'id': resumed['id']})['terminated']
-                wait_for(lambda: not Path(f'/proc/{resumed["pid"]}').exists(), 'Resumed OMP did not exit')
-                subprocess.run(tmux + ['kill-session', '-t', '=owned-placement'], env=env, check=True)
-                recreate_prompt = 'Owned recreate missing tmux session.'
-                add('recreate', recreate_prompt, session_id, session_file)
-                dispatch('recreate')
-                received(recreate_prompt, 1)
-                recreated = wait_for(lambda: ready(session_id), 'Exact conversation did not resume')
-                assert recreated['project'] == 'owned-placement'
-                assert_native_arguments(recreated, ['--resume', str(session_file)])
-                assert assert_managed(recreated, 'owned-placement') == native_socket
-                assert_receipt('recreate', recreated)
-                assert subprocess.run(tmux + ['has-session', '-t', '=owned-placement'],
+            fresh_prompt = 'Owned always-new occurrence.'
+            add('fresh', fresh_prompt, target='owned-fresh')
+            fresh_ids = []
+            for occurrence in (1, 2):
+                prior_ids = {item['session_id'] for item in agents()}
+                dispatch('fresh')
+                received(fresh_prompt, occurrence)
+                fresh = wait_for(lambda: next((item for item in agents()
+                                               if item['session_id'] not in prior_ids
+                                               and item['project'] == 'owned-fresh'
+                                               and item['state'] in ('idle', 'input')), None),
+                                 'New mode did not produce a fresh ready session')
+                assert_native_arguments(fresh, [])
+                assert assert_managed(fresh, 'owned-fresh') == native_socket
+                assert_receipt('fresh', fresh)
+                assert subprocess.run(tmux + ['has-session', '-t', '=owned-fresh'],
                                       env=env, capture_output=True).returncode == 0, \
-                    'Resume did not recreate its native project session'
-                remove('recreate')
-                print('PASS exact resume recreates its native project session')
+                    'New managed launch did not create its native project session'
+                fresh_ids.append(fresh['session_id'])
+            assert len(set(fresh_ids)) == 2 and session_id not in fresh_ids
+            remove('fresh')
+            print('PASS new mode creates distinct durable sessions each occurrence in native Agents tab')
 
-                # tmux retains its socket inode after normal server shutdown.
-                # Socket existence must not be mistaken for a running server.
-                subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-server-keeper'],
-                               env=env, check=True)
-                server_pid = int(subprocess.check_output(
-                    tmux + ['display-message', '-p', '#{pid}'], env=env, text=True))
-                server_fd = os.pidfd_open(server_pid)
-                try:
-                    for owned in agents():
-                        assert call('close_agent', {'id': owned['id']})['terminated']
-                    subprocess.run(tmux + ['kill-server'], env=env, check=True)
-                    assert select.select([server_fd], [], [], 10)[0], 'Owned tmux server did not exit'
-                finally:
-                    os.close(server_fd)
-                server_prompt = 'Owned exact resume after tmux server shutdown.'
-                add('server-recreate', server_prompt, session_id, session_file)
-                dispatch('server-recreate')
-                received(server_prompt, 1)
-                recreated = wait_for(lambda: ready(session_id), 'Stopped tmux server was not recreated')
-                assert recreated['project'] == 'owned-placement'
-                assert_native_arguments(recreated, ['--resume', str(session_file)])
-                assert_managed(recreated, 'owned-placement')
-                assert_receipt('server-recreate', recreated)
-                remove('server-recreate')
-                print('PASS exact resume recreates stopped tmux server with stale socket inode')
+            # Removing a stopped project must recreate that real project
+            # and its owned Agents tab on the next exact resume.
+            assert call('close_agent', {'id': resumed['id']})['terminated']
+            wait_for(lambda: not Path(f'/proc/{resumed["pid"]}').exists(), 'Resumed OMP did not exit')
+            subprocess.run(tmux + ['kill-session', '-t', '=owned-placement'], env=env, check=True)
+            recreate_prompt = 'Owned recreate missing tmux session.'
+            add('recreate', recreate_prompt, session_id, session_file)
+            dispatch('recreate')
+            received(recreate_prompt, 1)
+            recreated = wait_for(lambda: ready(session_id), 'Exact conversation did not resume')
+            assert recreated['project'] == 'owned-placement'
+            assert_native_arguments(recreated, ['--resume', str(session_file)])
+            assert assert_managed(recreated, 'owned-placement') == native_socket
+            assert_receipt('recreate', recreated)
+            assert subprocess.run(tmux + ['has-session', '-t', '=owned-placement'],
+                                  env=env, capture_output=True).returncode == 0, \
+                'Resume did not recreate its native project session'
+            remove('recreate')
+            print('PASS exact resume recreates its native project session')
 
-                assert schedule('list') == [], 'Unexpected persisted smoke schedules'
-                assert not schedule('status')['running']
-                # Prove foreground lifecycle independently without a due schedule.
-                with (directory / 'worker.log').open('wb') as worker_errors:
-                    foreground = subprocess.Popen(cli + ['run'], env=env, stdout=worker_errors,
-                                                  stderr=subprocess.STDOUT)
-                    wait_for(lambda: schedule('status')['running'], 'Foreground worker did not start')
-                    schedule('stop')
-                    assert foreground.wait(timeout=10) == 0
-                    foreground = None
-                assert not schedule('status')['running']
-                # Make the detached worker launch, not merely send to a live
-                # process, so dropping its selected config cannot pass silently.
-                assert call('close_agent', {'id': recreated['id']})['terminated']
-                wait_for(lambda: not Path(f'/proc/{recreated["pid"]}').exists(),
-                         'Owned OMP did not exit before detached-worker restore')
-                # Leave enough setup time to ensure the next minute is after add.
-                if time.time() % 60 > 45:
-                    time.sleep(61 - time.time() % 60)
-                cron_prompt = 'Owned real UTC cron occurrence ' + uuid.uuid4().hex
-                add('clock', cron_prompt, session_id, session_file)
-                created_minute = int(time.time() // 60)
-                assert schedule('start')['running']
-                wait_for(lambda: schedule('status')['running'], 'Detached worker did not start')
-                wait_for(lambda: int(time.time() // 60) > created_minute,
-                         'Real UTC minute boundary did not arrive', timeout=65)
-                received(cron_prompt, 1)
-                clock_agent = wait_for(lambda: ready(session_id), 'Cron restored OMP did not finish')
-                assert clock_agent['pid'] != recreated['pid'], 'Cron reused a dead process'
-                assert_native_arguments(clock_agent, ['--resume', str(session_file)])
-                assert_managed(clock_agent, 'owned-placement')
-                assert_receipt('clock', clock_agent)
-                # Worker, multiple independent ticks and restart all share the same
-                # durable claim: no replay of this already-observed occurrence.
-                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                    list(pool.map(lambda _: schedule('tick'), range(4)))
-                schedule('stop')
-                assert not schedule('status')['running']
-                assert schedule('start')['running']
-                time.sleep(2)
-                schedule('stop')
-                received(cron_prompt, 1)
-                row = next(row for row in schedule('list') if row['schedule']['id'] == 'clock')
-                assert row['last_claimed_minute'] == created_minute + 1, row
-                assert row['last_outcome']['status'] == 'succeeded', row
-                remove('clock')
-                print('PASS actual cron worker fires; concurrent ticks and worker restart do not replay')
+            # tmux retains its socket inode after normal server shutdown.
+            # Socket existence must not be mistaken for a running server.
+            subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-server-keeper'],
+                           env=env, check=True)
+            server_pid = int(subprocess.check_output(
+                tmux + ['display-message', '-p', '#{pid}'], env=env, text=True))
+            server_fd = os.pidfd_open(server_pid)
+            try:
+                for owned in agents():
+                    assert call('close_agent', {'id': owned['id']})['terminated']
+                subprocess.run(tmux + ['kill-server'], env=env, check=True)
+                assert select.select([server_fd], [], [], 10)[0], 'Owned tmux server did not exit'
+            finally:
+                os.close(server_fd)
+            server_prompt = 'Owned exact resume after tmux server shutdown.'
+            add('server-recreate', server_prompt, session_id, session_file)
+            dispatch('server-recreate')
+            received(server_prompt, 1)
+            recreated = wait_for(lambda: ready(session_id), 'Stopped tmux server was not recreated')
+            assert recreated['project'] == 'owned-placement'
+            assert_native_arguments(recreated, ['--resume', str(session_file)])
+            assert_managed(recreated, 'owned-placement')
+            assert_receipt('server-recreate', recreated)
+            remove('server-recreate')
+            print('PASS exact resume recreates stopped tmux server with stale socket inode')
 
-                # Exact-second one-offs use the same real provider and worker.
-                # Create through MCP in an explicit local offset, then prove the
-                # model sees the prompt no earlier than that absolute instant.
-                wait_for(lambda: ready(session_id), 'OMP not ready for one-time prompt')
-                one_at = datetime.fromtimestamp(int(time.time()) + 3, timezone(timedelta(hours=3)))
-                once_prompt = 'Owned one-time todo nudge.'
-                call('create_schedule', {
-                    'id': 'once', 'at': one_at.isoformat(timespec='seconds'),
-                    'provider': 'omp', 'session_id': session_id,
-                    'cwd': str(directory / 'project'), 'tmux_session': 'owned-placement',
-                    'prompt': once_prompt,
-                })
-                assert schedule('start')['running']
-                once_request = received(once_prompt, 1)[0]
-                assert once_request['_owned_received_at'] >= one_at.timestamp(), 'One-off fired early'
-                current = wait_for(lambda: ready(session_id), 'One-time reply did not finish')
-                wait_for(lambda: f'OWNED_CRON_CONFIRMED_{once_request["_owned_number"]}' in
-                         subprocess.check_output(tmux_mcp.physical_tmux(current) + ['capture-pane', '-p', '-t', current['pane']],
-                                                 env=env, text=True),
-                         'One-time nudge reply was not rendered')
+            assert schedule('list') == [], 'Unexpected persisted smoke schedules'
+            assert not schedule('status')['running']
+            # Prove foreground lifecycle independently without a due schedule.
+            with (directory / 'worker.log').open('wb') as worker_errors:
+                foreground = subprocess.Popen(cli + ['run'], env=env, stdout=worker_errors,
+                                              stderr=subprocess.STDOUT)
+                wait_for(lambda: schedule('status')['running'], 'Foreground worker did not start')
                 schedule('stop')
-                once_record = next(row for row in schedule('list') if row['schedule']['id'] == 'once')
-                assert once_record['schedule']['enabled'] is False
-                assert datetime.fromisoformat(once_record['last_claimed_at']) == one_at
-                assert once_record['schedule']['tmux_session'] == 'owned-placement'
-                assert once_record['last_outcome']['status'] == 'succeeded'
-                once_history = schedule('history', '--id', 'once')
-                assert datetime.fromisoformat(once_history[0]['scheduled_at']) == one_at
-                assert schedule('enable', '--id', 'once', success=False).returncode != 0
-                schedule('run-now', '--id', 'once', success=False)
-                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                    list(pool.map(lambda _: schedule('tick'), range(4)))
-                assert schedule('start')['running']
-                schedule('stop')
-                assert schedule('history', '--id', 'once') == once_history
-                received(once_prompt, 1)
-                remove('once')
-                print('PASS one-time MCP todo: offset-aware exact time, rendered reply, completed once across restart')
+                assert foreground.wait(timeout=10) == 0
+                foreground = None
+            assert not schedule('status')['running']
+            # Make the detached worker launch, not merely send to a live
+            # process, so dropping its selected config cannot pass silently.
+            assert call('close_agent', {'id': recreated['id']})['terminated']
+            wait_for(lambda: not Path(f'/proc/{recreated["pid"]}').exists(),
+                     'Owned OMP did not exit before detached-worker restore')
+            # Leave enough setup time to ensure the next minute is after add.
+            if time.time() % 60 > 45:
+                time.sleep(61 - time.time() % 60)
+            cron_prompt = 'Owned real UTC cron occurrence ' + uuid.uuid4().hex
+            add('clock', cron_prompt, session_id, session_file)
+            created_minute = int(time.time() // 60)
+            assert schedule('start')['running']
+            wait_for(lambda: schedule('status')['running'], 'Detached worker did not start')
+            wait_for(lambda: int(time.time() // 60) > created_minute,
+                     'Real UTC minute boundary did not arrive', timeout=65)
+            received(cron_prompt, 1)
+            clock_agent = wait_for(lambda: ready(session_id), 'Cron restored OMP did not finish')
+            assert clock_agent['pid'] != recreated['pid'], 'Cron reused a dead process'
+            assert_native_arguments(clock_agent, ['--resume', str(session_file)])
+            assert_managed(clock_agent, 'owned-placement')
+            assert_receipt('clock', clock_agent)
+            # Worker, multiple independent ticks and restart all share the same
+            # durable claim: no replay of this already-observed occurrence.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda _: schedule('tick'), range(4)))
+            schedule('stop')
+            assert not schedule('status')['running']
+            assert schedule('start')['running']
+            time.sleep(2)
+            schedule('stop')
+            received(cron_prompt, 1)
+            row = next(row for row in schedule('list') if row['schedule']['id'] == 'clock')
+            assert row['last_claimed_minute'] == created_minute + 1, row
+            assert row['last_outcome']['status'] == 'succeeded', row
+            remove('clock')
+            print('PASS actual cron worker fires; concurrent ticks and worker restart do not replay')
 
-                # An unclaimed one-off becomes overdue while the worker is down;
-                # unlike cron, it is delivered once on the next worker start.
-                late_at = datetime.fromtimestamp(int(time.time()) + 2, timezone.utc)
-                late_prompt = 'Owned overdue todo nudge.'
-                add('overdue', late_prompt, session_id, at=late_at.isoformat(timespec='seconds'))
-                wait_for(lambda: time.time() >= late_at.timestamp() + 1,
-                         'Owned one-off did not become overdue')
-                assert schedule('start')['running']
-                received(late_prompt, 1)
-                wait_for(lambda: ready(session_id), 'Overdue nudge did not finish')
-                schedule('stop')
-                late_history = schedule('history', '--id', 'overdue')
-                assert len(late_history) == 1 and late_history[0]['status'] == 'succeeded'
-                assert datetime.fromisoformat(late_history[0]['scheduled_at']) == late_at
-                assert schedule('start')['running']
-                schedule('tick')
-                schedule('stop')
-                assert schedule('history', '--id', 'overdue') == late_history
-                received(late_prompt, 1)
-                remove('overdue')
-                print('PASS overdue one-time CLI todo: one delivery after downtime, no replay on restart')
+            # Exact-second one-offs use the same real provider and worker.
+            # Create through the worker in an explicit local offset, then prove the
+            # model sees the prompt no earlier than that absolute instant.
+            wait_for(lambda: ready(session_id), 'OMP not ready for one-time prompt')
+            one_at = datetime.fromtimestamp(int(time.time()) + 3, timezone(timedelta(hours=3)))
+            once_prompt = 'Owned one-time todo nudge.'
+            call('create_schedule', {
+                'id': 'once', 'at': one_at.isoformat(timespec='seconds'),
+                'provider': 'omp', 'session_id': session_id,
+                'cwd': str(directory / 'project'), 'tmux_session': 'owned-placement',
+                'prompt': once_prompt,
+            })
+            assert schedule('start')['running']
+            once_request = received(once_prompt, 1)[0]
+            assert once_request['_owned_received_at'] >= one_at.timestamp(), 'One-off fired early'
+            current = wait_for(lambda: ready(session_id), 'One-time reply did not finish')
+            wait_for(lambda: f'OWNED_CRON_CONFIRMED_{once_request["_owned_number"]}' in
+                     subprocess.check_output(tmux_control.physical_tmux(current) + ['capture-pane', '-p', '-t', current['pane']],
+                                             env=env, text=True),
+                     'One-time nudge reply was not rendered')
+            schedule('stop')
+            once_record = next(row for row in schedule('list') if row['schedule']['id'] == 'once')
+            assert once_record['schedule']['enabled'] is False
+            assert datetime.fromisoformat(once_record['last_claimed_at']) == one_at
+            assert once_record['schedule']['tmux_session'] == 'owned-placement'
+            assert once_record['last_outcome']['status'] == 'succeeded'
+            once_history = schedule('history', '--id', 'once')
+            assert datetime.fromisoformat(once_history[0]['scheduled_at']) == one_at
+            assert schedule('enable', '--id', 'once', success=False).returncode != 0
+            schedule('run-now', '--id', 'once', success=False)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda _: schedule('tick'), range(4)))
+            assert schedule('start')['running']
+            schedule('stop')
+            assert schedule('history', '--id', 'once') == once_history
+            received(once_prompt, 1)
+            remove('once')
+            print('PASS one-time worker todo: offset-aware exact time, rendered reply, completed once across restart')
 
-                # All schedules were removed, and the worker restarted twice.
-                # History must retain actual durable identities, not opaque MCP IDs.
-                histories = {identifier: schedule('history', '--id', identifier)
-                             for identifier in ('live', 'running', 'resume', 'missing',
-                                                'fresh', 'recreate', 'server-recreate', 'clock', 'once', 'overdue')}
-                for identifier, records in histories.items():
-                    assert len(records) == (2 if identifier == 'fresh' else 1), (identifier, records)
-                    for record in records:
-                        assert record['id'] == identifier and record['provider'] == 'omp', record
-                        assert record['occurrence'], record
-                        assert record['finished_ms'] >= record['started_ms'] > 0, record
-                        assert record['status'] == ('failed' if identifier == 'missing' else 'succeeded'), record
-                        if identifier != 'clock':
-                            assert record['scheduled_minute'] is None, record
-                        if identifier not in ('missing', 'fresh'):
-                            assert record['session_id'] == session_id, record
-                            assert record['receipt']['session_id'] == session_id, record
-                            assert record['receipt']['provider'] == 'omp', record
-                        if identifier != 'missing':
-                            receipt = record['receipt']
-                            if identifier in ('live', 'running'):
-                                assert receipt['placement'] == 'existing_live_agent', receipt
-                            else:
-                                assert receipt['tmux_session'] == (
-                                    'owned-fresh' if identifier == 'fresh' else 'owned-placement'), receipt
-                                assert receipt['target'].startswith('$'), receipt
-                                assert receipt['target'].split(':', 1)[0] != receipt['tmux_session'], receipt
-                                assert receipt['placement'] == (
-                                    'existing_live_agent' if identifier in ('once', 'overdue') else 'managed'), receipt
-                assert histories['missing'][0]['error'], histories['missing']
-                assert histories['missing'][0]['session_id'] == missing
-                assert {record['receipt']['session_id'] for record in histories['fresh']} == set(fresh_ids)
-                assert all(record['session_id'] is None for record in histories['fresh'])
-                assert histories['live'][0]['receipt']['tmux_session'] == 'owned-live'
-                assert histories['resume'][0]['receipt']['tmux_session'] == 'owned-placement'
-                assert histories['clock'][0]['scheduled_minute'] == created_minute + 1
-                assert len(schedule('history')) == sum(map(len, histories.values()))
-                print('PASS durable history preserves success, failure and fresh identities after removal/restart')
-                print('SKIP native trust/question gating: loopback OMP fixture has no safe native trigger')
-                with lock:
-                    assert not errors, errors
-                rpc.close()
-                rpc = None
+            # An unclaimed one-off becomes overdue while the worker is down;
+            # unlike cron, it is delivered once on the next worker start.
+            late_at = datetime.fromtimestamp(int(time.time()) + 2, timezone.utc)
+            late_prompt = 'Owned overdue todo nudge.'
+            add('overdue', late_prompt, session_id, at=late_at.isoformat(timespec='seconds'))
+            wait_for(lambda: time.time() >= late_at.timestamp() + 1,
+                     'Owned one-off did not become overdue')
+            assert schedule('start')['running']
+            received(late_prompt, 1)
+            wait_for(lambda: ready(session_id), 'Overdue nudge did not finish')
+            schedule('stop')
+            late_history = schedule('history', '--id', 'overdue')
+            assert len(late_history) == 1 and late_history[0]['status'] == 'succeeded'
+            assert datetime.fromisoformat(late_history[0]['scheduled_at']) == late_at
+            assert schedule('start')['running']
+            schedule('tick')
+            schedule('stop')
+            assert schedule('history', '--id', 'overdue') == late_history
+            received(late_prompt, 1)
+            remove('overdue')
+            print('PASS overdue one-time CLI todo: one delivery after downtime, no replay on restart')
+
+            # All schedules were removed, and the worker restarted twice.
+            # History must retain actual durable identities, not connection handles.
+            histories = {identifier: schedule('history', '--id', identifier)
+                         for identifier in ('live', 'running', 'resume', 'missing',
+                                            'fresh', 'recreate', 'server-recreate', 'clock', 'once', 'overdue')}
+            for identifier, records in histories.items():
+                assert len(records) == (2 if identifier == 'fresh' else 1), (identifier, records)
+                for record in records:
+                    assert record['id'] == identifier and record['provider'] == 'omp', record
+                    assert record['occurrence'], record
+                    assert record['finished_ms'] >= record['started_ms'] > 0, record
+                    assert record['status'] == ('failed' if identifier == 'missing' else 'succeeded'), record
+                    if identifier != 'clock':
+                        assert record['scheduled_minute'] is None, record
+                    if identifier not in ('missing', 'fresh'):
+                        assert record['session_id'] == session_id, record
+                        assert record['receipt']['session_id'] == session_id, record
+                        assert record['receipt']['provider'] == 'omp', record
+                    if identifier != 'missing':
+                        receipt = record['receipt']
+                        if identifier in ('live', 'running'):
+                            assert receipt['placement'] == 'existing_live_agent', receipt
+                        else:
+                            assert receipt['tmux_session'] == (
+                                'owned-fresh' if identifier == 'fresh' else 'owned-placement'), receipt
+                            assert receipt['target'].startswith('$'), receipt
+                            assert receipt['target'].split(':', 1)[0] != receipt['tmux_session'], receipt
+                            assert receipt['placement'] == (
+                                'existing_live_agent' if identifier in ('once', 'overdue') else 'managed'), receipt
+            assert histories['missing'][0]['error'], histories['missing']
+            assert histories['missing'][0]['session_id'] == missing
+            assert {record['receipt']['session_id'] for record in histories['fresh']} == set(fresh_ids)
+            assert all(record['session_id'] is None for record in histories['fresh'])
+            assert histories['live'][0]['receipt']['tmux_session'] == 'owned-live'
+            assert histories['resume'][0]['receipt']['tmux_session'] == 'owned-placement'
+            assert histories['clock'][0]['scheduled_minute'] == created_minute + 1
+            assert len(schedule('history')) == sum(map(len, histories.values()))
+            print('PASS durable history preserves success, failure and fresh identities after removal/restart')
+            print('SKIP native trust/question gating: loopback OMP fixture has no safe native trigger')
+            with lock:
+                assert not errors, errors
+            rpc.close()
+            rpc = None
         finally:
             release.set()
             # Only isolated state/socket is addressed, including failure cleanup.
@@ -575,11 +571,10 @@ def main():
                     if foreground is not None and foreground.poll() is None:
                         foreground.terminate()
                         foreground.wait(timeout=10)
-                    if rpc is not None and rpc.process.poll() is None:
-                        rpc.process.terminate()
-                        rpc.process.wait(timeout=10)
+                    if rpc is not None:
+                        rpc.close()
                 finally:
-                    tmux_mcp.cleanup_servers(socket, env)
+                    tmux_control.cleanup_servers(socket, env)
                     server.shutdown()
                     server.server_close()
                     thread.join(timeout=5)

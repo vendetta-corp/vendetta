@@ -12,7 +12,7 @@ import signal
 import subprocess
 import time
 
-import tmux_mcp
+import tmux_control
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = '# --- owned plugin smoke ---'
@@ -48,7 +48,7 @@ class Smoke:
     """A worker supervising one smoke test; quacks like the Popen it replaces."""
 
     def __init__(self, *, binary, root, env, socket, unit_binary, test, log, extra_env=None):
-        config = root / 'config/muxscope/config.toml'
+        config = self.config = root / 'config/muxscope/config.toml'
         config.parent.mkdir(parents=True, exist_ok=True)
         base = re.sub(re.escape(MARK) + r'.*?' + re.escape(END) + r'\n', '',
                       config.read_text() if config.exists() else '', flags=re.S)
@@ -67,7 +67,7 @@ class Smoke:
         self.plugin = None
         self.finished = None
         # This worker serves the tmux host while it runs.
-        self.restore = tmux_mcp.yield_tmux_host(self.env)
+        self.restore = tmux_control.yield_tmux_host(self.env)
         self.worker = subprocess.Popen(
             [self.binary, '--socket', socket, 'notify', 'run'], env=self.env, cwd=ROOT,
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
@@ -115,8 +115,12 @@ class Smoke:
                     os.kill(child, signal.SIGKILL)
                 self.worker.send_signal(signal.SIGTERM)
         self.worker.wait(timeout=45)
+        # The worker restored next must not start this smoke's plugin.
+        if self.config.exists():
+            self.config.write_text(re.sub(re.escape(MARK) + r'.*?' + re.escape(END) + r'\n', '',
+                                          self.config.read_text(), flags=re.S))
         if self.restore:
-            tmux_mcp.ensure_tmux_host(*self.restore)
+            tmux_control.ensure_tmux_host(*self.restore)
             self.restore = None
 
     def terminate(self):

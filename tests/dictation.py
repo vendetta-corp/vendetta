@@ -205,23 +205,13 @@ marker = "owned"
         return shell
 
     def agents(self, binary):
-        """The agents the owned worker's tools list."""
-        requests = [
-            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-11-25', 'capabilities': {},
-                'clientInfo': {'name': 'muxscope-dictation-test', 'version': '1'}}},
-            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
-            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
-             'params': {'name': 'list_agents', 'arguments': {}}},
-        ]
-        result = subprocess.run([str(binary), '--socket', self.socket, '--config', str(self.config), 'mcp'],
-                                input=''.join(json.dumps(request) + '\n' for request in requests),
+        """The agents the owned worker lists to `muxscope agent list`."""
+        result = subprocess.run([str(binary), '--socket', self.socket, '--config', str(self.config),
+                                 'agent', 'list'],
                                 env=self.env, capture_output=True, text=True, timeout=20)
-        for line in result.stdout.splitlines():
-            message = json.loads(line)
-            if message.get('id') == 2:
-                return message['result']['structuredContent']['agents']
-        raise AssertionError(f'list_agents did not answer: {result.stderr[-2000:]}')
+        if result.returncode != 0:
+            raise AssertionError(f'muxscope agent list failed: {result.stderr[-2000:]}')
+        return json.loads(result.stdout)['agents']
 
     def cli(self, *arguments, check=True, env=None):
         result = subprocess.run([str(self.dictation), *arguments], env={**self.env, **(env or {})},

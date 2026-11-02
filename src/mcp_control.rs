@@ -459,6 +459,12 @@ impl Control {
         self
     }
 
+    /// The process asking: the socket peer, or this process when in-process.
+    /// Guards against an agent controlling itself walk its ancestors.
+    fn caller(&self) -> u32 {
+        self.peer.unwrap_or_else(std::process::id)
+    }
+
     /// Supervised plugins and the owner's chooser.
     fn is_owner(&self) -> bool {
         self.supervised.as_ref().is_some_and(|check| check())
@@ -878,7 +884,7 @@ impl Control {
                 .is_some_and(|(_, name)| !crate::host::is_shell(name)),
             "Agent has exited into a shell"
         );
-        let mut parent = std::process::id();
+        let mut parent = self.caller();
         let mut ancestry_complete = false;
         for _ in 0..128 {
             ensure!(
@@ -1412,9 +1418,9 @@ impl Control {
     }
 
     /// The conversation of the agent calling, as the nearest agent among
-    /// the caller's ancestors: the agent whose MCP server or shell asks.
+    /// the caller's ancestors: the agent whose command asks.
     fn launcher(&mut self) -> Option<String> {
-        let caller = self.peer.unwrap_or_else(std::process::id);
+        let caller = self.caller();
         let listing = self.call("list_agents", json!({})).ok()?;
         crate::alerts::caller(
             caller,
@@ -1674,7 +1680,7 @@ impl Control {
                     );
                     let master_pid = master.pid;
                     let processes = codex::processes();
-                    let mut pid = std::process::id();
+                    let mut pid = self.caller();
                     let mut authorized = false;
                     for _ in 0..128 {
                         if pid == master_pid {
@@ -1691,7 +1697,7 @@ impl Control {
                     }
                     ensure!(
                         authorized,
-                        "Personal task tools require the configured master process ancestry; same-user stdio is not a security boundary"
+                        "Personal task tools require the configured master process ancestry; same-user processes are not a security boundary"
                     );
                 }
                 let operation = match name {
@@ -1704,14 +1710,7 @@ impl Control {
                 };
                 crate::personal_hub::call(&config, operation, &arguments)
             }
-            // The worker sets it for the agent among this process's ancestors.
-            "alert" => crate::alerts::request(&serde_json::from_value(arguments)?),
-            "timer" => crate::alerts::request(
-                &serde_json::from_value::<crate::alerts::Timer>(arguments)?.into(),
-            ),
-            "cancel_alert" => crate::alerts::cancel(&serde_json::from_value(arguments)?),
-            // Private plugin calls: deliberately absent from the public MCP
-            // tool allowlist, particularly the arbitrary configured argv.
+            // What messaging and the apps read beside the agent calls.
             "read_final" => {
                 let args: ReadFinal = serde_json::from_value(arguments)?;
                 Ok(json!({"text":mcp_messages::read_final(&args.reference)?}))
@@ -1888,11 +1887,7 @@ impl Control {
             "delete_selection" => {
                 self.require_owner(name)?;
                 let args: DeleteSelection = serde_json::from_value(arguments)?;
-                crate::deletion::Deletion::carry_out(
-                    &args.plan,
-                    &self.host,
-                    self.peer.unwrap_or_else(std::process::id),
-                )?;
+                crate::deletion::Deletion::carry_out(&args.plan, &self.host, self.caller())?;
                 Ok(json!({}))
             }
             // What deleting one exited history entry deletes, for the owner to
@@ -1939,11 +1934,7 @@ impl Control {
                     serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
                     "This conversation or its chats changed; review the deletion again"
                 );
-                crate::deletion::Deletion::carry_out(
-                    &fresh,
-                    &self.host,
-                    self.peer.unwrap_or_else(std::process::id),
-                )?;
+                crate::deletion::Deletion::carry_out(&fresh, &self.host, self.caller())?;
                 Ok(json!({}))
             }
             // The owner's dashboard: agents by what they need, recent ends,
@@ -2195,7 +2186,7 @@ impl Control {
                     }
                     _ => (),
                 }
-                // MCP structuredContent is an object, unlike CLI array output.
+                // Replies are objects, unlike `muxscope schedule`'s arrays.
                 Ok(match name {
                     "list_schedules" => json!({"schedules": value}),
                     "schedule_history" => json!({"history": value}),

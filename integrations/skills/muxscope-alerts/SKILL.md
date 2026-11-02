@@ -38,9 +38,6 @@ muxscope alert --cancel 1793400457188000
 - Pending alerts live in the Muxscope worker's memory; a worker restart drops
   them.
 
-The Master can use the `timer`, `alert`, and `cancel_alert` tools of its
-Muxscope MCP server instead, with the same arguments.
-
 ## When
 
 - Gym rest: when the owner logs a set, as from a page, start a timer for the

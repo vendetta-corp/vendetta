@@ -41,6 +41,8 @@ messaging is explicitly configured.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests.
 - `ios/`: the SwiftUI iOS app (`App/`) and `Packages/MuxscopeKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
+- `src/agent_cli.rs`: `muxscope agent` and `muxscope hub`, the CLI an agent (the Master too) controls other agents
+  with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
 - `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files.
@@ -282,8 +284,8 @@ messaging is explicitly configured.
 - All Muxscope-managed launches use fresh native panes in the real project's
   explicitly owned `Agents` window, pinned at index zero on the same tmux socket.
   Keep physical session/window/pane IDs separate from validated managed ownership
-  tied to PID/start time. MCP, TUI creation, schedules, Telegram, and Master
-  startup share this launcher. Do not create hidden backing servers or projection
+  tied to PID/start time. `muxscope agent create`, TUI creation, schedules, Telegram,
+  and Master startup share this launcher. Do not create hidden backing servers or projection
   terminals. Selecting an agent zooms its native pane and retains that selection
   across chooser closes; native scrollback and terminal controls remain available.
   Preserve ordinary project windows and panes. Manual and existing live agents
@@ -403,11 +405,13 @@ owned OMP processes and synthetic loopback model/Bot API endpoints to exercise
 Telegram confirmation, stop/resume, and chooser-to-worker topic deletion. Its
 messaging smokes run the plugin crate's ignored tests as the supervised plugin of an
 owned worker, so build the test binary first with `cargo test --workspace --locked --no-run`.
-Agent discovery or control changes also run `python3 tests/hostless_mcp.py`, which
-controls an owned agent in a plain terminal outside every tmux server.
-MCP tool changes also run `python3 tests/mcp_question.py`, which has real OMP ask a
-native question that the MCP client reads and answers, using an isolated model
-configuration and synthetic loopback model traffic.
+Agent discovery or control changes also run `python3 tests/hostless_control.py`, which
+controls an owned agent in a plain terminal outside every tmux server, and
+`python3 tests/tmux_control.py`, which controls harmless fixture agents on an owned
+tmux server through an owned worker.
+`muxscope agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
+with the CLI, answering its native questions, using an isolated model configuration and
+synthetic loopback model traffic.
 Host changes also run `python3 tests/no_tmux.py`, a worker on a machine with no tmux,
 whose folder for its socket has never existed.
 Shortcut changes also run `python3 tests/tmux_keys.py`, which checks the tmux host binds
@@ -479,7 +483,8 @@ Chooser tests run an owned worker (`tests/owned_worker.py`) on their isolated
 state, since the chooser gets agents and history and acts through it; give the
 worker a config whose `[plugins.host-tmux] socket` names the test's server. Every
 process reaches tmux through that worker's host, so tests of tmux alone start one too:
-`owned_worker.tmux_host`, which `tests/tmux_mcp.py`'s `Rpc` starts on its own.
+`owned_worker.tmux_host`, which `tests/tmux_control.py`'s `Worker` starts on its own,
+with the test's config. `owned_worker.Control` is a control-socket client.
 The tests use isolated servers. For a live integration check, install the current
 binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
 The live popup binding launches the installed binary even when the test's
