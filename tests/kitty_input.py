@@ -202,7 +202,7 @@ min_width = 60
         print('PASS Kitty Alt+Shift+S retains the existing last-session binding')
         if not args.socket:
             with config.open('a') as settings:
-                settings.write(f'project = "{other_session}"\n')
+                settings.write(f'[master]\nproject = "{other_session}"\n')
             tmux('bind-key', '-n', 'M-A', 'run-shell', '-b',
                  shlex.join([str(args.binary), '--config', str(config)])
                  + ' --socket #{q:socket_path} --client #{q:client_name} master-focus')
