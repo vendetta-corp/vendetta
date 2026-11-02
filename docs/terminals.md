@@ -136,22 +136,39 @@ The tree groups by project, so one project can show tmux panes and Kitty windows
 
 ## Anywhere on the desktop
 
-On Hyprland, the shortcuts plugin binds Muxscope's keys across the desktop, and the keys
-other plugins ask for, such as [dictation](voice.md#dictation)'s:
+On Hyprland, the shortcuts plugin gives keys across the desktop to actions. Muxscope and
+its plugins offer actions by name, and the table names the ones you want, with their keys:
 
 ```toml
 [plugins.shortcuts]
 [plugins.shortcuts.keys]
-chooser = "alt+s"   # and the same actions as [plugins.host-tmux.keys]
+"muxscope:chooser" = "alt+s"
+"muxscope:history" = "alt+d"
+"muxscope:overview" = "alt+w"
+"muxscope:master" = "alt+shift+a"
+"muxscope:previous" = "alt+shift+d"
+"muxscope:agents" = "alt+a"
+"dictation:toggle" = "super+d"
 ```
 
-A key does what the focused window would do with it. In a Kitty with its host plugin, it
-is Kitty's own key: the chooser opens over the terminal, and a connection to another
-machine or an open chooser gets the key. In another terminal running tmux, it opens tmux's
-popup on that client. Anywhere else, the chooser floats over the focused window, and the
-agent you open comes forward wherever it runs. Hyprland takes these keys from every
-window, so terminals no longer see them. A changed key applies within a second; the keys
-end with the plugin, and Hyprland drops them if it dies.
+| Actions | Offered by | What they do |
+|---|---|---|
+| `muxscope:chooser`, `history`, `overview`, `master`, `previous`, `agents` | Muxscope | Act where you are |
+| `kitty:` and the same six | The Kitty host | Always in Kitty |
+| `dictation:toggle`, `master`, `cancel` | [Dictation](voice.md#dictation) | `cancel` only while recording |
+
+A `muxscope:` key does what the focused window would do with it. In a Kitty with its host
+plugin, it is Kitty's own key: the chooser opens over the terminal, and a connection to
+another machine or an open chooser gets the key. In another terminal running tmux, it
+opens tmux's popup on that client. Anywhere else, the chooser floats over the focused
+window, and the agent you open comes forward wherever it runs. A `kitty:` key acts in the
+focused Kitty, else floats the chooser through Kitty or opens in the Kitty you used last.
+
+A key is bound only while its action is offered, so `dictation:cancel` takes Escape only
+during a recording; a name nothing offers is noted in the worker's log. A key set for two
+actions is refused, keeping the keys as they were. Hyprland takes these keys from every
+window, so terminals no longer see them. A change applies within a second; the keys end
+with the plugin, and Hyprland drops them if it dies.
 
 ## Other terminals
 

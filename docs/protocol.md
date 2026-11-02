@@ -60,7 +60,7 @@ what changed, never the new data; reread it through the methods below.
 | `alerts` | An agent's alert was set, came due, or was cancelled; read it through `alerts`. |
 | `canvas` | A canvas window was moved, the canvas tidied, or a project's color changed; reread `canvas`. |
 | `teams` | A team changed: a manager, or who it manages; reread `teams`. `agents` and `history` follow. |
-| `shortcuts` | The desktop-wide keys plugins ask for changed; reread `shortcuts`. |
+| `actions` | The actions the worker and plugins offer for keys changed; reread `actions`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -150,6 +150,7 @@ Additional methods, for any client:
 | `alert {text, sound?, at_ms?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. It belongs to the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time, and goes to that conversation's chat; without one, to the root chat. At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key}`, `conversation_key` `null` for the root chat. `muxscope alert` and `muxscope timer` (an alert set its duration ahead) call it. |
 | `alerts` | `{alerts: [{id, text, sound, conversation_key, set_ms, at_ms, state, ended_ms?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. |
 | `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. `muxscope alert --cancel ID` and the app's timer cancel call it. |
+| `actions` | `{actions: [{plugin, name, run, description}]}`: every action offered for desktop-wide keys, the worker's own (`plugin` `muxscope`) first. |
 | `dictation_state` | `{state, age_ms}`: the latest reported dictation, or `null`, and how long ago it came. A display shows an ending for as long as it likes. |
 | `notifications` | `{notifications: [{id, agent, project, pane, provider, event, text, at_ms}]}`: the worker's newest 100 alerts, newest first, while `[notifications] hud` is on: which agent, its project and tmux pane (empty outside tmux), what happened (`finished`, `needs input`, `needs approval`, `reported an error`), and all it said or asks, in lines, up to 4,000 characters. Kept in memory only. |
 | `test_notification` | Adds a `test` alert from `Muxscope` to `notifications`, as `muxscope notify test` does. |
@@ -161,8 +162,7 @@ Supervised plugins only:
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error`, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
-| `set_shortcuts {shortcuts}` | The desktop-wide keys this plugin asks for, replacing those it asked for before: up to 32 `{key, run, description}`, `key` as `alt+s` or `super+shift+ctrl+alt+g` (lowercase `ctrl`, `alt`, `shift`, `super`, then a key name), `run` the argv started, without a shell, when it is pressed, and `description` up to 80 characters for the desktop's list. `[]` asks for none. They end with the connection. The shortcuts plugin binds them after Muxscope's own; a key taken first is not given twice. |
-| `shortcuts` | `{shortcuts: [{plugin, key, run, description}]}`: every plugin's, for the plugin that binds them. |
+| `set_actions {actions}` | What this plugin can do for desktop-wide keys, replacing what it offered before: up to 32 `{name, run, description}`, `name` as `namespace:action` (lowercase letters, digits, and hyphens), `run` the argv started, without a shell, when the action's key is pressed, with any word `{key}` replaced by that key, and `description` up to 80 characters for the desktop's list. `[]` offers none. They end with the connection. The plugin never names a key: the shortcuts plugin gives keys to the names its config lists. |
 | `transcribe {audio}` | Base64 Ogg/Opus, WAV, MP3, or M4A up to 20 MiB and five minutes, to `{text}`. Not retried; the core keeps neither audio nor text. Calls take as long as the service, so use a connection of its own. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
 | `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |

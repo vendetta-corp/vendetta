@@ -1,24 +1,27 @@
-//! Desktop-wide keys: a plugin asks the worker for some, and the shortcuts
-//! plugin binds every plugin's on the desktop.
+//! Actions for desktop-wide keys: the worker and its plugins say what they can
+//! do, by name, and the shortcuts plugin binds the keys its config gives those
+//! names. Nothing that offers an action knows its key.
 use serde::{Deserialize, Serialize};
 
-/// At most this many keys for one plugin.
-pub const MAX_SHORTCUTS: usize = 32;
+/// At most this many actions for one plugin.
+pub const MAX_ACTIONS: usize = 32;
+/// In an action's `run`, the key that ran it.
+pub const KEY: &str = "{key}";
 
-/// A desktop-wide key: `run` starts, without a shell, whenever it is pressed.
+/// Something a key can do, named `namespace:action`, as `dictation:toggle`:
+/// `run` starts, without a shell, whenever its key is pressed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Shortcut {
-    /// As `alt+s` or `super+shift+ctrl+alt+g`: modifiers, then the key.
-    pub key: String,
+pub struct Action {
+    pub name: String,
     pub run: Vec<String>,
     /// What it does, for the desktop's list of keys.
     pub description: String,
 }
 
-impl Shortcut {
+impl Action {
     pub fn valid(&self) -> bool {
-        valid_key(&self.key)
+        valid_name(&self.name)
             && !self.run.is_empty()
             && self.run.len() <= 64
             && !self.run[0].is_empty()
@@ -29,6 +32,21 @@ impl Shortcut {
             && self.description.chars().count() <= 80
             && !self.description.chars().any(char::is_control)
     }
+}
+
+/// `namespace:action`, each lowercase letters, digits, and hyphens.
+pub fn valid_name(name: &str) -> bool {
+    let part = |part: &str| {
+        !part.is_empty()
+            && part.starts_with(|c: char| c.is_ascii_lowercase())
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    name.len() <= 64
+        && name
+            .split_once(':')
+            .is_some_and(|(namespace, action)| part(namespace) && part(action))
 }
 
 /// A key as `alt+shift+a`: lowercase modifiers among ctrl, alt, shift, and
@@ -68,13 +86,30 @@ mod tests {
         assert!(!valid_key("alt+"));
         assert!(!valid_key("Alt+S"));
         assert!(!valid_key("alt+s\") os.execute(\"x"));
-        let shortcut = |run: Vec<&str>, description: &str| Shortcut {
-            key: "alt+s".into(),
+    }
+
+    #[test]
+    fn actions_are_named_by_namespace_and_run_without_a_shell() {
+        assert!(valid_name("dictation:toggle"));
+        assert!(valid_name("muxscope:chooser"));
+        assert!(valid_name("host-kitty:open-2"));
+        for bad in [
+            "toggle",
+            ":toggle",
+            "dictation:",
+            "Dictation:toggle",
+            "a:b:c",
+            "a:-b",
+        ] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+        let action = |run: Vec<&str>, description: &str| Action {
+            name: "dictation:toggle".into(),
             run: run.into_iter().map(str::to_owned).collect(),
             description: description.into(),
         };
-        assert!(shortcut(vec!["/bin/x", "toggle"], "Toggle").valid());
-        assert!(!shortcut(vec![], "Toggle").valid());
-        assert!(!shortcut(vec!["/bin/x"], "a\nb").valid());
+        assert!(action(vec!["/bin/x", "toggle", KEY], "Toggle").valid());
+        assert!(!action(vec![], "Toggle").valid());
+        assert!(!action(vec!["/bin/x"], "a\nb").valid());
     }
 }

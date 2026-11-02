@@ -175,20 +175,13 @@ max_seconds = 30
 command = ["python3", {json.dumps(str(root / 'frontend.py'))}, {json.dumps(str(self.log))}]
 marker = "owned"
 
-[plugins.dictation.keys]
-toggle = "super+shift+ctrl+alt+g"
-master = "shift+ctrl+alt+g"
-
 [plugins.shortcuts]
 command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprland.env().items()],
                        str(self.dictation.with_name('muxscope-shortcuts'))])}
 [plugins.shortcuts.keys]
-chooser = ""
-history = ""
-overview = ""
-master = ""
-previous = ""
-agents = ""
+"dictation:toggle" = "super+shift+ctrl+alt+g"
+"dictation:master" = "shift+ctrl+alt+g"
+"dictation:cancel" = "escape"
 ''')
 
     def agent(self, session):
@@ -358,7 +351,7 @@ def smoke(owned, binary, sink, work, master, focus):
         assert work.read_bytes() == master.read_bytes() == b''
         print('PASS toggle records the owned microphone, transcribes through the worker, and '
               'pastes when no agent has focus')
-        print('PASS dictation\'s keys are bound through the shortcuts plugin, cancel only while recording')
+        print('PASS dictation offers its actions, which the shortcuts plugin binds, cancel only while recording')
         # The ending stays with the worker for displays that read it late.
         wait_for(lambda: display.phases[-1:] == ['completed'],
                  lambda: f'The display did not see the session end: {display.phases}')

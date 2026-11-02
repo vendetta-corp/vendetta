@@ -53,9 +53,10 @@ Master instead, whatever has focus.
 
 The frontend needs `hyprctl` and `wl-copy`, on a Hyprland with the Lua API (`hyprctl
 eval`). The recording shows in the [desktop HUD](hud.md#desktop-hud), so enable
-`[plugins.hud]` too; `install.sh` builds both when GTK layer shell is installed. Its keys
-are bound by the [shortcuts plugin](terminals.md#anywhere-on-the-desktop), so enable
-`[plugins.shortcuts]` as well. Enable the plugin, then restart the worker:
+`[plugins.hud]` too; `install.sh` builds both when GTK layer shell is installed. Dictation
+offers `dictation:toggle`, `dictation:master`, and, while it records or transcribes,
+`dictation:cancel`; the [shortcuts plugin](terminals.md#anywhere-on-the-desktop) gives
+them keys. Enable both, then restart the worker:
 
 ```toml
 [plugins.dictation]
@@ -67,10 +68,11 @@ command = ["muxscope-dictation-hyprland"]
 # blocked_window_classes = ["org.keepassxc.KeePassXC"]
 # allow_multiline_paste = false
 
-[plugins.dictation.keys]
-toggle = "super+d"                 # start, or stop and send
-master = "super+shift+d"           # the same, for Master
-# cancel = "escape"                # bound only while recording or transcribing; "" for none
+[plugins.shortcuts]
+[plugins.shortcuts.keys]
+"dictation:toggle" = "super+d"          # start, or stop and send
+"dictation:master" = "super+shift+d"    # the same, for Master
+"dictation:cancel" = "escape"           # only while recording or transcribing
 
 # [plugins.dictation.recording]
 # device = "pipewire:alsa_input.usb-Mic"   # from `muxscope-dictation devices`
@@ -83,8 +85,8 @@ in Hyprland yourself.
 
 The HUD's dictation card, first in its column unless placed, shows the recording and where the
 transcript will go; typing stays where it was. Press the shortcut again to finish,
-or Escape to discard the recording: while it records or transcribes, the `cancel` key
-runs `muxscope-dictation cancel`, and does nothing else meanwhile. The card stays until an agent has the transcript: **Sent**, or
+or Escape to discard the recording: the `dictation:cancel` key is bound only while it
+records or transcribes, and does nothing else meanwhile. The card stays until an agent has the transcript: **Sent**, or
 **Queued** when the agent is working and reads it once its current step ends.
 A failed session shows why, and the card leaves on its own. Each session's
 timings go to the worker's log. A paste

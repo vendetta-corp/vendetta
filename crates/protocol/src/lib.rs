@@ -43,7 +43,7 @@ pub use questions::{
     QuestionOption, SizeLimit, valid_nonce,
 };
 pub use session::{Profile, SessionProvider, SessionSettings};
-pub use shortcuts::{MAX_SHORTCUTS, Shortcut, valid_key};
+pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};
 pub use state::{
     launch_lock, lock_state_file, notifications_directory, open_state_file,
     private_state_directory, runtime_directory, state_directory, state_directory_of,
