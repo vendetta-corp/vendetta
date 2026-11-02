@@ -81,8 +81,13 @@ def main():
         tmux = ['tmux', '-S', socket]
 
         def start():
-            subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'keys', 'sleep', '600'],
-                           env=env, check=True)
+            # A server just killed may still be exiting; the new one starts once it has.
+            wait_for(lambda: subprocess.run(
+                [*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'keys', 'sleep', '600'],
+                env=env, capture_output=True).returncode == 0
+                or subprocess.run([*tmux, 'has-session', '-t', '=keys'], env=env,
+                                  capture_output=True).returncode == 0,
+                'The owned tmux server did not start')
 
         def bound(key):
             return subprocess.run([*tmux, 'list-keys', '-T', 'root', key], env=env,
