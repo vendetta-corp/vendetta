@@ -188,6 +188,16 @@ pub(crate) struct State {
     /// The pins each chat's last `topic` event showed.
     shown_pins: HashMap<String, Vec<wire::Pin>>,
     pins_checked: Option<Instant>,
+    /// Each chat's place in a team, as the core's teams last read: whether
+    /// it manages one, and its manager's chat. Never persisted.
+    teams: HashMap<String, Placement>,
+}
+
+/// A chat's place in a team.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Placement {
+    pub manager: bool,
+    pub managed_by: Option<String>,
 }
 
 /// A pinned page as its file was when last read.
@@ -250,6 +260,7 @@ impl Hub {
                 page_cache: RefCell::default(),
                 shown_pins: HashMap::new(),
                 pins_checked: None,
+                teams: HashMap::new(),
             }),
             changed: Condvar::new(),
         })
@@ -552,6 +563,12 @@ impl State {
             state,
             group: topic.group.clone(),
             master: name == "Master",
+            manager: self.teams.get(&topic.id).is_some_and(|place| place.manager),
+            managed_by: self
+                .teams
+                .get(&topic.id)
+                .and_then(|place| place.managed_by.clone())
+                .filter(|manager| self.persisted.topics.contains_key(manager)),
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
             avatar: topic.avatar.clone(),
@@ -561,6 +578,28 @@ impl State {
                 Vec::new()
             },
             pins: self.pins(topic),
+        }
+    }
+
+    /// Sets every chat's place in a team, and tells devices about each chat
+    /// whose place changed.
+    pub(crate) fn set_teams(&mut self, teams: HashMap<String, Placement>) {
+        let changed: Vec<String> = self
+            .teams
+            .keys()
+            .chain(teams.keys())
+            .filter(|topic| self.teams.get(*topic) != teams.get(*topic))
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        self.teams = teams;
+        for id in changed {
+            if let Some(topic) = self.persisted.topics.get(&id).cloned()
+                && !topic.deleted
+            {
+                self.emit_topic(&topic);
+            }
         }
     }
 

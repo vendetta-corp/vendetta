@@ -139,7 +139,9 @@ the optional Personal Hub. [Scheduling](docs/scheduling.md) · [Tasks](docs/task
 `muxscope agent` lets one trusted agent list the others, read them, assign them work,
 answer their questions, start and resume them, and, with `muxscope schedule`, manage
 schedules. It has no shell, keystroke, or approval command. Talk to the Master from any
-client, by voice too. [Master and agent control](docs/master.md)
+client, by voice too. A **manager** is a Master for one project: select agents in the
+chooser, the web client, or the app and start one over them, and they show beneath it.
+[Master and agent control](docs/master.md)
 
 ### Dictation
 

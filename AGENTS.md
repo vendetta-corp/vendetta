@@ -43,6 +43,8 @@ messaging is explicitly configured.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
 - `src/agent_cli.rs`: `muxscope agent` and `muxscope hub`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
+- `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
+  new manager's brief; `src/mcp_control.rs` serves them as `teams`, `team`, `assign_agents`, and `release_agents`.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
 - `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files.
@@ -236,6 +238,13 @@ messaging is explicitly configured.
 - Gemini hooks preserve enable/trust settings. `integrations/muxscope-aider` is an
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested
   prompts in approval, unsupported versions unknown, and session IDs empty.
+- A manager is an agent with a team; every client shows members beneath it, wherever
+  they run. One level: a manager never joins a team, an agent is in one team at most,
+  and the Master does neither. Teams are kept by conversation key (process key until
+  the provider names one) and follow resumes. A new manager is briefed once, as its
+  first prompt, after it takes input; a manager that did not ask is told of team
+  changes through `send_message`'s guards. A refused or failed notice never undoes the
+  change and is never retried.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
   Esc in the tree clears the search and filters and shows every project, the way
   to reach one with no agent, whatever the configured view.
@@ -409,6 +418,8 @@ Agent discovery or control changes also run `python3 tests/hostless_control.py`,
 controls an owned agent in a plain terminal outside every tmux server, and
 `python3 tests/tmux_control.py`, which controls harmless fixture agents on an owned
 tmux server through an owned worker.
+Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns, and
+releases fixture agents through an owned worker on an owned tmux server.
 `muxscope agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
 with the CLI, answering its native questions, using an isolated model configuration and
 synthetic loopback model traffic.

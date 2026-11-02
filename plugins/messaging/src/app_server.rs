@@ -53,6 +53,8 @@ pub(crate) struct Options {
     pub control: PathBuf,
     pub personal_hub: bool,
     pub narration: Option<crate::narration::Settings>,
+    /// Keep each chat's place in a team current from the worker's `teams`.
+    pub teams: bool,
 }
 
 struct Shared {
@@ -135,6 +137,9 @@ pub(crate) fn start(
     if shared.personal_hub {
         watch_tasks(shared.clone())?;
     }
+    if options.teams {
+        watch_teams(shared.clone())?;
+    }
     serve(listener, shared)?;
     Ok(address)
 }
@@ -204,6 +209,98 @@ fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
             }
         })?;
     Ok(())
+}
+
+/// Teams are rechecked this often even without a core event: a manager's
+/// chat appears after its team does.
+const TEAM_RECHECK: Duration = Duration::from_secs(2);
+
+/// Keeps each chat's place in a team current: whether it manages one, and
+/// its manager's chat. The core announces team changes; chats bound since
+/// are caught by the recheck.
+fn watch_teams(shared: Arc<Shared>) -> Result<()> {
+    thread::Builder::new()
+        .name("app-teams".into())
+        .spawn(move || {
+            let mut events: Option<muxscope_protocol::Client> = None;
+            let mut checked: Option<Instant> = None;
+            while !shared.stop.load(Ordering::Acquire) {
+                if events
+                    .as_ref()
+                    .is_none_or(muxscope_protocol::Client::closed)
+                {
+                    events = muxscope_protocol::Client::connect(&shared.control, "messaging")
+                        .and_then(|client| {
+                            client.subscribe(&[muxscope_protocol::Topic::Teams])?;
+                            Ok(client)
+                        })
+                        .ok();
+                    if events.is_none() {
+                        thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
+                }
+                let changed = match events
+                    .as_ref()
+                    .map(|client| client.next_event(Duration::from_millis(500)))
+                {
+                    Some(Ok(Some(_))) => true,
+                    Some(Ok(None)) => checked.is_none_or(|at| at.elapsed() >= TEAM_RECHECK),
+                    _ => {
+                        events = None;
+                        continue;
+                    }
+                };
+                if !changed {
+                    continue;
+                }
+                checked = Some(Instant::now());
+                let Some(Ok(teams)) = events
+                    .as_ref()
+                    .map(|client| client.call_timeout("teams", json!({}), CALL_TIMEOUT))
+                else {
+                    events = None;
+                    continue;
+                };
+                let placements = placements(&bindings(&shared), &teams);
+                shared.hub.lock().set_teams(placements);
+                shared.hub.changed.notify_all();
+            }
+        })?;
+    Ok(())
+}
+
+/// Each bound chat's place in the core's `teams`.
+fn placements(
+    bindings: &std::collections::HashMap<String, Value>,
+    teams: &Value,
+) -> std::collections::HashMap<String, crate::app::Placement> {
+    let chats: std::collections::HashMap<&str, &str> = bindings
+        .iter()
+        .filter_map(|(topic, binding)| {
+            Some((binding["conversation_key"].as_str()?, topic.as_str()))
+        })
+        .collect();
+    let mut placements: std::collections::HashMap<String, crate::app::Placement> =
+        std::collections::HashMap::new();
+    for team in teams["teams"].as_array().into_iter().flatten() {
+        let manager = team["manager"]
+            .as_str()
+            .and_then(|key| chats.get(key))
+            .map(|topic| (*topic).to_owned());
+        if let Some(manager) = &manager {
+            placements.entry(manager.clone()).or_default().manager = true;
+        }
+        for member in team["members"].as_array().into_iter().flatten() {
+            if let Some(topic) = member.as_str().and_then(|key| chats.get(key)) {
+                placements
+                    .entry((*topic).to_owned())
+                    .or_default()
+                    .managed_by = manager.clone();
+            }
+        }
+    }
+    placements
 }
 
 fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
@@ -851,6 +948,12 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     schedule_call(action, &value["args"])?
                 } else if kind == "agents" && action == "rename" {
                     ("rename_agent", rename_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "assign" {
+                    ("assign_agents", assign_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "release" {
+                    ("release_agents", release_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "create" {
+                    ("create_agent", create_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "info" {
                     ("agent_info", info_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "commands" {
@@ -1229,6 +1332,54 @@ fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
     Ok(json!({"conversation_key": conversation, "name": name}))
 }
 
+/// The conversations behind app chats, in order, for the team actions.
+fn chat_conversations(shared: &Shared, topics: &Value, what: &str) -> Result<Vec<String>> {
+    let topics = topics
+        .as_array()
+        .with_context(|| format!("Missing {what}"))?;
+    ensure!(topics.len() <= 64, "At most 64 chats at once");
+    let bindings = bindings(shared);
+    topics
+        .iter()
+        .map(|topic| {
+            let topic = topic.as_str().context("Invalid chat")?;
+            bindings
+                .get(topic)
+                .and_then(|binding| binding["conversation_key"].as_str())
+                .map(str::to_owned)
+                .context("A chosen chat has no agent conversation")
+        })
+        .collect()
+}
+
+/// A new agent, or a new manager with the chats it is to manage.
+fn create_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let mut arguments = match args {
+        Value::Null => json!({}),
+        Value::Object(_) => args.clone(),
+        _ => bail!("Agent arguments must be an object"),
+    };
+    if let Some(members) = arguments
+        .as_object_mut()
+        .and_then(|args| args.remove("members"))
+    {
+        arguments["members"] = json!(chat_conversations(shared, &members, "chats")?);
+    }
+    Ok(arguments)
+}
+
+/// The chats to put under the manager behind a chat.
+fn assign_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let manager = chat_conversations(shared, &json!([args["manager"]]), "manager")?;
+    let members = chat_conversations(shared, &args["members"], "chats")?;
+    Ok(json!({"manager": manager[0], "members": members}))
+}
+
+/// The chats to take out of their teams, or whose teams to dissolve.
+fn release_args(shared: &Shared, args: &Value) -> Result<Value> {
+    Ok(json!({"agents": chat_conversations(shared, &args["topics"], "chats")?}))
+}
+
 /// The conversation behind a chat, for `agent_info` and `agent_commands`.
 fn info_args(shared: &Shared, args: &Value) -> Result<Value> {
     let topic = args["topic"].as_str().context("Missing chat")?;
@@ -1252,13 +1403,22 @@ fn spawn_call(
     method: &'static str,
     arguments: Value,
 ) -> Result<()> {
-    let timeout = if method == "run_schedule" {
-        RUN_TIMEOUT
-    } else {
-        CALL_TIMEOUT
-    };
+    let timeout =
+        if method == "run_schedule" || (method == "create_agent" && arguments["manager"] == true) {
+            RUN_TIMEOUT
+        } else {
+            CALL_TIMEOUT
+        };
+    // A new manager's brief waits for it to take input; on a connection of
+    // its own, so the app's other calls do not wait behind it.
+    let alone = method == "create_agent" && arguments["manager"] == true;
     spawn_request(shared, connection, kind, request, action, move |worker| {
-        let mut value = client(worker)?.call_timeout(method, arguments, timeout)?;
+        let mut value = if alone {
+            muxscope_protocol::Client::connect(&worker.control, "messaging")?
+                .call_timeout(method, arguments, timeout)?
+        } else {
+            client(worker)?.call_timeout(method, arguments, timeout)?
+        };
         if method == "schedule_history" {
             link_chats(
                 worker,

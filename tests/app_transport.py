@@ -234,12 +234,14 @@ def delete_history(client, env, root, binary):
         assert Path(f'/proc/{pid}').exists(), 'the refused interrupt touched the agent'
         print('PASS interrupt refuses an agent that is not running, through the worker')
         canvas(agents, chat)
+        lead = teams(agents, client, seen, env, root, hooks, entry, chat)
         stop_agent(agents, client, seen, chat, pid)
     except BaseException:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        for process in (pid, *([lead] if 'lead' in locals() else [])):
+            try:
+                os.kill(process, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
         raise
     exited = wait_for(lambda: (item := entry(conversation)) and item['state'] == 'exited' and item,
                       'the exited conversation left history')
@@ -264,7 +266,65 @@ def delete_history(client, env, root, binary):
     wait_for(lambda: not picture.exists(), "the deleted chat's picture file was kept")
     replayed = agents('delete', {'plan': plan['plan']})
     assert not replayed['ok'] and 'no longer in the history' in replayed['message'], replayed
-    print('PASS history deletes an exited conversation with its app chat, and refuses live agents and replays')
+    saved = json.loads((Path(env['XDG_STATE_HOME']) / 'muxscope/teams.json').read_text())
+    assert all(conversation not in team['members'] for team in saved['managers'].values()), saved
+    os.kill(lead, signal.SIGTERM)
+    print('PASS history deletes an exited conversation with its app chat, and refuses live agents and replays; '
+          'it leaves its team')
+
+
+def teams(agents, client, seen, env, root, hooks, entry, chat):
+    """Assigning and releasing chats reaches the worker's teams, and each chat's
+    `topic` shows its place: the manager marked, the member naming its chat."""
+    ready = root / 'lead' / 'ready'
+    ready.parent.mkdir()
+    launcher = root / 'launcher.py'
+    subprocess.run([sys.executable, str(launcher), str(hooks), str(ready)], cwd=root / 'delete-project',
+                   env=env, check=True, timeout=10)
+    lead = int(wait_for(lambda: ready.exists() and ready.read_text(), 'the lead fixture did not start'))
+    try:
+        return team_actions(agents, client, seen, entry, chat, lead)
+    except BaseException:
+        os.kill(lead, signal.SIGTERM)
+        raise
+
+
+def team_actions(agents, client, seen, entry, chat, lead):
+    conversation = next(item['conversation_key'] for item in agents('history')['value']['entries']
+                        if f'app-delete-{lead}' in item['conversation_key'])
+    manager = wait_for(lambda: (entry(conversation) or {}).get('topic'), 'the lead fixture got no app chat')
+
+    def placed(since, topic, **fields):
+        def shown(frame):
+            return frame['type'] == 'topic' and frame['topic']['id'] == topic and all(
+                frame['topic'].get(key) == value for key, value in fields.items())
+        if not any(shown(frame) for frame in seen[since:]):
+            client.until(lambda frame: seen.append(frame) or shown(frame),
+                         f'{topic} did not show {fields}', timeout=10)
+
+    since = len(seen)
+    assigned = agents('assign', {'manager': manager, 'members': [chat]})
+    assert assigned['ok'], assigned
+    assert assigned['value']['manager'] == conversation and len(assigned['value']['members']) == 1, assigned
+    # The fixture runs outside tmux with no native prompt channel: it cannot be told.
+    assert assigned['value']['notified'] is False and assigned['value']['notice_error'], assigned
+    placed(since, manager, manager=True)
+    placed(since, chat, manager=False, managed_by=manager)
+    refused = agents('assign', {'manager': chat, 'members': [manager]})
+    assert not refused['ok'] and 'cannot' in refused['message'], refused
+    since = len(seen)
+    released = agents('release', {'topics': [chat]})
+    assert released['ok'] and len(released['value']['released']) == 1, released
+    placed(since, chat, managed_by=None)
+    since = len(seen)
+    dismissed = agents('release', {'topics': [manager]})
+    assert dismissed['ok'] and dismissed['value']['dismissed'] == [conversation], dismissed
+    placed(since, manager, manager=False)
+    since = len(seen)
+    assert agents('assign', {'manager': manager, 'members': [chat]})['ok']
+    placed(since, chat, managed_by=manager)
+    print('PASS app chats join and leave a manager\'s team, and each chat shows its place')
+    return lead
 
 
 def chat_commands(agents, chat):

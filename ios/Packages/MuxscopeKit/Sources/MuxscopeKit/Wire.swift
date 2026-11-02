@@ -354,6 +354,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let state: WireTopicState
 	public let group: String?
 	public let master: Bool
+	/// The agent manages a team: the chats whose `managed_by` names it.
+	public let manager: Bool
+	/// The chat of the manager whose team this agent is in.
+	public let managed_by: String?
 	/// The newest message read on any device.
 	public let read: String
 	public let created_ms: Int64
@@ -366,12 +370,14 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// The pages pinned to this chat, in the order they were pinned.
 	public let pins: [WirePin]?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?) {
 		self.id = id
 		self.title = title
 		self.state = state
 		self.group = group
 		self.master = master
+		self.manager = manager
+		self.managed_by = managed_by
 		self.read = read
 		self.created_ms = created_ms
 		self.avatar = avatar

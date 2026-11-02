@@ -26,6 +26,7 @@ mod mcp_control;
 mod mcp_messages;
 mod names;
 mod navigation;
+mod teams;
 use muxscope_media as media;
 mod notifications;
 mod overview;

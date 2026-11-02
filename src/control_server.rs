@@ -796,6 +796,7 @@ struct Observed {
     tasks: Option<u64>,
     statuses: Option<u64>,
     names: Option<u64>,
+    teams: Option<u64>,
     scanned: Option<Instant>,
 }
 
@@ -907,7 +908,12 @@ fn scan(
     );
     // A new name retitles live agents and recorded conversations at once.
     let names = changed(&mut observed.names, fingerprint(&crate::names::stamp()));
-    if statuses || names || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN) {
+    // A team change places live agents and recorded conversations at once.
+    let teams = changed(&mut observed.teams, fingerprint(&crate::teams::stamp()));
+    if teams {
+        events.push(Event::Teams);
+    }
+    if statuses || names || teams || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN) {
         observed.scanned = Some(Instant::now());
         scan_agents(control, host, observed, &mut events);
     }
@@ -933,6 +939,7 @@ fn scan(
         &mut observed.history,
         directory_stamp(&crate::history::directory()),
     ) || names
+        || teams
     {
         events.push(Event::History);
     }

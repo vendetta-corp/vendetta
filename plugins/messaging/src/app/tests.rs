@@ -1490,3 +1490,84 @@ fn timers_show_once_and_are_found_by_their_alert() {
     );
     assert_eq!(hub.lock().unread(), 0);
 }
+
+#[test]
+fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
+    let (_directory, hub, mut app) = hub();
+    let manager = topic(&mut app).thread.unwrap();
+    let group = hub.lock().topic(&manager).unwrap().group.clone();
+    let member = app
+        .create("▶ muxscope / member", group.as_deref())
+        .unwrap()
+        .thread
+        .unwrap();
+    let mut state = hub.lock();
+    let (epoch, seq) = (state.epoch.clone(), state.seq);
+    state.set_teams(HashMap::from([
+        (
+            manager.clone(),
+            Placement {
+                manager: true,
+                managed_by: None,
+            },
+        ),
+        (
+            member.clone(),
+            Placement {
+                manager: false,
+                managed_by: Some(manager.clone()),
+            },
+        ),
+        // A chat this hub does not have is never named as a manager.
+        (
+            "t-elsewhere".into(),
+            Placement {
+                manager: false,
+                managed_by: Some("t-missing".into()),
+            },
+        ),
+    ]));
+    let shown: Vec<Value> = state
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap()["topic"].clone())
+        .collect();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    let by_id = |id: &str| {
+        shown
+            .iter()
+            .find(|topic| topic["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_id(&manager)["manager"], true);
+    assert!(by_id(&manager).get("managed_by").is_none());
+    assert_eq!(by_id(&member)["manager"], false);
+    assert_eq!(by_id(&member)["managed_by"], manager.as_str());
+    let snapshot = state.snapshot_json();
+    assert!(snapshot["topics"].as_array().unwrap().iter().any(|topic| {
+        topic["id"] == member.as_str() && topic["managed_by"] == manager.as_str()
+    }));
+    // The same places again tell no one; a release re-emits only the member.
+    let seq = state.seq;
+    let teams = state.teams.clone();
+    state.set_teams(teams);
+    assert_eq!(state.seq, seq);
+    state.set_teams(HashMap::from([(
+        manager.clone(),
+        Placement {
+            manager: true,
+            managed_by: None,
+        },
+    )]));
+    let released: Vec<Value> = state
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap()["topic"].clone())
+        .collect();
+    assert_eq!(released.len(), 1);
+    assert_eq!(released[0]["id"], member.as_str());
+    assert!(released[0].get("managed_by").is_none());
+}
