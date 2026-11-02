@@ -63,6 +63,10 @@ export interface Topic {
   state: AgentState;
   group?: string;
   master: boolean;
+  /** The agent manages a team: the chats whose `managedBy` names it. */
+  manager: boolean;
+  /** The chat of the manager whose team this agent is in. */
+  managedBy?: string;
   /** The newest message read on any device. */
   read: number;
   createdMs: number;
@@ -156,6 +160,8 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     state: topic.state,
     group: topic.group,
     master: topic.master,
+    manager: topic.manager === true,
+    ...(topic.managed_by ? { managedBy: topic.managed_by } : {}),
     read: Number(topic.read) || 0,
     createdMs: topic.created_ms,
     ...(avatar ? { avatar } : {}),

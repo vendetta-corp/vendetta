@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import * as chat from "./chatState";
+import { RULE, chatMenu } from "./chatMenu";
+import { fromWireTopic } from "./models";
+import { type Launch, arrange, pendingLaunches, withLaunches } from "./support";
+import { between, inTeams, managerChoices, teamSize } from "./teams";
+import type * as Wire from "./wire";
+
+const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, ...fields });
+
+/**
+ * muxscope: lead manages a and b; c is free. shop: cart runs on its own, and
+ * x, in lead's team, runs there too. The Master tops it all.
+ */
+function world(change: (topics: Wire.Topic[]) => Wire.Topic[] = (t) => t): chat.ChatState {
+  const topics = change([
+    topic("lead", "idle", "g1", { manager: true, created_ms: 50 }),
+    topic("a", "running", "g1", { managed_by: "lead", created_ms: 10 }),
+    topic("b", "approval", "g1", { managed_by: "lead", created_ms: 20 }),
+    topic("c", "running", "g1", { created_ms: 30 }),
+    topic("cart", "idle", "g2", { created_ms: 40 }),
+    topic("x", "idle", "g2", { managed_by: "lead", created_ms: 60 }),
+    { ...topic("tm", "idle", "g9", { master: true }), title: "Master" },
+  ]);
+  const [state] = chat.apply(chat.emptyState(), {
+    type: "snapshot",
+    epoch: "e1",
+    seq: 1,
+    device: "d1",
+    features: { personal_hub: false, narration: false, narration_rewrite: false },
+    groups: [
+      { id: "g1", name: "muxscope" },
+      { id: "g2", name: "shop" },
+    ],
+    topics,
+    messages: [],
+    root_read: "0",
+    queues: [],
+  });
+  return state;
+}
+
+const rows = (section?: chat.TreeSection) => section?.rows.map((r) => `${"  ".repeat(r.depth)}${r.topic.id}`);
+const sectionOf = (tree: chat.Tree, title: string) => tree.sections.find((s) => s.title === title);
+
+describe("teams in the tree", () => {
+  it("reads a chat's manager and team from the wire", () => {
+    expect(fromWireTopic(topic("lead", "idle", "g1", { manager: true }))).toMatchObject({ manager: true });
+    expect(fromWireTopic(topic("a", "idle", "g1", { managed_by: "lead" }))).toMatchObject({ manager: false, managedBy: "lead" });
+    expect(fromWireTopic(topic("c", "idle", "g1"))).not.toHaveProperty("managedBy");
+  });
+
+  it("lists members beneath their manager in the list's own order, even from another project, and not again at their own place", () => {
+    const tree = chat.tree(world());
+    expect(tree.master?.id).toBe("tm");
+    expect(rows(sectionOf(tree, "muxscope"))).toEqual(["c", "lead", "  b", "  a", "  x"]);
+    expect(sectionOf(tree, "muxscope")?.topics.map((t) => t.id)).toEqual(["c", "lead", "b", "a", "x"]);
+    expect(rows(sectionOf(tree, "shop"))).toEqual(["cart"]);
+  });
+
+  it("leaves out a project whose only agents are listed under a manager elsewhere", () => {
+    const tree = chat.tree(world((topics) => topics.filter((t) => t.id !== "cart")));
+    expect(tree.sections.map((s) => s.title)).toEqual(["muxscope"]);
+  });
+
+  it("lists members at their own place when their manager is not shown: exited and hidden, or filtered out", () => {
+    const exited = world((topics) => topics.map((t) => (t.id === "lead" ? { ...t, state: "exited" } : t)));
+    const live = chat.tree(exited, "", false);
+    expect(rows(sectionOf(live, "muxscope"))).toEqual(["b", "c", "a"]);
+    expect(rows(sectionOf(live, "shop"))).toEqual(["x", "cart"]);
+    const found = chat.tree(world(), "b");
+    expect(rows(sectionOf(found, "muxscope"))).toEqual(["b"]);
+  });
+
+  it("still nests beneath an exited manager while exited chats show", () => {
+    const exited = world((topics) => topics.map((t) => (t.id === "lead" ? { ...t, state: "exited" } : t)));
+    expect(rows(sectionOf(chat.tree(exited), "muxscope"))).toEqual(["c", "lead", "  b", "  a", "  x"]);
+  });
+
+  it("nests one level only, never the Master, and never in a loop", () => {
+    const state = world((topics) => [
+      ...topics.map((t) => (t.id === "lead" ? { ...t, managed_by: "c" } : t.id === "c" ? { ...t, manager: true } : t)),
+      topic("loop1", "idle", "g2", { managed_by: "loop2" }),
+      topic("loop2", "idle", "g2", { managed_by: "loop1" }),
+      topic("self", "idle", "g2", { managed_by: "self" }),
+      topic("under-master", "idle", "g2", { managed_by: "tm" }),
+    ]);
+    const tree = chat.tree(state);
+    // lead sits beneath c; its own members then stay at their places.
+    expect(rows(sectionOf(tree, "muxscope"))).toEqual(["b", "c", "  lead", "a"]);
+    expect(sectionOf(tree, "shop")?.rows.every((r) => r.depth === 0)).toBe(true);
+    expect(sectionOf(tree, "shop")?.topics.map((t) => t.id).sort()).toEqual(["cart", "loop1", "loop2", "self", "under-master", "x"]);
+  });
+
+  it("moves a team as one when pinning, its pinned members first beneath the manager", () => {
+    const tree = chat.tree(world());
+    expect(rows(sectionOf(arrange(tree, { projects: [], chats: ["a"] }), "muxscope"))).toEqual(["lead", "  a", "  b", "  x", "c"]);
+    expect(rows(sectionOf(arrange(tree, { projects: [], chats: ["c", "x"] }), "muxscope"))).toEqual(["c", "lead", "  x", "  b", "  a"]);
+    expect(rows(sectionOf(arrange(tree, { projects: [], chats: [] }), "muxscope"))).toEqual(rows(sectionOf(tree, "muxscope")));
+  });
+
+  it("keeps only some rows, a member without its manager among them at the top level", () => {
+    const section = sectionOf(chat.tree(world()), "muxscope")!;
+    const live = chat.keepRows(section.rows, (t) => t.id !== "lead");
+    expect(live.map((r) => [r.topic.id, r.depth])).toEqual([
+      ["c", 0],
+      ["b", 0],
+      ["a", 0],
+      ["x", 0],
+    ]);
+    expect(chat.teams(section.rows).map((block) => block.map((r) => r.topic.id))).toEqual([["c"], ["lead", "b", "a", "x"]]);
+  });
+});
+
+describe("selecting agents for teams", () => {
+  it("counts a manager's team wherever its members run", () => {
+    const state = world();
+    expect(teamSize(state, "lead")).toBe(3);
+    expect(teamSize(state, "c")).toBe(0);
+  });
+
+  it("offers neither the Master, members of a team, nor the chosen as their manager, managers first", () => {
+    const state = world();
+    expect(managerChoices(state, ["a"]).map((t) => t.id)).toEqual(["lead", "c", "cart"]);
+    expect(managerChoices(state, ["cart", "lead"]).map((t) => t.id)).toEqual(["c"]);
+  });
+
+  it("tells the chosen members and managers apart", () => {
+    const { members, managers } = inTeams(world(), ["a", "lead", "c", "tm", "gone"]);
+    expect(members.map((t) => t.id)).toEqual(["a"]);
+    expect(managers.map((t) => t.id)).toEqual(["lead"]);
+  });
+
+  it("chooses a range in list order, either way", () => {
+    const order = ["c", "lead", "b", "a", "x"];
+    expect(between(order, "lead", "a")).toEqual(["lead", "b", "a"]);
+    expect(between(order, "x", "b")).toEqual(["b", "a", "x"]);
+    expect(between(order, undefined, "b")).toEqual(["b"]);
+    expect(between(order, "gone", "b")).toEqual(["b"]);
+  });
+
+  it("offers a member Remove from Manager and a manager Stop Managing, never the Master", () => {
+    expect(chatMenu({ member: true })).toEqual(["voice", "pin", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "removeFromManager", RULE, "stop", "delete"]);
+    expect(chatMenu({ manager: true })).toContain("stopManaging");
+    expect(chatMenu({ master: true, member: true, manager: true })).not.toContain("stopManaging");
+    expect(chatMenu({ master: true, member: true })).not.toContain("removeFromManager");
+  });
+});
+
+describe("a manager's launch", () => {
+  it("waits for its chat until its own deadline, not two minutes", () => {
+    const state = world();
+    const known = Object.keys(state.topics);
+    const launch: Launch = { id: "m", project: "dot", since: 1000, known, manager: true, until: 1000 + 300_000 };
+    expect(pendingLaunches([launch], state, 1000 + 200_000)).toEqual([launch]);
+    expect(pendingLaunches([launch], state, 1000 + 300_000)).toEqual([]);
+    const placed = withLaunches(chat.tree(state), [launch]);
+    expect(placed.sections[0]).toMatchObject({ title: "dot", rows: [], topics: [], launches: [launch] });
+  });
+});

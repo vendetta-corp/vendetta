@@ -3755,3 +3755,179 @@ test("starts with the overview panel hidden where the board needs the room", asy
   await expect(page.getByRole("complementary", { name: "Overview panel" })).toHaveCount(0);
   await expect(canvasWindow(page, "Master").getByLabel("Terminal screen")).toBeVisible();
 });
+
+// MARK: Managers and their teams
+
+/** The chat list's selection bar. */
+const selectionBar = (page: Page) => page.getByRole("toolbar", { name: "Selected agents" });
+const projectGroup = (page: Page, name: string) => page.locator(".sidebar").getByRole("region", { name, exact: true });
+/** A chat's row by its exact title, not by a preview that mentions it. */
+const titled = (scope: ReturnType<typeof projectGroup>, title: string) => scope.locator(".row").filter({ has: scope.page().locator(".row__title", { hasText: new RegExp(`^${title}$`) }) });
+
+test("nests a manager's team beneath it, marks the manager, and never the Master", async ({ page }) => {
+  await open(page);
+  const manager = row(page, "Fix the HUD resize");
+  await expect(manager.getByRole("img", { name: "Manager of 2 agents" })).toBeVisible();
+  await expect(manager).not.toHaveClass(/row--member/);
+  await expect(row(page, "Release notes")).not.toHaveClass(/row--member/);
+  await expect(row(page, "Master").getByRole("img", { name: /^Manager/ })).toHaveCount(0);
+  // Its members come right beneath it, one level in.
+  const listed = await projectGroup(page, "muxscope")
+    .locator(".row")
+    .evaluateAll((rows) => rows.map((r) => ({ title: r.querySelector(".row__title")?.textContent, member: r.classList.contains("row--member"), x: r.getBoundingClientRect().x })));
+  const at = listed.findIndex((r) => r.title === "Fix the HUD resize");
+  expect(listed.slice(at + 1, at + 3).map((r) => r.title).sort()).toEqual(["Resumed audit", "Web client parity"]);
+  expect(listed.slice(at + 1, at + 3).every((r) => r.member && r.x > listed[at].x)).toBe(true);
+  // The project's own page nests them the same way.
+  await page.locator(".project__toggle", { hasText: "muxscope" }).click();
+  const agents = page.getByRole("main", { name: "muxscope" }).getByRole("region", { name: "Agents" });
+  await expect(agents.locator(".row--member")).toHaveCount(2);
+  await expect(agents.locator(".row", { hasText: "Fix the HUD resize" }).getByRole("img", { name: "Manager of 2 agents" })).toBeVisible();
+});
+
+test("selects agents and starts a manager for them with a request", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Select agents" }).click();
+  const bar = selectionBar(page);
+  await expect(bar).toBeVisible();
+  // Never the Master, nor a project.
+  await expect(page.getByRole("checkbox", { name: "Select Master" })).toHaveCount(0);
+  await expect(page.locator(".sidebar .project").getByRole("checkbox")).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Select Checkout copy" }).click();
+  await page.getByRole("checkbox", { name: "Select Product photos" }).click({ modifiers: ["ControlOrMeta"] });
+  await expect(page.getByRole("checkbox", { name: "Select Product photos" })).toHaveAttribute("aria-checked", "true");
+  await expect(bar).toContainText("2 selected");
+  // Neither is in a team.
+  await expect(bar.getByRole("button", { name: "Remove from Manager" })).toHaveCount(0);
+  await bar.getByRole("button", { name: "New Manager" }).click();
+  const dialog = page.getByRole("dialog", { name: "New manager" });
+  await expect(dialog.getByRole("radiogroup", { name: "Type" })).toHaveCount(0);
+  await expect(dialog.getByRole("list", { name: "Team" }).getByRole("listitem")).toHaveText([/Checkout copy/, /Product photos/]);
+  // It starts where the first of them runs.
+  await expect(dialog.getByRole("radio", { name: /acme-art\.shop/ })).toHaveAttribute("aria-checked", "true");
+  await dialog.getByLabel("Request").fill("Ship the spring sale.\nKeep the copy short.");
+  await dialog.getByRole("button", { name: "Start manager" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".toast")).toContainText("Started a manager in acme-art.shop");
+  await expect(bar).toHaveCount(0);
+  const shop = projectGroup(page, "acme-art.shop");
+  const manager = shop.locator(".row:not(.row--launch)", { hasText: "New manager" });
+  await expect(manager.getByRole("img", { name: "Manager of 2 agents" })).toBeVisible();
+  await expect(titled(shop, "Checkout copy")).toHaveClass(/row--member/);
+  await expect(titled(shop, "Product photos")).toHaveClass(/row--member/);
+  // Its brief carries the request.
+  await manager.click();
+  await expect(page.getByRole("main", { name: "New manager" }).locator(".message--owner")).toContainText("Ship the spring sale.");
+});
+
+test("adds agents to a manager from another project, and warns when it was not told", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Select agents" }).click();
+  await page.getByRole("checkbox", { name: "Select Checkout copy" }).click();
+  await selectionBar(page).getByRole("button", { name: "Add to Manager…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add to Manager" });
+  const choices = dialog.locator(".project-option");
+  // Managers first; never the Master, a member of a team, or the chosen.
+  await expect(choices.first()).toContainText("Fix the HUD resize");
+  await expect(choices.first()).toContainText("manages 2 agents");
+  for (const title of ["Master", "Web client parity", "Resumed audit", "Checkout copy"]) await expect(choices.filter({ hasText: title })).toHaveCount(0);
+  await choices.filter({ hasText: "Fix the HUD resize" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveText("Added 1 agent to Fix the HUD resize");
+  await expect(selectionBar(page)).toHaveCount(0);
+  // It shows beneath its manager, and no longer in its own project.
+  await expect(titled(projectGroup(page, "muxscope"), "Checkout copy")).toHaveClass(/row--member/);
+  await expect(titled(projectGroup(page, "acme-art.shop"), "Checkout copy")).toHaveCount(0);
+  await expect(row(page, "Fix the HUD resize").getByRole("img", { name: "Manager of 3 agents" })).toBeVisible();
+  // A manager that was not told still has its new member.
+  await fetch(`${MOCK}/fail?request=notice&message=${encodeURIComponent("It is waiting on an approval")}`);
+  await page.getByRole("button", { name: "Select agents" }).click();
+  await page.getByRole("checkbox", { name: "Select Product photos" }).click();
+  await selectionBar(page).getByRole("button", { name: "Add to Manager…" }).click();
+  await page.getByRole("dialog", { name: "Add to Manager" }).locator(".project-option", { hasText: "Fix the HUD resize" }).click();
+  await expect(page.locator(".toast--warning")).toContainText("was not told: It is waiting on an approval");
+  await expect(row(page, "Fix the HUD resize").getByRole("img", { name: "Manager of 4 agents" })).toBeVisible();
+});
+
+test("removes agents from their manager, and confirms before dissolving a team", async ({ page }) => {
+  await open(page);
+  // A member's own menu.
+  await row(page, "Resumed audit").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove from Manager" }).click();
+  await expect(page.locator(".toast")).toHaveText("Removed 1 agent from its manager");
+  await expect(row(page, "Resumed audit")).not.toHaveClass(/row--member/);
+  await expect(row(page, "Fix the HUD resize").getByRole("img", { name: "Manager of 1 agent" })).toBeVisible();
+  // A selection with a manager: it cannot join a team, and its team ends only once confirmed.
+  await page.getByRole("button", { name: "Select agents" }).click();
+  await page.getByRole("checkbox", { name: "Select Fix the HUD resize" }).click();
+  const bar = selectionBar(page);
+  await expect(bar.getByRole("button", { name: "New Manager" })).toBeDisabled();
+  await expect(bar.getByRole("button", { name: "Add to Manager…" })).toBeDisabled();
+  await bar.getByRole("button", { name: "Remove from Manager" }).click();
+  const confirm = page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" });
+  await expect(confirm.locator(".confirm__items li")).toHaveText(["Fix the HUD resize: 1 agent"]);
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(row(page, "Web client parity")).toHaveClass(/row--member/);
+  await bar.getByRole("button", { name: "Remove from Manager" }).click();
+  await page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" }).getByRole("button", { name: "Remove from Manager" }).click();
+  await expect(page.locator(".toast")).toHaveText("Dissolved 1 team");
+  await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
+  await expect(row(page, "Fix the HUD resize").getByRole("img", { name: /^Manager/ })).toHaveCount(0);
+  await expect(bar).toHaveCount(0);
+});
+
+test("stops a manager managing from its menu, once confirmed", async ({ page }) => {
+  await open(page);
+  await row(page, "Fix the HUD resize").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Stop Managing" }).click();
+  const confirm = page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" });
+  await expect(confirm).toContainText("2 agents leave the team");
+  await confirm.getByRole("button", { name: "Stop Managing" }).click();
+  await expect(page.locator(".toast")).toHaveText("Dissolved 1 team");
+  await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
+  // The Master's menu never offers it.
+  await row(page, "Master").first().click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Stop Managing" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Remove from Manager" })).toHaveCount(0);
+});
+
+test("selects a range with Shift, and Escape stops selecting", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Select agents" }).click();
+  await page.getByRole("checkbox", { name: "Select Release notes" }).click();
+  await page.getByRole("checkbox", { name: "Select Fix the HUD resize" }).click({ modifiers: ["Shift"] });
+  const bar = selectionBar(page);
+  await expect(bar).toContainText("2 selected");
+  await page.getByRole("checkbox", { name: "Select Fix the HUD resize" }).click();
+  await expect(bar).toContainText("1 selected");
+  await page.keyboard.press("Escape");
+  await expect(bar).toHaveCount(0);
+  await expect(page.locator(".sidebar").getByRole("checkbox")).toHaveCount(0);
+  // Rows open their chats again.
+  await row(page, "Release notes").click();
+  await expect(page.getByRole("main", { name: "Release notes" })).toBeVisible();
+});
+
+test("chooses an agent or a manager in the new-agent flow, a manager starting only when asked", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog");
+  const type = dialog.getByRole("radiogroup", { name: "Type" });
+  await expect(type.getByRole("radio", { name: "Agent" })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByLabel("Request")).toHaveCount(0);
+  await type.getByRole("radio", { name: "Manager" }).click();
+  await expect(dialog.getByRole("heading")).toHaveText("New manager");
+  await expect(dialog).toContainText("No agents yet");
+  await expect(dialog.getByRole("button", { name: "Start manager" })).toBeDisabled();
+  // Picking its project starts nothing: the request comes first.
+  await dialog.getByRole("radio", { name: /^dot/ }).click();
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await dialog.getByLabel("Request").fill("Set up the dotfiles repo.");
+  // Started, but without its brief: a warning, not an error.
+  await fetch(`${MOCK}/fail?request=brief&message=${encodeURIComponent("It did not take input in time")}`);
+  await dialog.getByRole("button", { name: "Start manager" }).click();
+  await expect(page.locator(".toast--warning")).toContainText("without its brief: It did not take input in time");
+  await expect(dialog).toHaveCount(0);
+  const manager = projectGroup(page, "dot").locator(".row:not(.row--launch)", { hasText: "New manager" });
+  await expect(manager.getByRole("img", { name: "Manager of 0 agents" })).toBeVisible();
+});

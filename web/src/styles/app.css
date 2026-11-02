@@ -911,6 +911,11 @@ input[type="range"] {
   color: var(--color-error);
   border-color: color-mix(in oklab, var(--color-error) 45%, transparent);
 }
+/* Done, but the owner should know something: the tone of what waits on them. */
+.toast--warning {
+  color: var(--tone-ask);
+  border-color: color-mix(in oklab, var(--tone-ask) 45%, transparent);
+}
 @keyframes drop {
   from {
     opacity: 0;
@@ -1250,6 +1255,71 @@ span.row__delete {
 }
 .row--launch .row__link {
   cursor: default;
+}
+/* A manager's mark: monochrome, the team's size beside it. */
+.row__manager {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--color-ink-2);
+  font: 500 var(--text-2xs) / 1 var(--font-mono);
+}
+/* A member sits one level in, on a hairline down from its manager. */
+.row--member {
+  margin-left: calc(var(--space-2xs) + 22px);
+}
+.row--member::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 0;
+  bottom: 0;
+  border-left: var(--rule-hair) solid var(--color-rule-2);
+}
+.row.is-checked {
+  background: var(--color-selected);
+}
+.check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-tag);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
+  color: var(--color-paper);
+}
+.check.is-on {
+  background: var(--color-ink);
+  box-shadow: none;
+}
+
+.selection-bar {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-xs) var(--space-sm);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper);
+}
+.selection-bar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: var(--space-2xs);
+}
+.selection-bar__count {
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-2);
+}
+.selection-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+.selection-bar__note {
+  margin: 0;
+  padding-left: var(--space-2xs);
 }
 
 .group {
@@ -5846,6 +5916,42 @@ button.task__body:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.project-option.is-chosen {
+  background: var(--color-selected);
+}
+.project-option svg.project-option__check {
+  color: var(--color-ink);
+}
+.team-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3xs);
+}
+.team-list__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 2px var(--space-2xs) 2px var(--space-xs);
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+.team-list__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+.team-list__project {
+  font-size: var(--text-2xs);
+}
+.dialog__note {
+  margin-right: auto;
+  align-self: center;
 }
 .reader {
   max-width: 72ch;

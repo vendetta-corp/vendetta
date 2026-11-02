@@ -2,7 +2,22 @@
 // and on the board, where its window's menu puts the chat and a voice note first.
 
 /** One of a chat's actions. */
-export type ChatAction = "open" | "voice" | "interrupt" | "pin" | "read" | "status" | "usage" | "terminal" | "voiceMode" | "rename" | "picture" | "stop" | "delete";
+export type ChatAction =
+  | "open"
+  | "voice"
+  | "interrupt"
+  | "pin"
+  | "read"
+  | "status"
+  | "usage"
+  | "terminal"
+  | "voiceMode"
+  | "rename"
+  | "picture"
+  | "removeFromManager"
+  | "stopManaging"
+  | "stop"
+  | "delete";
 
 /** A rule between groups of actions. */
 export const RULE = "-";
@@ -18,10 +33,17 @@ export interface ChatMenuOptions {
   master?: boolean;
   /** Whether the agent is still there to stop. */
   live?: boolean;
+  /** In a manager's team, which it can leave. */
+  member?: boolean;
+  /** Manages a team, which it can stop managing. */
+  manager?: boolean;
 }
 
 /** The chat's actions in its menu's order, with rules between their groups; each action once. */
-export function chatMenu({ window = false, interrupt = false, unread = false, master = false, live = true }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
+export function chatMenu({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
+  // The Master is never in a team.
+  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member ? (["removeFromManager"] as const) : []), ...(manager ? (["stopManaging"] as const) : [])];
+  if (team.length) team.unshift(RULE);
   return [
     ...(window ? (["open", "voice", RULE] as const) : []),
     ...(interrupt ? (["interrupt", RULE] as const) : []),
@@ -35,6 +57,7 @@ export function chatMenu({ window = false, interrupt = false, unread = false, ma
     "voiceMode",
     ...(master ? [] : (["rename"] as const)),
     "picture",
+    ...team,
     RULE,
     ...(live ? (["stop"] as const) : []),
     ...(master ? [] : (["delete"] as const)),

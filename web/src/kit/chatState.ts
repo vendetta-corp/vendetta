@@ -571,9 +571,19 @@ export function activity(state: ChatState, topic: Topic): number {
 
 // MARK: Tree and search
 
+/** A chat as its section lists it: beneath its manager, or at the top level. */
+export interface TreeRow {
+  topic: Topic;
+  /** 1 for a member listed beneath its manager, the nearest row above it at depth 0. */
+  depth: 0 | 1;
+}
+
 export interface TreeSection {
   id: string;
   title: string;
+  /** Its chats in list order, each manager's members right beneath it. */
+  rows: TreeRow[];
+  /** The same chats in the same order, without their depth. */
   topics: Topic[];
   /** Agents started from this app whose chats have not appeared yet. */
   launches?: Launch[];
@@ -584,9 +594,36 @@ export interface Tree {
   sections: TreeSection[];
 }
 
+/** A section listing these rows. */
+export function withRows<S extends TreeSection>(section: S, rows: TreeRow[]): S {
+  return { ...section, rows, topics: rows.map((row) => row.topic) };
+}
+
+/** A section's rows in teams: each top-level row with the members beneath it. */
+export function teams(rows: TreeRow[]): TreeRow[][] {
+  const blocks: TreeRow[][] = [];
+  for (const row of rows) {
+    const last = blocks[blocks.length - 1];
+    if (row.depth === 1 && last) last.push(row);
+    else blocks.push([row]);
+  }
+  return blocks;
+}
+
+/** Only these rows, a member whose manager is left out listed at the top level. */
+export function keepRows(rows: TreeRow[], keep: (topic: Topic) => boolean): TreeRow[] {
+  const kept = rows.filter((row) => keep(row.topic));
+  const leads = new Set(kept.filter((row) => row.depth === 0).map((row) => row.topic.id));
+  return kept.map((row) => (row.depth === 1 && !leads.has(row.topic.managedBy ?? "") ? { ...row, depth: 0 } : row));
+}
+
 const PRIORITY: Record<AgentState, number> = { approval: 0, question: 1, running: 2, starting: 2, idle: 3, unknown: 4, exited: 5 };
 
-/** Chats by project. Without `exited`, chats of exited agents are left out, and so are projects that only have those. */
+/**
+ * Chats by project. A member is listed beneath its manager, wherever it runs, when
+ * that manager is listed too; otherwise in its own project. Without `exited`, chats
+ * of exited agents are left out, and so are projects that only have those.
+ */
 export function tree(state: ChatState, filter = "", exited = true): Tree {
   const query = filter.trim().toLowerCase();
   const visible = Object.values(state.topics).filter(
@@ -598,25 +635,38 @@ export function tree(state: ChatState, filter = "", exited = true): Tree {
   );
   const masters = visible.filter((t) => t.master);
   const master = masters.reduce<Topic | undefined>((best, t) => (!best || activity(state, t) > activity(state, best) ? t : best), undefined);
+  const listed = new Map(visible.filter((t) => !t.master).map((t) => [t.id, t]));
+  /** The listed manager a chat goes beneath: one level only, so never a manager listed beneath another. */
+  const managerOf = (topic: Topic): Topic | undefined => {
+    const manager = topic.managedBy && topic.managedBy !== topic.id ? listed.get(topic.managedBy) : undefined;
+    return manager && !(manager.managedBy && listed.has(manager.managedBy)) ? manager : undefined;
+  };
+  const order = (left: Topic, right: Topic) => {
+    const lp = PRIORITY[left.state];
+    const rp = PRIORITY[right.state];
+    if (lp !== rp) return lp - rp;
+    const la = activity(state, left);
+    const ra = activity(state, right);
+    if (la !== ra) return ra - la;
+    return left.id < right.id ? -1 : 1;
+  };
   const byGroup = new Map<string, Topic[]>();
-  for (const topic of visible) {
-    if (topic.master) continue;
+  const members = new Map<string, Topic[]>();
+  for (const topic of listed.values()) {
+    const manager = managerOf(topic);
+    if (manager) {
+      members.set(manager.id, [...(members.get(manager.id) ?? []), topic]);
+      continue;
+    }
     const g = topic.group ?? "";
     byGroup.set(g, [...(byGroup.get(g) ?? []), topic]);
   }
-  const sections: TreeSection[] = [...byGroup.entries()].map(([group, topics]) => ({
-    id: group || "ungrouped",
-    title: state.groups[group]?.name ?? "Other",
-    topics: topics.sort((left, right) => {
-      const lp = PRIORITY[left.state];
-      const rp = PRIORITY[right.state];
-      if (lp !== rp) return lp - rp;
-      const la = activity(state, left);
-      const ra = activity(state, right);
-      if (la !== ra) return ra - la;
-      return left.id < right.id ? -1 : 1;
-    }),
-  }));
+  const sections: TreeSection[] = [...byGroup.entries()].map(([group, topics]) =>
+    withRows(
+      { id: group || "ungrouped", title: state.groups[group]?.name ?? "Other", rows: [], topics: [] },
+      topics.sort(order).flatMap((topic): TreeRow[] => [{ topic, depth: 0 }, ...(members.get(topic.id) ?? []).sort(order).map((member): TreeRow => ({ topic: member, depth: 1 }))]),
+    ),
+  );
   sections.sort((left, right) => {
     const la = Math.max(0, ...left.topics.map((t) => activity(state, t)));
     const ra = Math.max(0, ...right.topics.map((t) => activity(state, t)));
