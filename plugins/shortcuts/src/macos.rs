@@ -257,6 +257,9 @@ mod tests {
         hotkeys.tick().unwrap();
         assert!(hotkeys.apps.is_empty());
         let mut app = UnixStream::connect(&path).unwrap();
+        // macOS refuses a socket option once the other end has closed.
+        app.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
         hotkeys.tick().unwrap();
         let mut line = String::new();
         BufReader::new(app.try_clone().unwrap())
@@ -281,8 +284,6 @@ mod tests {
             .unwrap();
         hotkeys.tick().unwrap();
         let mut rest = Vec::new();
-        app.set_read_timeout(Some(std::time::Duration::from_secs(2)))
-            .unwrap();
         assert_eq!(app.read_to_end(&mut rest).unwrap(), 0);
         assert!(
             encode(&[Bind {
