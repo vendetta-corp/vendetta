@@ -123,6 +123,9 @@ def main():
         env = dict(os.environ)
         for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE'):
             env.pop(key, None)
+        # The worker of a smoke serves tmux here too, so every process shares its runtime.
+        (root / 'runtime').mkdir(mode=0o700, exist_ok=True)
+        env.update(XDG_RUNTIME_DIR=str(root / 'runtime'))
         env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), XDG_STATE_HOME=str(root / 'state'),
                    XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
                    XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',
@@ -167,6 +170,8 @@ def main():
                 'input=json.dumps({"session_id":"owned-hook-location","hook_event_name":"SessionStart"}), '
                 'text=True, env={**os.environ, "CODEX_THREAD_ID":"owned-hook-location"}, check=True)\n'
                 'Path(sys.argv[2]).write_text("done")\n')
+            # The hook records its pane through the worker's tmux host.
+            tmux_mcp.ensure_tmux_host(socket, env)
             hook_pane = subprocess.check_output(tmux + [
                 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'{project}:7',
                 '-n', 'hook-fixture', '-c', str(root / 'project'), '--', sys.executable,

@@ -12,6 +12,8 @@ import signal
 import subprocess
 import time
 
+import tmux_mcp
+
 ROOT = Path(__file__).resolve().parents[1]
 MARK = '# --- owned plugin smoke ---'
 END = '# --- end owned plugin smoke ---'
@@ -64,6 +66,8 @@ class Smoke:
         self.test = test
         self.plugin = None
         self.finished = None
+        # This worker serves the tmux host while it runs.
+        self.restore = tmux_mcp.yield_tmux_host(self.env)
         self.worker = subprocess.Popen(
             [self.binary, '--socket', socket, 'notify', 'run'], env=self.env, cwd=ROOT,
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
@@ -111,6 +115,9 @@ class Smoke:
                     os.kill(child, signal.SIGKILL)
                 self.worker.send_signal(signal.SIGTERM)
         self.worker.wait(timeout=45)
+        if self.restore:
+            tmux_mcp.ensure_tmux_host(*self.restore)
+            self.restore = None
 
     def terminate(self):
         self.stop()

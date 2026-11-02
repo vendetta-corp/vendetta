@@ -154,6 +154,9 @@ def main():
         env = dict(os.environ)
         for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'MUXSCOPE_SESSION_PROFILE'):
             env.pop(key, None)
+        # The worker of a smoke serves tmux here too, so every process shares its runtime.
+        (root / 'runtime').mkdir(mode=0o700, exist_ok=True)
+        env.update(XDG_RUNTIME_DIR=str(root / 'runtime'))
         env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), XDG_STATE_HOME=str(root / 'state'),
                    XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
                    XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',

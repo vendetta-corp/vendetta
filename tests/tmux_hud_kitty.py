@@ -198,7 +198,7 @@ while True:
                         return int(child)
 
         worker = start_worker()
-        wait_for(lambda: 'plugins: hud-kitty=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'HUD plugin did not start')
+        wait_for(lambda: 'hud-kitty=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'HUD plugin did not start')
         wait_for(lambda: len(summary()) == 3 and panels(), 'rectangle missing')
         assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
         assert all(r['provider'] == 'codex' for r in summary())
