@@ -136,8 +136,9 @@ The tree groups by project, so one project can show tmux panes and Kitty windows
 
 ## Anywhere on the desktop
 
-On Hyprland, the shortcuts plugin gives keys across the desktop to actions. Muxscope and
-its plugins offer actions by name, and the table names the ones you want, with their keys:
+On Hyprland and macOS, the shortcuts plugin gives keys across the desktop to actions.
+Muxscope and its plugins offer actions by name, and the table names the ones you want,
+with their keys:
 
 ```toml
 [plugins.shortcuts]
@@ -166,9 +167,14 @@ focused Kitty, else floats the chooser through Kitty or opens in the Kitty you u
 
 A key is bound only while its action is offered, so `dictation:cancel` takes Escape only
 during a recording; a name nothing offers is noted in the worker's log. A key set for two
-actions is refused, keeping the keys as they were. Hyprland takes these keys from every
-window, so terminals no longer see them. A change applies within a second; the keys end
-with the plugin, and Hyprland drops them if it dies.
+actions is refused, keeping the keys as they were. The desktop takes these keys from every
+window, so terminals no longer see them. A change applies within a second, and the keys end
+with the plugin: Hyprland drops them if it dies.
+
+On macOS the [Muxscope app](../plugins/dictation-macos/README.md) holds the keys as global
+hotkeys while it runs, and tells the plugin which app was in front as one was pressed. The
+chooser floats through Kitty's panel, so a key outside a terminal needs Kitty running.
+`platform = "macos"` or `"hyprland"` names the desktop; it is found on its own.
 
 ## Other terminals
 

@@ -11,11 +11,26 @@ const STOP: &str = "if muxscope_shortcuts then muxscope_shortcuts.stop() end";
 /// Fails once Hyprland lost the binds, as when its config reloads.
 const ALIVE: &str = r#"assert(muxscope_shortcuts, "gone").alive = true"#;
 
-/// One desktop-wide key and the shell command it runs.
-pub struct Bind {
-    pub key: String,
-    pub command: String,
-    pub description: String,
+/// One key as Hyprland binds it, and the shell command it runs.
+struct Bind {
+    key: String,
+    command: String,
+    description: String,
+}
+
+/// The binds as Lua that binds them, for [`load`].
+pub fn encode(binds: &[crate::Bind]) -> Result<String> {
+    let binds = binds
+        .iter()
+        .map(|bind| {
+            Ok(Bind {
+                key: key(&bind.key)?,
+                command: command(&bind.run),
+                description: bind.description.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(arm(&binds))
 }
 
 /// `alt+shift+a` as Hyprland names it: `ALT + SHIFT + A`.
@@ -58,7 +73,7 @@ pub fn key(key: &str) -> Result<String> {
 
 /// The Lua that replaces the binds of an earlier call with `binds`, which
 /// Hyprland drops once their keepalive stops.
-pub fn arm(binds: &[Bind]) -> String {
+fn arm(binds: &[Bind]) -> String {
     let mut lua = String::from(
         "-- Muxscope's desktop-wide keys, kept by muxscope-shortcuts.\n\
          if muxscope_shortcuts then muxscope_shortcuts.stop() end\n\
@@ -128,7 +143,7 @@ fn lua_string(value: &str) -> String {
 }
 
 /// `argv` as one shell command, which Hyprland runs.
-pub fn command(argv: &[String]) -> String {
+fn command(argv: &[String]) -> String {
     argv.iter()
         .map(|word| format!("'{}'", word.replace('\'', r"'\''")))
         .collect::<Vec<_>>()
@@ -156,11 +171,12 @@ mod tests {
 
     #[test]
     fn only_quoted_values_reach_lua_and_the_shell() {
-        let lua = arm(&[Bind {
-            key: "ALT + S".into(),
-            command: command(&["/it's here/muxscope".into(), "shortcut".into()]),
+        let lua = encode(&[crate::Bind {
+            key: "alt+s".into(),
+            run: vec!["/it's here/muxscope".into(), "shortcut".into()],
             description: "Muxscope \"chooser\"".into(),
-        }]);
+        }])
+        .unwrap();
         assert!(lua.contains(
             r#"hl.bind("ALT + S", hl.dsp.exec_cmd("'/it'\\''s here/muxscope' 'shortcut'"), { description = "Muxscope \"chooser\"" })"#
         ), "{lua}");

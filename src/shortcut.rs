@@ -30,11 +30,21 @@ impl Action {
     }
 }
 
+/// The app in front as the key was pressed, which the shortcuts plugin passes
+/// on where the desktop told it, as the Muxscope app does on macOS.
+const FOCUSED_ENV: &str = "MUXSCOPE_FOCUSED_PID";
+
 /// The process of the focused desktop window; 0 with none.
 fn focused_window() -> Result<u32> {
+    if let Some(pid) = std::env::var(FOCUSED_ENV)
+        .ok()
+        .and_then(|pid| pid.parse().ok())
+    {
+        return Ok(pid);
+    }
     let window: muxscope_ui_common::desktop::Window =
         muxscope_ui_common::desktop::query(None, &["-j", "activewindow"])
-            .context("Only a Hyprland desktop has desktop-wide shortcuts")?;
+            .context("Desktop-wide shortcuts need Hyprland, or the Muxscope app on macOS")?;
     Ok(window.pid)
 }
 

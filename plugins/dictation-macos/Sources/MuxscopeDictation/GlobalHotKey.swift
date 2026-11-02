@@ -149,7 +149,8 @@
       }
     }
 
-    private static func carbonModifiers(
+    /// Carbon's flags for `modifiers`, which the shortcuts' hotkeys share.
+    static func carbonModifiers(
       _ modifiers: [HotkeyModifier]
     ) -> UInt32 {
       modifiers.reduce(UInt32(0)) { result, modifier in
