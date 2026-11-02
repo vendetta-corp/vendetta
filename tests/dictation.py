@@ -31,6 +31,7 @@ import time
 import wave
 
 import owned_worker
+from stand_in_hyprland import Hyprland
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -136,6 +137,10 @@ class Owned:
         (root / 'transcribe.py').write_text(TRANSCRIBE)
         (root / 'agent.py').write_text(AGENT)
         tone(root / 'tone.wav')
+        # The shortcuts plugin binds dictation's keys on a stand-in Hyprland of
+        # its own; PipeWire keeps the real runtime directory for the rest.
+        (root / 'hypr-runtime').mkdir(mode=0o700)
+        self.hyprland = Hyprland(root / 'hypr-runtime')
         self.config = root / 'config/muxscope/config.toml'
         self.configure('agent')
         # PipeWire lives in the real runtime directory; the state directory
@@ -169,6 +174,21 @@ max_seconds = 30
 [plugins.dictation.frontend]
 command = ["python3", {json.dumps(str(root / 'frontend.py'))}, {json.dumps(str(self.log))}]
 marker = "owned"
+
+[plugins.dictation.keys]
+toggle = "super+shift+ctrl+alt+g"
+master = "shift+ctrl+alt+g"
+
+[plugins.shortcuts]
+command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprland.env().items()],
+                       str(self.dictation.with_name('muxscope-shortcuts'))])}
+[plugins.shortcuts.keys]
+chooser = ""
+history = ""
+overview = ""
+master = ""
+previous = ""
+agents = ""
 ''')
 
     def agent(self, session):
@@ -303,11 +323,17 @@ def smoke(owned, binary, sink, work, master, focus):
         refused = owned.cli('stop', check=False)
         assert refused.returncode == 1 and 'No dictation is running' in refused.stderr, refused.stderr
         print('PASS the worker supervises the plugin; status and refusals need no session')
+        hyprland = owned.hyprland
+        bound = lambda key: f'hl.bind("{key}",' in hyprland.last()
+        wait_for(lambda: bound('SUPER + SHIFT + CTRL + ALT + G') and bound('SHIFT + CTRL + ALT + G'),
+                 lambda: f'The shortcuts plugin did not bind dictation\'s keys: {hyprland.last()}')
+        assert "'toggle' '--master'" in hyprland.last() and not bound('Escape'), hyprland.last()
 
         display = Display(owned.env)
         start = len(owned.lines())
         owned.cli('toggle')
         wait_for(lambda: 'listening' in owned.phases(start), owned.report('The session did not listen'))
+        wait_for(lambda: bound('Escape'), 'The cancel key was not bound while recording')
         subprocess.run(['pw-play', '--target', sink, str(owned.root / 'tone.wav')], check=True, timeout=20)
         listening = json.loads(owned.cli('status').stdout)['status']
         assert listening['phase'] == 'listening' and listening['recording_ms'] > 0, listening
@@ -327,9 +353,12 @@ def smoke(owned, binary, sink, work, master, focus):
         assert event(lines, 'completed')['title'] == 'Pasted'
         wait_for(lambda: json.loads(owned.cli('status').stdout)['status']['phase'] == 'idle',
                  'The plugin did not return to idle')
+        wait_for(lambda: not bound('Escape') and bound('SUPER + SHIFT + CTRL + ALT + G'),
+                 'The cancel key stayed bound after the session')
         assert work.read_bytes() == master.read_bytes() == b''
         print('PASS toggle records the owned microphone, transcribes through the worker, and '
               'pastes when no agent has focus')
+        print('PASS dictation\'s keys are bound through the shortcuts plugin, cancel only while recording')
         # The ending stays with the worker for displays that read it late.
         wait_for(lambda: display.phases[-1:] == ['completed'],
                  lambda: f'The display did not see the session end: {display.phases}')
@@ -425,6 +454,7 @@ def main():
             subprocess.run(owned.tmux + ['kill-server'], capture_output=True)
             if terminal:
                 terminal.wait(timeout=10)
+            owned.hyprland.close()
     print('dictation smoke passed')
 
 

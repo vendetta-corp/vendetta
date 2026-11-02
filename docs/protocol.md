@@ -60,6 +60,7 @@ what changed, never the new data; reread it through the methods below.
 | `alerts` | An agent's alert was set, came due, or was cancelled; read it through `alerts`. |
 | `canvas` | A canvas window was moved, the canvas tidied, or a project's color changed; reread `canvas`. |
 | `teams` | A team changed: a manager, or who it manages; reread `teams`. `agents` and `history` follow. |
+| `shortcuts` | The desktop-wide keys plugins ask for changed; reread `shortcuts`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -160,6 +161,8 @@ Supervised plugins only:
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error`, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
+| `set_shortcuts {shortcuts}` | The desktop-wide keys this plugin asks for, replacing those it asked for before: up to 32 `{key, run, description}`, `key` as `alt+s` or `super+shift+ctrl+alt+g` (lowercase `ctrl`, `alt`, `shift`, `super`, then a key name), `run` the argv started, without a shell, when it is pressed, and `description` up to 80 characters for the desktop's list. `[]` asks for none. They end with the connection. The shortcuts plugin binds them after Muxscope's own; a key taken first is not given twice. |
+| `shortcuts` | `{shortcuts: [{plugin, key, run, description}]}`: every plugin's, for the plugin that binds them. |
 | `transcribe {audio}` | Base64 Ogg/Opus, WAV, MP3, or M4A up to 20 MiB and five minutes, to `{text}`. Not retried; the core keeps neither audio nor text. Calls take as long as the service, so use a connection of its own. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
 | `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |

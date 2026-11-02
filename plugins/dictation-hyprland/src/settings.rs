@@ -24,9 +24,6 @@ pub struct Settings {
     pub paste_key: String,
     pub hyprctl_command: String,
     pub wl_copy_command: String,
-    /// A Hyprland key, such as "Escape", that cancels while recording or
-    /// transcribing; empty for none.
-    pub cancel_key: String,
 }
 
 impl Default for Settings {
@@ -41,7 +38,6 @@ impl Default for Settings {
             paste_key: "V".into(),
             hyprctl_command: "hyprctl".into(),
             wl_copy_command: "wl-copy".into(),
-            cancel_key: "Escape".into(),
         }
     }
 }
@@ -93,11 +89,6 @@ impl Settings {
                 bail!("{name} must name a program");
             }
         }
-        if !crate::cancel::valid_key(&self.cancel_key) {
-            bail!(
-                "cancel_key must be a Hyprland key such as \"Escape\" or \"SUPER + C\", or empty"
-            );
-        }
         Ok(())
     }
 }
@@ -125,7 +116,6 @@ mod tests {
             r#"{"paste_delay_ms":5000}"#,
             r#"{"blocked_window_classes":[""]}"#,
             r#"{"width_px":234}"#,
-            r#"{"cancel_key":"Escape\") os.execute(\"x"}"#,
             r#"{"unknown":1}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");

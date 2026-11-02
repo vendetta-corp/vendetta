@@ -29,7 +29,7 @@ messaging is explicitly configured.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/hud_kitty.rs`: the `hud-kitty` start, stop, and toggle commands; they set the tmux option the plugin watches.
 - `plugins/hud-kitty`: the `muxscope-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, and the `view` renderer.
-- `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser visibility records, Hyprland access, runtime files, and the plugin feed shared by the chooser and presentation plugins.
+- `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser visibility records, Hyprland access (`desktop.rs`, and `hyprland.rs`, its request socket), runtime files, and the plugin feed shared by the chooser and presentation plugins.
 - `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, plugin lifetime and status.
 - `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown).
@@ -52,11 +52,12 @@ messaging is explicitly configured.
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
-- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, the cancel key it binds in Hyprland's Lua while the session records or transcribes (`cancel.rs`), and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
-- `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme, Hyprland's request socket, and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, one column in order in the top-right corner, dragged as one by any header; each card minimizes to its header.
+- `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
+- `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, one column in order in the top-right corner, dragged as one by any header; each card minimizes to its header.
 - `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs`, `todo.rs` (with `tasks.rs`), and `notifications.rs`, the worker's alerts, and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
-- `plugins/dictation`: the `muxscope-dictation` plugin: the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
+- `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland, Muxscope's from `[plugins.shortcuts.keys]` and those plugins ask the worker for (`set_shortcuts`), bound in Hyprland's Lua with a keepalive (`hyprland.rs`). `src/shortcut.rs` is `muxscope shortcut`, what a pressed key does where the owner is.
+- `plugins/dictation`: the `muxscope-dictation` plugin: its `[plugins.dictation.keys]`, which it asks the worker to bind, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
 - `src/titles.rs`: terminal titles and Codex conversation names.
@@ -72,7 +73,13 @@ messaging is explicitly configured.
   viewports nest from process ancestry, never from environment variables, which panes
   inherit stale. The outermost local terminal with a plugin handles a global key,
   forwarding only to a connection to another machine or an open chooser; a popup never
-  switches tabs to open. Each host binds Muxscope's keys from its own `keys` table and
+  switches tabs to open. On Hyprland the shortcuts plugin binds Muxscope's keys and the
+  keys plugins ask for across the desktop, held by a keepalive, so Hyprland drops them
+  if it dies, and bound again when Hyprland reloads. A desktop key acts as the focused
+  window would: a host's own key in its window, a multiplexer's binding in a terminal
+  running it, else the chooser floating over the window. Tests give the shortcuts
+  plugin a stand-in Hyprland (`tests/stand_in_hyprland.py`), never the owner's.
+  Each host binds Muxscope's keys from its own `keys` table and
   binds them again when the table changes, with no restart: its file lives in the state
   directory, tmux's sourced into its server (again after the server restarts), Kitty's
   included from kitty.conf and reloaded by each running Kitty. A table that does not
@@ -380,9 +387,8 @@ messaging is explicitly configured.
   no such terminal focused, the one in the active pane of the worker's most recently
   used tmux client; or the unique Master with `--master`, through `send_message`
   and its input guards. Ambiguity or no agent pastes; a rejected or missing agent leaves the text on the clipboard.
-  Never retry an uncertain submission or paste after one. The Hyprland frontend's
-  cancel key is a Hyprland bind only while the session records or transcribes; a
-  keepalive holds it, so Hyprland drops it if the frontend dies. The plugin reports
+  Never retry an uncertain submission or paste after one. Its cancel key is asked
+  of the shortcuts plugin only while the session records or transcribes. The plugin reports
   each change to the worker, which keeps the latest, ending included, until the
   plugin reports another or disconnects; the HUD shows it as its first card, only
   while a dictation runs and its ending briefly, and never controls it.
@@ -426,6 +432,9 @@ with the CLI, answering its native questions, using an isolated model configurat
 synthetic loopback model traffic.
 Host changes also run `python3 tests/no_tmux.py`, a worker on a machine with no tmux,
 whose folder for its socket has never existed.
+Desktop shortcut changes also run `python3 tests/shortcuts.py`, which checks the plugin
+binds Muxscope's keys and a plugin's on a stand-in Hyprland, again after a change or a
+reload, and removes them as it ends.
 Shortcut changes also run `python3 tests/tmux_keys.py`, which checks the tmux host binds
 its keys table on an owned server, again after the table changes or the server restarts.
 Host, viewport, global key, or chooser changes also run `python3 tests/kitty_host.py`,

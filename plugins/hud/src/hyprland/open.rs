@@ -2,7 +2,7 @@
 //! a client of the worker's tmux server switches that client to the agent's
 //! pane, through `muxscope agent-focus`, and takes focus.
 use anyhow::{Context, Result, ensure};
-use muxscope_hyprland_ui::hyprland;
+use muxscope_ui_common::hyprland;
 use muxscope_ui_common::{desktop::descendant, tmux::Tmux};
 use std::{path::Path, process::Command};
 

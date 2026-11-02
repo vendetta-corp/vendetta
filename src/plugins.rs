@@ -35,13 +35,15 @@ pub(crate) const HUD_KITTY: &str = "hud-kitty";
 const DICTATION: &str = "dictation";
 const HUD: &str = "hud";
 const HOST_KITTY: &str = "host-kitty";
-const BUILTIN: [&str; 6] = [
+const SHORTCUTS: &str = "shortcuts";
+const BUILTIN: [&str; 7] = [
     MESSAGING,
     HUD_KITTY,
     DICTATION,
     HUD,
     HOST_KITTY,
     muxscope_protocol::HOST_TMUX,
+    SHORTCUTS,
 ];
 
 #[derive(Clone, Deserialize)]

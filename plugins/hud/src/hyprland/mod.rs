@@ -28,7 +28,7 @@ const WATCHDOG: Duration = Duration::from_secs(120);
 
 /// Whether a Hyprland desktop runs for this session.
 pub fn running() -> bool {
-    muxscope_hyprland_ui::hyprland::display().is_ok()
+    muxscope_ui_common::hyprland::display().is_ok()
 }
 
 pub fn serve(loaded: config::Loaded) -> Result<()> {

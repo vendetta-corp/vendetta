@@ -1,0 +1,170 @@
+//! The keys as Hyprland binds, in its Lua state. The binds live while this
+//! process says so: should it end without removing them, Hyprland drops them
+//! on its own within seconds, as the dictation cancel key did.
+use anyhow::{Result, bail, ensure};
+use muxscope_ui_common::hyprland;
+
+/// How often Hyprland checks that this process still holds the binds; it drops
+/// them after two checks pass without word.
+const CHECK_MS: u32 = 1_000;
+const STOP: &str = "if muxscope_shortcuts then muxscope_shortcuts.stop() end";
+/// Fails once Hyprland lost the binds, as when its config reloads.
+const ALIVE: &str = r#"assert(muxscope_shortcuts, "gone").alive = true"#;
+
+/// One desktop-wide key and the shell command it runs.
+pub struct Bind {
+    pub key: String,
+    pub command: String,
+    pub description: String,
+}
+
+/// `alt+shift+a` as Hyprland names it: `ALT + SHIFT + A`.
+pub fn key(key: &str) -> Result<String> {
+    ensure!(
+        muxscope_protocol::valid_key(key),
+        "Hyprland has no key {key}"
+    );
+    let mut parts: Vec<&str> = key.split('+').collect();
+    let name = parts.pop().unwrap_or_default();
+    let name = match name {
+        "escape" => "Escape".to_owned(),
+        "return" | "enter" => "Return".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "backspace" => "BackSpace".to_owned(),
+        "delete" => "Delete".to_owned(),
+        "insert" => "Insert".to_owned(),
+        "home" => "Home".to_owned(),
+        "end" => "End".to_owned(),
+        "page_up" => "Prior".to_owned(),
+        "page_down" => "Next".to_owned(),
+        "up" | "down" | "left" | "right" | "print" => {
+            let mut letters = name.chars();
+            letters.next().map_or(String::new(), |first| {
+                first.to_ascii_uppercase().to_string() + letters.as_str()
+            })
+        }
+        single if single.len() == 1 => single.to_ascii_uppercase(),
+        function if function.starts_with('f') && function[1..].parse::<u8>().is_ok() => {
+            function.to_ascii_uppercase()
+        }
+        other => other.to_owned(),
+    };
+    let modifiers = parts.iter().map(|modifier| modifier.to_ascii_uppercase());
+    Ok(modifiers
+        .chain(std::iter::once(name))
+        .collect::<Vec<_>>()
+        .join(" + "))
+}
+
+/// The Lua that replaces the binds of an earlier call with `binds`, which
+/// Hyprland drops once their keepalive stops.
+pub fn arm(binds: &[Bind]) -> String {
+    let mut lua = String::from(
+        "-- Muxscope's desktop-wide keys, kept by muxscope-shortcuts.\n\
+         if muxscope_shortcuts then muxscope_shortcuts.stop() end\n\
+         local shortcuts = { alive = true, binds = {} }\n",
+    );
+    for bind in binds {
+        lua.push_str(&format!(
+            "table.insert(shortcuts.binds, hl.bind({}, hl.dsp.exec_cmd({}), {{ description = {} }}))\n",
+            lua_string(&bind.key),
+            lua_string(&bind.command),
+            lua_string(&bind.description),
+        ));
+    }
+    lua.push_str(&format!(
+        r#"local timer
+timer = hl.timer(function()
+  if shortcuts.alive then shortcuts.alive = false else shortcuts.stop() end
+end, {{ timeout = {CHECK_MS}, type = "repeat" }})
+function shortcuts.stop()
+  for _, bind in ipairs(shortcuts.binds) do bind:remove() end
+  timer:set_enabled(false)
+  if muxscope_shortcuts == shortcuts then muxscope_shortcuts = nil end
+end
+muxscope_shortcuts = shortcuts
+"#
+    ));
+    lua
+}
+
+fn eval(code: &str) -> Result<()> {
+    let reply = hyprland::request(&format!("eval {code}"))?;
+    if reply.trim_ascii() != b"ok" {
+        bail!("Hyprland: {}", String::from_utf8_lossy(&reply).trim());
+    }
+    Ok(())
+}
+
+/// Bind what `lua`, from [`arm`], names.
+pub fn load(lua: &str) -> Result<()> {
+    eval(lua)
+}
+
+/// Tell Hyprland the binds are still wanted; false once it no longer has them.
+pub fn alive() -> bool {
+    eval(ALIVE).is_ok()
+}
+
+pub fn stop() -> Result<()> {
+    eval(STOP)
+}
+
+/// A Lua string literal of `value`, its bytes escaped outside printable ASCII.
+fn lua_string(value: &str) -> String {
+    let mut literal = String::from("\"");
+    for byte in value.bytes() {
+        match byte {
+            b'"' | b'\\' => {
+                literal.push('\\');
+                literal.push(char::from(byte));
+            }
+            0x20..=0x7e => literal.push(char::from(byte)),
+            _ => literal.push_str(&format!("\\{byte:03}")),
+        }
+    }
+    literal.push('"');
+    literal
+}
+
+/// `argv` as one shell command, which Hyprland runs.
+pub fn command(argv: &[String]) -> String {
+    argv.iter()
+        .map(|word| format!("'{}'", word.replace('\'', r"'\''")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_read_as_hyprland_writes_them() {
+        assert_eq!(key("alt+s").unwrap(), "ALT + S");
+        assert_eq!(key("alt+shift+a").unwrap(), "ALT + SHIFT + A");
+        assert_eq!(
+            key("super+shift+ctrl+alt+g").unwrap(),
+            "SUPER + SHIFT + CTRL + ALT + G"
+        );
+        assert_eq!(key("escape").unwrap(), "Escape");
+        assert_eq!(key("ctrl+f12").unwrap(), "CTRL + F12");
+        assert_eq!(key("super+grave").unwrap(), "SUPER + grave");
+        assert!(key("Alt+S").is_err());
+        assert!(key("alt+s\") os.execute(\"x").is_err());
+    }
+
+    #[test]
+    fn only_quoted_values_reach_lua_and_the_shell() {
+        let lua = arm(&[Bind {
+            key: "ALT + S".into(),
+            command: command(&["/it's here/muxscope".into(), "shortcut".into()]),
+            description: "Muxscope \"chooser\"".into(),
+        }]);
+        assert!(lua.contains(
+            r#"hl.bind("ALT + S", hl.dsp.exec_cmd("'/it'\\''s here/muxscope' 'shortcut'"), { description = "Muxscope \"chooser\"" })"#
+        ), "{lua}");
+        assert!(lua.starts_with("-- Muxscope's") && lua.contains("timeout = 1000"));
+        assert_eq!(lua_string("é\n"), r#""\195\169\010""#);
+    }
+}

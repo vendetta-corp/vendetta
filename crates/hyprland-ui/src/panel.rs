@@ -5,15 +5,13 @@
 //! Dragged by any header, the column moves as one and stays where it is
 //! dropped, across restarts. It stays on a configured monitor or follows the
 //! focused one. Each card minimizes to its header.
-use crate::{
-    hyprland,
-    theme::{self, Theme},
-};
+use crate::theme::{self, Theme};
 use anyhow::{Context, Result};
 use gtk::{cairo, gdk, glib, prelude::*};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use muxscope_ui_common::cards::{self, Position};
+use muxscope_ui_common::hyprland;
 use serde::Deserialize;
 use std::{
     cell::RefCell,

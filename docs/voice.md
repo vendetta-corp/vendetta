@@ -53,8 +53,9 @@ Master instead, whatever has focus.
 
 The frontend needs `hyprctl` and `wl-copy`, on a Hyprland with the Lua API (`hyprctl
 eval`). The recording shows in the [desktop HUD](hud.md#desktop-hud), so enable
-`[plugins.hud]` too; `install.sh` builds both when GTK layer shell is installed. Enable
-the plugin, then restart the worker:
+`[plugins.hud]` too; `install.sh` builds both when GTK layer shell is installed. Its keys
+are bound by the [shortcuts plugin](terminals.md#anywhere-on-the-desktop), so enable
+`[plugins.shortcuts]` as well. Enable the plugin, then restart the worker:
 
 ```toml
 [plugins.dictation]
@@ -65,28 +66,25 @@ command = ["muxscope-dictation-hyprland"]
 # paste_modifiers = "CTRL SHIFT"   # for terminals; default "CTRL"
 # blocked_window_classes = ["org.keepassxc.KeePassXC"]
 # allow_multiline_paste = false
-# cancel_key = "Escape"            # a Hyprland key; "" for none
+
+[plugins.dictation.keys]
+toggle = "super+d"                 # start, or stop and send
+master = "super+shift+d"           # the same, for Master
+# cancel = "escape"                # bound only while recording or transcribing; "" for none
 
 # [plugins.dictation.recording]
 # device = "pipewire:alsa_input.usb-Mic"   # from `muxscope-dictation devices`
 # max_seconds = 1800                       # up to 7200
 ```
 
-Bind a key in Hyprland:
-
-```lua
-hl.bind("SUPER + D", hl.dsp.exec_cmd("muxscope-dictation toggle"))
-hl.bind("SUPER + SHIFT + D", hl.dsp.exec_cmd("muxscope-dictation toggle --master"))
-```
-
-To hold to talk instead, bind `muxscope-dictation start` to the press and
-`muxscope-dictation stop` to the release.
+A changed key applies within a second. To hold to talk instead, bind
+`muxscope-dictation start` to a key's press and `muxscope-dictation stop` to its release
+in Hyprland yourself.
 
 The HUD's dictation card, first in its column unless placed, shows the recording and where the
 transcript will go; typing stays where it was. Press the shortcut again to finish,
-or Escape to discard the recording: while it records or transcribes, Hyprland
-binds `cancel_key` to `muxscope-dictation cancel`, and the key does nothing else
-meanwhile. The card stays until an agent has the transcript: **Sent**, or
+or Escape to discard the recording: while it records or transcribes, the `cancel` key
+runs `muxscope-dictation cancel`, and does nothing else meanwhile. The card stays until an agent has the transcript: **Sent**, or
 **Queued** when the agent is working and reads it once its current step ends.
 A failed session shows why, and the card leaves on its own. Each session's
 timings go to the worker's log. A paste

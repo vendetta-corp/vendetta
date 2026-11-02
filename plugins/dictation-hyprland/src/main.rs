@@ -1,16 +1,13 @@
 //! The Hyprland dictation frontend. The `muxscope-dictation` plugin starts it
 //! for each session: it captures the focused window and reports its process,
-//! binds the cancel key while the session records or transcribes, and copies
-//! and pastes the transcript. The HUD shows the session. Nothing else in
-//! Muxscope knows about Hyprland.
-mod cancel;
+//! and copies and pastes the transcript. The HUD shows the session; the
+//! shortcuts plugin binds dictation's keys.
 mod delivery;
 mod settings;
 
 use anyhow::{Result, bail};
-use cancel::Cancel;
 use clap::{Parser, Subcommand};
-use muxscope_dictation::frontend::{Event, Input, Intent, Outcome, Output, Request, receive, send};
+use muxscope_dictation::frontend::{Input, Intent, Outcome, Output, Request, receive, send};
 use settings::Settings;
 use std::{
     io::BufReader,
@@ -69,24 +66,11 @@ fn run() -> Result<()> {
                 }
             }
         })?;
-    // Until the session ends; Hyprland drops the bind should this process die.
-    let mut cancel = (!settings.cancel_key.is_empty())
-        .then(|| Cancel::bind(&settings.cancel_key))
-        .and_then(|bound| {
-            bound
-                .inspect_err(|error| eprintln!("muxscope-dictation-hyprland: {error:#}"))
-                .ok()
-        });
     let mut deliveries = Vec::new();
     let mut reader = BufReader::new(std::io::stdin());
     while let Ok(Some(output)) = receive::<Output>(&mut reader) {
         match output {
-            Output::Event { event } => {
-                // Nothing cancels a transcript on its way to an agent.
-                if event.ended() || matches!(event, Event::Sending { .. }) {
-                    cancel.take();
-                }
-            }
+            Output::Event { .. } => {}
             // Nothing here holds the keyboard.
             Output::Request {
                 id,
@@ -111,7 +95,6 @@ fn run() -> Result<()> {
             Output::Finished { .. } => break,
         }
     }
-    drop(cancel);
     for delivery in deliveries {
         let _ = delivery.join();
     }
