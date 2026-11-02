@@ -317,6 +317,16 @@ mod tests {
         dialog.paste(&name);
         dialog.key(key(KeyCode::Enter), &Keys::default(), hosts);
         let in_use = (dialog.confirming, dialog.error.clone());
+        // What the host reported, should it not have seen the name.
+        let seen = hosts
+            .default_host()
+            .and_then(|host| host.sessions())
+            .map(|(_, sessions)| {
+                sessions
+                    .into_iter()
+                    .map(|session| session.name)
+                    .collect::<Vec<_>>()
+            });
         dialog.name = "my".into();
         dialog.key(key(KeyCode::Enter), &Keys::default(), hosts);
         let _ = muxscope_tmux::Tmux { socket }
@@ -328,7 +338,8 @@ mod tests {
             (
                 false,
                 format!("A session named {name} already exists; choose another name.")
-            )
+            ),
+            "the host saw {seen:?}"
         );
         assert!(dialog.confirming, "a name only part of one is free");
     }
