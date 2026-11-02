@@ -75,7 +75,11 @@ impl Router {
                     self.observed.deletions_settled = false;
                     self.observed.names = None;
                 }
-                Event::Tasks | Event::Dictation | Event::Notifications | Event::Canvas => {}
+                Event::Tasks
+                | Event::Dictation
+                | Event::Notifications
+                | Event::Canvas
+                | Event::Teams => {}
             }
         }
     }

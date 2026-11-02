@@ -56,7 +56,7 @@ and `seq` with the content of its last, so a new message is still a `message`.
 Events (`type`):
 
 - `group` `{group:{id,name}}`: a project.
-- `topic` `{topic:{id,title,state,group,master,read,created_ms,avatar?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?}}`:
   created, renamed, or given a picture. `title` is the agent's name without
   status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -72,7 +72,10 @@ Events (`type`):
   With none open, it holds the newest call with `done: true` until another
   starts or the agent stops running, as a terminal keeps showing it while the
   agent thinks. A `topic` event follows each change. It is live state, never history, for
-  each device to show or hide. `pins` lists the pages pinned to the chat in the
+  each device to show or hide. `manager` marks an agent that manages a team, and
+  `managed_by` names the chat of the manager whose team the agent is in, absent when
+  it has none or that manager has no chat; a `topic` event follows each change, and
+  clients show members beneath their manager. `pins` lists the pages pinned to the chat in the
   order they were pinned, each `{page,title,blob}`: `page` is the page's file
   name without `.html`, kept as the agent rewrites the page; `title` its
   `<title>` or readable file name; `blob` the ID `fetch` returns its current
@@ -244,6 +247,16 @@ with an app chat carries it as `topic`), `create` (`create_agent`), `resume`
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
+
+Teams (see [the protocol](protocol.md#teams)): `create` with `manager: true`, an
+optional `task` (the owner's request), and `members` (chat IDs) starts a manager with
+that team and replies once it was briefed, up to about a minute later: the receipt's
+`briefed: false` with `brief_error` says why it was not, the manager and its team
+standing either way. `assign {manager, members}` (chat IDs) puts agents in a manager's
+team, `release {topics}` takes them out or dismisses managers among them; they reply
+`{manager, members, notified, notice_error?}` and `{released, dismissed, notified,
+notice_error?}` with conversation keys, `notified: false` with `notice_error` when the
+manager could not be told. The chats' `topic` events bring the new places.
 `info {topic}` (`agent_info` for the conversation behind the chat) replies with
 what the agent's own records say about it, each part `null` when its provider
 does not record it: `model {id,name,provider,effort,detail}`, `context

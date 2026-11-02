@@ -165,10 +165,13 @@ main() {
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"
     fi
-    prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/master-prompt.md"
-    if [ ! -e "$prompt_path" ]; then
-        install -m 644 integrations/master-prompt.md "$prompt_path"
-    fi
+    local prompt
+    for prompt in master-prompt.md manager-prompt.md; do
+        prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/$prompt"
+        if [ ! -e "$prompt_path" ]; then
+            install -m 644 "integrations/$prompt" "$prompt_path"
+        fi
+    done
     # Providers are optional: one that is missing or too old must not stop the rest.
     local integration
     for integration in install-hooks install-omp install-claude install-opencode install-gemini; do

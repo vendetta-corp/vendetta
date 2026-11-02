@@ -14,6 +14,8 @@ pub(crate) const ABOUT: &str = "Control other agents through the Muxscope worker
 pub(crate) const LONG_ABOUT: &str = "\
 Control other agents through the Muxscope worker: list and read them, send
 prompts, answer their questions, and launch, resume, interrupt, or stop them.
+A manager leads a team of agents: `team` lists it, and agents a manager
+creates join it.
 
 Name an agent by the process_key or conversation_key that `list` prints.
 `history` lists exited conversations too, for `resume`. Results are JSON.
@@ -163,6 +165,37 @@ pub(crate) enum Command {
         /// An immutable OMP or Claude session profile, as JSON.
         #[arg(long)]
         profile: Option<String>,
+        /// Start a manager: it is briefed with its team and --task once it
+        /// takes input, which create waits for (up to 30 s).
+        #[arg(long)]
+        manager: bool,
+        /// An agent for the new manager's team; repeat for more.
+        #[arg(long = "member", requires = "manager")]
+        members: Vec<String>,
+        /// The owner's request for the new manager; "-" reads stdin.
+        #[arg(long, requires = "manager")]
+        task: Option<String>,
+    },
+    /// A manager's team: the manager and its members, live or exited.
+    /// Without AGENT, the team the calling agent manages.
+    Team { manager: Option<String> },
+    /// Take agents into the calling agent's team, making it a manager.
+    /// Only when the owner asks.
+    Adopt {
+        #[arg(required = true)]
+        agents: Vec<String>,
+    },
+    /// Put agents in MANAGER's team, making it a manager; it is told.
+    Assign {
+        manager: String,
+        #[arg(required = true)]
+        agents: Vec<String>,
+    },
+    /// Take agents out of their teams; a manager among them stops managing
+    /// and its members are free. Their managers are told.
+    Release {
+        #[arg(required = true)]
+        agents: Vec<String>,
     },
     /// Resume an exited conversation by its conversation_key or process_key
     /// from `history`, in its project's Agents window.
@@ -407,7 +440,18 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             host,
             name,
             profile,
+            manager,
+            members,
+            task,
         } => {
+            let members = members
+                .iter()
+                .map(|member| conversation(client, member))
+                .collect::<Result<Vec<_>>>()?;
+            let task = match task.as_deref() {
+                Some("-") => Some(stdin()?),
+                task => task.map(str::to_owned),
+            };
             let cwd = match cwd {
                 Some(cwd) => std::path::absolute(cwd)?,
                 None => std::env::current_dir()?,
@@ -426,9 +470,36 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("host", json!(host)),
                     ("name", json!(name)),
                     ("session_profile", json!(profile)),
+                    ("manager", json!(manager.then_some(true))),
+                    ("members", json!((!members.is_empty()).then_some(members))),
+                    ("task", json!(task)),
                 ]),
             )
         }
+        Command::Team { manager } => (
+            "team",
+            object([(
+                "manager",
+                json!(
+                    manager
+                        .map(|manager| conversation(client, &manager))
+                        .transpose()?
+                ),
+            )]),
+        ),
+        Command::Adopt { agents } => (
+            "assign_agents",
+            json!({"members": conversations(client, &agents)?}),
+        ),
+        Command::Assign { manager, agents } => (
+            "assign_agents",
+            json!({"manager": conversation(client, &manager)?,
+                "members": conversations(client, &agents)?}),
+        ),
+        Command::Release { agents } => (
+            "release_agents",
+            json!({"agents": conversations(client, &agents)?}),
+        ),
         Command::Resume { conversation } => (
             "resume_agent",
             json!({"id": resolve(client, &conversation, Scope::Exited)?}),
@@ -518,6 +589,41 @@ fn resolve(client: &Client, reference: &str, scope: Scope) -> Result<Value> {
     }
 }
 
+/// The conversation_key of the one live agent or recorded conversation whose
+/// process_key or conversation_key is `reference`: what teams name.
+fn conversation(client: &Client, reference: &str) -> Result<String> {
+    ensure!(
+        !reference.trim().is_empty(),
+        "Name an agent by its process_key or conversation_key"
+    );
+    let live = client.call("list_agents", json!({}))?;
+    let history = client.call("list_history", json!({"limit": 2000}))?;
+    let mut found: Vec<String> = live["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(history["entries"].as_array().into_iter().flatten())
+        .filter(|entry| entry["process_key"] == reference || entry["conversation_key"] == reference)
+        .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
+        .collect();
+    found.sort();
+    found.dedup();
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => bail!(
+            "No live agent or recorded conversation has that key; see `muxscope agent history`"
+        ),
+        count => bail!("{count} conversations have that key; name one by its conversation_key"),
+    }
+}
+
+fn conversations(client: &Client, references: &[String]) -> Result<Vec<String>> {
+    references
+        .iter()
+        .map(|reference| conversation(client, reference))
+        .collect()
+}
+
 /// Handles are valid only on the connection that listed them, which ends
 /// with this command; printing them would only invite their reuse.
 fn without_handles(value: &mut Value) {
@@ -534,8 +640,17 @@ fn without_handles(value: &mut Value) {
             }
         }
     }
-    if let Some(agent) = object.get_mut("agent").and_then(Value::as_object_mut) {
-        agent.remove("id");
+    for key in ["agent", "manager"] {
+        if let Some(agent) = object.get_mut(key).and_then(Value::as_object_mut) {
+            agent.remove("id");
+        }
+    }
+    if let Some(members) = object.get_mut("members").and_then(Value::as_array_mut) {
+        for member in members {
+            if let Some(member) = member.as_object_mut() {
+                member.remove("id");
+            }
+        }
     }
 }
 

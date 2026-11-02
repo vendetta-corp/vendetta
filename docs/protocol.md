@@ -59,6 +59,7 @@ what changed, never the new data; reread it through the methods below.
 | `notifications` | An alert for the HUD arrived. |
 | `alerts` | An agent's alert was set, came due, or was cancelled; read it through `alerts`. |
 | `canvas` | A canvas window was moved, the canvas tidied, or a project's color changed; reread `canvas`. |
+| `teams` | A team changed: a manager, or who it manages; reread `teams`. `agents` and `history` follow. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -70,7 +71,8 @@ Agent tools, which `muxscope agent` calls (its `--help` describes their argument
 `list_tmux_sessions`, `list_agents`, `read_agent`, `read_agent_messages`,
 `send_message`, `interrupt_agent`, `close_agent`, `create_agent`,
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
-`wait_for_agent`, and the schedule tools: `list_schedules`, `create_schedule`,
+`wait_for_agent`, the team tools `team`, `assign_agents`, and `release_agents`, and
+the schedule tools: `list_schedules`, `create_schedule`,
 `update_schedule`, `delete_schedule`, `enable_schedule`, `disable_schedule`,
 `run_schedule`, `schedule_history`, `scheduler_status`, `start_scheduler`, and
 `stop_scheduler`. Guards against an agent controlling itself check the calling
@@ -94,6 +96,26 @@ ago; `list_history` marks live entries the same way), and its place in tmux:
 sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
 window_index, window_name}` entry per session that shows the pane, ordered by
 session ID. `muxscope-protocol` exposes the presentation subset as `AgentInfo`.
+
+## Teams
+
+A manager is an agent with a team: other agents it leads, usually in one project.
+Teams are kept by conversation key (the process key until the provider names a
+conversation, then the conversation's) in the state directory's `teams.json`, and
+survive restarts and resumes. One level: a manager is never a member, and an agent is
+in at most one team. The Master neither manages a team nor joins one.
+`list_agents` and `list_history` entries carry `manager` (it manages a team) and
+`managed_by` (its manager's conversation key, or `null`).
+
+| Method | Notes |
+|---|---|
+| `teams` | `{teams: [{manager, members: [key]}]}`, members in the order they joined. |
+| `team {manager?}` | `{manager, members}`: the manager and each member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown"}` when neither does). Without `manager`, the calling agent's team. |
+| `create_agent {…, manager: true, members?, task?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/muxscope/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. An agent a manager creates joins its team. |
+| `assign_agents {manager?, members}` | Moves `members` into the manager's team, making it a manager. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. `{manager, members: [joined], notified, notice_error?}`. Refuses, changing nothing, unknown keys, the Master, a manager joining, a member managing, and an agent managing itself. |
+| `release_agents {agents}` | Takes each member out of its team and dismisses each manager among them, freeing its members; managers that did not ask are told who left. `{released, dismissed, notified, notice_error?}`. |
+
+Deleting a conversation from the history takes it out of its team.
 
 Agents running in a terminal outside every tmux server are listed too, unless
 their environment names another Muxscope state directory (`XDG_STATE_HOME`), whose

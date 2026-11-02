@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Teams through an owned worker on an owned tmux server: a manager launched
+with members and a request, briefed once it takes input; agents assigned to
+and released from a team, with the manager told; refusals; the `teams` event;
+`muxscope agent team|assign|release|adopt`; and an agent a manager creates
+joining its team. Every agent is a harmless fixture that logs its input."""
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+import tmux_control  # noqa: E402
+
+os.environ.pop('MUXSCOPE_SESSION_PROFILE', None)
+BINARY = tmux_control.BINARY
+
+# A fake omp: reports itself idle with a conversation, logs what it is typed,
+# and runs the argv a trigger file names, as an agent runs a command.
+FAKE = '''#!{python}
+import ctypes, json, os, pathlib, subprocess, sys, threading, time, tty
+ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
+temp = pathlib.Path({temp!r})
+pane = os.environ["TMUX_PANE"]
+pid = os.getpid()
+start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
+hook = dict(provider="omp", pid=pid, process_start=start, session_id="team-" + str(pid),
+            state="idle", detail="Fixture ready", updated_ms=int(time.time() * 1000))
+path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
+path.with_suffix(".tmp").write_text(json.dumps(hook))
+path.with_suffix(".tmp").replace(path)
+(temp / ("pid-" + pane)).write_text(str(pid))
+def commands():
+    trigger = temp / ("run-" + str(pid))
+    while True:
+        if trigger.exists():
+            argv = json.loads(trigger.read_text())
+            trigger.unlink()
+            done = subprocess.run(argv, capture_output=True, text=True)
+            (temp / ("ran-" + str(pid))).write_text(json.dumps(dict(code=done.returncode,
+                stdout=done.stdout, stderr=done.stderr)))
+        time.sleep(.1)
+threading.Thread(target=commands, daemon=True).start()
+tty.setraw(0)
+with open(temp / ("input-" + pane), "ab", buffering=0) as log:
+    os.write(1, b"\\x1b[2J\\x1b[?2004h\\x1b[HFIXTURE READY")
+    while True:
+        data = os.read(0, 4096)
+        if not data:
+            break
+        log.write(data)
+'''
+
+
+def wait_for(predicate, message, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(.1)
+    raise AssertionError(message() if callable(message) else message)
+
+
+class Events:
+    """The events of a subscribed control connection, in order."""
+
+    def __init__(self, control):
+        self.control = control
+
+    def frames(self, timeout):
+        deadline = time.monotonic() + timeout
+        buffer = self.control.buffer
+        while True:
+            while b'\n' in buffer:
+                line, _, rest = buffer.partition(b'\n')
+                buffer[:] = rest
+                frame = json.loads(line)
+                if frame.get('type') == 'event':
+                    yield frame['event']
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            if select.select([self.control.socket], [], [], min(remaining, .1))[0]:
+                chunk = self.control.socket.recv(1 << 16)
+                assert chunk, 'The worker closed the event connection'
+                buffer.extend(chunk)
+
+    def drain(self, quiet=1.5):
+        for _ in self.frames(quiet):
+            pass
+
+    def expect(self, kind, timeout=10):
+        for event in self.frames(timeout):
+            if event.get('kind') == kind:
+                return event
+        raise AssertionError(f'No {kind} event arrived')
+
+
+def main():
+    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    with tempfile.TemporaryDirectory(prefix='muxscope-teams-') as temporary:
+        temp = Path(temporary)
+        socket = str(temp / 'tmux.sock')
+        state = temp / 'state'
+        hooks = state / 'muxscope'
+        (hooks / 'history').mkdir(parents=True)
+        hooks.chmod(0o700)
+        config_home = temp / 'config'
+        (config_home / 'muxscope').mkdir(parents=True)
+        (config_home / 'muxscope/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
+        bin_dir = temp / 'bin'
+        bin_dir.mkdir()
+        fake = bin_dir / 'omp'
+        fake.write_text(FAKE.format(python=sys.executable, temp=str(temp), hooks=str(hooks)))
+        fake.chmod(0o755)
+        workdir = temp / 'work'
+        workdir.mkdir()
+        env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
+               'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
+               'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
+        for key in ('TMUX', 'TMUX_PANE'):
+            env.pop(key, None)
+        tmux = ['tmux', '-S', socket]
+
+        def start(name):
+            command = (['-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '160', '-y', '40']
+                       if name == 'a' else ['new-window', '-d', '-t', 'work:'])
+            pane = subprocess.check_output([*tmux, *command, '-n', name, '-P', '-F', '#{pane_id}',
+                                            '-c', str(workdir), str(fake)], env=env, text=True).strip()
+            pid = int(wait_for(lambda: (temp / f'pid-{pane}').exists() and (temp / f'pid-{pane}').read_text(),
+                               f'Fixture {name} did not start'))
+            return pane, pid
+
+        def typed(pane):
+            path = temp / f'input-{pane}'
+            return path.read_bytes().decode(errors='replace') if path.exists() else ''
+
+        try:
+            fixtures = {name: start(name) for name in ('a', 'b', 'c', 'd')}
+            rpc = tmux_control.Worker(socket, env)
+
+            def agents():
+                return {agent['pid']: agent for agent in rpc.call('list_agents')['agents']}
+
+            listed = wait_for(lambda: (lambda found: len(found) == 4 and found)(
+                {pid: agent for pid, agent in agents().items()
+                 if pid in {p for _, p in fixtures.values()} and agent['session_id']}),
+                'The fixture agents were not listed')
+            key = {name: listed[pid]['conversation_key'] for name, (_, pid) in fixtures.items()}
+            assert all(not agent['manager'] and agent['managed_by'] is None for agent in listed.values())
+            print('PASS agents list with no team')
+
+            watcher = owned_worker.Control(env, 'teams-test-events')
+            watcher.call('subscribe', {'topics': ['teams']})
+            watched = Events(watcher)
+            watched.drain()
+            receipt = rpc.call('create_agent', {
+                'provider': 'omp', 'cwd': str(workdir), 'project': 'work', 'manager': True,
+                'members': [key['a'], key['b']], 'task': 'Ship the release'}, timeout=90)
+            assert receipt['manager'] is True and receipt['briefed'] is True, receipt
+            lead = receipt['conversation_key']
+            assert lead.startswith('muxscope:conversation:'), receipt
+            brief = wait_for(lambda: 'Ship the release' in typed(receipt['pane']) and typed(receipt['pane']),
+                             lambda: f'The manager got no brief: {typed(receipt["pane"])!r}')
+            time.sleep(1)
+            assert typed(receipt['pane']).count('Ship the release') == 1, 'The brief was sent twice'
+            for text in ('OWNED MANAGER INSTRUCTIONS', 'manager for the work project',
+                         key['a'], key['b'], "The owner's request:"):
+                assert text in brief, (text, brief)
+            teams = rpc.call('teams')['teams']
+            assert teams == [{'manager': lead, 'members': [key['a'], key['b']]}], teams
+            placed = {agent['conversation_key']: agent for agent in agents().values()}
+            assert placed[lead]['manager'] is True and placed[lead]['managed_by'] is None
+            assert placed[key['a']]['managed_by'] == lead and placed[key['b']]['managed_by'] == lead
+            assert placed[key['c']]['managed_by'] is None
+            history = {entry['conversation_key']: entry
+                       for entry in rpc.call('list_history', {'limit': 50})['entries']}
+            assert history[key['a']]['managed_by'] == lead and history[lead]['manager'] is True
+            watched.expect('teams')
+            print('PASS a new manager starts with its team and is briefed with the request once')
+
+            for refused, reason in (
+                ({'manager': key['a'], 'members': [key['c']]}, 'member of a team cannot manage'),
+                ({'manager': key['c'], 'members': [lead]}, 'manager cannot join'),
+                ({'manager': key['c'], 'members': [key['c']]}, 'cannot manage itself'),
+                ({'manager': key['c'], 'members': [key['d'], key['d']]}, 'named twice'),
+                ({'manager': key['c'], 'members': ['muxscope:conversation:v1/3:omp/7:unknown']},
+                 'Unknown agent'),
+            ):
+                assert reason in rpc.call('assign_agents', refused, error=True), refused
+            assert rpc.call('teams')['teams'] == teams
+            assert 'manages no team' in rpc.call('team', {'manager': key['c']}, error=True)
+            assert 'Only a manager' in rpc.call('create_agent', {
+                'provider': 'omp', 'cwd': str(workdir), 'project': 'work',
+                'members': [key['c']]}, error=True)
+            assert 'not a terminal window' in rpc.call('create_agent', {
+                'provider': 'omp', 'cwd': str(workdir), 'placement': 'terminal',
+                'manager': True}, error=True)
+            print('PASS refusals change nothing: a member managing, a manager joining, '
+                  'itself, twice, unknown, and members without a manager')
+
+            before = typed(fixtures['c'][0])
+            watched.drain()
+            moved = rpc.call('assign_agents', {'manager': key['c'], 'members': [key['b']]})
+            assert moved['members'] == [key['b']] and moved['notified'] is True, moved
+            told = wait_for(lambda: typed(fixtures['c'][0])[len(before):],
+                            'The new manager was not told')
+            assert 'OWNED MANAGER INSTRUCTIONS' in told and key['b'] in told, told
+            watched.expect('teams')
+            assert {team['manager']: team['members'] for team in rpc.call('teams')['teams']} == {
+                lead: [key['a']], key['c']: [key['b']]}
+            print('PASS absorbing moves an agent between teams, and an agent that becomes a '
+                  'manager is briefed')
+
+            before = typed(fixtures['c'][0])
+            released = rpc.call('release_agents', {'agents': [key['b']]})
+            assert released['released'] == [key['b']] and released['notified'] is True, released
+            told = wait_for(lambda: typed(fixtures['c'][0])[len(before):], 'The manager was not told')
+            assert 'left your team' in told and key['b'] in told, told
+            dismissed = rpc.call('release_agents', {'agents': [key['c']]})
+            assert dismissed['dismissed'] == [key['c']] and dismissed['released'] == [], dismissed
+            print('PASS release frees a member and tells its manager; releasing a manager '
+                  'dismisses it')
+
+            def cli(*arguments, check=True):
+                done = subprocess.run([str(BINARY), 'agent', *arguments], env=env,
+                                      capture_output=True, text=True, timeout=60)
+                assert not check or done.returncode == 0, done
+                return done
+
+            process_key = listed[fixtures['d'][1]]['process_key']
+            assigned = json.loads(cli('assign', lead, process_key).stdout)
+            assert assigned['members'] == [key['d']], assigned
+            team = json.loads(cli('team', lead).stdout)
+            assert team['manager']['conversation_key'] == lead and 'id' not in team['manager']
+            assert [member['conversation_key'] for member in team['members']] == [key['a'], key['d']]
+            assert all('id' not in member for member in team['members'])
+            refused = cli('adopt', key['c'], check=False)
+            assert refused.returncode == 1 and 'not an agent' in refused.stderr, refused
+            assert json.loads(cli('release', key['d']).stdout)['released'] == [key['d']]
+            print('PASS muxscope agent team, assign, and release name agents by either key; '
+                  'adopt needs an agent')
+
+            # The manager runs commands as an agent does: what it creates joins its team,
+            # what it adopts joins without telling it, and its own team is `team`.
+            manager_pid = next(agent['pid'] for agent in agents().values()
+                               if agent['conversation_key'] == lead)
+            before = typed(receipt['pane'])
+
+            def run_as_manager(*arguments):
+                (temp / f'run-{manager_pid}').write_text(json.dumps([str(BINARY), 'agent', *arguments]))
+                ran = wait_for(lambda: (temp / f'ran-{manager_pid}').exists()
+                               and json.loads((temp / f'ran-{manager_pid}').read_text()),
+                               f'The manager did not run {arguments}', timeout=60)
+                (temp / f'ran-{manager_pid}').unlink()
+                assert ran['code'] == 0, ran
+                return json.loads(ran['stdout'])
+
+            created = run_as_manager('create', '--provider', 'omp', '--project', 'work',
+                                     '--cwd', str(workdir))
+            joined = wait_for(lambda: next((agent for agent in agents().values()
+                                            if agent['pane'] == created['pane'] and agent['session_id']), None),
+                              'The created agent was not listed')
+            wait_for(lambda: rpc.call('teams')['teams'] == [
+                {'manager': lead, 'members': [key['a'], joined['conversation_key']]}],
+                lambda: f'The created agent did not join: {rpc.call("teams")}')
+            adopted = run_as_manager('adopt', key['c'])
+            assert adopted['members'] == [key['c']] and adopted['notified'] is False, adopted
+            own = run_as_manager('team')
+            assert own['manager']['conversation_key'] == lead
+            assert typed(receipt['pane']) == before, 'A manager was told of its own change'
+            print('PASS an agent its manager creates joins the team, and a manager adopting '
+                  'is not told of it')
+        finally:
+            subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
+            tmux_control.cleanup_servers(socket, env)
+            shutil.rmtree(temp, ignore_errors=True)
+    print('teams smoke passed')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

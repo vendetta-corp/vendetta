@@ -759,6 +759,7 @@ impl Runtime {
                         control: control.clone(),
                         personal_hub,
                         narration: settings.narration.clone(),
+                        teams: true,
                     }),
                 )
             }));
@@ -973,6 +974,7 @@ mod tests {
                     control: PathBuf::new(),
                     personal_hub: false,
                     narration: None,
+                    teams: false,
                 }),
             )
         };

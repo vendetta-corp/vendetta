@@ -404,6 +404,17 @@ impl Deletion {
             "Selected panes changed; review a fresh confirmation"
         );
         fresh.validate_members(&panes)?;
-        fresh.execute(hosts, chooser)
+        fresh.execute(hosts, chooser)?;
+        // A deleted conversation leaves its team; a deleted manager's members are free.
+        let gone: Vec<String> = fresh
+            .entries
+            .iter()
+            .map(|(entry, _)| crate::lifecycle::conversation(entry))
+            .collect();
+        let _ = crate::teams::update(|teams| {
+            teams.forget(|key| gone.iter().any(|deleted| deleted == key));
+            Ok(())
+        });
+        Ok(())
     }
 }

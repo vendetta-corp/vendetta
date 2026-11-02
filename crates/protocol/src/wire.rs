@@ -60,6 +60,8 @@ pub enum Event {
     Alerts,
     /// A canvas window was moved or the canvas tidied.
     Canvas,
+    /// A team changed: a manager, or who it manages; reread `teams`.
+    Teams,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -76,6 +78,7 @@ impl Event {
             Self::Notifications => Topic::Notifications,
             Self::Alerts => Topic::Alerts,
             Self::Canvas => Topic::Canvas,
+            Self::Teams => Topic::Teams,
             Self::Resync => Topic::Resync,
         }
     }
@@ -93,6 +96,7 @@ pub enum Topic {
     Notifications,
     Alerts,
     Canvas,
+    Teams,
     Resync,
 }
 

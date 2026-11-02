@@ -53,6 +53,7 @@ fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
         control: state.join(control.unwrap_or("missing-control.sock")),
         personal_hub,
         narration: None,
+        teams: false,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {
@@ -1547,4 +1548,31 @@ fn overview_agents_carry_their_peek() {
     // An agent without a transcript has none, and the wire leaves it out.
     assert!(shown.ready[0].peek.is_empty());
     assert!(json!(shown.ready[0]).get("peek").is_none());
+}
+
+#[test]
+fn team_places_map_conversations_to_bound_chats() {
+    let bindings = std::collections::HashMap::from([
+        (
+            "t-lead".to_owned(),
+            json!({"conversation_key": "conv-lead"}),
+        ),
+        ("t-a".to_owned(), json!({"conversation_key": "conv-a"})),
+        ("t-b".to_owned(), json!({"conversation_key": "conv-b"})),
+        (
+            "t-free".to_owned(),
+            json!({"conversation_key": "conv-free"}),
+        ),
+    ]);
+    let teams = json!({"teams": [
+        {"manager": "conv-lead", "members": ["conv-a", "conv-unbound"]},
+        // A manager without a chat still leaves its members in a team.
+        {"manager": "conv-chatless", "members": ["conv-b"]},
+    ]});
+    let places = placements(&bindings, &teams);
+    assert!(places["t-lead"].manager && places["t-lead"].managed_by.is_none());
+    assert_eq!(places["t-a"].managed_by.as_deref(), Some("t-lead"));
+    assert!(!places["t-b"].manager && places["t-b"].managed_by.is_none());
+    assert!(!places.contains_key("t-free"));
+    assert_eq!(places.len(), 3);
 }

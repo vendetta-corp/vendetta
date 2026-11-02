@@ -18,6 +18,8 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         state,
         group: group.map(str::to_owned),
         master: name == "Master",
+        manager: false,
+        managed_by: None,
         read: read.to_string(),
         created_ms: 1_700_000_000_000,
         avatar: None,

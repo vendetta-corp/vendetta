@@ -60,6 +60,7 @@
           "created_ms": 1700000000000,
           "group": "g1",
           "id": "t1",
+          "manager": false,
           "master": false,
           "read": "0",
           "state": "running",

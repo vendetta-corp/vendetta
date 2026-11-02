@@ -10,7 +10,7 @@ use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -246,6 +246,127 @@ struct Create {
     /// The terminal host, when not `[launch] host`.
     host: Option<String>,
     name: Option<String>,
+    /// Start a manager, briefed with its team and `task` once it takes input.
+    #[serde(default)]
+    manager: bool,
+    /// The conversations the new manager manages.
+    #[serde(default)]
+    members: Vec<String>,
+    /// The owner's request for the new manager.
+    task: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TeamOf {
+    /// The manager's conversation; the calling agent when omitted.
+    manager: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Assign {
+    /// The manager's conversation; the calling agent when omitted.
+    manager: Option<String>,
+    members: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    agents: Vec<String>,
+}
+
+/// The longest request a new manager's brief carries.
+const MAX_TASK: usize = 32 * 1024;
+/// The most agents one team call names.
+const MAX_TEAM_CALL: usize = 64;
+/// How long a new manager has to take its brief.
+const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Each listed agent's place in a team: `manager` when it manages one, and
+/// `managed_by`, its manager's conversation. A process key in a team follows
+/// its process to the conversation its provider since named, and one whose
+/// process ended unnamed leaves.
+fn place_in_teams(agents: &mut [Value]) {
+    let teams = crate::teams::current();
+    let named: Vec<(String, String)> = agents
+        .iter()
+        .filter_map(|agent| {
+            let process = agent["process_key"].as_str()?;
+            let conversation = agent["conversation_key"].as_str()?;
+            (process != conversation).then(|| (process.to_owned(), conversation.to_owned()))
+        })
+        .collect();
+    let stored = || {
+        teams
+            .managers
+            .iter()
+            .flat_map(|(manager, team)| std::iter::once(manager).chain(&team.members))
+    };
+    let renamed = named
+        .iter()
+        .any(|(process, _)| stored().any(|key| key == process));
+    let ended = |key: &str| {
+        muxscope_protocol::process_identity(key).is_some_and(|(boot, _, pid, start)| {
+            boot != muxscope_ui_common::process::boot_id() || codex::process_start(pid) != start
+        })
+    };
+    let teams = if renamed || stored().any(|key| ended(key)) {
+        let _ = crate::teams::update(|teams| {
+            teams.rename(&named);
+            teams.forget(ended);
+            Ok(())
+        });
+        crate::teams::current()
+    } else {
+        teams
+    };
+    for agent in agents {
+        place(&teams, agent);
+    }
+}
+
+/// Each conversation as a manager's brief lists it, from `list_agents` and
+/// `list_history` results; `unknown` when neither has it.
+fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::teams::Listed> {
+    let known: Vec<&Value> = live["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(history["entries"].as_array().into_iter().flatten())
+        .collect();
+    keys.iter()
+        .map(|key| {
+            let found = known
+                .iter()
+                .find(|value| value["conversation_key"] == key.as_str());
+            let text = |name: &str| {
+                found
+                    .and_then(|found| found[name].as_str())
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            crate::teams::Listed {
+                key: key.clone(),
+                title: text("title"),
+                project: text("project"),
+                provider: text("provider"),
+                state: match found {
+                    None => "unknown".into(),
+                    Some(found) if found["exited"] == true => "exited".into(),
+                    Some(_) => text("state"),
+                },
+            }
+        })
+        .collect()
+}
+
+/// An agent's or a history entry's place in a team, by its conversation.
+fn place(teams: &crate::teams::Teams, value: &mut Value) {
+    let key = value["conversation_key"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    value["manager"] = json!(teams.is_manager(&key));
+    value["managed_by"] = json!(teams.manager_of(&key));
 }
 
 /// The longest display name `create_agent` passes to Claude's `--name`.
@@ -543,6 +664,282 @@ impl Control {
                 .any(|entry| {
                     entry.project == project && crate::lifecycle::conversation(entry) == key
                 }))
+    }
+
+    /// Each conversation as a manager's brief lists it, from the live agents
+    /// and the history; refuses one Muxscope does not know.
+    fn listed(&mut self, keys: &[String]) -> Result<Vec<crate::teams::Listed>> {
+        let live = self.call("list_agents", json!({}))?;
+        let history = self.call("list_history", json!({"limit": 2000}))?;
+        let listed = known(keys, &live, &history);
+        if let Some(unknown) = listed.iter().find(|listed| listed.state == "unknown") {
+            bail!("Unknown agent conversation {}", unknown.key);
+        }
+        Ok(listed)
+    }
+
+    /// Each conversation as a manager's brief lists it; `unknown` when
+    /// neither the live agents nor the history has it, or they cannot be read.
+    fn known(&mut self, keys: &[String]) -> Vec<crate::teams::Listed> {
+        let live = self.call("list_agents", json!({})).unwrap_or_default();
+        let history = self
+            .call("list_history", json!({"limit": 2000}))
+            .unwrap_or_default();
+        known(keys, &live, &history)
+    }
+
+    /// Refuses a team call that names too many agents, the same one twice,
+    /// or the Master.
+    fn check_team_call(&mut self, keys: &[String]) -> Result<()> {
+        ensure!(
+            keys.len() <= MAX_TEAM_CALL,
+            "At most {MAX_TEAM_CALL} agents at once"
+        );
+        let mut seen = HashSet::new();
+        for key in keys {
+            ensure!(seen.insert(key), "An agent is named twice");
+            ensure!(
+                !self.master_conversation(key)?,
+                "The Master leads every agent already; it neither manages a team nor joins one"
+            );
+        }
+        Ok(())
+    }
+
+    /// Sends a manager `text` as a prompt through the usual guards. `None`
+    /// when it took it; else why not. Never retried.
+    fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
+        let result = (|| -> Result<Option<String>> {
+            let listing = self.call("list_agents", json!({}))?;
+            let Some(id) = listing["agents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|agent| agent["conversation_key"] == manager)
+                .and_then(|agent| agent["id"].as_str())
+                .map(str::to_owned)
+            else {
+                return Ok(Some("The manager is not running".into()));
+            };
+            let sent = self.call(
+                "send_message",
+                json!({"id": id, "text": text, "require_idle": false}),
+            )?;
+            Ok((sent["submitted"] != true).then(|| {
+                sent["reason"]
+                    .as_str()
+                    .unwrap_or("The manager did not take the prompt")
+                    .to_owned()
+            }))
+        })();
+        result.unwrap_or_else(|error| Some(format!("{error:#}")))
+    }
+
+    /// Waits for a manager it just launched to take input, then sends its
+    /// brief once. Its conversation key, and whether it took the brief or
+    /// why not; the team follows the agent the pane shows.
+    fn brief_manager(
+        &mut self,
+        receipt: &crate::host::LaunchReceipt,
+        started: &str,
+        project: &str,
+        members: &[String],
+        task: Option<&str>,
+    ) -> (String, std::result::Result<(), String>) {
+        let location = receipt.location();
+        let pane = location
+            .target
+            .rsplit_once('.')
+            .map(|(_, pane)| pane.to_owned())
+            .unwrap_or_default();
+        let deadline = Instant::now() + BRIEF_TIMEOUT;
+        let mut key = started.to_owned();
+        let mut reason = String::from("The manager did not start in time; no brief was sent");
+        loop {
+            let found = self
+                .call("list_agents", json!({}))
+                .ok()
+                .and_then(|listing| {
+                    listing["agents"]
+                        .as_array()?
+                        .iter()
+                        .find(|agent| {
+                            agent["pane"] == pane.as_str()
+                                && agent["server_key"] == location.server.as_str()
+                        })
+                        .cloned()
+                });
+            if let Some(agent) = found {
+                let conversation = agent["conversation_key"].as_str().unwrap_or_default();
+                if !conversation.is_empty() && conversation != key {
+                    let pair = [(key.clone(), conversation.to_owned())];
+                    if crate::teams::update(|teams| Ok(teams.rename(&pair))).is_ok() {
+                        key = conversation.to_owned();
+                    }
+                }
+                let ready = agent["session_id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
+                    && agent["id"].as_str().is_some_and(|id| {
+                        self.call(
+                            "read_agent",
+                            json!({"id": id, "lines": 1, "check_input": true}),
+                        )
+                        .is_ok_and(|status| {
+                            if status["input_ready"] != true {
+                                reason = format!(
+                                    "The manager is not taking input ({}); no brief was sent",
+                                    status["input_blocked_reason"]
+                                        .as_str()
+                                        .unwrap_or("starting")
+                                );
+                            }
+                            status["input_ready"] == true
+                        })
+                    });
+                if ready {
+                    let brief = self
+                        .listed(members)
+                        .map(|listed| crate::teams::brief(project, &listed, task));
+                    let told = brief
+                        .map_err(|error| format!("{error:#}"))
+                        .and_then(|brief| self.tell_manager(&key, &brief).map_or(Ok(()), Err));
+                    if told.is_ok() {
+                        let _ = crate::teams::update(|teams| {
+                            teams.mark_briefed(&key);
+                            Ok(())
+                        });
+                    }
+                    return (key, told);
+                }
+            }
+            if Instant::now() >= deadline {
+                return (key, Err(reason));
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// A manager's team as `muxscope agent team` shows it.
+    fn team(&mut self, manager: &str) -> Result<Value> {
+        let teams = crate::teams::current();
+        ensure!(teams.is_manager(manager), "That agent manages no team");
+        let members = teams.members(manager).to_vec();
+        let live = self.call("list_agents", json!({}))?;
+        let history = self.call("list_history", json!({"limit": 2000}))?;
+        let find = |key: &str| {
+            live["agents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|agent| agent["conversation_key"] == key)
+                .or_else(|| {
+                    history["entries"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|entry| entry["conversation_key"] == key)
+                })
+                .cloned()
+                .unwrap_or_else(|| json!({"conversation_key": key, "state": "unknown"}))
+        };
+        Ok(json!({
+            "manager": find(manager),
+            "members": members.iter().map(|key| find(key)).collect::<Vec<_>>(),
+        }))
+    }
+
+    /// Puts `members` under `manager`, making it a manager if it is not one,
+    /// and tells it unless it asked itself.
+    fn assign(&mut self, manager: &str, members: &[String], caller: Option<&str>) -> Result<Value> {
+        ensure!(!members.is_empty(), "Name at least one agent to manage");
+        ensure!(
+            !members.iter().any(|member| member == manager),
+            "An agent cannot manage itself"
+        );
+        let mut everyone = vec![manager.to_owned()];
+        everyone.extend(members.iter().cloned());
+        self.check_team_call(&everyone)?;
+        let listed = self.listed(&everyone)?;
+        let change = crate::teams::update(|teams| teams.assign(manager, members))?;
+        let joined: Vec<crate::teams::Listed> = listed
+            .into_iter()
+            .skip(1)
+            .filter(|member| change.joined.iter().any(|(key, _)| *key == member.key))
+            .collect();
+        let mut result = json!({
+            "manager": manager,
+            "members": joined.iter().map(|member| &member.key).collect::<Vec<_>>(),
+            "notified": false,
+        });
+        if caller == Some(manager) || joined.is_empty() {
+            return Ok(result);
+        }
+        // A manager that never took its brief gets it now, with its whole team.
+        let text = if change.briefed {
+            crate::teams::notice(&joined, &[])?
+        } else {
+            let team = crate::teams::current().members(manager).to_vec();
+            let project = self.known(&[manager.to_owned()]).remove(0).project;
+            crate::teams::brief(&project, &self.known(&team), None)
+        };
+        match self.tell_manager(manager, &text) {
+            None => {
+                result["notified"] = json!(true);
+                if !change.briefed {
+                    let _ = crate::teams::update(|teams| {
+                        teams.mark_briefed(manager);
+                        Ok(())
+                    });
+                }
+            }
+            Some(reason) => result["notice_error"] = json!(reason),
+        }
+        Ok(result)
+    }
+
+    /// Takes agents out of their teams and dismisses managers among them,
+    /// telling each manager that did not ask itself.
+    fn release(&mut self, keys: &[String], caller: Option<&str>) -> Result<Value> {
+        ensure!(!keys.is_empty(), "Name at least one agent");
+        ensure!(
+            keys.len() <= MAX_TEAM_CALL,
+            "At most {MAX_TEAM_CALL} agents at once"
+        );
+        let change = crate::teams::update(|teams| Ok(teams.release(keys)))?;
+        let mut result = json!({
+            "released": change.left.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+            "dismissed": change.dismissed,
+            "notified": false,
+        });
+        let mut managers: Vec<&str> = change
+            .left
+            .iter()
+            .map(|(_, manager)| manager.as_str())
+            .filter(|manager| !change.dismissed.iter().any(|gone| gone == manager))
+            .filter(|manager| caller != Some(*manager))
+            .collect();
+        managers.dedup();
+        let mut errors = Vec::new();
+        let mut told = false;
+        for manager in managers {
+            let left: Vec<String> = change
+                .left
+                .iter()
+                .filter(|(_, of)| of == manager)
+                .map(|(key, _)| key.clone())
+                .collect();
+            let left = self.known(&left);
+            match self.tell_manager(manager, &crate::teams::notice(&[], &left)?) {
+                None => told = true,
+                Some(reason) => errors.push(reason),
+            }
+        }
+        result["notified"] = json!(told && errors.is_empty());
+        if !errors.is_empty() {
+            result["notice_error"] = json!(errors.join("; "));
+        }
+        Ok(result)
     }
 
     /// The history's current record of `listed`'s exact process and
@@ -2252,6 +2649,7 @@ impl Control {
                     described["sessions"] = json!([]);
                     agents.push(described);
                 }
+                place_in_teams(&mut agents);
                 Ok(json!({"agents":agents}))
             }
             "read_agent" => {
@@ -2629,6 +3027,31 @@ impl Control {
                     profile.validate()?;
                 }
                 let named = name_arguments(provider, args.name.as_deref())?;
+                if args.manager {
+                    ensure!(
+                        args.placement != Placement::Terminal,
+                        "A manager starts in its project's Agents tab, not a terminal window"
+                    );
+                    ensure!(
+                        args.task.as_ref().is_none_or(|task| task.len() <= MAX_TASK
+                            && !task
+                                .chars()
+                                .any(|c| c.is_control() && c != '\n' && c != '\t')),
+                        "A manager's request is at most {MAX_TASK} bytes of text"
+                    );
+                    self.check_team_call(&args.members)?;
+                    self.listed(&args.members)?;
+                    // Refuses the members a team cannot take before anything starts.
+                    crate::teams::current()
+                        .as_ref()
+                        .clone()
+                        .assign("\0new manager", &args.members)?;
+                } else {
+                    ensure!(
+                        args.members.is_empty() && args.task.is_none(),
+                        "Only a manager takes members and a request"
+                    );
+                }
                 let cwd = Path::new(&args.cwd);
                 ensure!(
                     cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
@@ -2670,17 +3093,57 @@ impl Control {
                     hosts.launch_agent(provider, &args.cwd, destination, &named)?
                 };
                 // The canvas's line to its launcher is not worth failing a launch.
-                if let Some(launcher) = launcher {
+                if let Some(launcher) = &launcher {
                     let origin = crate::launch::Origin {
-                        agent: Some(launcher),
+                        agent: Some(launcher.clone()),
                         schedule: None,
                     };
                     let _ = crate::launch::record_origin(&*self.host, &receipt, &origin);
                 }
-                let target = receipt.target;
+                // The agent is the pane's process until discovery says otherwise.
+                let started = self.host.master_receipt(&receipt.location()).map(|root| {
+                    process_key(
+                        muxscope_ui_common::process::boot_id(),
+                        provider.as_str(),
+                        root.pane_pid,
+                        &root.pane_start,
+                    )
+                });
+                let mut briefing = None;
+                if args.manager {
+                    let key = started.as_ref().map_err(|error| {
+                        anyhow::anyhow!(
+                            "The manager started in {}, but its process is unknown, so it has no team; inspect it before trying again: {error:#}",
+                            receipt.target
+                        )
+                    })?;
+                    crate::teams::update(|teams| teams.assign(key, &args.members)).map_err(
+                        |error| {
+                            anyhow::anyhow!(
+                                "The manager started in {}, but its team was not saved; inspect it before trying again: {error:#}",
+                                receipt.target
+                            )
+                        },
+                    )?;
+                    briefing = Some(self.brief_manager(
+                        &receipt,
+                        key,
+                        &args.project,
+                        &args.members,
+                        args.task.as_deref(),
+                    ));
+                } else if let (Some(launcher), Ok(key)) = (&launcher, &started)
+                    && crate::teams::current().is_manager(launcher)
+                {
+                    // An agent its manager starts joins the team; not worth failing the launch.
+                    let _ = crate::teams::update(|teams| {
+                        teams.assign(launcher, std::slice::from_ref(key))
+                    });
+                }
+                let target = receipt.target.clone();
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
                 let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
-                Ok(json!({
+                let mut receipt = json!({
                     "target":target,
                     "tmux_session_id":session,
                     "window":window,
@@ -2691,7 +3154,19 @@ impl Control {
                     "server_key":receipt.server_key,
                     "placement":"managed",
                     "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
-                }))
+                });
+                if let Some((conversation, briefed)) = briefing {
+                    receipt["manager"] = json!(true);
+                    receipt["conversation_key"] = json!(conversation);
+                    match briefed {
+                        Ok(()) => receipt["briefed"] = json!(true),
+                        Err(reason) => {
+                            receipt["briefed"] = json!(false);
+                            receipt["brief_error"] = json!(reason);
+                        }
+                    }
+                }
+                Ok(receipt)
             }
             "bind_session_profile" => {
                 let args: BindSessionProfile = serde_json::from_value(arguments)?;
@@ -2772,7 +3247,48 @@ impl Control {
                     self.archives.insert(id, entry);
                     entries.push(value);
                 }
+                let teams = crate::teams::current();
+                for value in &mut entries {
+                    place(&teams, value);
+                }
                 Ok(json!({"entries":entries}))
+            }
+            "teams" => {
+                empty(&arguments)?;
+                // Listing first names each new conversation in its team.
+                self.call("list_agents", json!({}))?;
+                let teams = crate::teams::current();
+                Ok(
+                    json!({"teams": teams.managers.iter().map(|(manager, team)| {
+                    json!({"manager": manager, "members": team.members})
+                }).collect::<Vec<_>>()}),
+                )
+            }
+            "team" => {
+                let args: TeamOf = serde_json::from_value(arguments)?;
+                let manager = match args.manager {
+                    Some(key) => key,
+                    None => self
+                        .launcher()
+                        .context("Name a manager; the caller is not an agent")?,
+                };
+                self.team(&manager)
+            }
+            "assign_agents" => {
+                let args: Assign = serde_json::from_value(arguments)?;
+                let caller = self.launcher();
+                let manager = match args.manager {
+                    Some(key) => key,
+                    None => caller
+                        .clone()
+                        .context("Name a manager; the caller is not an agent")?,
+                };
+                self.assign(&manager, &args.members, caller.as_deref())
+            }
+            "release_agents" => {
+                let args: Release = serde_json::from_value(arguments)?;
+                let caller = self.launcher();
+                self.release(&args.agents, caller.as_deref())
             }
             "resume_agent" => {
                 let args: Id = serde_json::from_value(arguments)?;

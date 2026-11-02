@@ -193,6 +193,10 @@ export interface Topic {
 	state: TopicState;
 	group?: string;
 	master: boolean;
+	/** The agent manages a team: the chats whose `managed_by` names it. */
+	manager: boolean;
+	/** The chat of the manager whose team this agent is in. */
+	managed_by?: string;
 	/** The newest message read on any device. */
 	read: string;
 	created_ms: number;
