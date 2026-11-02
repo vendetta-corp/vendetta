@@ -8,7 +8,6 @@ mod config;
 mod control_server;
 mod deletion;
 mod dialog;
-mod global_keys;
 mod graphics;
 mod harnesses;
 mod history;
@@ -114,11 +113,6 @@ enum Action {
     LastAgent,
     /// Open this project's Agents on this exact client.
     AgentsFocus,
-    /// Print the bindings a terminal or multiplexer needs for the global keys.
-    Keys {
-        /// `tmux`, `kitty`, or any host with a `muxscope-host-NAME keys`.
-        host: String,
-    },
     /// Open the live agent in an exact tmux pane, such as %12, on the client.
     AgentFocus {
         /// The agent's exact tmux pane, such as %12.
@@ -290,9 +284,6 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Notify { command }) = cli.command {
         return notifications::command(cli.config, command);
-    }
-    if let Some(Action::Keys { host }) = &cli.command {
-        return global_keys::command(host, cli.config.as_deref());
     }
     // Outside tmux, the worker's own tmux socket, whether or not it runs.
     let socket = cli.socket.clone().or_else(|| {

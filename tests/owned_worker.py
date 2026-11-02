@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import socket as sockets
 import subprocess
 import time
@@ -39,9 +40,22 @@ def tmux_table(socket):
     return f'[plugins.host-tmux]\nsocket = {json.dumps(str(socket))}\n'
 
 
-def serves_tmux(config):
-    table = tomllib.loads(Path(config).read_text()).get('plugins', {}).get('host-tmux')
+def tmux_bindings(env, config=None):
+    """The tmux bindings the owned worker's host wrote and its server loaded,
+    run with `config` instead when given."""
+    text = (Path(env['XDG_STATE_HOME']) / 'muxscope/tmux/muxscope.conf').read_text()
+    if config is not None:
+        text = re.sub(r'"--config" "[^"]*"', f'"--config" "{config}"', text)
+    return text
+
+
+def serves(config, name):
+    table = tomllib.loads(Path(config).read_text()).get('plugins', {}).get(name)
     return table is not None and table.get('enabled', True)
+
+
+def serves_tmux(config):
+    return serves(config, 'host-tmux')
 
 
 def wait_for_host(env, process, log, kind='tmux'):
@@ -73,6 +87,11 @@ def tmux_host(binary, socket, env, directory):
 
 @contextlib.contextmanager
 def worker(binary, socket, config, env, log):
+    if serves(config, 'host-kitty'):
+        # The Kitty host includes its shortcuts from kitty.conf.
+        real = (Path.home() / '.config').resolve()
+        assert env.get('XDG_CONFIG_HOME') and Path(env['XDG_CONFIG_HOME']).resolve() != real \
+            and 'KITTY_CONFIG_DIRECTORY' not in env, 'Isolate XDG_CONFIG_HOME before running the Kitty host'
     notify = [str(binary), '--socket', str(socket), '--config', str(config), 'notify']
     with open(log, 'ab') as output:
         process = subprocess.Popen([*notify, 'run'], env=env, stdout=output, stderr=output)

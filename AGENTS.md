@@ -15,10 +15,10 @@ messaging is explicitly configured.
 - `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
 - `src/overview.rs` and `src/overview_ui.rs`: the worker's `overview` snapshot every client renders, and the chooser's overview screen (`w`, or `--overview` from tmux's Alt+w): the canvas with a side panel of what needs the owner, comes up, and ended, or that list alone when compact.
 - `src/canvas.rs` and `src/canvas_ui.rs`: the worker's `canvas` layout, and the chooser's board: frames, windows with their panes' live terminals, launch lines, zoom, minimap, selection by direction, and moves.
-- `crates/host`: `muxscope-host`, what a terminal or multiplexer provides, in neutral terms: the pane model, `Backend`, viewports, the global key table (`keys.rs`), and the socket protocol a host serves (`rpc.rs`).
+- `crates/host`: `muxscope-host`, what a terminal or multiplexer provides, in neutral terms: the pane model, `Backend`, viewports, a host's `keys` table and `Applied`, which keeps a host's bindings file in step with the config (`keys.rs`), and the socket protocol a host serves (`rpc.rs`).
 - `src/host.rs`: `Hosts`, every host of this user behind `Backend`, routing by the kind in a server identity and showing a pane through whichever viewport can; the `Host` trait the core's launch rules run on. `Control` and schedule dispatch use only this. A launch with no place to follow goes to `[launch] host`.
-- `plugins/host-tmux`: the `muxscope-host-tmux` plugin, tmux as a host for the worker's tmux server (`[plugins.host-tmux] socket`), with `labels.rs`, its optional tab labels.
-- `plugins/host-kitty`: the `muxscope-host-kitty` plugin, Kitty as a host over its remote control: `tree.rs` maps Kitty windows to panes, `discover.rs` finds running Kitties, `labels.rs` titles tabs, and `kitten.py` runs inside Kitty to route the global keys, open the chooser's panel, and type guarded input.
+- `plugins/host-tmux`: the `muxscope-host-tmux` plugin, tmux as a host for the worker's tmux server (`[plugins.host-tmux] socket`): it binds `[plugins.host-tmux.keys]` in that server, and `labels.rs` is its optional tab labels.
+- `plugins/host-kitty`: the `muxscope-host-kitty` plugin, Kitty as a host over its remote control: `tree.rs` maps Kitty windows to panes, `discover.rs` finds running Kitties, `labels.rs` titles tabs, `shortcuts.rs` keeps `[plugins.host-kitty.keys]` included from kitty.conf and reloaded, and `kitten.py` runs inside Kitty to route the global keys, open the chooser's panel, and type guarded input.
 - `docs/terminals.md`: the tmux, Kitty, and combined setups.
 - `src/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `crates/tmux`: the `muxscope-tmux` crate, the tmux host: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
@@ -68,7 +68,12 @@ messaging is explicitly configured.
   viewports nest from process ancestry, never from environment variables, which panes
   inherit stale. The outermost local terminal with a plugin handles a global key,
   forwarding only to a connection to another machine or an open chooser; a popup never
-  switches tabs to open. Kitty encodes Alt+Shift+letter as CSI u even
+  switches tabs to open. Each host binds Muxscope's keys from its own `keys` table and
+  binds them again when the table changes, with no restart: its file lives in the state
+  directory, tmux's sourced into its server (again after the server restarts), Kitty's
+  included from kitty.conf and reloaded by each running Kitty. A table that does not
+  parse leaves the keys as they were. Tests that run the Kitty host isolate
+  `XDG_CONFIG_HOME`, so kitty.conf is theirs. Kitty encodes Alt+Shift+letter as CSI u even
   for a program that never asked; forward it as ESC and the capital. Kitty's `foreground_processes` is empty for a tmux client (its
   parser splits on the space in `tmux: client`), so its kitten reads the foreground
   group itself. A host restarting must not read as agents moving or ending.
@@ -405,6 +410,8 @@ native question that the MCP client reads and answers, using an isolated model
 configuration and synthetic loopback model traffic.
 Host changes also run `python3 tests/no_tmux.py`, a worker on a machine with no tmux,
 whose folder for its socket has never existed.
+Shortcut changes also run `python3 tests/tmux_keys.py`, which checks the tmux host binds
+its keys table on an owned server, again after the table changes or the server restarts.
 Host, viewport, global key, or chooser changes also run `python3 tests/kitty_host.py`,
 which runs Kitty alone and with tmux on an owned `--start-as=hidden` Kitty, with no window
 and no focus change. It needs a Wayland or X11 display, not a lit monitor.
@@ -431,8 +438,8 @@ Keyboard protocol or terminal setup changes also run `python3 tests/kitty_input.
 --to unix:/path/to/kitty.sock`, adding `--socket` for the live tmux server. This
 uses Kitty's configured mappings and key encoder in an owned background tab,
 including Num Lock/Caps Lock arrows and Alt+Shift+S. Give it an owned hidden Kitty
-loading only `integrations/kitty.conf`: with `muxscope keys kitty` loaded, Kitty takes those
-keys itself and opens panels. Injecting encoded bytes alone does not verify the
+loading only `integrations/kitty.conf`, launched with `TMUX` and `KITTY_*` unset: with
+the Kitty host's file loaded, Kitty takes those keys itself and opens panels. Injecting encoded bytes alone does not verify the
 terminal's key handling.
 Kitty HUD changes also run `python3 tests/tmux_hud_kitty.py`.
 Hyprland HUD changes also run `python3 tests/hyprland_panels.py` in a Hyprland

@@ -109,7 +109,8 @@ impl Kitty {
         self.kitten.to_str().context("Non-UTF8 kitten path")
     }
 
-    fn instances(&self) -> Vec<Instance> {
+    /// Every running Kitty this host serves.
+    pub fn instances(&self) -> Vec<Instance> {
         let mut known = self
             .instances
             .lock()

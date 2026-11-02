@@ -24,14 +24,24 @@ native channels; see [Without a host](chooser.md#without-a-host).
 | Alt+Shift+D | Previous agent |
 | Alt+A | This project's Agents |
 
-`muxscope keys tmux` and `muxscope keys kitty` print the bindings. Change a key in one
-place, then regenerate:
+Each host binds them in its terminal from its own `keys` table, and binds them again
+whenever you change it, with no restart:
 
 ```toml
-[global_keys]
+[plugins.host-tmux.keys]
 chooser = "alt+s"
+history = "alt+d"
+overview = "alt+w"
+master = "alt+shift+a"
+previous = "alt+shift+d"
 agents = ""         # empty leaves it unbound
+
+[plugins.host-kitty.keys]
+chooser = "alt+s"   # and the same actions
 ```
+
+Use the same key for an action in both if you run tmux inside Kitty or over SSH from it:
+Kitty passes a key it does not handle to the tmux in front of it.
 
 ## tmux
 
@@ -43,20 +53,14 @@ agents = ""         # empty leaves it unbound
 # tab_label_width = 42                # longest title in a label, in columns
 ```
 
-```sh
-muxscope keys tmux > ~/.config/tmux/muxscope.conf
-muxscope notify stop; muxscope notify start
-```
+Restart the worker with `muxscope notify stop; muxscope notify start`. The worker runs
+`muxscope-host-tmux`, so tmux works while the worker runs. Without the table, or with
+`enabled = false`, Muxscope sees no tmux. It uses one tmux server, the one in `socket`.
 
-```tmux
-# ~/.tmux.conf
-source-file ~/.config/tmux/muxscope.conf
-```
-
-Reload tmux. The worker runs `muxscope-host-tmux`, so tmux works while the worker runs.
-Without the table, or with `enabled = false`, Muxscope sees no tmux. It uses one tmux
-server, the one in `socket`. See
-[tmux setup](install.md#tmux-setup) for recommended terminal settings.
+The host writes the bindings to `~/.local/state/muxscope/tmux/muxscope.conf` and has the
+server read it, again whenever the keys change or the server restarts; your `tmux.conf`
+needs nothing. Leave Muxscope's keys out of it, or a reload of it brings back old ones.
+See [tmux setup](install.md#tmux-setup) for recommended terminal settings.
 
 With `tab_labels`, a window holding agents is titled after them, with their provider and
 state icons. Show the label in your theme's window format, as
@@ -77,19 +81,11 @@ host = "kitty"          # where agents go when nothing says otherwise
 # sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux; required on macOS
 ```
 
-```sh
-muxscope keys kitty > ~/.config/kitty/muxscope.conf
-muxscope notify stop; muxscope notify start
-```
-
-```kitty
-# ~/.config/kitty/kitty.conf
-include muxscope.conf
-```
-
-Restart Kitty. The generated file sets `allow_remote_control socket-only`. The plugin also
-needs a socket: uncomment its `listen_on` line unless your `kitty.conf` sets one. Include the
-file last, so its keys replace any earlier mapping of them.
+Restart the worker. The host writes the bindings to
+`~/.local/state/muxscope/kitty/muxscope.conf`, adds a line including it at the end of
+`kitty.conf` if none does, and has every running Kitty reload its config whenever the keys
+change. The file sets `allow_remote_control socket-only`. The plugin also needs a socket:
+set `listen_on` in `kitty.conf` unless it does, and restart Kitty once.
 
 A project is a Kitty session, and its agents share an Agents tab in it. To show only the
 current project's tabs:

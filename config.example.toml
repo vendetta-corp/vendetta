@@ -42,8 +42,15 @@ keep_finished = 20
 # agent command is appended and {cwd} becomes its directory.
 # terminal = ["kitty", "--detach", "--directory", "{cwd}"]
 
-# [global_keys]
-# The shortcuts `muxscope keys tmux` and `muxscope keys kitty` bind. Empty leaves one unbound.
+[plugins.host-tmux]
+# tmux as a terminal host, run by the `muxscope notify start` worker. Remove this table
+# or set enabled = false to run without tmux. See docs/terminals.md.
+# socket = "/tmp/tmux-1000/default" # the tmux server; default: tmux's own
+# tab_labels = false   # title tmux windows after the agents in them (integrations/tmux-tabs.conf)
+# tab_label_width = 42 # longest title in a label, in columns, 8–200
+# [plugins.host-tmux.keys]
+# Muxscope's shortcuts, bound in tmux and bound again when you change them. Empty
+# leaves one unbound.
 # chooser = "alt+s"
 # history = "alt+d"
 # overview = "alt+w"
@@ -51,18 +58,14 @@ keep_finished = 20
 # previous = "alt+shift+d"
 # agents = "alt+a"
 
-[plugins.host-tmux]
-# tmux as a terminal host, run by the `muxscope notify start` worker. Remove this table
-# or set enabled = false to run without tmux. See docs/terminals.md.
-# socket = "/tmp/tmux-1000/default" # the tmux server; default: tmux's own
-# tab_labels = false   # title tmux windows after the agents in them (integrations/tmux-tabs.conf)
-# tab_label_width = 42 # longest title in a label, in columns, 8–200
-
 # [plugins.host-kitty]
 # Kitty as a terminal host. See docs/terminals.md.
 # tab_labels = false   # title tabs after the agents in them
 # popup = "auto"       # the chooser as a floating "panel", or an "overlay"
 # sockets = []         # Kitty's sockets; empty finds them on Linux
+# [plugins.host-kitty.keys]
+# The same actions as [plugins.host-tmux.keys], mapped in Kitty.
+# chooser = "alt+s"
 
 [harnesses]
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,

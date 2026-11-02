@@ -1,8 +1,16 @@
-//! The shortcuts that work anywhere: one table that each terminal and
-//! multiplexer turns into its own bindings.
+//! The shortcuts that work anywhere. Each host has its own `keys` table, turns it
+//! into its terminal's bindings, and keeps them applied: [`Applied`] renders the
+//! bindings again when the config changes and has the terminal load them.
+use anyhow::{Context, Result};
 use serde::Deserialize;
+use std::{
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
-/// Each action's key, as `alt+s` or `alt+shift+a`.
+/// A host's `keys` table: each action's key, as `alt+s` or `alt+shift+a`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GlobalKeys {
@@ -49,6 +57,88 @@ impl GlobalKeys {
     }
 }
 
+/// When and what a config file last was, so a change is noticed; `None` when it
+/// does not exist.
+type Stamp = Option<(SystemTime, u64, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len(), metadata.ino()))
+}
+
+/// A host's bindings file, kept as the config says: rendered again when the
+/// config file changes, and loaded into the terminal until it has them.
+pub struct Applied {
+    path: PathBuf,
+    config: PathBuf,
+    checked: Option<Stamp>,
+    /// The bindings the config asks for.
+    wanted: Option<String>,
+    /// What the terminal was last given; first, what the file already held,
+    /// which a terminal that includes the file has read.
+    loaded: Option<String>,
+}
+
+impl Applied {
+    /// The bindings at `path`, from the config at `config`.
+    pub fn new(path: PathBuf, config: PathBuf) -> Self {
+        let loaded = fs::read_to_string(&path).ok();
+        Self {
+            path,
+            config,
+            checked: None,
+            wanted: None,
+            loaded,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Render the bindings if the config changed since the last call, and load
+    /// them if the terminal does not have them yet, or always with `again`, as
+    /// after the terminal restarted. `load` gets what the terminal had before,
+    /// to undo bindings that are gone. A config that does not render leaves the
+    /// bindings as they were; a load that fails is tried again on the next call.
+    pub fn refresh(
+        &mut self,
+        again: bool,
+        render: impl FnOnce() -> Result<String>,
+        load: impl FnOnce(Option<&str>, &str) -> Result<()>,
+    ) -> Result<()> {
+        let now = stamp(&self.config);
+        if self.checked != Some(now) {
+            self.checked = Some(now);
+            let text = render()?;
+            if self.wanted.as_ref() != Some(&text) {
+                if self.loaded.as_ref() != Some(&text) {
+                    write(&self.path, &text)?;
+                }
+                self.wanted = Some(text);
+            }
+        }
+        let Some(wanted) = &self.wanted else {
+            return Ok(());
+        };
+        if !again && self.loaded.as_ref() == Some(wanted) {
+            return Ok(());
+        }
+        load(self.loaded.as_deref(), wanted)?;
+        self.loaded = Some(wanted.clone());
+        Ok(())
+    }
+}
+
+/// Replace `path` with `text` in one step.
+fn write(path: &Path, text: &str) -> Result<()> {
+    let directory = path.parent().context("Bindings need a directory")?;
+    fs::create_dir_all(directory)?;
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, text)?;
+    fs::rename(&temporary, path).with_context(|| format!("Write {}", path.display()))
+}
+
 /// `alt+shift+a` as tmux writes it: `M-A`. `None` when tmux has no such key.
 pub fn tmux_key(key: &str) -> Option<String> {
     let mut parts: Vec<&str> = key.split('+').collect();
@@ -86,6 +176,84 @@ pub fn tmux_key(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn bindings_already_in_the_file_load_only_when_asked_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let (config, path) = (directory.path().join("c"), directory.path().join("k"));
+        fs::write(&config, "alt+s").unwrap();
+        fs::write(&path, "alt+s").unwrap();
+        let mut applied = Applied::new(path, config.clone());
+        let render = || Ok(fs::read_to_string(&config)?);
+        applied
+            .refresh(false, render, |_, _| panic!("loaded what the terminal has"))
+            .unwrap();
+        let mut loads = 0;
+        applied
+            .refresh(true, render, |_, _| {
+                loads += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(loads, 1);
+    }
+
+    #[test]
+    fn bindings_follow_the_config_and_load_only_when_they_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join("config.toml");
+        let path = directory.path().join("terminal/keys.conf");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "before").unwrap();
+        fs::write(&config, "alt+s").unwrap();
+        let loads = RefCell::new(Vec::new());
+        let mut applied = Applied::new(path.clone(), config.clone());
+        let render = || Ok(fs::read_to_string(&config)?);
+        let load = |previous: Option<&str>, text: &str| {
+            loads
+                .borrow_mut()
+                .push((previous.map(str::to_owned), text.to_owned()));
+            Ok(())
+        };
+        applied.refresh(false, render, load).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "alt+s");
+        // Nothing changed: nothing renders or loads.
+        applied
+            .refresh(false, || panic!("rendered unchanged"), load)
+            .unwrap();
+        // The terminal restarted: the same bindings load again.
+        applied.refresh(true, render, load).unwrap();
+        // A config that does not render keeps the bindings.
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(&config, "alt+x!").unwrap();
+        assert!(
+            applied
+                .refresh(false, || anyhow::bail!("bad key"), load)
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "alt+s");
+        fs::write(&config, "alt+x").unwrap();
+        applied.refresh(false, render, load).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "alt+x");
+        // A load that fails is tried again, with nothing changed.
+        fs::write(&config, "alt+yy").unwrap();
+        assert!(
+            applied
+                .refresh(false, render, |_, _| anyhow::bail!("tmux is busy"))
+                .is_err()
+        );
+        applied.refresh(false, render, load).unwrap();
+        assert_eq!(
+            *loads.borrow(),
+            [
+                (Some("before".into()), "alt+s".into()),
+                (Some("alt+s".into()), "alt+s".into()),
+                (Some("alt+s".into()), "alt+x".into()),
+                (Some("alt+x".into()), "alt+yy".into()),
+            ]
+        );
+    }
 
     #[test]
     fn keys_read_as_tmux_writes_them() {

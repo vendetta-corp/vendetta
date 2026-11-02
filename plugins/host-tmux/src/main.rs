@@ -1,12 +1,13 @@
 //! tmux as a Muxscope host, supervised by the notification worker: serves the
-//! host protocol for the worker's tmux server until the worker goes away, and
-//! with `tab_labels` titles tmux windows after their agents. `keys` prints the
-//! bindings for Muxscope's shortcuts.
+//! host protocol for the worker's tmux server until the worker goes away, keeps
+//! Muxscope's shortcuts bound there from its `keys` table, and with `tab_labels`
+//! titles tmux windows after their agents.
 mod labels;
 
-use anyhow::{Context, Result, ensure};
-use clap::{Parser, Subcommand};
-use muxscope_host::keys::{GlobalKeys, tmux_key};
+use anyhow::{Context, Result, bail, ensure};
+use clap::Parser;
+use muxscope_host::keys::{Applied, GlobalKeys, tmux_key};
+use muxscope_protocol::Heartbeat;
 use muxscope_tmux::Tmux;
 use muxscope_ui_common::{
     icons::{IconSet, Icons},
@@ -14,11 +15,15 @@ use muxscope_ui_common::{
 };
 use serde::Deserialize;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
+
+/// How often the config and the tmux server are checked for the shortcuts.
+const SHORTCUTS: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
 #[command(
@@ -30,14 +35,6 @@ struct Cli {
     /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
     #[arg(long)]
     config: Option<PathBuf>,
-    #[command(subcommand)]
-    command: Option<Command>,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Print the tmux.conf lines for Muxscope's shortcuts.
-    Keys,
 }
 
 /// `[plugins.host-tmux]`.
@@ -56,6 +53,8 @@ struct Settings {
     tab_labels: bool,
     /// The longest title in a label, in columns.
     tab_label_width: u16,
+    /// Muxscope's shortcuts in tmux.
+    keys: GlobalKeys,
 }
 
 impl Default for Settings {
@@ -66,6 +65,7 @@ impl Default for Settings {
             _socket: None,
             tab_labels: false,
             tab_label_width: 42,
+            keys: GlobalKeys::default(),
         }
     }
 }
@@ -74,7 +74,6 @@ impl Default for Settings {
 #[serde(default)]
 struct Config {
     icons: Option<Icons>,
-    global_keys: GlobalKeys,
     plugins: Plugins,
 }
 
@@ -97,10 +96,6 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let config: Config = load_config(cli.config.as_deref())?;
-    if let Some(Command::Keys) = cli.command {
-        print!("{}", keys(&config.global_keys, cli.config.as_deref())?);
-        return Ok(());
-    }
     let settings = config.plugins.tmux;
     ensure!(
         (8..=200).contains(&settings.tab_label_width),
@@ -114,6 +109,10 @@ fn run() -> Result<()> {
     let tmux = Tmux::new(Some(socket.clone()))?;
     let path = muxscope_host::rpc::serve(Arc::new(tmux))?;
     client.call("report_health", serde_json::json!({"state": "running"}))?;
+    let shortcuts = Shortcuts::new(Tmux::new(Some(socket.clone()))?, cli.config)?;
+    std::thread::Builder::new()
+        .name("shortcuts".into())
+        .spawn(move || shortcuts.run())?;
     let result = if settings.tab_labels {
         let icons = IconSet::detect(config.icons.unwrap_or(Icons::Auto));
         labels::run(
@@ -131,19 +130,125 @@ fn run() -> Result<()> {
     result.context("Tab labels")
 }
 
-/// The tmux.conf lines for every global key.
-fn keys(table: &GlobalKeys, config: Option<&Path>) -> Result<String> {
-    let program = "\"$HOME/.local/bin/muxscope\"";
-    let settings = config
-        .map(|path| format!(" --config {}", path.display()))
-        .unwrap_or_default();
-    let target = format!("--socket #{{q:socket_path}} --client #{{q:client_name}}{settings}");
-    let mut lines = String::from("# Muxscope's shortcuts, from `muxscope keys tmux`.\n");
+/// The shortcuts of `[plugins.host-tmux.keys]`, kept bound in the server: in a
+/// file Muxscope writes, which the server reads again whenever the table
+/// changes and whenever the server restarts.
+struct Shortcuts {
+    tmux: Tmux,
+    explicit: Option<PathBuf>,
+    applied: Applied,
+    /// The `muxscope` the bindings run, with the config this plugin reads.
+    program: Vec<String>,
+}
+
+impl Shortcuts {
+    fn new(tmux: Tmux, explicit: Option<PathBuf>) -> Result<Self> {
+        let (config, named) = muxscope_protocol::config_path(explicit.clone());
+        let mut program = vec![
+            std::env::current_exe()?
+                .with_file_name("muxscope")
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        if named {
+            program.extend(["--config".to_owned(), config.to_string_lossy().into_owned()]);
+        }
+        let path = muxscope_protocol::state_directory().join("tmux/muxscope.conf");
+        Ok(Self {
+            tmux,
+            explicit,
+            applied: Applied::new(path, config),
+            program,
+        })
+    }
+
+    fn run(mut self) {
+        let heartbeat = Heartbeat::new("Shortcuts", Duration::from_secs(120));
+        let mut server = None;
+        let mut reported = String::new();
+        while !terminating() {
+            heartbeat.beat();
+            // A server that started again has only its own config.
+            let now = self.tmux.server_key().ok();
+            let again = now != server;
+            server = now;
+            let (tmux, path, explicit, program) = (
+                &self.tmux,
+                self.applied.path().to_owned(),
+                &self.explicit,
+                &self.program,
+            );
+            let outcome = self.applied.refresh(
+                again,
+                || {
+                    let config: Config = load_config(explicit.as_deref())?;
+                    keys(&config.plugins.tmux.keys, program)
+                },
+                |previous, text| load(tmux, &path, previous, text),
+            );
+            let message = outcome
+                .err()
+                .map(|error| format!("{error:#}"))
+                .unwrap_or_default();
+            if !message.is_empty() && message != reported {
+                eprintln!("muxscope-host-tmux: shortcuts: {message}");
+            }
+            reported = message;
+            std::thread::sleep(SHORTCUTS);
+        }
+    }
+}
+
+/// The keys `text` binds in the root table.
+fn bound(text: &str) -> BTreeSet<&str> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("bind-key -n "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect()
+}
+
+/// Have the server read `text` at `path`, after unbinding what `previous` bound
+/// and `text` no longer does. A server that is not running reads it once it starts.
+fn load(tmux: &Tmux, path: &Path, previous: Option<&str>, text: &str) -> Result<()> {
+    if !tmux.server_running()? {
+        return Ok(());
+    }
+    let keeps = bound(text);
+    for key in bound(previous.unwrap_or_default()).difference(&keeps) {
+        let _ = tmux.call(&["unbind-key", "-n", key]);
+    }
+    let path = path.to_str().context("Non-UTF8 state directory")?;
+    tmux.call(&["source-file", path])?;
+    Ok(())
+}
+
+/// A word for tmux and the shell both, in double quotes.
+fn quoted(word: &str) -> Result<String> {
+    if word
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '"' | '\'' | '\\' | '$' | '`' | '#' | ';'))
+    {
+        bail!("Muxscope's shortcuts cannot name {word}");
+    }
+    Ok(format!("\"{word}\""))
+}
+
+/// The tmux lines for every key of `table`, each running `program`.
+fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
+    let program = program
+        .iter()
+        .map(|word| quoted(word))
+        .collect::<Result<Vec<_>>>()?
+        .join(" ");
+    let target = "--socket #{q:socket_path} --client #{q:client_name}";
+    let mut lines = String::from(
+        "# Muxscope's shortcuts, kept by muxscope-host-tmux from [plugins.host-tmux.keys].\n",
+    );
     for (action, key) in table.bindings() {
         let key = tmux_key(key).with_context(|| format!("tmux has no key {key}"))?;
         let popup = |title: &str, extra: &str| {
             format!(
-                "bind-key -n {key} run-shell -C 'display-popup -c #{{q:client_name}} -E -w 95% -h 95% -T \" {title} \" -- \"$HOME/.local/bin/muxscope\" {target}{extra}'\n",
+                "bind-key -n {key} run-shell -C 'display-popup -c #{{q:client_name}} -E -w 95% -h 95% -T \" {title} \" -- {program} {target}{extra}'\n",
             )
         };
         lines.push_str(&match action {
@@ -157,7 +262,7 @@ fn keys(table: &GlobalKeys, config: Option<&Path>) -> Result<String> {
                 format!("bind-key -n {key} run-shell -b '{program} {target} last-agent'\n")
             }
             "agents" => format!("bind-key -n {key} select-window -t :0\n"),
-            other => anyhow::bail!("Unknown action {other}"),
+            other => bail!("Unknown action {other}"),
         });
     }
     lines.push_str(concat!(
@@ -191,9 +296,55 @@ mod tests {
         assert!(toml::from_str::<Config>("[plugins.host-tmux]\ntab_label = true\n").is_err());
     }
 
+    fn program() -> Vec<String> {
+        vec!["/home/me/.local/bin/muxscope".into()]
+    }
+
+    #[test]
+    fn keys_belong_to_the_plugin_table() {
+        let config: Config =
+            toml::from_str("[plugins.host-tmux.keys]\nchooser = 'alt+x'\nagents = ''\n").unwrap();
+        assert_eq!(config.plugins.tmux.keys.chooser, "alt+x");
+        assert_eq!(config.plugins.tmux.keys.history, "alt+d");
+        assert!(toml::from_str::<Config>("[plugins.host-tmux.keys]\nchoser = 'alt+x'\n").is_err());
+    }
+
+    #[test]
+    fn a_key_no_longer_bound_is_found() {
+        let before = keys(&GlobalKeys::default(), &program()).unwrap();
+        let table = GlobalKeys {
+            chooser: "alt+x".into(),
+            agents: String::new(),
+            ..GlobalKeys::default()
+        };
+        let after = keys(&table, &program()).unwrap();
+        let gone: Vec<_> = bound(&before).difference(&bound(&after)).copied().collect();
+        assert_eq!(gone, ["M-a", "M-s"]);
+        assert!(bound(&after).contains("M-x"));
+    }
+
+    #[test]
+    fn paths_tmux_or_the_shell_would_read_are_refused() {
+        assert!(keys(&GlobalKeys::default(), &["/tmp/a#{b}/muxscope".into()]).is_err());
+        assert!(keys(&GlobalKeys::default(), &["/tmp/a'b/muxscope".into()]).is_err());
+        let spaced = keys(
+            &GlobalKeys::default(),
+            &[
+                "/tmp/a b/muxscope".into(),
+                "--config".into(),
+                "/tmp/c.toml".into(),
+            ],
+        )
+        .unwrap();
+        assert!(
+            spaced.contains("-- \"/tmp/a b/muxscope\" \"--config\" \"/tmp/c.toml\" --socket"),
+            "{spaced}"
+        );
+    }
+
     #[test]
     fn bindings_cover_every_action_from_the_table() {
-        let text = keys(&GlobalKeys::default(), None).unwrap();
+        let text = keys(&GlobalKeys::default(), &program()).unwrap();
         for binding in [
             "bind-key -n M-s run-shell -C 'display-popup",
             "bind-key -n M-d ",
@@ -217,7 +368,7 @@ mod tests {
             agents: String::new(),
             ..GlobalKeys::default()
         };
-        let text = keys(&table, None).unwrap();
+        let text = keys(&table, &program()).unwrap();
         assert!(text.contains("bind-key -n M-x run-shell -C"));
         assert!(!text.contains("bind-key -n M-s"));
         assert!(!text.contains("select-window -t :0"));
