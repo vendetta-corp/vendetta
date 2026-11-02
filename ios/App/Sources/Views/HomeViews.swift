@@ -216,34 +216,96 @@ struct StateIcon: View {
     }
 }
 
-/// Starts an agent in any project, including ones without agents right now.
+/// Starts an agent in any project, including ones without agents right now,
+/// or a manager: an agent with a team of others and the owner's request.
 struct NewAgentSheet: View {
+    enum Kind: String, CaseIterable, Identifiable {
+        case agent = "Agent", manager = "Manager"
+        var id: Self { self }
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var project: String?
+    /// Called once the agent is on its way.
+    var started: () -> Void
+    @State private var kind: Kind
+    /// A new manager's team, by chat.
+    @State private var team: [String]
+    /// What the owner asks a new manager to do.
+    @State private var request = ""
+    /// The project a new manager starts in, chosen before starting it.
+    @State private var chosen: String?
     @State private var query = ""
     @State private var provider = ""
     @State private var starting: String?
 
     static let providers = [("", "Default"), ("claude", "Claude"), ("codex", "Codex"), ("omp", "OMP"), ("opencode", "OpenCode")]
 
+    /// `manager` opens on Manager with `members` as its team.
+    init(project: String? = nil, manager: Bool = false, members: [String] = [], started: @escaping () -> Void = {}) {
+        self.project = project
+        self.started = started
+        _kind = State(initialValue: manager ? .manager : .agent)
+        _team = State(initialValue: members)
+    }
+
     var body: some View {
-        let live = Dictionary(grouping: model.state.tree(filter: "").sections, by: \.title).mapValues { $0.first?.topics.count ?? 0 }
+        let state = model.state
+        let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
+            .mapValues(\.count)
         let projects = model.projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        let managing = kind == .manager
         NavigationStack {
             List {
+                Section {
+                    Picker("Type", selection: $kind) {
+                        ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("new-agent-type")
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                } footer: {
+                    if managing {
+                        Text("A manager runs other agents in its project for you, with standing instructions like the Master's and your request.")
+                    }
+                }
                 Section {
                     Picker("Provider", selection: $provider) {
                         ForEach(Self.providers, id: \.0) { Text($0.1).tag($0.0) }
                     }
                 }
-                Section("Project") {
+                if managing {
+                    Section {
+                        TextField("What should it get done? Optional.", text: $request, axis: .vertical)
+                            .lineLimit(3...8)
+                            .accessibilityIdentifier("manager-request")
+                    } header: {
+                        Text("Request")
+                    }
+                    Section {
+                        if team.isEmpty {
+                            Text("No agents yet: it can start its own.").foregroundStyle(.secondary)
+                        }
+                        ForEach(team, id: \.self) { member($0) }
+                            .onDelete { team.remove(atOffsets: $0) }
+                    } header: {
+                        Text("Team · \(team.count)")
+                    }
+                }
+                Section {
                     if model.projects.isEmpty {
                         ProgressView().frame(maxWidth: .infinity)
                     }
                     ForEach(projects) { session in
                         Button {
-                            start(session)
+                            if managing {
+                                Haptics.select()
+                                chosen = session.name
+                            } else {
+                                start(session)
+                            }
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "folder.fill").foregroundStyle(.tint).frame(width: 28)
@@ -253,29 +315,77 @@ struct NewAgentSheet: View {
                                         .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                 }
                                 Spacer()
-                                if starting == session.name {
+                                if starting == session.name && !managing {
                                     ProgressView()
+                                } else if managing && chosen == session.name {
+                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
                                 } else if let count = live[session.name], count > 0 {
                                     Text("\(count) live").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }
                         .disabled(starting != nil)
-                        .accessibilityHint("Starts an agent in this project")
+                        .accessibilityAddTraits(managing && chosen == session.name ? .isSelected : [])
+                        .accessibilityHint(managing ? "Starts the manager in this project" : "Starts an agent in this project")
+                        .accessibilityIdentifier("new-agent-project-\(session.name)")
                     }
+                } header: {
+                    let named = model.projects.first { $0.name == chosen }?.name
+                    Text(managing ? "Project · \(named ?? "choose one")" : "Project")
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .searchable(text: $query, prompt: "Projects")
-            .navigationTitle("New Agent")
+            .navigationTitle(managing ? "New Manager" : "New Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                if managing {
+                    ToolbarItem(placement: .confirmationAction) {
+                        let session = model.projects.first { $0.name == chosen }
+                        Button {
+                            if let session { startManager(session) }
+                        } label: {
+                            if starting != nil { ProgressView() } else { Text("Start") }
+                        }
+                        .fontWeight(.semibold)
+                        .disabled(session == nil || starting != nil)
+                        .accessibilityLabel(session.map { "Start the manager in \($0.name)" } ?? "Start")
+                        .accessibilityIdentifier("start-manager")
+                    }
+                }
             }
             .task {
-                if let project { query = project }
+                // A manager starts where the first of its team runs, unless a project was named.
+                chosen = project ?? team.first.flatMap { model.state.topics[$0] }.map(model.state.projectName)
+                if let project, kind == .agent { query = project }
                 await model.refreshProjects()
             }
         }
+    }
+
+    private func member(_ id: String) -> some View {
+        let topic = model.state.topics[id]
+        let title = model.state.displayName(id)
+        return HStack(spacing: 12) {
+            AgentAvatar(name: title, state: topic?.state, picture: topic?.picture, size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.body.weight(.medium)).lineLimit(1)
+                if let topic {
+                    Text(model.state.projectName(topic)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            Button {
+                Haptics.select()
+                withAnimation(.snappy) { team.removeAll { $0 == id } }
+            } label: {
+                Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(.red)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Remove \(title) from the team")
+        }
+        .accessibilityIdentifier("team-\(id)")
     }
 
     private func start(_ session: ProjectSession) {
@@ -283,8 +393,132 @@ struct NewAgentSheet: View {
         Task {
             let started = await model.startAgent(in: session, provider: provider.isEmpty ? nil : provider)
             starting = nil
-            if started { dismiss() }
+            if started {
+                self.started()
+                dismiss()
+            }
         }
+    }
+
+    /// A refusal comes at once; a manager takes up to minutes to take its
+    /// brief, so after a moment the sheet closes and the list shows it starting.
+    private func startManager(_ session: ProjectSession) {
+        starting = session.name
+        Task {
+            let started = await model.startAgent(
+                in: session, provider: provider.isEmpty ? nil : provider, manager: true, members: team, task: request)
+            // Closed already, the list shows how it went.
+            guard starting == session.name else { return }
+            starting = nil
+            if started {
+                self.started()
+                dismiss()
+            }
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard starting == session.name else { return }
+            starting = nil
+            started()
+            dismiss()
+        }
+    }
+}
+
+/// Chooses the agent to manage the chosen ones: any but the Master, a member
+/// of a team, or one of them. The one chosen becomes a manager if it is not one.
+struct ManagerPicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let members: [String]
+    /// Called once the team changed.
+    var done: () -> Void
+    @State private var query = ""
+    @State private var assigning: String?
+
+    var body: some View {
+        let state = model.state
+        let joining = Set(members)
+        let candidates = state.tree(filter: query).sections.flatMap(\.rows).map(\.topic)
+            .filter { $0.managedBy == nil && !joining.contains($0.id) }
+        let managers = candidates.filter(\.manager)
+        let others = candidates.filter { !$0.manager }
+        NavigationStack {
+            List {
+                Section {
+                    Text(ListFormatter.localizedString(byJoining: members.map(state.displayName)))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text(members.count == 1 ? "Joining" : "Joining · \(members.count)")
+                }
+                if !managers.isEmpty {
+                    Section("Managers") { ForEach(managers) { row($0) } }
+                }
+                if !others.isEmpty {
+                    Section {
+                        ForEach(others) { row($0) }
+                    } header: {
+                        Text("Agents")
+                    } footer: {
+                        Text("The agent you choose becomes their manager. Muxscope tells it who joined.")
+                    }
+                }
+                if candidates.isEmpty {
+                    ContentUnavailableView(
+                        "No Agent Can Manage Them", systemImage: "person.2",
+                        description: Text("Members of a team and the Master can't manage one."))
+                }
+            }
+            .searchable(text: $query, prompt: "Agents")
+            .disabled(assigning != nil)
+            .navigationTitle("Add to Manager")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
+    }
+
+    private func row(_ topic: Topic) -> some View {
+        let state = model.state
+        let team = state.topics.values.filter { $0.managedBy == topic.id }.count
+        let exited = topic.state == .exited
+        return Button {
+            assigning = topic.id
+            Task {
+                let changed = await model.assign(members, to: topic.id)
+                assigning = nil
+                if changed {
+                    done()
+                    dismiss()
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                AgentAvatar(name: topic.title, state: topic.state, picture: topic.picture, size: 40)
+                    .opacity(exited ? 0.55 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(topic.title).font(.body.weight(.medium)).lineLimit(1)
+                            .foregroundStyle(exited ? Color.secondary : Color.primary)
+                        ManagerMark(topic: topic)
+                    }
+                    Text(
+                        [state.projectName(topic), topic.manager ? (team == 1 ? "1 member" : "\(team) members") : nil]
+                            .compactMap { $0 }.joined(separator: " · ")
+                    )
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if assigning == topic.id { ProgressView() }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(topic.state.label)
+        .accessibilityIdentifier("manager-\(topic.id)")
     }
 }
 

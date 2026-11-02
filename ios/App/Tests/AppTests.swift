@@ -305,6 +305,57 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-running"]?.count, count)
     }
 
+    func testTeamsNestAndChangeThroughTheWorker() async throws {
+        let seeded = MockSocket.teams
+        defer {
+            MockSocket.teams = seeded
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        // Release lead in muxscope leads Fix flaky tests there and Deploy in shop.
+        let lead = try XCTUnwrap(model.state.tree().sections.flatMap(\.rows).first { $0.id == "t-lead" })
+        XCTAssertTrue(lead.topic.manager)
+        XCTAssertEqual(Set(lead.members.map(\.id)), ["t-running", "t-approval"])
+        XCTAssertFalse(model.state.tree().sections.flatMap(\.rows).contains { $0.id == "t-approval" })
+        // Adding Refactor to the team: its chat follows.
+        let added = await model.assign(["t-question"], to: "t-lead")
+        XCTAssertTrue(added)
+        let joined = await wait { model.state.topics["t-question"]?.managedBy == "t-lead" }
+        XCTAssertTrue(joined)
+        // A manager cannot join a team: refused, and nothing changes.
+        let refused = await model.assign(["t-lead"], to: "t-coach")
+        XCTAssertFalse(refused)
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertNil(model.state.topics["t-lead"]?.managedBy)
+        // A member leaves; then the team ends and the rest are free.
+        let left = await model.release(["t-question"])
+        XCTAssertTrue(left)
+        let free = await wait { model.state.topics["t-question"]?.managedBy == nil }
+        XCTAssertTrue(free)
+        let ended = await model.release(["t-lead"])
+        XCTAssertTrue(ended)
+        let dissolved = await wait {
+            model.state.topics["t-lead"]?.manager == false && model.state.topics.values.allSatisfy { $0.managedBy == nil }
+        }
+        XCTAssertTrue(dissolved)
+        // A new manager starts showing as starting, then leads the agents it was given.
+        let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
+        let launch = Task {
+            await model.startAgent(in: project, provider: nil, manager: true, members: ["t-thinking"], task: "nobrief")
+        }
+        let pending = await wait { model.startingAgents(in: "shop").first?.manager == true }
+        XCTAssertTrue(pending)
+        let started = await launch.value
+        XCTAssertTrue(started)
+        XCTAssertEqual(model.toast?.isWarning, true, "an unbriefed manager is a warning")
+        let manager = try XCTUnwrap(model.state.topics.values.first { $0.manager && $0.id.hasPrefix("t-new-") })
+        XCTAssertEqual(model.state.topics["t-thinking"]?.managedBy, manager.id)
+        XCTAssertTrue(model.startingAgents(in: "shop").isEmpty, "its chat replaced the placeholder")
+    }
+
     func testTheCanvasShowsDropsAtOnceSavesThemAndTidies() async throws {
         defer { MockSocket.placed = [:] }
         MockSocket.placed = [:]

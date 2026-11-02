@@ -15,12 +15,16 @@ func messageEvent(_ seq: Int, _ fields: [String: JSON], type: String = "message"
     ["type": .string(type), "seq": .number(Double(seq)), "message": wire(fields)]
 }
 
-func topic(_ id: String, _ title: String, _ state: String, group: String? = nil, master: Bool = false) -> JSON {
+func topic(
+    _ id: String, _ title: String, _ state: String, group: String? = nil, master: Bool = false, manager: Bool = false,
+    managedBy: String? = nil
+) -> JSON {
     var object: [String: JSON] = [
         "id": .string(id), "title": .string(title), "state": .string(state), "master": .bool(master),
-        "read": "0", "created_ms": 0,
+        "manager": .bool(manager), "read": "0", "created_ms": 0,
     ]
     if let group { object["group"] = .string(group) }
+    if let managedBy { object["managed_by"] = .string(managedBy) }
     return .object(object)
 }
 
@@ -92,6 +96,113 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(muxscope?.topics.map(\.id), ["t2", "t1"], "approval first, then starting")
         XCTAssertEqual(muxscope?.topics.map(\.state), [.approval, .starting], "only an exited chat starts")
         XCTAssertEqual(state.topics["t1"]?.state, .exited, "the chat itself is unchanged")
+    }
+
+    /// A manager in muxscope leading tests (muxscope) and cart (shop); docs runs alone.
+    func team() -> ChatState {
+        var state = ChatState()
+        _ = state.apply(
+            snapshot(
+                topics: [
+                    topic("lead", "lead", "idle", group: "g1", manager: true),
+                    topic("t1", "tests", "running", group: "g1", managedBy: "lead"),
+                    topic("t2", "docs", "approval", group: "g1"),
+                    topic("t3", "cart", "question", group: "g2", managedBy: "lead"),
+                    topic("tm", "Master", "idle", group: "g9", master: true),
+                ],
+                messages: [
+                    wire(["id": "100", "topic": "t1", "from": "agent", "ts": 1000, "text": "one"]),
+                    wire(["id": "200", "topic": "t3", "from": "agent", "ts": 3000, "text": "three"]),
+                ]))
+        return state
+    }
+
+    func testMembersNestUnderTheirManagerWhereverTheyRun() {
+        let state = team()
+        XCTAssertTrue(state.topics["lead"]?.manager == true)
+        XCTAssertEqual(state.topics["t3"]?.managedBy, "lead")
+        let tree = state.tree()
+        XCTAssertEqual(tree.master?.id, "tm", "the Master stays the root")
+        XCTAssertEqual(tree.sections.map(\.title), ["muxscope"], "a project whose chats are all in a team elsewhere goes")
+        let muxscope = tree.sections[0]
+        XCTAssertEqual(muxscope.rows.map(\.id), ["t2", "lead"])
+        XCTAssertEqual(muxscope.rows[1].members.map(\.id), ["t3", "t1"], "members in the usual order: attention first")
+        XCTAssertEqual(muxscope.topics.map(\.id), ["t2", "lead", "t3", "t1"], "each manager followed by its members, once")
+        XCTAssertTrue(muxscope.rows[0].members.isEmpty)
+    }
+
+    func testMembersOfAManagerNotShownAreWhereTheyWouldBe() {
+        var state = team()
+        state.topics["lead"]?.state = .exited
+        let live = state.tree(exited: false)
+        XCTAssertEqual(live.sections.map(\.title), ["shop", "muxscope"])
+        XCTAssertEqual(live.sections.flatMap(\.rows).flatMap(\.members), [])
+        XCTAssertEqual(live.sections[1].rows.map(\.id), ["t2", "t1"])
+        XCTAssertEqual(state.tree().sections.flatMap(\.rows).first { $0.id == "lead" }?.members.map(\.id), ["t3", "t1"])
+        // Filtered out, the manager leaves its members where they run; a member it finds shows alone.
+        let found = team().tree(filter: "cart")
+        XCTAssertEqual(found.sections.map(\.title), ["shop"])
+        XCTAssertEqual(found.sections[0].rows.map(\.id), ["t3"])
+        let lead = team().tree(filter: "lead")
+        XCTAssertEqual(lead.sections.flatMap(\.topics).map(\.id), ["lead"], "members the filter leaves out are not shown")
+    }
+
+    func testTheMasterAndTeamsInTeamsNeverNest() {
+        var state = team()
+        state.topics["t2"]?.managedBy = "tm"
+        state.topics["lead"]?.managedBy = "t2"
+        let tree = state.tree()
+        // One level: lead is in docs's team, so it heads none here; nothing nests under the Master.
+        let rows = tree.sections.flatMap(\.rows)
+        XCTAssertEqual(rows.first { $0.id == "t2" }?.members.map(\.id), ["lead"])
+        XCTAssertNil(rows.first { $0.id == "lead" })
+        XCTAssertEqual(Set(rows.map(\.id)), ["t2", "t1", "t3"])
+        XCTAssertEqual(tree.master?.id, "tm")
+    }
+
+    func testAProjectShowsItsTeamsAndItsMembersOfOthers() {
+        let state = team()
+        let muxscope = state.tree(project: "muxscope")
+        XCTAssertEqual(muxscope.sections.map(\.title), ["muxscope"])
+        XCTAssertEqual(muxscope.sections[0].topics.map(\.id), ["t2", "lead", "t3", "t1"])
+        // In shop, cart's manager is not shown, so cart is listed on its own.
+        let shop = state.tree(project: "shop")
+        XCTAssertEqual(shop.sections.map(\.title), ["shop"])
+        XCTAssertEqual(shop.sections[0].rows.map(\.id), ["t3"])
+        XCTAssertEqual(shop.sections[0].rows[0].members, [])
+    }
+
+    func testTopicEventsCarryTeamsAndSavedChatsKeepThem() throws {
+        var state = team()
+        _ = state.apply(["type": "topic", "seq": 9, "topic": topic("t3", "cart", "question", group: "g2")])
+        XCTAssertNil(state.topics["t3"]?.managedBy, "released")
+        XCTAssertEqual(state.tree().sections.map(\.title), ["shop", "muxscope"])
+        let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(saved.topics["lead"]?.manager, true)
+        XCTAssertEqual(saved.topics["t1"]?.managedBy, "lead")
+    }
+
+    func testPinsOrderTeamsAndKeepMembersUnderTheirManager() {
+        var pins = Pins()
+        pins.toggle(chat: "t1")
+        pins.toggle(chat: "lead")
+        let tree = pins.arrange(team().tree())
+        XCTAssertEqual(tree.sections[0].rows.map(\.id), ["lead", "t2"])
+        XCTAssertEqual(tree.sections[0].rows[0].members.map(\.id), ["t1", "t3"])
+    }
+
+    func testTeamActionsInAChatsMenu() {
+        let state = team()
+        func actions(_ id: String) -> [ChatAction] {
+            ChatAction.menu(for: state.topics[id]!, interrupt: false, pinned: false).flatMap { $0 }
+        }
+        XCTAssertTrue(actions("t1").contains(.removeFromManager))
+        XCTAssertFalse(actions("t1").contains(.stopManaging))
+        XCTAssertTrue(actions("lead").contains(.stopManaging))
+        XCTAssertFalse(actions("lead").contains(.removeFromManager))
+        XCTAssertFalse(actions("t2").contains { $0 == .removeFromManager || $0 == .stopManaging })
+        XCTAssertFalse(actions("tm").contains { $0 == .removeFromManager || $0 == .stopManaging })
+        XCTAssertEqual(actions("lead").suffix(3), [.stopManaging, .stop, .delete])
     }
 
     func testEventsAdvanceSequenceAndIgnoreReplays() {

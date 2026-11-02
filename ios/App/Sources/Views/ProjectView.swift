@@ -2,7 +2,8 @@ import MuxscopeKit
 import SwiftUI
 
 /// One project with all of its agents: live chats, exited chats, and exited
-/// conversations to resume, plus its tasks, schedules, and pin.
+/// conversations to resume, plus its tasks, schedules, and pin. Its managers'
+/// teams show beneath them, members from other projects included.
 struct ProjectView: View {
     @Environment(AppModel.self) private var model
     let project: String
@@ -11,11 +12,14 @@ struct ProjectView: View {
     @State private var newAgent = false
 
     var body: some View {
-        let section = model.pins.arrange(model.state.tree(starting: model.resumingTopics)).sections.first { $0.title == project }
+        let section = model.pins.arrange(model.state.tree(starting: model.resumingTopics, project: project)).sections
+            .first { $0.title == project }
         let pending = model.startingAgents(in: project)
         let topics = section?.topics ?? []
-        let live = topics.filter { $0.state != .exited }
-        let exited = topics.filter { $0.state == .exited }
+        // A team with anyone still running is live.
+        let rows = section?.rows ?? []
+        let live = rows.filter { ([$0.topic] + $0.members).contains { $0.state != .exited } }
+        let exited = rows.filter { row in !live.contains { $0.id == row.id } }
         let chats = Set(topics.map(\.id))
         // Exited conversations without a chat here, ready to resume.
         let resumable = model.history.filter { entry in
@@ -28,14 +32,14 @@ struct ProjectView: View {
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             if !live.isEmpty || !pending.isEmpty {
-                Section("Agents · \(live.count + pending.count)") {
-                    ForEach(live) { ChatListRow(topic: $0, title: $0.title) { stopping = $0 } }
+                Section("Agents · \(live.flatMap { [$0.topic] + $0.members }.count + pending.count)") {
+                    ForEach(live) { team($0) }
                     ForEach(pending) { PendingAgentRow(agent: $0) }
                 }
             }
             if !exited.isEmpty {
-                Section("Exited · \(exited.count)") {
-                    ForEach(exited) { ChatListRow(topic: $0, title: $0.title) { stopping = $0 } }
+                Section("Exited · \(exited.flatMap { [$0.topic] + $0.members }.count)") {
+                    ForEach(exited) { team($0) }
                 }
             }
             if !resumable.isEmpty {
@@ -99,6 +103,13 @@ struct ProjectView: View {
         .task { await model.refreshHistory() }
         .animation(.snappy, value: topics.map(\.id))
         .accessibilityIdentifier("project-view")
+    }
+
+    /// A chat, and its team's members beneath it.
+    @ViewBuilder
+    private func team(_ row: TreeRow) -> some View {
+        ChatListRow(topic: row.topic, title: row.topic.title) { stopping = $0 }
+        ForEach(row.members) { ChatListRow(topic: $0, title: $0.title, nested: true) { stopping = $0 } }
     }
 
     /// Tasks, schedules, and a new agent for this project, one tap away.

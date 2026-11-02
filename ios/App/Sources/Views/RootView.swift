@@ -253,18 +253,20 @@ struct ToastView: View {
 
     var body: some View {
         if let toast = model.toast {
-            Label(toast.text, systemImage: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            let warns = toast.isError || toast.isWarning
+            Label(toast.text, systemImage: warns ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .foregroundStyle(toast.isError ? Color.red : Color.primary)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .foregroundStyle(toast.isError ? Color.red : toast.isWarning ? Color.orange : Color.primary)
+                .padding(.horizontal, 16)
                 .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier("toast")
                 .task(id: toast.id) {
-                    try? await Task.sleep(nanoseconds: 2_600_000_000)
+                    try? await Task.sleep(nanoseconds: toast.isWarning ? 6_000_000_000 : 2_600_000_000)
                     withAnimation(.snappy) { model.toast = nil }
                 }
                 .onTapGesture { withAnimation(.snappy) { model.toast = nil } }
