@@ -3,6 +3,8 @@
 import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
 import { type ReactNode, memo, useMemo, useState } from "react";
 import { type MarkdownBlock, blocks, excerpt, totalLength } from "../kit/markdown";
+import { parseReference, webLink } from "../kit/references";
+import { store } from "../model/store";
 import { cx } from "./common";
 
 const KEYWORDS = new Set(
@@ -46,7 +48,7 @@ export type LinkHandler = (href: string, event: React.MouseEvent) => boolean;
 export function inline(text: string, onLink?: LinkHandler, keyPrefix = ""): ReactNode[] {
   const out: ReactNode[] = [];
   const pattern =
-    /(`+)([\s\S]*?[^`])\1(?!`)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\7|~~(?=\S)([\s\S]+?)(?<=\S)~~|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=[^\s_])([^_]+?)(?<=\S)_(?![\w_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi;
+    /(`+)([\s\S]*?[^`])\1(?!`)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\7|~~(?=\S)([\s\S]+?)(?<=\S)~~|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=[^\s_])([^_]+?)(?<=\S)_(?![\w_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|muxscope:\/\/conversation\/[0-9a-f]{32}(?:\/reply\/[0-9a-f]{16})?)|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi;
   let last = 0;
   let k = 0;
   const key = () => `${keyPrefix}${k++}`;
@@ -73,7 +75,7 @@ export function linkified(text: string, onLink?: LinkHandler): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let k = 0;
-  for (const match of text.matchAll(/(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi)) {
+  for (const match of text.matchAll(/(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|muxscope:\/\/conversation\/[0-9a-f]{32}(?:\/reply\/[0-9a-f]{16})?)|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi)) {
     const index = match.index ?? 0;
     if (index > last) out.push(text.slice(last, index));
     last = index + match[0].length;
@@ -85,6 +87,23 @@ export function linkified(text: string, onLink?: LinkHandler): ReactNode[] {
 }
 
 function Anchor({ href, children, onLink }: { href: string; children: ReactNode; onLink?: LinkHandler }) {
+  const reference = parseReference(href);
+  if (reference) {
+    // Another chat, or a reply in it, opened here; a new tab opens this client's own link to it.
+    return (
+      <a
+        href={webLink(reference, location.href)}
+        title={reference.anchor ? "Open that reply" : "Open that chat"}
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          if (!onLink?.(href, event)) store.openReference(href);
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
   const safe = /^(https?:|mailto:|file:)/i.test(href) ? href : undefined;
   if (!safe) return <span className="link-text">{children}</span>;
   return (

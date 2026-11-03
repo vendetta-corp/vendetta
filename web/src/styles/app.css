@@ -1658,6 +1658,8 @@ span.row__delete {
   align-items: flex-start;
   gap: var(--space-xs);
   padding: 3px 0;
+  /* Scrolled to, as a reference's reply is, it keeps a little room above. */
+  scroll-margin-block: var(--space-md);
 }
 .message.is-first {
   margin-top: var(--space-md);
@@ -1848,6 +1850,26 @@ button.thinking__label {
 }
 .folded__chevron.is-open {
   transform: rotate(180deg);
+}
+/* The reply a reference opened: ringed in ink a moment, then as before. */
+.message.is-referenced .message__stack {
+  border-radius: var(--radius-card);
+  animation: referenced 2.4s var(--ease-out) both;
+}
+@keyframes referenced {
+  0%,
+  50% {
+    box-shadow: 0 0 0 2px var(--color-ink), 0 0 0 7px var(--color-selected);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent, 0 0 0 7px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message.is-referenced .message__stack {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--color-ink);
+  }
 }
 .bubble.is-found,
 .asked.is-found,

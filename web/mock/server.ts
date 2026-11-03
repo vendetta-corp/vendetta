@@ -56,6 +56,13 @@ const resumed: Record<string, string> = {};
 /** A chat's conversation key, as history lists it. */
 const keyOf = (topic: string) => resumed[topic] ?? `k-${topic}`;
 
+/** What reference links name: the first 32 hex digits of SHA-256 over a conversation key, and 16 over "agent\n" and a final reply's trimmed text. */
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const conversationHash = (key: string) => sha(key).slice(0, 32);
+const replyAnchor = (text: string) => sha(`agent\n${text.trim()}`).slice(0, 16);
+/** A reference link to a chat, or to one final reply in it. */
+const referenceLink = (topic: string, reply?: string) => `muxscope://conversation/${conversationHash(keyOf(topic))}${reply === undefined ? "" : `/reply/${replyAnchor(reply)}`}`;
+
 const messages: J[] = [];
 const blobs: Record<string, { mime: string; data: string; file_name?: string; duration?: number }> = {};
 const queues: Record<string, { items: { id: string; text: string }[]; sending?: string; paused: boolean }> = {};
@@ -130,6 +137,16 @@ function derive(message: J): J {
   }
   const parts: string[] = out.responses ?? [out.kind === "voice" ? out.transcript ?? "" : out.text];
   out.links = [...new Set(parts.join("\n").match(/https?:\/\/[^\s<>()[\]"']+/g) ?? [])].map((l) => l.replace(/[.,;:!?]+$/, ""));
+  // A final reply's first message carries its anchor; every message lists the reference links in its text, with the chat each names.
+  if (out.from === "agent" && out.format === "markdown" && !out.responses && out.text.trim()) out.anchor = replyAnchor(out.text);
+  else delete out.anchor;
+  const refs = [...new Set<string>(parts.join("\n").match(/muxscope:\/\/conversation\/[0-9a-f]{32}(?:\/reply\/[0-9a-f]{16})?/g) ?? [])].map((link) => {
+    const [hash, anchor] = link.slice("muxscope://conversation/".length).split("/reply/");
+    const topic = Object.keys(topics).find((id) => conversationHash(keyOf(id)) === hash);
+    return { link, ...(topic ? { topic } : {}), ...(anchor ? { anchor } : {}) };
+  });
+  if (refs.length) out.refs = refs;
+  else delete out.refs;
   out.same = parts.filter((p) => p.trim()).map((p) => `${out.from}:${p.trim()}`);
   return out;
 }
@@ -160,12 +177,9 @@ add({
   history: true,
 });
 add({ topic: "t1", from: "owner", ts: now - 80 * minute, text: "Build a web client with exactly the iOS app's features.", format: "plain", history: true });
-add({
-  topic: "t1",
-  from: "agent",
-  ts: now - 70 * minute,
-  text: "## Plan\n\nI read the protocol and the iOS sources. The client needs:\n\n- [x] Pairing and resume\n- [x] The chat list, grouped by project\n- [ ] Voice mode and listening\n- [ ] Tasks and schedules\n\n| Area | Status |\n|---|---|\n| Protocol | done |\n| Chat | in progress |\n| Voice | next |\n\n```ts\nexport function apply(state: ChatState, frame: unknown) {\n  // merge snapshots and events by message ID\n  return [state, []];\n}\n```\n\n> Reasoning: the server keeps messages in memory only, so the client merges by ID.\n\nSee [the protocol](https://example.com/docs/app-protocol.md) for details.",
-});
+const t1Plan =
+  "## Plan\n\nI read the protocol and the iOS sources. The client needs:\n\n- [x] Pairing and resume\n- [x] The chat list, grouped by project\n- [ ] Voice mode and listening\n- [ ] Tasks and schedules\n\n| Area | Status |\n|---|---|\n| Protocol | done |\n| Chat | in progress |\n| Voice | next |\n\n```ts\nexport function apply(state: ChatState, frame: unknown) {\n  // merge snapshots and events by message ID\n  return [state, []];\n}\n```\n\n> Reasoning: the server keeps messages in memory only, so the client merges by ID.\n\nSee [the protocol](https://example.com/docs/app-protocol.md) for details.";
+add({ topic: "t1", from: "agent", ts: now - 70 * minute, text: t1Plan });
 add({ topic: "t1", from: "owner", ts: now - 12 * minute, text: "Looks good. Keep going and show me the chat first.", format: "plain", outcome: "accepted" });
 add({
   topic: "t1",
@@ -187,6 +201,13 @@ add({
   ]),
 });
 const photos = [blob("image/svg+xml", svg(260, "HUD before"), { width: 1200, height: 800 }), blob("image/svg+xml", svg(20, "HUD after"), { width: 1200, height: 800 })];
+// The manager relays its team's news with links to each agent and reply it mentions.
+add({
+  topic: "t2",
+  from: "agent",
+  ts: now - 41 * minute,
+  text: `Team update:\n\n- [Web client parity planned the client](${referenceLink("t1", t1Plan)}): pairing and the chat list are done; voice, tasks, and schedules are next.\n- [Resumed audit](${referenceLink("t6")}) is still loading its conversation.`,
+});
 add({ topic: "t2", from: "agent", ts: now - 40 * minute, kind: "image", text: "", format: "plain", blob: photos[0] });
 add({ topic: "t2", from: "agent", ts: now - 39 * minute, kind: "image", text: "", format: "plain", blob: photos[1] });
 add({ topic: "t2", from: "agent", ts: now - 38 * minute, text: "Before and after the anchor change. Which corner should the panel stick to?", format: "markdown" });

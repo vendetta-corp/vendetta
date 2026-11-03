@@ -104,6 +104,11 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   // Until then, a size change is a row the reader opened or closed.
   const held = useRef(0);
   const menu = useMenu();
+  /** What a reference asked this chat to show, and the reply it showed, highlighted a moment. */
+  const focus = useApp((s) => (topic && s.focus?.topic === topic ? s.focus : undefined));
+  const focused = useRef(0);
+  const [target, setTarget] = useState<string>();
+  const [flash, setFlash] = useState<string>();
 
   const list = all ?? [];
   const start = Math.max(0, list.length - shown);
@@ -206,6 +211,44 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     const timers = [100, 350, 800].map((ms) => setTimeout(() => bottom.current && scrollToBottom(), ms));
     return () => timers.forEach(clearTimeout);
   }, [topic, scrollToBottom]);
+
+  // A reference opens its reply where it is, rendering older messages as needed, or else the chat's end.
+  useEffect(() => {
+    if (!focus || !topic || !known || focused.current === focus.token) return;
+    focused.current = focus.token;
+    store.consumeFocus(focus.token);
+    void (async () => {
+      const id = focus.anchor ? await store.findReply(topic, focus.anchor) : undefined;
+      if (!id) {
+        if (focus.anchor) store.showToast("That reply isn’t in this chat; showing its end", true);
+        bottom.current = true;
+        scrollToBottom();
+        return;
+      }
+      const held = store.state.messages[topic] ?? [];
+      const index = held.findIndex((m) => m.id === id);
+      bottom.current = false;
+      setFinding(null);
+      setShown((n) => Math.max(n, held.length - index));
+      setTarget(id);
+    })();
+  }, [focus, topic, known, scrollToBottom]);
+  useEffect(() => {
+    if (!target) return;
+    const el = scroller.current?.querySelector(`[data-message="${CSS.escape(target)}"]`);
+    if (!el) return;
+    bottom.current = false;
+    // A reply taller than the chat shows from its start.
+    const tall = el.getBoundingClientRect().height > (scroller.current?.clientHeight ?? 0) * 0.8;
+    el.scrollIntoView({ block: tall ? "start" : "center" });
+    setTarget(undefined);
+    setFlash(target);
+  }, [target, rows]);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(undefined), 2400);
+    return () => clearTimeout(timer);
+  }, [flash]);
 
   const jumpTo = useCallback((id: string) => {
     const el = scroller.current?.querySelector(`[data-message="${CSS.escape(id)}"]`);
@@ -420,6 +463,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                 lastInRun={lastInRun}
                 gallery={gallery}
                 highlighted={found[match] === message.id}
+                referenced={flash === message.id}
                 onReply={onReply}
                 onRead={onRead}
                 onJump={jumpTo}

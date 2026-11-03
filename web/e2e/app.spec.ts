@@ -1532,6 +1532,50 @@ test("mutes and unmutes a chat from its row and its chat: a muted glyph, no noti
   await expect(chat.locator(".message--agent", { hasText: "Muted. This chat no longer notifies you" })).toBeVisible();
 });
 
+test("a reference in a manager's message opens the reply it names, scrolled to and highlighted a moment", async ({ page }) => {
+  // Short enough that the chat's end hides the reply.
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await open(page, "#/topic/t2");
+  const manager = page.getByRole("main", { name: "Fix the HUD resize" });
+  const link = manager.getByRole("link", { name: "Web client parity planned the client" });
+  // A new tab opens the same reply in this client.
+  await expect(link).toHaveAttribute("href", /\/\?conversation=[0-9a-f]{32}&reply=[0-9a-f]{16}$/);
+  await link.click();
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  await expect(page).toHaveURL(/#\/topic\/t1$/);
+  const reply = chat.locator(".message.is-referenced");
+  const opening = reply.getByText("I read the protocol and the iOS sources.");
+  await expect(opening).toBeInViewport();
+  // The highlight lasts a moment; the reply stays where it was shown.
+  await expect(chat.locator(".message.is-referenced")).toHaveCount(0, { timeout: 5000 });
+  await expect(chat.getByText("I read the protocol and the iOS sources.")).toBeInViewport();
+  // A link to a chat alone opens it.
+  await row(page, "Fix the HUD resize").click();
+  await manager.getByRole("link", { name: "Resumed audit" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t6$/);
+  await expect(page.getByRole("main", { name: "Resumed audit" })).toBeVisible();
+});
+
+test("a deep link opens the chat and reply it names, and a reply or chat it cannot find says so", async ({ page }) => {
+  await open(page, "#/topic/t2");
+  const href = (await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("link", { name: "Web client parity planned the client" }).getAttribute("href"))!;
+  const deep = new URL(href);
+  await page.goto(deep.pathname + deep.search);
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  await expect(chat.locator(".message.is-referenced")).toContainText("I read the protocol and the iOS sources.");
+  // The address loses the link once it is open.
+  await expect(page).toHaveURL(/\/#\/topic\/t1$/);
+  // A reply the chat does not have: the chat at its end, and a toast.
+  const hash = deep.searchParams.get("conversation");
+  await page.goto(`/?conversation=${hash}&reply=0000000000000000`);
+  await expect(page.locator(".toast")).toHaveText("That reply isn’t in this chat; showing its end");
+  await expect(page).toHaveURL(/#\/topic\/t1$/);
+  await expect(chat.locator(".message.is-referenced")).toHaveCount(0);
+  // A conversation Muxscope does not know: nothing opens.
+  await page.goto(`/?conversation=${"0".repeat(32)}`);
+  await expect(page.locator(".toast")).toHaveText("That conversation is no longer in Muxscope’s history");
+});
+
 test("an agent's alert shows with a bell and sounds when it arrives live, never when old or from a snapshot", async ({ page }) => {
   const alerts = await watchAlerts(page);
   await open(page, "#/topic/t7");
