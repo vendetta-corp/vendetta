@@ -516,6 +516,16 @@ pub(crate) trait Transport: Send {
     ) -> Result<()> {
         anyhow::bail!("Input acknowledgement is not supported by this transport")
     }
+    /// Shows an accepted prompt's delivery on the owner's message, or clears
+    /// it with `None`; false when the transport shows none. Best effort, never replayed.
+    fn input_delivery(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _delivery: Option<app_wire::Receipt>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     /// Initial history boundary for a newly created topic, saved with its binding.
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
     fn groups_projects(&self) -> bool;
@@ -845,7 +855,7 @@ impl Runtime {
                             );
                             // Subscribe before the first full read so no change is missed.
                             client.subscribe(&[Topic::Agents, Topic::Transcripts,
-                                Topic::History, Topic::Deletions, Topic::Alerts])?;
+                                Topic::History, Topic::Deletions, Topic::Alerts, Topic::Prompts])?;
                             let backend = Backend::Client(client.clone());
                             let transcriber = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging")?
                                 .map(|worker| Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>);

@@ -90,10 +90,12 @@ impl Router {
                         self.observed.previous = previous;
                         self.observed.history = history;
                     }
-                    // A lost event may have been an alert.
+                    // A lost event may have been an alert or a prompt's fate.
                     self.alerts.due |= event == Event::Resync;
+                    self.receipts.due |= event == Event::Resync;
                 }
                 Event::Alerts => self.alerts.due = true,
+                Event::Prompts => self.receipts.due = true,
                 Event::Transcript { process_key } => {
                     self.observed.current.remove(&process_key);
                     self.observed.written.insert(process_key.clone());
@@ -110,8 +112,7 @@ impl Router {
                 | Event::Notifications
                 | Event::Canvas
                 | Event::Teams
-                | Event::Actions
-                | Event::Prompts => {}
+                | Event::Actions => {}
             }
         }
     }

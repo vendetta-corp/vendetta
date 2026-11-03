@@ -149,6 +149,8 @@ messaging is explicitly configured.
   topics or replay uncertain operations. Fences and notice intents still
   uncertain after 15 minutes retire without replay, with an audit receipt and
   an owner notice; an uncertain deletion settles as deleted.
+  An accepted prompt's receipt (waiting, read, dropped) marks the owner's message;
+  a dropped one is told, never resent: only the owner's Resend sends it again.
   Never replay uncertain mutations, or approve a provider dialog but on the owner's
   press of its exact app buttons, forgotten before the answer goes out. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
