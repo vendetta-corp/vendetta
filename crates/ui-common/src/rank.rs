@@ -73,6 +73,7 @@ mod tests {
             window_index: pid,
             window_name: "tab".into(),
             sessions: Vec::new(),
+            muted: false,
         }
     }
 
