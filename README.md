@@ -146,8 +146,9 @@ chooser, the web client, or the app and start one over them, and they show benea
 ### Dictation
 
 Press a shortcut and talk, and the transcript goes to the agent in the window you were
-in, or gets pasted where there is none. It ships with a Hyprland frontend and
-[a macOS app](plugins/dictation-macos/README.md). [Voice](docs/voice.md)
+in, or gets pasted where there is none. A dictation that fails is kept to send again.
+It ships with a Hyprland frontend and [a macOS app](plugins/dictation-macos/README.md).
+[Voice](docs/voice.md)
 
 ### Notifications
 

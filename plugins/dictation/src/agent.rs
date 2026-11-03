@@ -1,21 +1,22 @@
 //! The agent a transcript is submitted to instead of pasted: the one shown in
 //! the window that had focus, else the one in the tmux client used last, or
 //! Master. They are found through the worker, which also submits the prompt
-//! with its usual input guards.
-use anyhow::{Result, anyhow, bail};
-use muxscope_dictation::{Recipient, Taken};
-use muxscope_protocol::{Client, InputBlockReason, State, uncertain};
+//! with its usual input guards. A kept recording is sent again to the same
+//! agent, found by its conversation, or to Master.
+use anyhow::{Result, bail};
+use muxscope_dictation::{Recipient, Taken, kept::Destination};
+use muxscope_protocol::{Client, InputBlockReason, State};
 use muxscope_ui_common::{desktop::descendant, tmux::Tmux};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// A pick lists the agents and asks tmux for its clients.
@@ -37,6 +38,10 @@ struct Agent {
     provider: String,
     #[serde(default)]
     state: State,
+    #[serde(default)]
+    conversation_key: String,
+    #[serde(default)]
+    process_key: String,
 }
 
 type Pick = Result<Option<(Agent, String)>, String>;
@@ -48,9 +53,22 @@ enum Choice {
     Picked(Pick),
 }
 
+/// How long a submission took, for the session's line in the log.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Handover {
+    /// Reading whether the agent works.
+    pub checked: Duration,
+    /// The worker's `send_message`, until it answered.
+    pub sent: Duration,
+}
+
 pub struct Target {
     client: Arc<Client>,
     choice: Choice,
+    /// A recording kept for it says where it was meant to go: this agent, or
+    /// Master; otherwise whichever agent was picked.
+    meant: Option<Destination>,
+    handover: Arc<Mutex<Option<Handover>>>,
 }
 
 impl Target {
@@ -59,7 +77,46 @@ impl Target {
         Self {
             client,
             choice: Choice::Unfocused,
+            meant: None,
+            handover: Arc::default(),
         }
+    }
+
+    /// The agent a kept recording was meant for, if it still runs: the same
+    /// conversation, or else the same process.
+    pub fn agent(client: Arc<Client>, meant: Destination) -> Self {
+        let Destination::Agent {
+            name,
+            conversation_key,
+            process_key,
+        } = meant.clone()
+        else {
+            return Self::focused(client);
+        };
+        let choice = Self::picking(client.clone(), move |client| {
+            let agents = list(client)?;
+            let same = |key: &str, of: fn(&Agent) -> &str| {
+                agents
+                    .iter()
+                    .find(|agent| !key.is_empty() && of(agent) == key)
+                    .cloned()
+            };
+            same(&conversation_key, |agent| &agent.conversation_key)
+                .or_else(|| same(&process_key, |agent| &agent.process_key))
+                .map(|agent| Some((agent, name.clone())))
+                .ok_or_else(|| format!("{name} is not running"))
+        });
+        Self {
+            client,
+            choice,
+            meant: Some(meant),
+            handover: Arc::default(),
+        }
+    }
+
+    /// Where the last submission's time went.
+    pub fn handover(&self) -> Arc<Mutex<Option<Handover>>> {
+        self.handover.clone()
     }
 
     /// The Master agent of `project`, whatever has focus.
@@ -76,7 +133,12 @@ impl Target {
                 _ => Err("Several agents run in the Master project".into()),
             }
         });
-        Self { client, choice }
+        Self {
+            client,
+            choice,
+            meant: Some(Destination::Master),
+            handover: Arc::default(),
+        }
     }
 
     fn picking(client: Arc<Client>, pick: impl FnOnce(&Client) -> Pick + Send + 'static) -> Choice {
@@ -143,31 +205,45 @@ impl Recipient for Target {
         };
         // A working agent reads the prompt once its current step ends; only
         // what the dictation says depends on it.
+        let started = Instant::now();
         let working = list(&self.client).is_ok_and(|agents| {
             agents
                 .iter()
                 .any(|now| now.pid == agent.pid && now.state == State::Running)
         });
-        let reply = self
-            .client
-            .call_timeout(
-                "send_message",
-                json!({"id": agent.id, "text": prompt(text)}),
-                SUBMIT,
-            )
-            .map_err(|error| {
-                if uncertain(&error) {
-                    anyhow!("the worker did not confirm it, so it may have arrived")
-                } else {
-                    error
-                }
-            })?;
+        let checked = Instant::now();
+        // An unconfirmed submission stays `Uncertain`: it may have arrived.
+        let reply = self.client.call_timeout(
+            "send_message",
+            json!({"id": agent.id, "text": prompt(text)}),
+            SUBMIT,
+        );
+        *self.handover.lock().unwrap() = Some(Handover {
+            checked: checked - started,
+            sent: checked.elapsed(),
+        });
+        let reply = reply?;
         if reply["submitted"] == true {
             return Ok(if working { Taken::Queued } else { Taken::Now });
         }
         let reason = serde_json::from_value::<InputBlockReason>(reply["reason"].clone())
             .unwrap_or(InputBlockReason::Unavailable);
         bail!("{}", reason.message().trim_end_matches('.'))
+    }
+
+    fn destination(&mut self) -> Destination {
+        if let Some(meant) = &self.meant {
+            return meant.clone();
+        }
+        self.settle(Some(PICK));
+        match &self.choice {
+            Choice::Picked(Ok(Some((agent, name)))) => Destination::Agent {
+                name: name.clone(),
+                conversation_key: agent.conversation_key.clone(),
+                process_key: agent.process_key.clone(),
+            },
+            _ => Destination::Paste,
+        }
     }
 }
 
@@ -292,6 +368,8 @@ mod tests {
             title: String::new(),
             provider: "codex".into(),
             state: State::Idle,
+            conversation_key: String::new(),
+            process_key: String::new(),
         };
         let agents = [agent("a1", "%1"), agent("a2", "%2")];
         let clients = [(10, "%1", 100), (11, "%2", 300), (12, "%3", 200)];
@@ -315,6 +393,8 @@ mod tests {
             title: " ".into(),
             provider: "codex".into(),
             state: State::Running,
+            conversation_key: String::new(),
+            process_key: String::new(),
         };
         assert_eq!(name(&agent), "muxscope");
         agent.title = "Fix the overlay".into();

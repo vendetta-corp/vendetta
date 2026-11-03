@@ -26,6 +26,11 @@ pub enum Request {
         /// A recording this starts goes to Master.
         master: bool,
     },
+    /// Send a kept recording again: `id`, or the newest.
+    Retry {
+        id: Option<String>,
+        environment: BTreeMap<String, String>,
+    },
     Status,
 }
 

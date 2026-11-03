@@ -1,16 +1,18 @@
 //! The resident plugin: it answers shortcuts on the trigger socket and runs
 //! one session at a time, each with its own frontend process, transcribing
-//! and reaching agents through the worker.
+//! and reaching agents through the worker. A recording whose text was not
+//! delivered stays in the store; `retry` sends it again, never on its own.
 use crate::{
-    agent::Target,
+    agent::{Handover, Target},
     config::{Delivery, Dictation, Frontend},
     frontend::Process,
     trigger::{self, Reply, Request},
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_dictation::{
-    Ended, Message, Paste, Phase, Recipient, Session, Status,
+    Ended, Message, Paste, Phase, Recipient, Session, Source, Status,
     frontend::{Control, Event, Output},
+    kept::{Destination, Item, Store},
     recorder::Microphone,
 };
 use muxscope_protocol::{Action, Client};
@@ -37,6 +39,12 @@ use std::{
 const TICK: Duration = Duration::from_millis(50);
 /// A display's report never holds up the session for longer.
 const REPORT: Duration = Duration::from_millis(250);
+/// How often the store is read again, for recordings kept or let go elsewhere.
+const RESCAN: Duration = Duration::from_secs(2);
+/// A second retry within this sends a recording that may have arrived.
+const CONFIRM: Duration = Duration::from_secs(10);
+/// How long a stopping plugin lets a running session keep its recording.
+const STOPPING: Duration = Duration::from_secs(3);
 
 struct Shared {
     recording: muxscope_dictation::Recording,
@@ -48,17 +56,26 @@ struct Shared {
     client: Arc<Client>,
     transcriber: Arc<dyn Transcriber>,
     configured: bool,
+    /// Recordings kept until their text is delivered, or why there are none.
+    store: Result<Store, String>,
     /// Whether a session records or transcribes, when it can be cancelled.
     cancelling: AtomicBool,
+    /// Whether a kept recording waits to be sent again.
+    retrying: AtomicBool,
+    /// One offer of actions at a time, so the last reflects both flags.
+    offering: Mutex<()>,
+    /// A recording that may have arrived, and when a retry first asked for it.
+    confirming: Mutex<Option<(String, Instant)>>,
     /// This program, which the actions run.
     program: String,
 }
 
 impl Shared {
     /// Offer this plugin's actions, which the shortcuts plugin gives the keys
-    /// its config names: `dictation:cancel` only while a session can be cancelled.
+    /// its config names: `dictation:cancel` only while a session can be
+    /// cancelled, and `dictation:retry` only while a recording is kept.
     fn actions(&self) {
-        let cancelling = self.cancelling.load(Ordering::Acquire);
+        let _offering = self.offering.lock().unwrap();
         let action = |name: &str, arguments: &[&str], description: &str| Action {
             name: format!("dictation:{name}"),
             run: std::iter::once(self.program.clone())
@@ -70,8 +87,15 @@ impl Shared {
             action("toggle", &["toggle"], "Toggle dictation"),
             action("master", &["toggle", "--master"], "Dictate to Master"),
         ];
-        if cancelling {
+        if self.cancelling.load(Ordering::Acquire) {
             actions.push(action("cancel", &["cancel"], "Cancel dictation"));
+        }
+        if self.retrying.load(Ordering::Acquire) {
+            actions.push(action(
+                "retry",
+                &["retry"],
+                "Send the last dictation that failed again",
+            ));
         }
         if let Err(error) = self.client.call_timeout(
             "set_actions",
@@ -87,11 +111,36 @@ impl Shared {
             self.actions();
         }
     }
+
+    /// Read the store again: `dictation:retry` follows whether a recording waits.
+    fn rescan(&self) {
+        let Ok(store) = &self.store else {
+            return;
+        };
+        let waiting = match store.list() {
+            Ok(kept) => kept.iter().any(|kept| !kept.busy),
+            Err(error) => {
+                eprintln!("Kept dictations: {error:#}");
+                return;
+            }
+        };
+        if self.retrying.swap(waiting, Ordering::AcqRel) != waiting {
+            self.actions();
+        }
+    }
 }
 
 struct Active {
     messages: Sender<Message>,
     status: Arc<Mutex<Status>>,
+}
+
+/// What a session starts from.
+enum Start {
+    /// Record, for Master or where focus is.
+    Record { master: bool },
+    /// Send a kept recording again.
+    Replay(Box<Item>),
 }
 
 /// Sessions fail with this when `[transcription]` is missing.
@@ -113,6 +162,10 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
     let control = control_socket()?;
     let client = Arc::new(Client::connect(&control, "dictation")?);
     let worker = Worker::offered(&client, control.clone(), "dictation")?;
+    let store = Store::open_default().map_err(|error| format!("{error:#}"));
+    if let Err(error) = &store {
+        eprintln!("Dictations that fail cannot be kept: {error}");
+    }
     let shared = Arc::new(Shared {
         recording: config.recording,
         frontend,
@@ -124,7 +177,11 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
             Some(worker) => Arc::new(worker),
             None => Arc::new(Unconfigured),
         },
+        store,
         cancelling: AtomicBool::new(false),
+        retrying: AtomicBool::new(false),
+        offering: Mutex::default(),
+        confirming: Mutex::default(),
         program: {
             let program = std::env::current_exe()?.to_string_lossy().into_owned();
             // A replaced binary's /proc link names the file that was there.
@@ -137,12 +194,19 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
     let listener = bind(&path)?;
     client.call("report_health", serde_json::json!({"state":"running"}))?;
     shared.actions();
+    // Recordings an earlier plugin left behind are kept, and offered.
+    shared.rescan();
     let active: Arc<Mutex<Option<Active>>> = Arc::default();
     let heartbeat = muxscope_protocol::Heartbeat::new("Dictation", Duration::from_secs(120));
+    let mut scanned = Instant::now();
     let result = (|| -> Result<()> {
         while !terminating() {
             heartbeat.beat();
             ensure!(!client.closed(), "Control connection closed");
+            if scanned.elapsed() >= RESCAN {
+                shared.rescan();
+                scanned = Instant::now();
+            }
             match listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false)?;
@@ -159,9 +223,18 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
         Ok(())
     })();
     let _ = fs::remove_file(&path);
-    // The worker is stopping: a running recording is discarded, not transcribed.
-    if let Some(current) = active.lock().unwrap().as_ref() {
-        let _ = current.messages.send(Message::Control(Control::Cancel));
+    // The worker is stopping: a running dictation is kept, not transcribed or
+    // sent, and the store keeps it until the owner sends it again.
+    let running = active.lock().unwrap().as_ref().map(|current| {
+        current.messages.send(Message::Keep(
+            "The dictation plugin stopped while it ran".into(),
+        ))
+    });
+    if let Some(Ok(())) = running {
+        let deadline = Instant::now() + STOPPING;
+        while active.lock().unwrap().is_some() && Instant::now() < deadline {
+            thread::sleep(TICK);
+        }
     }
     result
 }
@@ -182,12 +255,15 @@ fn bind(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Active>>>) -> Reply {
-    let mut current = active.lock().unwrap();
-    let refuse = |error: &str| Reply {
+fn refuse(error: &str) -> Reply {
+    Reply {
         error: Some(error.into()),
         ..Reply::default()
-    };
+    }
+}
+
+fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Active>>>) -> Reply {
+    let mut current = active.lock().unwrap();
     let ok = Reply {
         ok: true,
         ..Reply::default()
@@ -204,6 +280,21 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
                 ),
                 transcription: Some(shared.configured),
                 ..Reply::default()
+            };
+        }
+        Request::Retry { id, environment } => {
+            if current.is_some() {
+                return refuse("A dictation is running; send the kept one again once it ends");
+            }
+            return match replay(shared, id.as_deref()) {
+                Ok(item) => start(
+                    shared,
+                    active,
+                    &mut current,
+                    environment,
+                    Start::Replay(Box::new(item)),
+                ),
+                Err(error) => refuse(&error),
             };
         }
         Request::Control {
@@ -230,6 +321,81 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
     if matches!(control, Control::Stop | Control::Cancel) {
         return refuse("No dictation is running");
     }
+    start(
+        shared,
+        active,
+        &mut current,
+        environment,
+        Start::Record { master },
+    )
+}
+
+/// The kept recording a retry sends: `id`, or the newest. One whose last
+/// delivery may have arrived is sent only on a second retry soon after the
+/// first, which says so.
+fn replay(shared: &Shared, id: Option<&str>) -> Result<Item, String> {
+    let store = shared
+        .store
+        .as_ref()
+        .map_err(|error| format!("Dictations cannot be kept: {error}"))?;
+    let kept = store.list().map_err(|error| format!("{error:#}"))?;
+    let wanted = match id {
+        Some(id) => kept.iter().find(|kept| kept.id == id),
+        None => kept.iter().find(|kept| !kept.busy),
+    };
+    let Some(wanted) = wanted else {
+        return Err(match id {
+            Some(id) => format!("No dictation {id} is kept"),
+            None => "No dictation is kept".into(),
+        });
+    };
+    if wanted.uncertain {
+        let mut confirming = shared.confirming.lock().unwrap();
+        let confirmed = confirming
+            .as_ref()
+            .is_some_and(|(id, at)| *id == wanted.id && at.elapsed() < CONFIRM);
+        if !confirmed {
+            *confirming = Some((wanted.id.clone(), Instant::now()));
+            let message = format!(
+                "{} may already have the dictation of {}; retry again within {} s to send it anyway",
+                wanted.destination.describe(),
+                clock(wanted.created_ms),
+                CONFIRM.as_secs()
+            );
+            report(
+                &shared.client,
+                &Event::Error {
+                    message: message.clone(),
+                    kept: Some(wanted.id.clone()),
+                },
+            );
+            return Err(message);
+        }
+        *confirming = None;
+    }
+    store
+        .claim(Some(&wanted.id))
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// The local time of day a recording began.
+pub fn clock(created_ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(created_ms)
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn start(
+    shared: &Arc<Shared>,
+    active: &Arc<Mutex<Option<Active>>>,
+    current: &mut Option<Active>,
+    environment: BTreeMap<String, String>,
+    start: Start,
+) -> Reply {
     let (messages, inputs) = mpsc::channel();
     let status = Arc::new(Mutex::new(Status::default()));
     let started = {
@@ -253,17 +419,33 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
                         *active = None;
                     }
                 };
-                let recipient: Box<dyn Recipient> = match (master, shared.delivery) {
-                    (true, _) => {
-                        Box::new(Target::master(shared.client.clone(), shared.master.clone()))
-                    }
-                    (false, Delivery::Agent) => Box::new(Target::focused(shared.client.clone())),
-                    (false, Delivery::Paste) => Box::new(Paste),
+                let master =
+                    |shared: &Shared| Target::master(shared.client.clone(), shared.master.clone());
+                let target = match &start {
+                    Start::Record { master: true } => Some(master(&shared)),
+                    Start::Record { master: false } => match shared.delivery {
+                        Delivery::Agent => Some(Target::focused(shared.client.clone())),
+                        Delivery::Paste => None,
+                    },
+                    Start::Replay(item) => match item.destination() {
+                        Destination::Paste => None,
+                        Destination::Master => Some(master(&shared)),
+                        meant @ Destination::Agent { .. } => {
+                            Some(Target::agent(shared.client.clone(), meant.clone()))
+                        }
+                    },
+                };
+                let handover = target.as_ref().map(Target::handover);
+                let recipient: Box<dyn Recipient> = match target {
+                    Some(target) => Box::new(target),
+                    None => Box::new(Paste),
                 };
                 let ended = session(
                     &shared,
                     &environment,
+                    start,
                     recipient,
+                    handover,
                     messages,
                     inputs,
                     &status,
@@ -274,21 +456,28 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
                     Err(error) => eprintln!("Dictation stopped: {error:#}"),
                     Ok(_) => {}
                 }
+                shared.rescan();
             })
     };
     match started {
         Ok(_) => {
             *current = Some(Active { messages, status });
-            ok
+            Reply {
+                ok: true,
+                ..Reply::default()
+            }
         }
         Err(error) => refuse(&format!("Could not start dictation: {error}")),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn session(
     shared: &Shared,
     environment: &BTreeMap<String, String>,
+    start: Start,
     mut recipient: Box<dyn Recipient>,
+    handover: Option<Arc<Mutex<Option<Handover>>>>,
     messages: Sender<Message>,
     inputs: mpsc::Receiver<Message>,
     status: &Mutex<Status>,
@@ -304,15 +493,24 @@ fn session(
         Ok(process) => process,
         Err(error) => {
             release();
+            // A replay that could not start stays kept, as it was.
+            drop(start);
             return Err(error);
         }
     };
     let mut recorder = Microphone::new(shared.recording.device.clone());
+    let source = match start {
+        Start::Record { .. } => Source::Microphone {
+            recording: &shared.recording,
+            recorder: &mut recorder,
+            store: shared.store.as_ref().ok(),
+        },
+        Start::Replay(item) => Source::Kept(item),
+    };
     let mut timing = Timing::default();
     shared.cancelling(true);
     let ended = Session {
-        recording: &shared.recording,
-        recorder: &mut recorder,
+        source,
         transcriber: shared.transcriber.clone(),
         recipient: recipient.as_mut(),
         output: &mut |line| {
@@ -322,7 +520,10 @@ fn session(
                 if event.ended() || matches!(event, Event::Sending { .. }) {
                     shared.cancelling(false);
                 }
-                if let Some(line) = timing.event(event) {
+                let handover = handover
+                    .as_ref()
+                    .and_then(|handover| *handover.lock().unwrap());
+                if let Some(line) = timing.event(event, handover) {
                     eprintln!("{line}");
                 }
             }
@@ -348,28 +549,37 @@ struct Timing {
 }
 
 impl Timing {
-    fn event(&mut self, event: &Event) -> Option<String> {
+    fn event(&mut self, event: &Event, handover: Option<Handover>) -> Option<String> {
         match event {
             Event::Transcribing => self.stopped = Some(Instant::now()),
             Event::Sending { .. } => self.sending = Some(Instant::now()),
-            Event::Completed { title, .. } => return self.line(title),
-            Event::Error { .. } => return self.line("failed"),
-            Event::Canceled => return self.line("canceled"),
+            Event::Completed { title, .. } => return self.line(title, handover),
+            Event::Error { .. } => return self.line("failed", handover),
+            Event::Canceled => return self.line("canceled", handover),
             Event::Listening { .. } => {}
         }
         None
     }
 
-    fn line(&self, outcome: &str) -> Option<String> {
+    fn line(&self, outcome: &str, handover: Option<Handover>) -> Option<String> {
         let stopped = self.stopped?;
         let seconds = |from: Instant, to: Instant| to.duration_since(from).as_secs_f64();
         let now = Instant::now();
         Some(match self.sending {
-            Some(sending) => format!(
-                "Dictation {outcome}: transcribed in {:.1} s, then handed over in {:.1} s",
-                seconds(stopped, sending),
-                seconds(sending, now)
-            ),
+            Some(sending) => {
+                let parts = handover.map_or(String::new(), |handover| {
+                    format!(
+                        " (agent state {:.2} s, send_message {:.2} s)",
+                        handover.checked.as_secs_f64(),
+                        handover.sent.as_secs_f64()
+                    )
+                });
+                format!(
+                    "Dictation {outcome}: transcribed in {:.1} s, then handed over in {:.2} s{parts}",
+                    seconds(stopped, sending),
+                    seconds(sending, now)
+                )
+            }
             None => format!(
                 "Dictation {outcome}: {:.1} s after the recording stopped",
                 seconds(stopped, now)

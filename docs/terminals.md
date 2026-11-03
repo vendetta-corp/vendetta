@@ -156,7 +156,7 @@ with their keys:
 |---|---|---|
 | `muxscope:chooser`, `history`, `overview`, `master`, `previous`, `agents` | Muxscope | Act where you are |
 | `kitty:` and the same six | The Kitty host | Always in Kitty |
-| `dictation:toggle`, `master`, `cancel` | [Dictation](voice.md#dictation) | `cancel` only while recording |
+| `dictation:toggle`, `master`, `cancel`, `retry` | [Dictation](voice.md#dictation) | `cancel` only while recording, `retry` while a failed dictation is kept |
 
 A `muxscope:` key does what the focused window would do with it. In a Kitty with its host
 plugin, it is Kitty's own key: the chooser opens over the terminal, and a connection to

@@ -1,7 +1,7 @@
 //! A running dictation, as the dictation plugin reports it to the worker:
 //! the card a HUD shows first, only while there is one and its ending for a
-//! moment after. It shows, never controls: a shortcut or the cancel key ends
-//! the recording.
+//! moment after, longer when the recording was kept to send again. It shows,
+//! never controls: a shortcut or the cancel key ends the recording.
 use anyhow::{Result, ensure};
 use muxscope_protocol::{Client, Dictation, Heartbeat, Topic};
 use muxscope_ui_common::{icons::Icon, plugin::control_socket};
@@ -80,13 +80,19 @@ fn read(client: &Client) -> Result<Reading> {
 }
 
 /// How long an ending stays before the card goes: long enough to read where
-/// the transcript went.
+/// the transcript went, or that a failed recording was kept and why.
 fn lingers(state: &Dictation) -> Option<Duration> {
     match state {
         Dictation::Completed { message, .. } => Some(Duration::from_millis(
             (1_000 + 30 * message.chars().count() as u64).min(4_000),
         )),
-        Dictation::Error { .. } => Some(Duration::from_millis(2_400)),
+        Dictation::Error {
+            message,
+            kept: Some(_),
+        } => Some(Duration::from_millis(
+            (2_000 + 40 * message.chars().count() as u64).min(10_000),
+        )),
+        Dictation::Error { kept: None, .. } => Some(Duration::from_millis(2_400)),
         Dictation::Canceled => Some(Duration::from_millis(160)),
         Dictation::Listening { .. } | Dictation::Transcribing | Dictation::Sending { .. } => None,
     }
@@ -105,7 +111,8 @@ pub fn title(state: &Dictation) -> &str {
         Dictation::Transcribing => "Transcribing",
         Dictation::Sending { .. } => "Sending",
         Dictation::Completed { title, .. } => title,
-        Dictation::Error { .. } => "Dictation failed",
+        Dictation::Error { kept: Some(_), .. } => "Kept to send again",
+        Dictation::Error { kept: None, .. } => "Dictation failed",
         Dictation::Canceled => "Canceled",
     }
 }
@@ -117,7 +124,7 @@ pub fn detail(state: &Dictation) -> String {
             .unwrap_or_else(|| "Press the shortcut again to paste".into()),
         Dictation::Transcribing => "Finishing your transcript…".into(),
         Dictation::Sending { agent } => format!("To {agent}…"),
-        Dictation::Completed { message, .. } | Dictation::Error { message } => message.clone(),
+        Dictation::Completed { message, .. } | Dictation::Error { message, .. } => message.clone(),
         Dictation::Canceled => "Recording canceled".into(),
     }
 }
@@ -265,9 +272,19 @@ mod tests {
         assert!(!shows(&reading(Some(sent()), 2_000)));
         let failed = || Dictation::Error {
             message: "x".into(),
+            kept: None,
         };
         assert!(shows(&reading(Some(failed()), 100)));
         assert!(!shows(&reading(Some(failed()), 5_000)));
+        assert_eq!(title(&failed()), "Dictation failed");
+        // A kept recording says so, long enough to read why.
+        let kept = || Dictation::Error {
+            message: "Transcription failed: HTTP 500; kept the recording to send again".into(),
+            kept: Some("20261103-212805".into()),
+        };
+        assert_eq!(title(&kept()), "Kept to send again");
+        assert!(shows(&reading(Some(kept()), 4_000)));
+        assert!(!shows(&reading(Some(kept()), 10_000)));
         assert!(!shows(&reading(Some(Dictation::Canceled), 1_000)));
         assert_eq!(elapsed(83_400), "01:23");
     }
