@@ -17,8 +17,11 @@ pub(super) struct Observed {
     /// The last discovery, valid until an agents event.
     agents: Option<Vec<Agent>>,
     /// Process keys whose transcript, progress, todo, and question reads are
-    /// current. Any agents event clears all: state can change what they return.
+    /// current. An agents event clears those of agents whose listing changed,
+    /// whose state can change what they return; a resync clears all.
     current: HashSet<String>,
+    /// The discovery before an agents event, to tell which agents changed.
+    previous: Option<Vec<super::Agent>>,
     /// Reads that failed this tick; their keys never become current.
     failed: HashSet<String>,
     /// Inactivity inspections by conversation key, with the process they
@@ -61,11 +64,22 @@ impl Router {
                 Event::Agents | Event::Resync => {
                     let inbox = self.observed.inbox.take();
                     let written = std::mem::take(&mut self.observed.written);
+                    let current = std::mem::take(&mut self.observed.current);
+                    let previous = self
+                        .observed
+                        .agents
+                        .take()
+                        .or_else(|| self.observed.previous.take());
                     self.observed = Observed {
                         inbox,
                         written,
                         ..Observed::default()
                     };
+                    // Reads stay current for agents the next discovery finds unchanged.
+                    if event == Event::Agents {
+                        self.observed.current = current;
+                        self.observed.previous = previous;
+                    }
                     // A lost event may have been an alert.
                     self.alerts.due |= event == Event::Resync;
                 }
@@ -133,6 +147,17 @@ impl Router {
 
     /// Remember a successful discovery; a later event invalidates it.
     pub(super) fn observe_agents(&mut self, agents: &[Agent]) {
+        if let Some(previous) = self.observed.previous.take() {
+            self.observed.current.retain(|process_key| {
+                let now = agents
+                    .iter()
+                    .find(|agent| &agent.process_key == process_key);
+                let then = previous
+                    .iter()
+                    .find(|agent| &agent.process_key == process_key);
+                matches!((now, then), (Some(now), Some(then)) if now == then)
+            });
+        }
         if self.observed.inbox.is_some() {
             self.observed.agents = Some(agents.to_vec());
         }
