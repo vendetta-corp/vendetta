@@ -24,6 +24,7 @@ mod lifecycle;
 mod master_start;
 mod mcp_control;
 mod mcp_messages;
+mod mutes;
 mod names;
 mod navigation;
 mod teams;

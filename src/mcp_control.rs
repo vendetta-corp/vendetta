@@ -280,6 +280,12 @@ struct Assign {
 struct Release {
     agents: Vec<String>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mute {
+    agents: Vec<String>,
+    muted: bool,
+}
 
 /// The longest request a new manager's brief carries.
 const MAX_TASK: usize = 32 * 1024;
@@ -289,9 +295,9 @@ const MAX_TEAM_CALL: usize = 64;
 const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Each listed agent's place in a team: `manager` when it manages one, and
-/// `managed_by`, its manager's conversation. A process key in a team follows
-/// its process to the conversation its provider since named, and one whose
-/// process ended unnamed leaves.
+/// `managed_by`, its manager's conversation; and whether it is `muted`. A
+/// process key in a team or muted follows its process to the conversation its
+/// provider since named, and one whose process ended unnamed leaves.
 fn place_in_teams(agents: &mut [Value]) {
     let teams = crate::teams::current();
     let named: Vec<(String, String)> = agents
@@ -326,8 +332,21 @@ fn place_in_teams(agents: &mut [Value]) {
     } else {
         teams
     };
+    let mutes = crate::mutes::current();
+    let mutes = if named.iter().any(|(process, _)| mutes.contains(process))
+        || mutes.iter().any(|key| ended(key))
+    {
+        let _ = crate::mutes::update(|mutes| {
+            crate::mutes::rename(mutes, &named);
+            crate::mutes::forget(mutes, ended);
+            Ok(())
+        });
+        crate::mutes::current()
+    } else {
+        mutes
+    };
     for agent in agents {
-        place(&teams, agent);
+        place(&teams, &mutes, agent);
     }
 }
 
@@ -366,14 +385,41 @@ fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::teams::Li
         .collect()
 }
 
-/// An agent's or a history entry's place in a team, by its conversation.
-fn place(teams: &crate::teams::Teams, value: &mut Value) {
+/// The conversation key of the one entry whose conversation or process key
+/// is `key`: `None` when none is, an error when several conversations are.
+fn conversation_of(key: &str, entries: &Value) -> Option<Result<String>> {
+    let mut found: Vec<&str> = entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["conversation_key"] == key || entry["process_key"] == key)
+        .filter_map(|entry| entry["conversation_key"].as_str())
+        .filter(|conversation| !conversation.is_empty())
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    match found.as_slice() {
+        [] => None,
+        [one] => Some(Ok((*one).to_owned())),
+        _ => Some(Err(anyhow::anyhow!(
+            "{key} names {} conversations; name one by its conversation_key",
+            found.len()
+        ))),
+    }
+}
+
+/// An agent's or a history entry's place in a team, by its conversation,
+/// and whether it is muted.
+fn place(teams: &crate::teams::Teams, mutes: &crate::mutes::Mutes, value: &mut Value) {
     let key = value["conversation_key"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
+    let process = value["process_key"].as_str().unwrap_or_default();
+    let muted = crate::mutes::muted(mutes, &key, process);
     value["manager"] = json!(teams.is_manager(&key));
     value["managed_by"] = json!(teams.manager_of(&key));
+    value["muted"] = json!(muted);
 }
 
 /// The longest display name `create_agent` passes to Claude's `--name`.
@@ -848,7 +894,10 @@ impl Control {
                         .find(|entry| entry["conversation_key"] == key)
                 })
                 .cloned()
-                .unwrap_or_else(|| json!({"conversation_key": key, "state": "unknown"}))
+                .unwrap_or_else(|| {
+                    json!({"conversation_key": key, "state": "unknown",
+                        "muted": crate::mutes::current().contains(key)})
+                })
         };
         Ok(json!({
             "manager": find(manager),
@@ -947,6 +996,43 @@ impl Control {
             result["notice_error"] = json!(errors.join("; "));
         }
         Ok(result)
+    }
+
+    /// Mutes or unmutes agents named by conversation or process key. The
+    /// owner's chooser and plugins, and callers no agent runs, may name any
+    /// agent; an agent only members of its own team. Refuses, changing
+    /// nothing, a key no live agent or recorded conversation has.
+    fn mute(&mut self, keys: &[String], muted: bool) -> Result<Value> {
+        ensure!(!keys.is_empty(), "Name at least one agent");
+        ensure!(
+            keys.len() <= MAX_TEAM_CALL,
+            "At most {MAX_TEAM_CALL} agents at once"
+        );
+        let live = self.call("list_agents", json!({}))?;
+        let history = self.call("list_history", json!({"limit": 2000}))?;
+        let mut conversations: Vec<String> = Vec::new();
+        for key in keys {
+            let conversation = conversation_of(key, &live["agents"])
+                .or_else(|| conversation_of(key, &history["entries"]))
+                .transpose()?
+                .with_context(|| format!("Unknown agent {key}"))?;
+            if !conversations.contains(&conversation) {
+                conversations.push(conversation);
+            }
+        }
+        if !self.is_owner()
+            && let Some(caller) = self.launcher()
+        {
+            let teams = crate::teams::current();
+            for key in &conversations {
+                ensure!(
+                    teams.manager_of(key) == Some(caller.as_str()),
+                    "An agent may mute or unmute only members of its own team"
+                );
+            }
+        }
+        crate::mutes::update(|mutes| crate::mutes::set(mutes, &conversations, muted))?;
+        Ok(json!({"agents": conversations, "muted": muted}))
     }
 
     /// The history's current record of `listed`'s exact process and
@@ -1964,7 +2050,8 @@ impl Control {
             let window = json!({"key": key, "title": entry.shown_title(),
                 "provider": entry.provider, "project": entry.project, "state": "exited",
                 "detail": "", "updated_ms": entry.updated_ms, "pane": "",
-                "conversation_key": wanted_key, "exited": true});
+                "conversation_key": wanted_key, "exited": true,
+                "muted": crate::mutes::current().contains(&wanted_key)});
             windows.push((window, origin));
         }
         // A note for each schedule that started windows, in each of their projects.
@@ -3203,6 +3290,7 @@ impl Control {
                     )
                 });
                 let mut briefing = None;
+                let mut muted = false;
                 if args.manager {
                     let key = started.as_ref().map_err(|error| {
                         anyhow::anyhow!(
@@ -3228,10 +3316,13 @@ impl Control {
                 } else if let (Some(launcher), Ok(key)) = (&launcher, &started)
                     && crate::teams::current().is_manager(launcher)
                 {
-                    // An agent its manager starts joins the team; not worth failing the launch.
-                    let _ = crate::teams::update(|teams| {
-                        teams.assign(launcher, std::slice::from_ref(key))
-                    });
+                    // An agent its manager starts joins the team, muted: the
+                    // manager relays what matters. Not worth failing the launch.
+                    let key = std::slice::from_ref(key);
+                    if crate::teams::update(|teams| teams.assign(launcher, key)).is_ok() {
+                        muted = crate::mutes::update(|mutes| crate::mutes::set(mutes, key, true))
+                            .is_ok();
+                    }
                 }
                 let target = receipt.target.clone();
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
@@ -3246,6 +3337,7 @@ impl Control {
                     "launch_token":receipt.launch_token,
                     "server_key":receipt.server_key,
                     "placement":"managed",
+                    "muted":muted,
                     "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
                 });
                 if let Some((conversation, briefed)) = briefing {
@@ -3341,8 +3433,9 @@ impl Control {
                     entries.push(value);
                 }
                 let teams = crate::teams::current();
+                let mutes = crate::mutes::current();
                 for value in &mut entries {
-                    place(&teams, value);
+                    place(&teams, &mutes, value);
                 }
                 Ok(json!({"entries":entries}))
             }
@@ -3382,6 +3475,10 @@ impl Control {
                 let args: Release = serde_json::from_value(arguments)?;
                 let caller = self.launcher();
                 self.release(&args.agents, caller.as_deref())
+            }
+            "mute_agents" => {
+                let args: Mute = serde_json::from_value(arguments)?;
+                self.mute(&args.agents, args.muted)
             }
             "resume_agent" => {
                 let args: Id = serde_json::from_value(arguments)?;
@@ -3586,6 +3683,33 @@ fn empty(value: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
+        let entries = json!([
+            {"process_key": "p1", "conversation_key": "c1"},
+            {"process_key": "p2", "conversation_key": "c2"},
+            {"process_key": "p2", "conversation_key": "c3"},
+        ]);
+        assert_eq!(conversation_of("p1", &entries).unwrap().unwrap(), "c1");
+        assert_eq!(conversation_of("c3", &entries).unwrap().unwrap(), "c3");
+        assert!(
+            conversation_of("p2", &entries).unwrap().is_err(),
+            "two conversations"
+        );
+        assert!(conversation_of("absent", &entries).is_none());
+        let mut teams = crate::teams::Teams::default();
+        teams.assign("c1", &["c2".to_owned()]).unwrap();
+        let mutes = crate::mutes::Mutes::from(["p2".to_owned()]);
+        let mut member = json!({"process_key": "p2", "conversation_key": "c2"});
+        place(&teams, &mutes, &mut member);
+        assert_eq!(member["muted"], true);
+        assert_eq!(member["managed_by"], "c1");
+        let mut manager = json!({"process_key": "p1", "conversation_key": "c1"});
+        place(&teams, &mutes, &mut manager);
+        assert_eq!(manager["muted"], false);
+        assert_eq!(manager["manager"], true);
+    }
 
     #[test]
     fn only_claude_takes_a_one_line_launch_name() {

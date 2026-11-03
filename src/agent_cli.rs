@@ -15,7 +15,8 @@ pub(crate) const LONG_ABOUT: &str = "\
 Control other agents through the Muxscope worker: list and read them, send
 prompts, answer their questions, and launch, resume, interrupt, or stop them.
 A manager leads a team of agents: `team` lists it, and agents a manager
-creates join it.
+creates join it, muted: what they finish or ask reaches the manager, which
+relays what matters to the owner.
 
 Name an agent by the process_key or conversation_key that `list` prints.
 `history` lists exited conversations too, for `resume`. Results are JSON.
@@ -194,6 +195,18 @@ pub(crate) enum Command {
     /// Take agents out of their teams; a manager among them stops managing
     /// and its members are free. Their managers are told.
     Release {
+        #[arg(required = true)]
+        agents: Vec<String>,
+    },
+    /// Mute agents: what they finish or ask no longer notifies the owner,
+    /// and a team member's reaches its manager instead. An agent mutes only
+    /// its own team's members.
+    Mute {
+        #[arg(required = true)]
+        agents: Vec<String>,
+    },
+    /// Unmute agents, so they notify the owner again.
+    Unmute {
         #[arg(required = true)]
         agents: Vec<String>,
     },
@@ -499,6 +512,14 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Release { agents } => (
             "release_agents",
             json!({"agents": conversations(client, &agents)?}),
+        ),
+        Command::Mute { agents } => (
+            "mute_agents",
+            json!({"agents": conversations(client, &agents)?, "muted": true}),
+        ),
+        Command::Unmute { agents } => (
+            "mute_agents",
+            json!({"agents": conversations(client, &agents)?, "muted": false}),
         ),
         Command::Resume { conversation } => (
             "resume_agent",

@@ -415,6 +415,10 @@ impl Deletion {
             teams.forget(|key| gone.iter().any(|deleted| deleted == key));
             Ok(())
         });
+        let _ = crate::mutes::update(|mutes| {
+            crate::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
+            Ok(())
+        });
         Ok(())
     }
 }
