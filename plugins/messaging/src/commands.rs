@@ -97,6 +97,20 @@ const COMMANDS: &[Command] = &[
         description: "confirm deletion of this exact agent and its topic",
         app: App::Text("confirm deletion of this exact agent and its chat"),
     },
+    Command {
+        name: "mute",
+        aliases: &[],
+        argument: None,
+        description: "stop this agent's messages notifying you; its alerts still sound",
+        app: App::Same,
+    },
+    Command {
+        name: "unmute",
+        aliases: &[],
+        argument: None,
+        description: "let this agent's messages notify you again",
+        app: App::Same,
+    },
 ];
 
 pub(super) enum Parsed<'a> {
@@ -259,6 +273,7 @@ mod tests {
                 ("compact", "builtin"),
                 ("delete", "muxscope"),
                 ("help", "muxscope"),
+                ("mute", "muxscope"),
                 ("new", "builtin"),
                 ("photo", "muxscope"),
                 ("read", "muxscope"),
@@ -266,6 +281,7 @@ mod tests {
                 ("stop", "muxscope"),
                 ("todo", "muxscope"),
                 ("transcribe", "muxscope"),
+                ("unmute", "muxscope"),
             ]
         );
         let status = codex.iter().find(|c| c["name"] == "status").unwrap();

@@ -17,6 +17,7 @@ use inbox::Inbox;
 mod photo_cache;
 mod presentation;
 mod questions;
+mod references;
 mod replies;
 pub mod router;
 mod speech;
@@ -473,6 +474,16 @@ pub(crate) struct HistoryEntry {
     pub thinking: bool,
 }
 
+/// One bound agent chat, as the router last read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Chat {
+    pub destination: Destination,
+    pub conversation_key: String,
+    /// The worker's muted flag for its agent: messages into the chat notify
+    /// no one, but for the agent's alerts.
+    pub muted: bool,
+}
+
 pub(crate) trait Transport: Send {
     fn platform(&self) -> &str;
     fn account(&self) -> &str;
@@ -560,7 +571,19 @@ pub(crate) trait Transport: Send {
         anyhow::bail!("Native status presentation is not supported by this transport")
     }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
+    /// The router's bound agent chats, after each change: the conversation
+    /// each shows, and whether its agent is muted.
+    fn set_chats(&mut self, _chats: &[Chat]) {}
+    /// Whether this transport's clients open `muxscope://` references
+    /// themselves; for any other the router rewrites them first.
+    fn native_references(&self) -> bool {
+        false
+    }
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
+    /// An agent's final reply, with the anchor its references name it by.
+    fn render_final(&self, text: &str, _anchor: &str) -> Result<Vec<Rendered>> {
+        self.render(text, Format::Markdown)
+    }
     fn render_progress(&self, text: &str) -> Result<Rendered>;
     fn render_styled(&self, text: &StyledText) -> Result<Vec<Rendered>> {
         self.render(&text.text, Format::Plain)
@@ -762,6 +785,8 @@ impl Runtime {
             stop: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
         };
+        // References that open nowhere else link to the web client there.
+        let public_url = settings.app.as_ref().map(|app| app.public_url.clone());
         let platforms = settings
             .telegram
             .map(Platform::Telegram)
@@ -789,6 +814,7 @@ impl Runtime {
             let progress = platform.progress(settings.progress);
             let master = master.clone();
             let idle_timeout = settings.idle_timeout;
+            let public_url = public_url.clone();
             let name = platform.name();
             let thread = thread::Builder::new()
                 .name(format!("messaging-{name}"))
@@ -826,6 +852,7 @@ impl Runtime {
                             router.configure_master_start(master.start.clone());
                             router.configure_sessions(master.sessions.clone());
                             router.configure_idle_timeout(idle_timeout);
+                            router.configure_web_links(public_url.clone());
                             // Without the hold, alerts go out on their own time.
                             router.configure_alert_hold(holds_alerts
                                 && client.call("hold_alerts", serde_json::json!({})).is_ok());

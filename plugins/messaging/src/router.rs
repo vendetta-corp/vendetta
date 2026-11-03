@@ -44,6 +44,8 @@ const NONBLOCK: i32 = libc::O_NONBLOCK;
 mod album;
 #[path = "alerts.rs"]
 mod alerts;
+#[path = "chats.rs"]
+mod chats;
 #[path = "commands.rs"]
 pub(crate) mod commands;
 #[path = "delivery_diagnostics.rs"]
@@ -101,6 +103,9 @@ struct Agent {
     launch_token: Option<String>,
     #[serde(default)]
     server_key: Option<String>,
+    /// Its messages notify the owner nowhere, but for its alerts.
+    #[serde(default)]
+    muted: bool,
 }
 
 impl Agent {
@@ -473,6 +478,9 @@ struct Topic {
     project: String,
     #[serde(default)]
     title: String,
+    /// Where its newest final replies went, for references to them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    replies: Vec<chats::ReplyReceipt>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -864,6 +872,7 @@ impl State {
                         .is_none_or(|id| bounded(id, 256))
                     && topic.project.len() <= 8192
                     && topic.title.len() <= 8192
+                    && chats::valid_receipts(&topic.replies)
                     && topic.control.as_ref().is_none_or(|control| {
                         bounded(&control.process_key, 8192)
                             && control.token.len() == 32
@@ -1213,6 +1222,9 @@ pub(crate) struct Router {
     personal_master: Option<(String, String)>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
+    /// Each final reply's text as this transport shows it, with references
+    /// resolved once, so a delivery resumed later renders the same; memory only.
+    outbound_finals: HashMap<(String, String), String>,
     /// Rate-limited reply sends, by conversation; nothing was delivered.
     reply_retry: HashMap<String, Instant>,
     idle_timeout: super::IdleTimeoutSettings,
@@ -1226,6 +1238,9 @@ pub(crate) struct Router {
     /// While the worker holds agents' alerts until this transport shows their
     /// chat, the newest listing of each conversation reported shown.
     shown: Option<HashMap<String, i64>>,
+    chats: chats::Chats,
+    /// The app endpoint's `public_url`, for web links to references.
+    web_url: Option<String>,
 }
 
 impl Router {
@@ -1318,6 +1333,7 @@ impl Router {
             personal_hub: false,
             personal_master: None,
             personal_finals: HashMap::new(),
+            outbound_finals: HashMap::new(),
             reply_retry: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
             unknown_since: HashMap::new(),
@@ -1326,7 +1342,15 @@ impl Router {
             held_prompts: HashMap::new(),
             alerts: alerts::Alerts::default(),
             shown: None,
+            chats: chats::Chats::default(),
+            web_url: None,
         })
+    }
+
+    /// The app endpoint's `public_url`: references that open nowhere else
+    /// link to the web client there.
+    pub(crate) fn configure_web_links(&mut self, public_url: Option<String>) {
+        self.web_url = public_url;
     }
 
     /// The worker holds agents' alerts until this transport reports their chat
@@ -2480,6 +2504,8 @@ impl Router {
         } else {
             commentary
         };
+        let commentary = self.outbound_references(commentary);
+        let commentary = commentary.as_ref();
         let rendered = match &footer {
             Some(footer) => self.transport.render_progress_footer(commentary, footer)?,
             None => vec![self.transport.render_progress(commentary)?],
@@ -3130,10 +3156,11 @@ impl Router {
                         .as_ref()
                         .is_some_and(|running| running.uncertain)
             });
-        if let Ok(agents) = &discovery
-            && self.reconcile(agents).is_err()
-        {
-            failed = true;
+        if let Ok(agents) = &discovery {
+            if self.reconcile(agents).is_err() {
+                failed = true;
+            }
+            self.sync_chats(agents);
         }
         self.active()?;
         // Claim metadata has no prompt. After interruption, explain instead of replaying it.
@@ -3935,6 +3962,8 @@ impl Router {
             "photo" => "/photo",
             "queue" => "/queue",
             "transcribe" => "/transcribe",
+            "mute" => "/mute",
+            "unmute" => "/unmute",
             _ => unreachable!(),
         });
         let queue = local == Some("queue");
@@ -3995,6 +4024,10 @@ impl Router {
                     "No current plan."
                 },
             );
+        }
+        if let Some(word @ ("/mute" | "/unmute")) = command {
+            ensure!(update.authorized, "Unauthorized mute");
+            return self.mute_command(&update.destination, word == "/mute");
         }
         if command == Some("/agents") {
             let agents = self.discover()?;
@@ -6015,6 +6048,7 @@ impl Router {
             speech_intent: None,
             project: String::new(),
             title: String::new(),
+            replies: Vec::new(),
         });
         self.save()?;
         let index = self.state.topics.len() - 1;
@@ -6499,10 +6533,18 @@ impl Router {
                     self.save()?;
                     continue;
                 }
-                let mut parts = self.transport.render(
-                    strip_reminder_marker(&message.text, reminder),
-                    Format::Markdown,
-                )?;
+                // References name the reply by the exact text the core read.
+                let anchor = muxscope_protocol::reference::reply_anchor(&message.text);
+                let key = (agent.conversation_key.clone(), message.id.clone());
+                if !self.outbound_finals.contains_key(&key) {
+                    let text = self
+                        .outbound_references(strip_reminder_marker(&message.text, reminder))
+                        .into_owned();
+                    self.outbound_finals.insert(key.clone(), text);
+                }
+                let mut parts = self
+                    .transport
+                    .render_final(&self.outbound_finals[&key], &anchor)?;
                 if self.lists_tasks(&destination) {
                     let key = (agent.conversation_key.clone(), message.id.clone());
                     if !self.personal_finals.contains_key(&key) {
@@ -6573,6 +6615,9 @@ impl Router {
                                 .send_tracked(&destination, part)
                                 .and_then(|id| {
                                     ensure!(bounded(&id, 256), "Invalid final message receipt");
+                                    if chunk == 0 {
+                                        self.remember_reply(index, &anchor, &id);
+                                    }
                                     self.state.topics[index].latest_reply = Some(id);
                                     Ok(())
                                 })
@@ -6670,6 +6715,8 @@ impl Router {
                 self.state.topics[index].cursor = Some(batch.cursor);
                 self.state.topics[index].progress.clear();
                 self.personal_finals
+                    .retain(|(conversation, _), _| conversation != &agent.conversation_key);
+                self.outbound_finals
                     .retain(|(conversation, _), _| conversation != &agent.conversation_key);
                 self.save()?;
             }
@@ -8323,6 +8370,10 @@ mod tests {
         approval: Option<Value>,
         /// The answer's receipt; else accepted for the open dialog.
         approval_receipt: Option<Value>,
+        /// The chats the transport was last told of.
+        chats: Option<Vec<crate::Chat>>,
+        /// A mute reaches listings only when the test says so.
+        mute_lags: bool,
     }
 
     struct FakeTransport(Arc<Mutex<Harness>>);
@@ -8388,6 +8439,9 @@ mod tests {
 
         fn status_root(&self) -> Option<Destination> {
             self.0.lock().status_enabled.then(|| destination(None))
+        }
+        fn set_chats(&mut self, chats: &[crate::Chat]) {
+            self.0.lock().chats = Some(chats.to_vec());
         }
         fn silent_renames(&self) -> bool {
             self.0.lock().silent_renames
@@ -10956,6 +11010,27 @@ mod tests {
                         );
                     }
                     Ok(json!({"id":args["id"],"interrupt_sent":true}))
+                }
+                "mute_agents" => {
+                    let muted = args["muted"].as_bool().context("Missing muted")?;
+                    let keys: Vec<String> = args["agents"]
+                        .as_array()
+                        .context("Missing agents")?
+                        .iter()
+                        .filter_map(|key| key.as_str().map(str::to_owned))
+                        .collect();
+                    let harness = &mut *harness;
+                    for entry in harness
+                        .agents
+                        .iter_mut()
+                        .chain(harness.history.iter_mut())
+                        .filter(|_| !harness.mute_lags)
+                    {
+                        if keys.iter().any(|key| entry["conversation_key"] == **key) {
+                            entry["muted"] = json!(muted);
+                        }
+                    }
+                    Ok(json!({"agents":keys,"muted":muted}))
                 }
                 "close_agent" | "close_idle_agent" => {
                     if name == "close_idle_agent"
@@ -20194,4 +20269,5 @@ mod tests {
 
     include!("router_speech_tests.rs");
     include!("app_router_tests.rs");
+    include!("chats_tests.rs");
 }

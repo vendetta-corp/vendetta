@@ -32,12 +32,19 @@ pub(super) struct Observed {
     /// Deletion requests were read under the creation lock since the last
     /// agents event.
     bindings_checked: bool,
-    /// Names the owner gave conversations, by conversation key, as
-    /// `list_history` last listed them; valid until a history event.
-    names: Option<HashMap<String, String>>,
+    /// What `list_history` last listed; valid until a history event.
+    history: Option<History>,
     /// Process keys whose transcripts grew since their chats last synced:
     /// those chats go first. Agents events keep it; only a sync clears one.
     written: HashSet<String>,
+}
+
+/// What the router reads from `list_history`.
+pub(super) struct History {
+    /// Names the owner gave conversations, by conversation key.
+    names: HashMap<String, String>,
+    /// The conversations whose agent is muted.
+    muted: HashSet<String>,
 }
 
 impl Observed {
@@ -65,6 +72,7 @@ impl Router {
                     let inbox = self.observed.inbox.take();
                     let written = std::mem::take(&mut self.observed.written);
                     let current = std::mem::take(&mut self.observed.current);
+                    let history = self.observed.history.take();
                     let previous = self
                         .observed
                         .agents
@@ -75,10 +83,12 @@ impl Router {
                         written,
                         ..Observed::default()
                     };
-                    // Reads stay current for agents the next discovery finds unchanged.
+                    // Reads stay current for agents the next discovery finds unchanged,
+                    // and history until it changes.
                     if event == Event::Agents {
                         self.observed.current = current;
                         self.observed.previous = previous;
+                        self.observed.history = history;
                     }
                     // A lost event may have been an alert.
                     self.alerts.due |= event == Event::Resync;
@@ -93,7 +103,7 @@ impl Router {
                 }
                 Event::History | Event::Deletions => {
                     self.observed.deletions_settled = false;
-                    self.observed.names = None;
+                    self.observed.history = None;
                 }
                 Event::Tasks
                 | Event::Dictation
@@ -120,29 +130,38 @@ impl Router {
         self.discover()
     }
 
-    /// The name the owner gave a conversation, if any, read from history once
-    /// per history change (on every call without events).
+    /// The name the owner gave a conversation, if any.
     pub(super) fn owner_name(&mut self, conversation_key: &str) -> Option<String> {
+        self.history()?.names.get(conversation_key).cloned()
+    }
+
+    /// The conversations history lists as muted; `None` when it cannot be read.
+    pub(super) fn history_muted(&mut self) -> Option<HashSet<String>> {
+        Some(self.history()?.muted.clone())
+    }
+
+    /// History read once per history change (on every call without events).
+    fn history(&mut self) -> Option<&History> {
         self.apply_events();
-        if self.observed.names.is_none() {
-            let history = self.call("list_history", serde_json::json!({})).ok()?;
-            let names: HashMap<String, String> = history["entries"]
-                .as_array()?
-                .iter()
-                .filter(|entry| entry["named"] == true)
-                .filter_map(|entry| {
-                    Some((
-                        entry["conversation_key"].as_str()?.to_owned(),
-                        entry["title"].as_str()?.to_owned(),
-                    ))
-                })
-                .collect();
-            if self.observed.inbox.is_none() {
-                return names.get(conversation_key).cloned();
-            }
-            self.observed.names = Some(names);
+        if self.observed.history.is_none() || self.observed.inbox.is_none() {
+            let listed = self.call("list_history", serde_json::json!({})).ok()?;
+            let entries = listed["entries"].as_array()?;
+            let key =
+                |entry: &serde_json::Value| entry["conversation_key"].as_str().map(str::to_owned);
+            self.observed.history = Some(History {
+                names: entries
+                    .iter()
+                    .filter(|entry| entry["named"] == true)
+                    .filter_map(|entry| Some((key(entry)?, entry["title"].as_str()?.to_owned())))
+                    .collect(),
+                muted: entries
+                    .iter()
+                    .filter(|entry| entry["muted"] == true)
+                    .filter_map(key)
+                    .collect(),
+            });
         }
-        self.observed.names.as_ref()?.get(conversation_key).cloned()
+        self.observed.history.as_ref()
     }
 
     /// Remember a successful discovery; a later event invalidates it.

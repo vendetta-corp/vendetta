@@ -9,7 +9,7 @@ use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
-    collections::{HashMap, VecDeque, hash_map::RandomState},
+    collections::{HashMap, HashSet, VecDeque, hash_map::RandomState},
     hash::BuildHasher,
     io::Read,
     sync::{
@@ -35,6 +35,8 @@ const MAX_CONTENT: usize = 2000;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3);
 const UNKNOWN_RATE_LIMIT_DELAY: Duration = Duration::from_secs(60);
 const HISTORY_INTERVAL: Duration = Duration::from_secs(1);
+/// Discord's message flag for a message that notifies no one.
+const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 const MAX_DIRTY: usize = 64;
 const VIEW_CHANNEL: u64 = 1 << 10;
 
@@ -129,6 +131,8 @@ pub(crate) struct Discord {
     status_mode: Cell<bool>,
     status_after: Cell<Option<Instant>>,
     status_suspended: Cell<bool>,
+    /// The channels of muted agents, whose messages arrive without a sound.
+    muted: HashSet<String>,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -210,6 +214,7 @@ impl Discord {
             status_mode: Cell::new(false),
             status_after: Cell::new(None),
             status_suspended: Cell::new(false),
+            muted: HashSet::new(),
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]
@@ -753,6 +758,14 @@ impl Discord {
         );
         canonical_status(message, &self.guild)?;
         Ok(id.to_owned())
+    }
+
+    /// A new message into a muted agent's channel arrives without a sound.
+    fn quiet(&self, payload: &mut Value, channel: &str) {
+        if self.muted.contains(channel) {
+            payload["flags"] =
+                json!(payload["flags"].as_u64().unwrap_or(0) | SUPPRESS_NOTIFICATIONS);
+        }
     }
 
     fn payload(&self, message: &Rendered, buttons: bool) -> Result<Value> {
@@ -1519,6 +1532,14 @@ impl Transport for Discord {
         })
     }
 
+    fn set_chats(&mut self, chats: &[super::Chat]) {
+        self.muted = chats
+            .iter()
+            .filter(|chat| chat.muted)
+            .filter_map(|chat| chat.destination.thread.clone())
+            .collect();
+    }
+
     fn status_link(&self, destination: &Destination, message_id: Option<&str>) -> Option<String> {
         self.check_destination(destination).ok()?;
         if message_id.is_some_and(|id| !snowflake(id)) {
@@ -1919,8 +1940,9 @@ impl Transport for Discord {
     }
 
     fn send_tracked(&mut self, destination: &Destination, message: &Rendered) -> Result<String> {
-        let payload = self.payload(message, true)?;
+        let mut payload = self.payload(message, true)?;
         let channel = self.pin(destination, false)?;
+        self.quiet(&mut payload, &channel);
         let result = self.request(
             "POST",
             &format!("/channels/{channel}/messages"),
@@ -2033,6 +2055,7 @@ impl Transport for Discord {
         );
         let mut payload = components::message(children).payload;
         payload["attachments"] = json!([{"id": 0, "filename": filename}]);
+        self.quiet(&mut payload, &channel);
         let expected_caption = components::text_content(&payload);
         let payload = serde_json::to_string(&payload)?;
         let boundary = format!("muxscope-image-{:016x}", RandomState::new().hash_one(0_u8));
@@ -3521,6 +3544,50 @@ mod tests {
         receipt["components"][0]["components"][1]["components"][1]["disabled"] = json!(false);
         receipt["pinned"] = json!(true);
         receipt
+    }
+
+    #[test]
+    fn messages_into_a_muted_agents_channel_suppress_notifications() {
+        let server = Server::new(ordinary_reply);
+        let mut client = server.connect();
+        let text = client.render("Done.", Format::Markdown).unwrap().remove(0);
+        client.send(&destination(), &text).unwrap();
+        client.set_chats(&[super::super::Chat {
+            destination: destination(),
+            conversation_key: "conversation-a".into(),
+            muted: true,
+        }]);
+        client.send(&destination(), &text).unwrap();
+        let image = Image::from_bytes(png()).unwrap();
+        client.send_image(&destination(), &image, None).unwrap();
+        let posts: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.method == "POST" && request.path == "/channels/300/messages")
+            .collect();
+        assert_eq!(posts.len(), 3);
+        assert_eq!(
+            posts[0].json()["flags"].as_u64().unwrap() & SUPPRESS_NOTIFICATIONS,
+            0
+        );
+        assert_ne!(
+            posts[1].json()["flags"].as_u64().unwrap() & SUPPRESS_NOTIFICATIONS,
+            0
+        );
+        let body = String::from_utf8_lossy(&posts[2].body);
+        let payload: Value = serde_json::from_str(
+            body.split("\r\n\r\n")
+                .nth(1)
+                .unwrap()
+                .split("\r\n--")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_ne!(
+            payload["flags"].as_u64().unwrap() & SUPPRESS_NOTIFICATIONS,
+            0
+        );
     }
 
     #[test]

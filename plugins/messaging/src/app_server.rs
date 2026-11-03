@@ -925,6 +925,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     )?;
                     return Ok(None);
                 }
+                if kind == "agents" && action == "mute" {
+                    let (topic, arguments) = mute_args(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| mute(worker, &topic, arguments),
+                    )?;
+                    return Ok(None);
+                }
                 if kind == "agents" && action == "screens" {
                     let wanted = screen_args(shared, &value["args"])?;
                     spawn_request(
@@ -1330,6 +1342,34 @@ fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
             .to_owned(),
     };
     Ok(json!({"conversation_key": conversation, "name": name}))
+}
+
+/// A chat to mute or unmute, and the worker's `mute_agents` for the
+/// conversation behind it.
+fn mute_args(shared: &Shared, args: &Value) -> Result<(String, Value)> {
+    let topic = args["topic"].as_str().context("Missing chat")?;
+    let muted = args["muted"].as_bool().context("Missing muted")?;
+    let conversation = chat_binding(shared, topic)
+        .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+        .context("That chat has no agent to mute")?;
+    Ok((
+        topic.to_owned(),
+        json!({"agents": [conversation], "muted": muted}),
+    ))
+}
+
+/// Mutes or unmutes the agent behind a chat; every device gets the chat's
+/// `topic` event at once.
+fn mute(shared: &Shared, topic: &str, arguments: Value) -> Result<Value> {
+    let reply = client(shared)?.call_timeout("mute_agents", arguments, CALL_TIMEOUT)?;
+    let conversation = reply["agents"][0]
+        .as_str()
+        .context("Invalid mute receipt")?
+        .to_owned();
+    let muted = reply["muted"].as_bool().context("Invalid mute receipt")?;
+    shared.hub.lock().set_muted(topic, muted);
+    shared.hub.changed.notify_all();
+    Ok(json!({"conversation_key": conversation, "muted": muted}))
 }
 
 /// The conversations behind app chats, in order, for the team actions.

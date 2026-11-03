@@ -972,14 +972,24 @@ impl Message {
         }
     }
 
-    /// Fills what the server derives from the content: links and match keys.
+    /// Fills what the server derives from the content: links, references
+    /// (without their chats, which the hub knows), and match keys.
     pub(crate) fn derive(&mut self) {
         let sender = match self.from {
             Sender::Agent => "agent",
             Sender::Owner => "owner",
         };
         let parts: Vec<String> = shown(self).into_iter().map(str::to_owned).collect();
-        self.links = links(&parts.join("\n\n"));
+        let text = parts.join("\n\n");
+        self.links = links(&text);
+        self.refs = crate::references::find(&text)
+            .into_iter()
+            .map(|(link, reference)| Ref {
+                link,
+                topic: None,
+                anchor: reference.anchor,
+            })
+            .collect();
         self.same = parts
             .iter()
             .map(|text| text.trim())

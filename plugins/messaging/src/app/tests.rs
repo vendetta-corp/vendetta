@@ -1589,3 +1589,38 @@ fn a_message_shows_until_the_hub_restarts() {
     let app = App::with_hub(reopened, Arc::new(AtomicBool::new(false)));
     assert_eq!(app.shows_message(&destination, &id), Some(false));
 }
+
+#[test]
+fn a_mute_made_here_stands_until_the_routers_report_changes() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let muted_events = |state: &State, from: u64| -> Vec<bool> {
+        state
+            .events_after(&state.epoch, from)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "topic")
+            .map(|event| event["topic"]["muted"].as_bool().unwrap())
+            .collect()
+    };
+    let report = |muted| vec![(chat.clone(), "conversation-a".to_owned(), muted)];
+    let start = state.seq;
+    state.set_chats(report(false));
+    assert!(muted_events(&state, start).is_empty(), "nothing changed");
+    state.set_muted(&chat, true);
+    assert_eq!(muted_events(&state, start), [true]);
+    // The router has yet to see it: the same report changes nothing.
+    state.set_chats(report(false));
+    state.set_chats(report(true));
+    assert_eq!(muted_events(&state, start), [true]);
+    assert!(state.wire_topic(state.topic(&chat).unwrap()).muted);
+    // A later change elsewhere comes through.
+    state.set_chats(report(false));
+    assert_eq!(muted_events(&state, start), [true, false]);
+    // A chat the router no longer reports is not muted.
+    state.set_chats(report(true));
+    state.set_chats(Vec::new());
+    assert_eq!(muted_events(&state, start), [true, false, true, false]);
+}

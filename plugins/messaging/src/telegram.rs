@@ -8,7 +8,7 @@ use muxscope_media::{Image, MAX_IMAGE_BYTES};
 use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use serde_json::{Value, json};
 use std::{
-    collections::hash_map::RandomState,
+    collections::{HashSet, hash_map::RandomState},
     hash::BuildHasher,
     io::Read,
     sync::{
@@ -65,6 +65,8 @@ pub(crate) struct Telegram {
     /// confirms updates only by a later offset, so its reply stays valid for
     /// the same offset and is never re-requested concurrently.
     inflight: Option<(Option<i64>, mpsc::Receiver<Result<Value>>)>,
+    /// The topics of muted agents, whose messages arrive without a sound.
+    muted: HashSet<String>,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -110,6 +112,7 @@ impl Telegram {
             stop,
             inbox: None,
             inflight: None,
+            muted: HashSet::new(),
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]
@@ -358,6 +361,23 @@ impl Telegram {
         Ok(payload)
     }
 
+    /// Whether messages into this destination go without a sound.
+    fn silent(&self, destination: &Destination) -> bool {
+        destination
+            .thread
+            .as_ref()
+            .is_some_and(|thread| self.muted.contains(thread))
+    }
+
+    /// A new message's destination fields, silent in a muted agent's topic.
+    fn outgoing(&self, destination: &Destination) -> Result<Value> {
+        let mut payload = self.destination(destination, false)?;
+        if self.silent(destination) {
+            payload["disable_notification"] = json!(true);
+        }
+        Ok(payload)
+    }
+
     fn check_sent(&self, result: &Value, payload: &Value) -> Result<()> {
         ensure!(
             result["message_id"].as_i64().is_some_and(|id| id > 0)
@@ -483,6 +503,14 @@ impl Transport for Telegram {
 
     fn audio_sender(&self) -> Result<Box<dyn super::AudioSender>> {
         Ok(Box::new(self.clone_client()?))
+    }
+
+    fn set_chats(&mut self, chats: &[super::Chat]) {
+        self.muted = chats
+            .iter()
+            .filter(|chat| chat.muted)
+            .filter_map(|chat| chat.destination.thread.clone())
+            .collect();
     }
 
     fn platform(&self) -> &str {
@@ -672,7 +700,7 @@ impl Transport for Telegram {
     }
 
     fn send_tracked(&mut self, destination: &Destination, message: &Rendered) -> Result<String> {
-        let mut payload = self.destination(destination, false)?;
+        let mut payload = self.outgoing(destination)?;
         let text = message.payload["text"]
             .as_str()
             .ok_or_else(|| anyhow!("Invalid rendered Telegram text"))?;
@@ -855,6 +883,11 @@ impl Transport for Telegram {
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"message_thread_id\"\r\n\r\n{thread}\r\n"
             ));
         }
+        if self.silent(destination) {
+            prefix.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"disable_notification\"\r\n\r\ntrue\r\n"
+            ));
+        }
         if method == "sendDocument" {
             // Keep non-photo WebP files as documents, not automatically detected stickers.
             prefix.push_str(&format!(
@@ -892,7 +925,7 @@ impl Transport for Telegram {
                     <= rendering::MAX_UNITS,
             "Telegram reply prompt exceeds message bounds"
         );
-        let mut payload = self.destination(destination, false)?;
+        let mut payload = self.outgoing(destination)?;
         payload["text"] = json!(format!("{}{text}", super::QUESTION_REPLY_PREFIX));
         payload["reply_markup"] = json!({"force_reply":true,"selective":true});
         payload["link_preview_options"] = json!({"is_disabled":true});
@@ -2224,6 +2257,33 @@ mod tests {
             )
         );
         assert_eq!(requests[3], requests[2]);
+    }
+
+    #[test]
+    fn messages_into_a_muted_agents_topic_arrive_without_a_sound() {
+        let server = Server::new(vec![identity(), sent(), sent(), sent(), sent()]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        let text = bot.render("Done.", Format::Markdown).unwrap().remove(0);
+        bot.send(&destination(), &text).unwrap();
+        bot.set_chats(&[super::super::Chat {
+            destination: destination(),
+            conversation_key: "conversation-a".into(),
+            muted: true,
+        }]);
+        bot.send(&destination(), &text).unwrap();
+        bot.request_reply(&destination(), "Which one?").unwrap();
+        let image = Image::from_bytes(png()).unwrap();
+        bot.send_image(&destination(), &image, None).unwrap();
+        let requests = server.requests();
+        assert!(requests[1].1.get("disable_notification").is_none());
+        assert_eq!(requests[2].1["disable_notification"], true);
+        assert_eq!(requests[3].1["disable_notification"], true);
+        let raw: Vec<_> = server.raw_requests.try_iter().collect();
+        let body = String::from_utf8_lossy(&raw[4].2);
+        assert!(
+            body.contains("name=\"disable_notification\"\r\n\r\ntrue\r\n"),
+            "{body}"
+        );
     }
 
     #[test]
