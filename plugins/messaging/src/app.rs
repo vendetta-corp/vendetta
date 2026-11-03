@@ -2096,6 +2096,14 @@ impl Transport for App {
         true
     }
 
+    /// Chats keep their messages in memory: after a restart the hub holds none
+    /// it sent before.
+    fn shows_message(&self, destination: &Destination, id: &str) -> Option<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination).ok()?;
+        Some(state.message_mut(&topic, id).is_some())
+    }
+
     fn account(&self) -> &str {
         ACCOUNT
     }
