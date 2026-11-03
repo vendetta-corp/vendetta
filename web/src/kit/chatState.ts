@@ -320,7 +320,8 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
     case "buttons_cleared": {
       const messageId = id(f.id);
       if (!messageId) return [state, []];
-      return [update(state, str(f.topic), messageId, (m) => ({ ...m, buttons: [] })), []];
+      // A question menu that loses its buttons takes no more answers.
+      return [update(state, str(f.topic), messageId, (m) => ({ ...m, buttons: [], ...(m.question ? { question: { ...m.question, resolved: true } } : {}) })), []];
     }
     case "outcome": {
       const messageId = id(f.id);

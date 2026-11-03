@@ -230,8 +230,14 @@ export interface Message {
   thinking?: number[];
   /** The agent's todo list during a turn. */
   plan?: Wire.Plan;
-  /** A question menu as a card. */
+  /** A question menu as a card; `resolved` once it takes no more answers. */
   question?: Wire.Question;
+  /** On the receipt of an answer the agent took: each question with what was picked or typed. */
+  answered?: Answered;
+  /** Resolved question menus shown as one, with the reply prompts and the owner's replies between them, in order. */
+  questionRun?: Message[];
+  /** How the question of a resolved menu ended, as the messages after it tell. */
+  resolution?: Resolution;
   buttons: Choice[][];
   replyPrompt: boolean;
   replyTo?: string;
@@ -261,8 +267,41 @@ export interface Message {
   thought?: boolean;
 }
 
+/** One question of an answer, as asked, with what was picked or typed. */
+export type AnsweredItem = Wire.AnsweredItem;
+/** What the owner answered to an agent's question, or that they cancelled it. */
+export type Answered = Wire.Answered;
+/** How a question menu ended: answered or cancelled here, or resolved otherwise, as in the agent's terminal. */
+export type Resolution = "answered" | "cancelled" | "resolved";
+
+/** An answer card's data; anything malformed is none, and the receipt shows its text. */
+export function parseAnswered(value: unknown): Answered | undefined {
+  const fields = obj(value);
+  const cancelled = bool(fields.cancelled);
+  if (cancelled === undefined || !Array.isArray(fields.items)) return undefined;
+  const items = arr(fields.items).flatMap((entry): AnsweredItem[] => {
+    const f = obj(entry);
+    const question = str(f.question)?.trim();
+    if (!question) return [];
+    const item: AnsweredItem = { question };
+    const header = str(f.header)?.trim();
+    const choices = arr(f.choices).flatMap((c) => (typeof c === "string" && c.trim() ? [c] : []));
+    const custom = str(f.custom);
+    const note = str(f.note);
+    if (header) item.header = header;
+    if (choices.length) item.choices = choices;
+    if (custom?.trim()) item.custom = custom;
+    if (note?.trim()) item.note = note;
+    return [item];
+  });
+  // An answer names its questions; a cancellation may stand alone.
+  if (!items.length && !cancelled) return undefined;
+  return { cancelled, items };
+}
+
 export function fromWire(message: Wire.Message): Message {
   const history = message.history === true;
+  const answered = parseAnswered(message.answered);
   return {
     id: message.id,
     topic: message.topic,
@@ -277,6 +316,7 @@ export function fromWire(message: Wire.Message): Message {
     thinking: message.responses && message.thinking?.length ? message.thinking : undefined,
     plan: message.plan,
     question: message.question,
+    ...(answered ? { answered } : {}),
     buttons: message.buttons ?? [],
     replyPrompt: message.reply_prompt ?? false,
     replyTo: message.reply_to,

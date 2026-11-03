@@ -184,30 +184,64 @@ export interface Launch {
   manager?: true;
   /** When it stops showing without its chat, if not two minutes after `since`. */
   until?: number;
+  /** The chat on screen when it started ("" for the root chat), if one was. */
+  from?: string;
+  /** The owner has opened another chat since: its own chat no longer opens once it appears. */
+  moved?: true;
 }
 
 /** How long a started agent shows without its chat. */
 export const LAUNCH_WAIT = 120_000;
 
+/** A launch and the chat that turned out to be its own. */
+export interface Claim {
+  launch: Launch;
+  topic: string;
+}
+
 /**
- * Launches still waiting for their chats: each new chat in a project ends the
- * oldest launch there, and two minutes (or a launch's own `until`) end any. The
- * same list when none ended.
+ * Launches still waiting for their chats, and those whose chats appeared: each
+ * new chat in a project ends the oldest launch there, and two minutes (or a
+ * launch's own `until`) end any. The same `pending` list when none ended.
  */
-export function pendingLaunches(launches: Launch[], state: Pick<ChatState, "groups" | "topics">, now = Date.now()): Launch[] {
-  if (!launches.length) return launches;
-  const claimed: string[] = [];
+export function claimLaunches(launches: Launch[], state: Pick<ChatState, "groups" | "topics">, now = Date.now()): { pending: Launch[]; claims: Claim[] } {
+  if (!launches.length) return { pending: launches, claims: [] };
+  const claims: Claim[] = [];
   const kept: Launch[] = [];
   for (const launch of [...launches].sort((a, b) => a.since - b.since)) {
     if (now >= (launch.until ?? launch.since + LAUNCH_WAIT)) continue;
     const chat = Object.values(state.topics).find(
-      (t) => !t.master && t.group && state.groups[t.group]?.name === launch.project && !launch.known.includes(t.id) && !claimed.includes(t.id),
+      (t) => !t.master && t.group && state.groups[t.group]?.name === launch.project && !launch.known.includes(t.id) && !claims.some((c) => c.topic === t.id),
     );
-    if (chat) claimed.push(chat.id);
+    if (chat) claims.push({ launch, topic: chat.id });
     else kept.push(launch);
   }
-  if (kept.length === launches.length) return launches;
-  return kept.map((launch) => (claimed.length ? { ...launch, known: [...launch.known, ...claimed] } : launch));
+  if (kept.length === launches.length) return { pending: launches, claims };
+  const claimed = claims.map((c) => c.topic);
+  return { pending: kept.map((launch) => (claimed.length ? { ...launch, known: [...launch.known, ...claimed] } : launch)), claims };
+}
+
+/** Launches still waiting for their chats; see `claimLaunches`. */
+export function pendingLaunches(launches: Launch[], state: Pick<ChatState, "groups" | "topics">, now = Date.now()): Launch[] {
+  return claimLaunches(launches, state, now).pending;
+}
+
+/**
+ * The chat to open once launches are claimed: the newest started from here
+ * whose owner has not opened another chat since.
+ */
+export function launchedChat(claims: Claim[]): string | undefined {
+  return claims.filter((c) => !c.launch.moved).sort((a, b) => b.launch.since - a.launch.since)[0]?.topic;
+}
+
+/**
+ * Launches as the owner opens a chat (`chat`: a topic, "" for the root chat, or
+ * undefined for a screen that is no chat): any other chat than the one a launch
+ * started from means the owner moved on. The same list when none changed.
+ */
+export function launchesSeeing(launches: Launch[], chat: string | undefined): Launch[] {
+  if (chat === undefined || !launches.some((l) => !l.moved && l.from !== chat)) return launches;
+  return launches.map((l) => (l.moved || l.from === chat ? l : { ...l, moved: true }));
 }
 
 /** The tree with each launch in its project's section; a project without a section gets one, first. */

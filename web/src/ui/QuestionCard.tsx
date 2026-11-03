@@ -1,9 +1,10 @@
-// Native cards for the router's question menus and plain button rows. Every
-// click sends exactly the router's own button; nothing is answered automatically.
-import { CircleHelp } from "lucide-react";
+// Native cards for the router's question menus, the answers the agent took,
+// and plain button rows. Every click sends exactly the router's own button;
+// nothing is answered automatically.
+import { ChevronDown, CircleHelp } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Choice, Message } from "../kit/models";
-import type { QuestionCard as Card } from "../kit/question";
+import type { Answered, Choice, Message } from "../kit/models";
+import { type QuestionCard as Card, askedPages, questionCount, questionTitle } from "../kit/question";
 import { store } from "../model/store";
 import { Button, cx } from "./common";
 
@@ -121,5 +122,103 @@ export function ChoiceButtons({ message }: { message: Message }) {
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * A question that takes no more answers, as one quiet line: how it ended and
+ * what it asked. Opened, it shows each question as last asked, read-only.
+ */
+export function ResolvedQuestion({ message, highlighted }: { message: Message; highlighted?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const run = message.questionRun ?? [message];
+  const ended = message.resolution ?? "resolved";
+  const count = questionCount(run);
+  return (
+    <section className={cx("asked", open && "is-open", highlighted && "is-found")} aria-label={`Question ${ended}`}>
+      <button type="button" className="asked__line" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="asked__mark" aria-hidden />
+        <span className="asked__label">Question · {ended}</span>
+        <span className="asked__title">{questionTitle(run)}</span>
+        {count > 1 && <span className="asked__count">{count} questions</span>}
+        <ChevronDown size={14} className={cx("asked__chevron", open && "is-open")} aria-hidden />
+      </button>
+      {open && (
+        <div className="asked__pages">
+          {askedPages(run).map(({ page, replies }, index) => (
+            <div className="asked__page" key={index}>
+              {(page.review || (page.steps ?? 1) > 1) && <span className="asked__step">{page.review ? "Review" : `${page.step} of ${page.steps}`}</span>}
+              <p className={cx("asked__prompt", page.review && "is-review")}>{page.prompt}</p>
+              {page.options.length > 0 && (
+                <ol className="asked__options">
+                  {page.options.map((option) => (
+                    <li key={option.number}>
+                      <span className="asked__number">{option.number}</span>
+                      <span className="asked__option">
+                        <span>
+                          {option.label}
+                          {option.recommended && <span className="asked__recommended"> · recommended</span>}
+                        </span>
+                        {option.detail && <span className="asked__detail">{option.detail}</span>}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {page.extras.map((extra) => (
+                <p key={extra} className="asked__extra">
+                  {extra}
+                </p>
+              ))}
+              {replies.map((reply) => (
+                <p key={reply.id} className="asked__reply">
+                  {reply.text}
+                </p>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The answer the agent took: each question, and beneath it what was picked or typed. */
+export function AnsweredCard({ answered, highlighted }: { answered: Answered; highlighted?: boolean }) {
+  const { cancelled, items } = answered;
+  return (
+    <section className={cx("answered", cancelled && "is-cancelled", highlighted && "is-found")} aria-label={cancelled ? "Cancelled" : "Answered"}>
+      <span className="answered__label">{cancelled ? "Cancelled" : "Answered"}</span>
+      {items.length > 0 && (
+        <ol className="answered__items">
+          {items.map((item, index) => (
+            <li className="answered__item" key={index}>
+              {item.header && <span className="answered__header">{item.header}</span>}
+              <p className="answered__question">{item.question}</p>
+              {!cancelled && (
+                <div className="answered__answer">
+                  {item.choices?.map((choice) => (
+                    <p key={choice} className="answered__choice">
+                      {choice}
+                    </p>
+                  ))}
+                  {item.custom && (
+                    <blockquote className="answered__custom" aria-label="Custom answer">
+                      <q>{item.custom}</q>
+                    </blockquote>
+                  )}
+                  {!item.choices?.length && !item.custom && <p className="answered__none">Nothing chosen</p>}
+                  {item.note && (
+                    <p className="answered__note">
+                      <span className="answered__note-label">Note</span> {item.note}
+                    </p>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }

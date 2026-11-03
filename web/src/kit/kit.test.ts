@@ -6,7 +6,7 @@ import { type Message, currentTool, displayed, foldingResponses, fromWire, fromW
 import { questionCard } from "./question";
 import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
 import { parseRuns, parseStatus } from "./schedules";
-import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, conversationHash, deletionTargets, pairing, parseDeletionPlan, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
+import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, deletionTargets, launchedChat, launchesSeeing, pairing, parseDeletionPlan, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention, typingMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -616,6 +616,38 @@ describe("starting agents", () => {
     // The chat that ended one launch never ends another.
     expect(pendingLaunches(left, state, 4000)).toBe(left);
     expect(pendingLaunches(left, state, 2000 + LAUNCH_WAIT).map((l) => l.id)).toEqual(["c"]);
+  });
+
+  it("opens a started agent's chat once it appears, unless the owner opened another chat since", () => {
+    let state = loaded();
+    const known = Object.keys(state.topics);
+    // Started from the chat of t1; the other from the list, with no chat open.
+    const fromChat: Launch = { id: "a", project: "shop", since: 1000, known, from: "t1" };
+    const fromList: Launch = { id: "b", project: "dot", since: 2000, known };
+    let launches = [fromChat, fromList];
+    expect(claimLaunches(launches, state, 3000)).toEqual({ pending: launches, claims: [] });
+    // Opening the chat it started from changes nothing, nor does a screen that is no chat.
+    const alone = [fromChat];
+    expect(launchesSeeing(alone, "t1")).toBe(alone);
+    expect(launchesSeeing(launches, undefined)).toBe(launches);
+    // Its chat appears: it opens.
+    state = step(state, { type: "topic", seq: 6, topic: topic("t7", "New codex", "starting", "g2") });
+    const { pending, claims } = claimLaunches(launches, state, 3000);
+    expect(pending.map((l) => l.id)).toEqual(["b"]);
+    expect(claims.map((c) => [c.launch.id, c.topic])).toEqual([["a", "t7"]]);
+    expect(launchedChat(claims)).toBe("t7");
+    // The owner opened another chat, the root chat counts too: it no longer opens.
+    launches = launchesSeeing([fromChat, fromList], "");
+    expect(launches.map((l) => l.moved)).toEqual([true, true]);
+    expect(launchesSeeing(launches, "t3")).toBe(launches);
+    expect(launchedChat(claimLaunches(launches, state, 3000).claims)).toBeUndefined();
+    // Of several that appear at once, the newest opens.
+    const later: Launch = { id: "c", project: "shop", since: 2500, known };
+    const both = claimLaunches([fromChat, later], step(state, { type: "topic", seq: 7, topic: topic("t9", "New claude", "starting", "g2") }), 3000);
+    expect(both.claims.map((c) => c.launch.id)).toEqual(["a", "c"]);
+    expect(launchedChat(both.claims)).toBe("t9");
+    // One that timed out never opens.
+    expect(claimLaunches([fromChat], state, 1000 + LAUNCH_WAIT).claims).toEqual([]);
   });
 
   it("places started agents in their projects' sections, a new project first", () => {

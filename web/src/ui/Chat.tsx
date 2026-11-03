@@ -3,6 +3,7 @@ import { ArrowDown, AudioLines, ChevronDown, FoldVertical, Gauge, Hand, ImageIco
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
+import { groupingQuestions } from "../kit/question";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
@@ -110,9 +111,11 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const expanded = useMemo(() => list.slice(start).flatMap((m) => displayed(m, showThinking)), [list, start, showThinking]);
   // A turn's working state and plan live in a bar above the composer, not in the list.
   const status = running ? [...expanded].reverse().find(isStatus) : undefined;
-  const messages = useMemo(() => groupingImages(expanded.filter((m) => !isStatus(m))), [expanded]);
+  const separate = useMemo(() => groupingImages(expanded.filter((m) => !isStatus(m))), [expanded]);
+  // Each resolved question reads as one line, its pages and typed replies inside.
+  const messages = useMemo(() => groupingQuestions(separate), [separate]);
   const gallery = useMemo(() => list.flatMap(images), [list]);
-  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  const byId = useMemo(() => new Map(separate.map((m) => [m.id, m])), [separate]);
   const found = useMemo(() => {
     const q = finding?.trim().toLowerCase();
     if (!q || q.length < 2) return [];
@@ -367,7 +370,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         className="chat__scroll"
         ref={scroller}
         onClickCapture={(e) => {
-          if ((e.target as Element).closest(".thinking.is-toggle, .more-button, .folded")) held.current = Date.now() + 1000;
+          if ((e.target as Element).closest(".thinking.is-toggle, .more-button, .folded, .asked__line")) held.current = Date.now() + 1000;
         }}
         onScroll={(e) => {
           const el = e.currentTarget;

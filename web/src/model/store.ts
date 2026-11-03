@@ -15,11 +15,13 @@ import {
   type ProjectSession,
   RESUME_WAIT,
   type Resuming,
+  claimLaunches,
   conversationHash,
+  launchedChat,
+  launchesSeeing,
   parseDeletionPlan,
   parseHistory,
   parseProjects,
-  pendingLaunches,
   resumeKey,
   stillResuming,
 } from "../kit/support";
@@ -301,6 +303,8 @@ export class AppStore {
     window.addEventListener("hashchange", () => {
       if (this.voiceLink() || this.conversationLink()) return;
       this.route = parseRoute(location.hash);
+      // A started agent's chat no longer opens once the owner opens another.
+      this.launches = launchesSeeing(this.launches, this.openChat);
       this.sendPresence();
       if (this.route.kind === "topic") this.markRead(this.route.topic);
       this.changed();
@@ -404,6 +408,11 @@ export class AppStore {
 
   get viewingTopic(): string | undefined | null {
     return this.route.kind === "topic" ? this.route.topic : null;
+  }
+
+  /** The chat on screen: a topic, "" for the root chat, or undefined on any other screen. */
+  private get openChat(): string | undefined {
+    return this.route.kind === "topic" ? (this.route.topic ?? "") : undefined;
   }
 
   isViewing(topic?: string): boolean {
@@ -1493,10 +1502,13 @@ export class AppStore {
    */
   private settleStarting(reported: { key: string; state: Wire.TopicState }[] = []): boolean {
     const resuming = stillResuming(this.resuming, this.state.topics, reported);
-    const launches = pendingLaunches(this.launches, this.state);
+    const { pending: launches, claims } = claimLaunches(this.launches, this.state);
     if (resuming === this.resuming && launches === this.launches) return false;
     this.resuming = resuming;
     this.launches = launches;
+    // An agent started here opens once its chat appears, unless the owner went to another chat.
+    const opened = launchedChat(claims);
+    if (opened) this.show({ kind: "topic", topic: opened });
     return true;
   }
 
@@ -1511,10 +1523,12 @@ export class AppStore {
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
     if (args.provider) payload.provider = args.provider;
     const known = Object.keys(this.state.topics);
+    const from = this.openChat;
     const outcome = await this.call("agents", "create", payload, 60);
     if (outcome.kind === "done") {
       // Its row shows starting until its chat appears.
-      this.launches = [...this.launches, { id: crypto.randomUUID(), project: args.project, provider: args.provider, since: Date.now(), known }];
+      const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since: Date.now(), known, from };
+      this.launches = [...this.launches, ...launchesSeeing([launch], this.openChat)];
       this.settleStarting();
       setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
       this.showToast(`Starting an agent in ${args.project}`);
@@ -1530,7 +1544,7 @@ export class AppStore {
     const task = args.task?.trim();
     if (task) payload.task = task;
     const since = Date.now();
-    const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(this.state.topics), manager: true, until: since + MANAGER_TIMEOUT * 1000 };
+    const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(this.state.topics), manager: true, until: since + MANAGER_TIMEOUT * 1000, from: this.openChat };
     this.launches = [...this.launches, launch];
     this.changed();
     const outcome = await this.call("agents", "create", payload, MANAGER_TIMEOUT);

@@ -4,7 +4,7 @@ import { memo, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
 import { pageLinkTarget, pageName } from "../kit/pages";
-import { type Plan, questionCard } from "../kit/question";
+import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
 import { type MenuItem, Menu, cx, separator, useMenu } from "./common";
@@ -12,7 +12,7 @@ import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from ".
 import { AudioBubble, DocumentBubble, ImageGrid } from "./Media";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
-import { ChoiceButtons, QuestionCard } from "./QuestionCard";
+import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
 
 /** Collapsed long messages show about this much; they start expanded. */
 export const EXCERPT = 1200;
@@ -291,6 +291,9 @@ export const MessageRow = memo(function MessageRow({
   if (message.thought) bubble = <Thinking text={message.text} onLink={onLink} />;
   else if (message.timer && !owner) bubble = <TimerCard message={message} timer={message.timer} highlighted={highlighted} />;
   else if (message.alert && !owner) bubble = <AlertBubble message={message} sound={message.alert} onLink={onLink} highlighted={highlighted} />;
+  // A question that takes no more answers is a quiet line, never its text; the answer the agent took, a card.
+  else if (!owner && isResolvedMenu(message)) bubble = <ResolvedQuestion message={message} highlighted={highlighted} />;
+  else if (!owner && message.answered) bubble = <AnsweredCard answered={message.answered} highlighted={highlighted} />;
   else if (!card) {
     const content = <MessageContent message={message} active={latest && running} collapsed={collapsed} onToggle={toggle} gallery={gallery} onLink={onLink} />;
     bubble = imagesOnly ? (
