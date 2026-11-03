@@ -39,6 +39,7 @@ unless another one is set.
 | `close` | SIGTERM the exact agent once, with owner authorization. |
 | `team`, `assign`, `release`, `adopt` | A manager's team; put agents in a team or take them out (see [Managers](#managers)). |
 | `mute`, `unmute` | Stop or restore an agent's alerts to you; a muted team member's go to its manager. An agent mutes only its own team's members. |
+| `notify` | A manager flags its reply to a team update as needing you, so it alerts. |
 
 `muxscope schedule`, `muxscope alert`, and `muxscope timer` set up work for later, and
 `muxscope hub OPERATION [REQUEST]` reaches the [Personal Hub](tasks.md) for the Master.
@@ -89,6 +90,10 @@ manager instead of you: one prompt for whatever happens within 20 s, with a link
 each agent and reply. The manager tells you what matters, grouped, with those links.
 When the manager does not take the prompt, or is not running, you get those alerts
 yourself. A muted agent with no manager alerts nobody.
+
+The manager's reply to such a prompt is silent too: it shows in its chat but alerts you
+only when the manager flags it with `muxscope agent notify`, as it does for what you
+must know. Replies to your own prompts always alert.
 
 ## Running a Master
 

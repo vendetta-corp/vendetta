@@ -121,6 +121,8 @@ pub struct Control {
     owner: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
     /// The connected process, for a socket client.
     peer: Option<u32>,
+    /// The worker's manager relay, whose team updates keep a turn quiet.
+    relay: bool,
 }
 
 #[derive(Deserialize)]
@@ -618,6 +620,7 @@ impl Control {
             supervised: None,
             owner: None,
             peer: None,
+            relay: false,
         }
     }
 
@@ -640,6 +643,21 @@ impl Control {
     ) -> Self {
         self.owner = Some(std::sync::Arc::new(check));
         self
+    }
+
+    /// The worker's manager relay: its prompts leave a quiet turn quiet.
+    pub(crate) fn for_relay(mut self) -> Self {
+        self.relay = true;
+        self
+    }
+
+    /// Someone other than the relay prompted this agent: its turn is not quiet.
+    fn prompted(&self, id: &str) {
+        if !self.relay
+            && let Ok((_, _, conversation, _)) = self.message_target(id)
+        {
+            crate::relay::end_quiet(&conversation);
+        }
     }
 
     /// The process on the other end of a socket connection.
@@ -777,18 +795,33 @@ impl Control {
     /// Sends a manager `text` as a prompt through the usual guards. `None`
     /// when it took it; else why not. Never retried.
     pub(crate) fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
+        self.tell(manager, text, false)
+    }
+
+    /// [`tell_manager`] with a team update: a turn it starts, the manager
+    /// not running, is quiet.
+    pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
+        self.tell(manager, text, true)
+    }
+
+    fn tell(&mut self, manager: &str, text: &str, update: bool) -> Option<String> {
+        let mut quiet = false;
         let result = (|| -> Result<Option<String>> {
             let listing = self.call("list_agents", json!({}))?;
-            let Some(id) = listing["agents"]
+            let Some(agent) = listing["agents"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .find(|agent| agent["conversation_key"] == manager)
-                .and_then(|agent| agent["id"].as_str())
-                .map(str::to_owned)
             else {
                 return Ok(Some("The manager is not running".into()));
             };
+            let id = agent["id"].as_str().unwrap_or_default().to_owned();
+            // Marked before sending, so the turn it starts cannot outrun it.
+            if update && agent["state"] != "running" {
+                quiet = true;
+                crate::relay::begin_quiet(manager, chrono::Utc::now().timestamp_millis());
+            }
             let sent = self.call(
                 "send_message",
                 json!({"id": id, "text": text, "require_idle": false}),
@@ -800,7 +833,11 @@ impl Control {
                     .to_owned()
             }))
         })();
-        result.unwrap_or_else(|error| Some(format!("{error:#}")))
+        let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
+        if quiet && refused.is_some() {
+            crate::relay::end_quiet(manager);
+        }
+        refused
     }
 
     /// Notes final replies of a muted member its manager read, so the
@@ -1772,7 +1809,10 @@ impl Control {
             .context("Agent identity unavailable")?
             .start;
         match crate::interactive::send_image(&agent, start, images, text) {
-            Ok(()) => Ok(json!({"id":id,"submitted":true,"completed":false})),
+            Ok(()) => {
+                self.prompted(id);
+                Ok(json!({"id":id,"submitted":true,"completed":false}))
+            }
             Err(error) if crate::interactive::rejected(&error) => {
                 Ok(json!({"id":id,"submitted":false,"rejected":true}))
             }
@@ -2830,6 +2870,7 @@ impl Control {
                     agents.push(described);
                 }
                 place_in_teams(&mut agents);
+                crate::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
                 Ok(json!({"agents":agents}))
             }
             "read_agent" => {
@@ -3103,7 +3144,10 @@ impl Control {
                         &args.text,
                         args.require_idle,
                     ) {
-                        Ok(()) => Ok(json!({"id":args.id,"submitted":true,"completed":false})),
+                        Ok(()) => {
+                            self.prompted(&args.id);
+                            Ok(json!({"id":args.id,"submitted":true,"completed":false}))
+                        }
                         Err(error) if crate::interactive::rejected(&error) => {
                             // Escape in its terminal: Claude itself dropped the prompt.
                             let stopped = crate::interactive::inspect(&agent, start)
@@ -3121,6 +3165,7 @@ impl Control {
                     };
                 };
                 target.submit(&args.text)?;
+                self.prompted(&args.id);
                 Ok(json!({"id":args.id,"submitted":true,"completed":false}))
             }
             "interrupt_agent" => {
@@ -3543,6 +3588,19 @@ impl Control {
             "mute_agents" => {
                 let args: Mute = serde_json::from_value(arguments)?;
                 self.mute(&args.agents, args.muted)
+            }
+            // A manager's quiet turn, the calling agent's, needs the owner after all.
+            "notify_reply" => {
+                empty(&arguments)?;
+                let caller = self
+                    .launcher()
+                    .context("Only an agent flags its own reply; the caller is not one")?;
+                Ok(if crate::relay::flag(&caller) {
+                    json!({"conversation_key": caller, "flagged": true})
+                } else {
+                    json!({"conversation_key": caller, "flagged": false, "rejected": true,
+                        "reason": "No quiet turn of yours is running: replies to the owner's prompts reach them anyway"})
+                })
             }
             "resume_agent" => {
                 let args: Id = serde_json::from_value(arguments)?;

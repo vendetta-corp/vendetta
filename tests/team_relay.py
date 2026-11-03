@@ -5,7 +5,8 @@ one notice with links, their text quoted as untrusted; the owner's HUD
 notifications get none of it, nor anything from a muted agent with no manager,
 while an unmuted agent alerts as usual. A reply the manager already read is not
 relayed, and a manager that does not take a notice leaves its events to the
-owner. The CLI prints each agent's and reply's link, and `muxscope open LINK`
+owner. The manager's turn a notice starts is quiet unless it flags it, and a
+turn the owner starts is not. The CLI prints each agent's and reply's link, and `muxscope open LINK`
 switches an owned tmux client to the agent. Every agent is a harmless fixture
 that logs its input."""
 import fcntl
@@ -226,6 +227,62 @@ def main():
                 (temp / f'ran-{manager_pid}').unlink()
                 assert ran['code'] == 0, ran
                 return json.loads(ran['stdout'])
+
+            def quiet():
+                return agents()[manager_pid]['quiet']
+
+            def manager_turn(flag=False):
+                set_state('manager', state='running', detail='Working')
+                wait_for(lambda: state_of('manager') == 'running', 'The manager did not run')
+                time.sleep(1.5)  # The worker scans every 250 ms; let it see the turn.
+                flagged = run_as_manager('notify') if flag else None
+                set_state('manager', state='idle', detail='Done')
+                wait_for(lambda: state_of('manager') == 'idle', 'The manager did not finish')
+                return flagged
+
+            # The manager's turn the notice started is quiet, after it ends too.
+            assert quiet() is True, agents()[manager_pid]
+            manager_turn()
+            assert quiet() is True, 'Quiet until the next turn starts'
+            time.sleep(5)
+            assert not alerted('manager'), notifications()
+            print('PASS a turn a team update starts is quiet: its reply alerts nobody')
+
+            # Flagged during its turn, it alerts as any reply.
+            set_state('finisher', state='running', detail='Working')
+            wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')
+            time.sleep(1.5)
+            reply('finisher', 'RELAY_REPLY_FLAGGED')
+            before = typed(manager_pane)
+            set_state('finisher', state='idle', detail='Done')
+            wait_for(lambda: NOTICE in typed(manager_pane)[len(before):], 'No second notice', timeout=40)
+            assert quiet() is True
+            flagged = manager_turn(flag=True)
+            assert flagged == {'conversation_key': key['manager'], 'flagged': True}, flagged
+            assert quiet() is False
+            wait_for(lambda: alerted('manager'), 'The flagged reply did not alert the owner')
+            flagged_at = time.monotonic()
+            print('PASS a quiet turn the manager flags with muxscope agent notify alerts')
+
+            # Outside a quiet turn, notify changes nothing; an owner's prompt is never quiet.
+            (temp / f'run-{manager_pid}').write_text(json.dumps([str(BINARY), 'agent', 'notify']))
+            refused = wait_for(lambda: (temp / f'ran-{manager_pid}').exists()
+                               and json.loads((temp / f'ran-{manager_pid}').read_text()),
+                               'The manager did not run notify')
+            (temp / f'ran-{manager_pid}').unlink()
+            assert refused['code'] == 1 and 'No quiet turn' in refused['stdout'], refused
+            manager_id = next(agent['id'] for agent in rpc.call('list_agents')['agents']
+                              if agent['pid'] == manager_pid)
+            sent = rpc.call('send_message', {'id': manager_id, 'text': 'OWNER_PROMPT',
+                                             'require_idle': False})
+            assert sent['submitted'] is True, sent
+            count = len(alerted('manager'))
+            # Alerts for one chat within 20 s of the last are one.
+            time.sleep(max(0, 21 - (time.monotonic() - flagged_at)))
+            manager_turn()
+            assert quiet() is False
+            wait_for(lambda: len(alerted('manager')) > count, 'The owner-started turn did not alert')
+            print('PASS notify outside a quiet turn changes nothing; an owner-started turn alerts')
 
             set_state('finisher', state='running', detail='Working')
             wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')

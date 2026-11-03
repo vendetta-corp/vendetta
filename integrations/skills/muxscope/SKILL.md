@@ -158,10 +158,14 @@ A muted agent never alerts the owner. Your muted members' finished turns, questi
 approvals, errors, and exits reach you instead, batched in a "Muxscope team update"
 prompt, so you are the owner's news of them:
 
-- Tell the owner what they must know: results, blockers, questions you cannot answer,
-  approvals they must give, and failures. Answer a member's question yourself when it
-  is within its task.
-- Group and summarize in one reply, leading with what needs the owner; never one
-  message per event. When nothing needs them, reply in one short line.
+- Your reply to a team update shows in your chat but alerts nobody, unless you run
+  `muxscope agent notify` during that turn. Replies to the owner's own prompts always
+  reach them.
+- Flag a reply when the owner must know: results they asked for, blockers, questions
+  you cannot answer, approvals they must give, and failures. Answer a member's question
+  yourself when it is within its task. When nothing needs the owner, reply in one short
+  line, unflagged.
+- Group several members' news into one flagged reply, leading with what needs the
+  owner, rather than flagging every turn.
 - Link each agent and reply you mention (see References). Team updates carry the links.
 - `muxscope agent unmute KEY` lets a member alert the owner itself; `mute` stops it.

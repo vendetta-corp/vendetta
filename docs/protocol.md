@@ -73,7 +73,7 @@ Agent tools, which `muxscope agent` calls (its `--help` describes their argument
 `send_message`, `interrupt_agent`, `close_agent`, `create_agent`,
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
 `wait_for_agent`, the team tools `team`, `assign_agents`, `release_agents`, and
-`mute_agents`, and
+`mute_agents`, `notify_reply`, and
 the schedule tools: `list_schedules`, `create_schedule`,
 `update_schedule`, `delete_schedule`, `enable_schedule`, `disable_schedule`,
 `run_schedule`, `schedule_history`, `scheduler_status`, `start_scheduler`, and
@@ -128,6 +128,28 @@ text quoted as untrusted data. A finished turn whose reply the manager already r
 through `read_agent_messages` or `read_agent_history` is left out. A notice the
 manager does not take, refused or with no live manager, gives the owner those
 events' alerts instead; none is retried.
+
+A manager's turn that a team update starts is **quiet**: its final reply and progress
+alert nobody, unless the manager flags it while it runs. `list_agents` entries carry
+`quiet`, always present:
+
+- It turns true when the worker sends a team update to an agent that is not running,
+  so an update that joins a running turn never makes it quiet.
+- It stays true through that turn and after it ends, until the agent's next turn
+  starts: the first listing showing it running after one showed that turn over.
+- It turns false at once when the agent flags the turn (`notify_reply`) while it runs,
+  when anyone but the relay prompts it through `send_message` or `send_image` (so a
+  turn the owner joins alerts), and when the update starts no turn within 60 s.
+- The worker keeps it in memory: after a restart it is false.
+
+A final reply is quiet when the listing that first shows its turn over says
+`quiet: true`; any later listing says the same until the next turn starts, so a reply
+read after its turn ended reads the same value. Questions, approvals, and errors of a
+quiet turn alert as usual.
+
+| Method | Notes |
+|---|---|
+| `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false and the reply alerts as any does. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `muxscope agent notify` calls it. |
 
 | Method | Notes |
 |---|---|
