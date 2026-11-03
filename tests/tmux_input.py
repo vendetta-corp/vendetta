@@ -149,7 +149,8 @@ with open(sys.argv[1], "ab", buffering=0) as log:
 
         def open_chooser(extra=''):
             global chooser
-            config.write_text('view = "all"\nfocus = "history"\nicons = "text"\nrefresh_ms = 250\n' + extra)
+            config.write_text('view = "all"\nfocus = "history"\nicons = "text"\nrefresh_ms = 250\n' + extra
+                              + '\n' + owned_worker.TREE_LAYOUT)
             chooser = tmux('new-window', '-t', name + ':', '-P', '-F', '#{pane_id}', 'env', f'XDG_STATE_HOME={state}',
                            str(binary), '--socket', socket, '--client', client_name, '--config', str(config))
             wait_for(lambda: 'Activity history' in screen(), 'history did not render')

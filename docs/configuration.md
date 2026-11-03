@@ -9,7 +9,7 @@ lists the settings. Use `--config PATH`, before any subcommand, for another file
 
 ```toml
 view = "agents"        # all, agents, codex, omp, claude, opencode, gemini, aider
-focus = "tree"         # tree or history (--focus overrides)
+focus = "tree"         # tree (the projects, in the projects view) or history (--focus overrides)
 expand = "tabs"        # sessions, tabs, panes
 sort = "activity"      # activity, name, status
 confirm_jumps = true   # hints select; Enter opens

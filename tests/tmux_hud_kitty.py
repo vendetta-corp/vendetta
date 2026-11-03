@@ -112,7 +112,10 @@ if sys.argv[1] == 'panel':
     config.write_text('')
 
     def write_config(hud=''):
-        config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = "{socket}"\n[plugins.hud-kitty]\n{hud}')
+        # The chooser's tree layout, whose history it reads.
+        config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = "{socket}"\n'
+                          '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
+                          f'[plugins.hud-kitty]\n{hud}')
     fixture = temp / 'agent.py'
     fixture.write_text('''import ctypes, select, sys
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)

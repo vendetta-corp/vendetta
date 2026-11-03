@@ -84,7 +84,8 @@ while True:
         host.__enter__()
         config = temp / 'config.toml'
         config.write_text('view = "all"\nicons = "text"\n[history]\nenabled = false\n'
-                          '[preview]\n' + (f'fps = {args.fps}\n' if args.fps else ''))
+                          '[preview]\n' + (f'fps = {args.fps}\n' if args.fps else '')
+                          + owned_worker.TREE_LAYOUT)
 
         def controlling_terminal():
             os.setsid()

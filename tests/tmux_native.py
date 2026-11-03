@@ -107,7 +107,9 @@ def main():
                    PATH=str(root / 'bin') + os.pathsep + env['PATH'])
         config = root / 'chooser.toml'
         config.write_text('view = "all"\nicons = "text"\nexpand = "panes"\nrefresh_ms = 250\n'
-                          'confirm_jumps = true\n[preview]\nenabled = false\n')
+                          'confirm_jumps = true\n[preview]\nenabled = false\n'
+                          # The tree: every project's agents in one list.
+                          '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n')
         socket = str(root / 'tmux.sock')
         prefix = [str(root / 'bin/tmux'), '-S', socket]
         clients = []

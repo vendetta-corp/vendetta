@@ -33,7 +33,8 @@ def main():
         config.write_text('view = "agents"\nicons = "text"\nexpand = "panes"\nsort = "name"\n'
                           'refresh_ms = 250\nrelative_jumps = true\nconfirm_jumps = true\n'
                           '[history]\nenabled = false\n[preview]\nenabled = false\n'
-                          '[compact]\nmode = "always"\n[keys]\npreview_enter = ["F8"]\n')
+                          '[compact]\nmode = "always"\n[keys]\npreview_enter = ["F8"]\n'
+                          + owned_worker.TREE_LAYOUT)
 
         def tmux(*values):
             return subprocess.check_output(['tmux', '-S', socket, *values], env=env, text=True).strip()

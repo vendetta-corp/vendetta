@@ -232,7 +232,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         def open_chooser(width=220, height=50, compact='never'):
             global chooser
             config.write_text(f'view = "all"\nicons = "text"\nrefresh_ms = 250\n[compact]\nmode = "{compact}"\n'
-                              '[keys]\npreview_enter = ["F4"]\n')
+                              '[keys]\npreview_enter = ["F4"]\n' + owned_worker.TREE_LAYOUT)
             command = ['env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
                        '--client', client_name, '--config', str(config)]
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser', *command)
@@ -494,7 +494,8 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
 
         # A schedule that launches an agent is a note above it, with a line
         # to it, and the note opens the schedule.
-        schedule_cli = [str(BINARY), '--socket', socket, 'schedule']
+        # The test's own config, never the owner's.
+        schedule_cli = [str(BINARY), '--socket', socket, '--config', str(worker_config), 'schedule']
 
         def schedule(*arguments):
             return json.loads(subprocess.check_output(schedule_cli + list(arguments), env=ENV,

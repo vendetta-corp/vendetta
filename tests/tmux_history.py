@@ -191,7 +191,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
 
         def open_history(extra="", width=160, height=44, compact=False, focus=None):
             global chooser
-            config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + extra)
+            config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + extra + '\n'
+                              + owned_worker.TREE_LAYOUT)
             command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(BINARY), "--socket", socket, "--client", client_name, "--config", str(config)]
             if focus:
                 command.extend(['--focus', focus])

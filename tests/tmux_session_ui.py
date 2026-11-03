@@ -144,6 +144,7 @@ def main():
             config.write_text('view = "all"\nicons = "text"\nexpand = "sessions"\n'
                               'sort = "name"\nrefresh_ms = 250\nconfirm_jumps = true\n'
                               '[history]\nenabled = false\n[preview]\nenabled = false\n'
+                              + owned_worker.TREE_LAYOUT
                               + ('[keys]\nnew_session = ["F6"]\nconfirm = ["F7"]\n'
                                  if remapped else ''))
             args = [str(binary), '--socket', socket, '--client', origin, '--config', str(config)]

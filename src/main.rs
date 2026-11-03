@@ -85,7 +85,7 @@ struct Cli {
     /// Override ~/.config/muxscope/config.toml.
     #[arg(long)]
     config: Option<PathBuf>,
-    /// Initially focus the tree or activity history (overrides TOML).
+    /// Initially focus the tree (the projects, in the projects view) or activity history (overrides TOML).
     #[arg(long, value_enum)]
     focus: Option<config::Focus>,
     /// Open on the overview dashboard; leaving it closes the chooser.
@@ -99,7 +99,7 @@ struct Cli {
 enum Action {
     /// Open a popup on the explicit originating tmux client.
     Popup {
-        /// Initially focus the tree or activity history (overrides TOML).
+        /// Initially focus the tree (the projects, in the projects view) or activity history (overrides TOML).
         #[arg(long, value_enum)]
         focus: Option<config::Focus>,
         /// Open on the overview dashboard; leaving it closes the chooser.
