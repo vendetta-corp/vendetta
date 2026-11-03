@@ -264,6 +264,18 @@ def main():
                 indent == 2 for indent, label in tree() if 'Worker' in label),
                 'members did not return to their own tabs')
             print('PASS a member never manages; M on a manager dissolves its team')
+
+            # d mutes the selected agent through the worker, marked in the tree; again, unmutes it.
+            muted = lambda name: listed()[pids[name]]['muted']
+            select_row('Worker one')
+            key('d')
+            wait_for(lambda: muted('one') and 'Muted 1 agent' in screen() and '⊘' in (line('Worker one') or ''),
+                     'd did not mute the selected agent')
+            assert not muted('two') and '⊘' not in (line('Worker two') or ''), screen()
+            key('d')
+            wait_for(lambda: not muted('one') and '⊘' not in (line('Worker one') or ''),
+                     'd did not unmute the muted agent')
+            print('PASS d mutes and unmutes the selected agent, marked beside its status')
             for name in ('one', 'two', 'remote'):
                 assert (temp / f'{name}.log').read_bytes() == b'', f'{name} was sent input'
         finally:
