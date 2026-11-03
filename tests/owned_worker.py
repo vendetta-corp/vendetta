@@ -36,6 +36,11 @@ def host_socket(env, kind='tmux'):
     return control.parent.parent / 'hosts' / f'{control.stem}-{kind}.sock'
 
 
+# The chooser's tree layout, for tests of the tree: every project's agents in one
+# list, history beneath it, and the preview on the right.
+TREE_LAYOUT = '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
+
+
 def tmux_table(socket):
     """The config lines that have the worker serve the tmux server at `socket`."""
     return f'[plugins.host-tmux]\nsocket = {json.dumps(str(socket))}\n'

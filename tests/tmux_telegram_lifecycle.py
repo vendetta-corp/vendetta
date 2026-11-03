@@ -1313,7 +1313,9 @@ def main():
                                env=env, check=True)
                 config = root / 'chooser.toml'
                 config.write_text('view = "all"\nicons = "text"\nexpand = "tabs"\n'
-                                  'focus = "tree"\nrefresh_ms = 250\n[history]\nenabled = false\n')
+                                  'focus = "tree"\nrefresh_ms = 250\n[history]\nenabled = false\n'
+                                  # The tree: every project's agents in one list.
+                                  '[layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n')
                 subprocess.run(tmux + ['new-session', '-d', '-s', 'chooser-home', '/bin/sh'],
                                env=env, check=True)
                 master, slave = pty.openpty()

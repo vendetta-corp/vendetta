@@ -545,7 +545,8 @@ def main():
             '[launch]\nhost = "kitty"\n'
             f'[plugins.host-kitty]\ncommand = [{json.dumps(str(HOST_PLUGIN))}]\n'
             # A panel would take the owner's focus; the overlay stays in the owned Kitty.
-            f'sockets = ["unix:{kitty.socket}"]\ntab_labels = true\npopup = "overlay"\n')
+            f'sockets = ["unix:{kitty.socket}"]\ntab_labels = true\npopup = "overlay"\n'
+            + owned_worker.TREE_LAYOUT)
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
                 path = host_socket(env)

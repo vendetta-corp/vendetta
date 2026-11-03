@@ -81,7 +81,7 @@ enabled = true
 mode = "never"
 [preview]
 min_width = 60
-''')
+''' + owned_worker.TREE_LAYOUT)
         # The owned worker's tmux host binds Muxscope's keys and extended keys.
         startup = [] if args.socket else ['-f', '/dev/null']
         pane = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'terminal-fixture',

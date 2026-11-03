@@ -35,6 +35,10 @@ def wait_for(fn, description, timeout=8):
         if result:
             return result
         time.sleep(0.06)
+    try:
+        description += "\n" + screen()
+    except Exception:
+        pass
     raise AssertionError(description)
 
 
@@ -66,11 +70,12 @@ def current():
 
 
 def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, keys="",
-          origin_client=True, inherited_pane=None, origin_pane=None):
+          origin_client=True, inherited_pane=None, origin_pane=None, layout=owned_worker.TREE_LAYOUT,
+          history=False, compact="never"):
     global chooser
     confirmation = "" if confirm_jumps is None else f"confirm_jumps = {str(confirm_jumps).lower()}\n"
     relative = "" if relative_jumps is None else f"relative_jumps = {str(relative_jumps).lower()}\n"
-    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative + "\n[history]\nenabled = false\n[compact]\nmode = 'never'\n" + ("\n[keys]\n" + keys if keys else ""))
+    config.write_text(f'view = "all"\nicons = "text"\nexpand = "{"panes" if expanded else "sessions"}"\nsort = "name"\nrefresh_ms = 250\n' + confirmation + relative + f"\n[history]\nenabled = {str(history).lower()}\n[compact]\nmode = '{compact}'\n" + ("\n[keys]\n" + keys if keys else "") + "\n" + layout)
     tmux("switch-client", "-c", client_name, "-t", "chooser-home")
     arguments = [str(BINARY), "--socket", socket, "--config", str(config)]
     if origin_client:
@@ -82,8 +87,9 @@ def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, ke
     # A popup leaves the client on its pane; a direct chooser is the client's pane.
     tmux("switch-client", "-c", client_name, "-t", origin_pane or chooser)
     tmux("resize-window", "-t", chooser, "-x", str(width), "-y", "44")
-    wait_for(lambda: "MUXSCOPE" in screen() and "alpha" in screen(), "chooser did not render")
-    wait_for(lambda: any(line.startswith("│›") and (origin_pane or "chooser-home") in line
+    wait_for(lambda: ("MUXSCOPE" in screen() or compact == "always") and "chooser-home" in screen(),
+             "chooser did not render")
+    wait_for(lambda: any(line.lstrip("│").startswith("›") and (origin_pane or "chooser-home") in line
                          for line in screen().splitlines()),
              "chooser did not initially select its originating pane or project")
     # Navigation scenarios below start from an explicit, deterministic position.
@@ -322,6 +328,70 @@ jump_digits = '1234567890'
         selected_hint("2")
         key("C-q")
         print("PASS custom shortcuts, help, search, confirmation, cancellation, and reordered jump digits")
+
+        # The default layout: the projects, the selected one's agents beneath
+        # them, history and the preview on the right.
+        start(layout="", history=True, width=200)  # Selects chooser-home, then Home.
+        wait_for(lambda: "Projects  1/3" in screen() and "alpha · tabs / panes  0/5" in screen(),
+                 "the first project's agents are not listed beneath the projects")
+        lines = screen().splitlines()
+        assert "Projects" in lines[3] and "Activity history" in lines[3], lines[3]
+        assert "Preview" in screen()
+        assert "editor" in screen() and "terminal" not in screen()
+        key("Down")
+        wait_for(lambda: "beta · tabs / panes  0/2" in screen() and "terminal" in screen()
+                 and "editor" not in screen(), "moving through the projects did not show each one's agents")
+        key("Right")
+        wait_for(lambda: "beta · tabs / panes  1/2" in screen(), "Right did not move into the project's agents")
+        key("Down")
+        key("Down")
+        wait_for(lambda: "beta · tabs / panes  2/2" in screen(), "the agents list did not keep to its project")
+        key("Left")
+        wait_for(lambda: "beta · tabs / panes  1/2" in screen(), "Left did not move to the pane's tab")
+        key("Left")
+        wait_for(lambda: "beta · tabs / panes  1/1" in screen(), "Left did not fold the tab")
+        key("Left")
+        wait_for(lambda: "Projects  2/3" in screen(), "Left did not return to the projects")
+        key("Right")
+        wait_for(lambda: "beta · tabs / panes  1/1" in screen(), "Right did not return to the row last selected")
+        key("Tab")
+        wait_for(lambda: "Projects  3/3" in screen(), "Tab did not select the next project from its agents")
+        key("0")
+        selected_hint("0")
+        assert "Projects  1/3" in screen()
+        key("Right")
+        key("End")
+        wait_for(lambda: "alpha · tabs / panes  5/5" in screen(), "End did not reach the project's last row")
+        key("Enter")
+        wait_for(lambda: current().startswith("alpha:server:"), "Enter in the agents list opened the wrong target")
+        start(layout="", history=True, width=200)
+        key("/")
+        text("beta")
+        key("Enter")
+        key("Right")
+        wait_for(lambda: "beta · tabs / panes  1/" in screen(), "search did not keep the projects view")
+        key("Escape")
+        wait_for(lambda: "Projects  2/3" in screen() and "/beta" not in screen(), "Esc did not show every project")
+        key("g")
+        wait_for(lambda: "Activity history  0/0" in screen() and "g agents/history" in screen(),
+                 "g did not switch to history")
+        key("g")
+        wait_for(lambda: "beta · tabs / panes  1/" in screen(), "g did not return to the agents")
+        key("q")
+        print("PASS projects view: each project's agents beneath it, Right/Left, Tab, hints, search, Esc, g, open")
+
+        start(layout="", history=True, compact="always", width=60)
+        key("Home")
+        wait_for(lambda: "Projects ─" in screen() and "alpha" in screen() and "beta" in screen()
+                 and "editor" not in screen(), "compact projects view did not list the projects alone")
+        key("Right")
+        wait_for(lambda: "alpha ─" in screen() and "editor" in screen() and "beta" not in screen(),
+                 "compact projects view did not show the project's agents alone")
+        key("Left")  # Folds the tab, then leaves.
+        key("Left")
+        wait_for(lambda: "beta" in screen() and "editor" not in screen(), "compact Left did not return to the projects")
+        key("q")
+        print("PASS compact projects view shows the projects or one project's agents, with history below")
 
         start(expanded=False, width=80)
         assert "Preview" not in screen() and "▸ alpha" in screen()

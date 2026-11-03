@@ -7,7 +7,7 @@
 
 # Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
 view = "agents"
-focus = "tree" # tree or history; --focus overrides this for one opening
+focus = "tree" # tree (the projects, in the projects view) or history; --focus overrides this for one opening
 # Visible depth: sessions, tabs, panes. Left/Right change individual branches.
 expand = "tabs"
 # Jump hints select a row; Enter opens it. Set false to open immediately.

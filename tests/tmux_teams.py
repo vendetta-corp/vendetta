@@ -183,7 +183,8 @@ def main():
             assert listing[pids['remote']]['managed_by'] == key_of['lead'], listing[pids['remote']]
 
             config = temp / 'chooser.toml'
-            config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n[history]\nenabled = false\n')
+            config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n[history]\nenabled = false\n'
+                              + owned_worker.TREE_LAYOUT)
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser',
                            'env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
                            '--client', client_name, '--config', str(config))
