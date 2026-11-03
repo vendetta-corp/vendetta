@@ -1,4 +1,5 @@
 use crate::{
+    chooser_layout::Panel,
     codex::{Discovered, State},
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
@@ -651,7 +652,15 @@ struct App {
     preview_area: Rect,
     preview_pane: Option<TerminalRef>,
     preview_time: Instant,
+    /// The tree, or in the projects view the selected project's agents.
     tree_area: Rect,
+    /// The projects view's list of projects, and its scroll.
+    projects_area: Rect,
+    projects_offset: usize,
+    projects_height: usize,
+    /// The agent row last selected in each project, by their keys, which the
+    /// projects view returns to.
+    agent_memory: HashMap<String, String>,
     /// Wakes the event loop when background work, such as the overview's, has
     /// something new to draw.
     wake: Option<mpsc::SyncSender<()>>,
@@ -799,6 +808,15 @@ fn fit(text: &str, columns: u16) -> String {
     crate::dialog::head(text, usize::from(columns))
 }
 
+/// A list's scroll that keeps `selected` among its `height` shown rows.
+fn scrolled(offset: usize, height: usize, len: usize, selected: usize) -> usize {
+    let mut offset = offset.min(selected);
+    if selected >= offset + height {
+        offset = selected.saturating_sub(height.saturating_sub(1));
+    }
+    offset.min(len.saturating_sub(height))
+}
+
 impl App {
     fn new(config: Config) -> Self {
         Self {
@@ -831,7 +849,7 @@ impl App {
             history_offset: 0,
             history_height: 20,
             history_area: Rect::default(),
-            focus: if config.history.enabled {
+            focus: if config.history.enabled && config.layout.has(Panel::History) {
                 config.focus
             } else {
                 Focus::Tree
@@ -864,6 +882,10 @@ impl App {
             preview_pane: None,
             preview_time: Instant::now() - Duration::from_secs(10),
             tree_area: Rect::default(),
+            projects_area: Rect::default(),
+            projects_offset: 0,
+            projects_height: 20,
+            agent_memory: HashMap::new(),
             wake: None,
         }
     }
@@ -1729,24 +1751,129 @@ impl App {
             .min(self.history_rows.len().saturating_sub(1));
     }
 
+    /// The projects view: the projects in one list, and the selected
+    /// project's agents, as the tree shows them, in another.
+    fn projects_view(&self) -> bool {
+        self.config.layout.projects()
+    }
+
+    /// What the history key switches between, for the footer.
+    fn focus_hint(&self) -> &'static str {
+        match self.list_panel() {
+            Panel::Projects => "projects/history",
+            Panel::Agents => "agents/history",
+            _ => "tree/history",
+        }
+    }
+
+    /// Whether history has a place and is on.
+    fn history_shown(&self) -> bool {
+        self.config.history.enabled && self.config.layout.has(Panel::History)
+    }
+
+    /// The list the selection is in: the tree, or in the projects view the
+    /// projects or the selected project's agents.
+    fn list_panel(&self) -> Panel {
+        if !self.projects_view() {
+            Panel::Tree
+        } else if self.on_project() {
+            Panel::Projects
+        } else {
+            Panel::Agents
+        }
+    }
+
+    fn on_project(&self) -> bool {
+        self.rows
+            .get(self.selected)
+            .is_some_and(|row| row.kind == Kind::Session)
+    }
+
+    /// The project row the selection is in.
+    fn current_project(&self) -> Option<usize> {
+        let last = self.selected.min(self.rows.len().checked_sub(1)?);
+        self.rows[..=last]
+            .iter()
+            .rposition(|row| row.kind == Kind::Session)
+    }
+
+    fn project_rows(&self) -> Vec<usize> {
+        (0..self.rows.len())
+            .filter(|i| self.rows[*i].kind == Kind::Session)
+            .collect()
+    }
+
+    /// The rows beneath the selected project's header.
+    fn agent_rows(&self) -> Vec<usize> {
+        let Some(project) = self.current_project() else {
+            return Vec::new();
+        };
+        let end = self.rows[project + 1..]
+            .iter()
+            .position(|row| row.kind == Kind::Session)
+            .map_or(self.rows.len(), |next| project + 1 + next);
+        (project + 1..end).collect()
+    }
+
+    /// A list's rows, as indices into `rows`.
+    fn list_rows(&self, panel: Panel) -> Vec<usize> {
+        match panel {
+            Panel::Projects => self.project_rows(),
+            Panel::Agents => self.agent_rows(),
+            _ => (0..self.rows.len()).collect(),
+        }
+    }
+
+    /// The selected project's agents, at the row last selected there.
+    fn enter_agents(&mut self) {
+        let rows = self.agent_rows();
+        let remembered = self
+            .current_project()
+            .and_then(|project| self.agent_memory.get(&self.rows[project].key))
+            .and_then(|key| rows.iter().find(|i| &self.rows[**i].key == key));
+        if let Some(&index) = remembered.or(rows.first()) {
+            self.selected = index;
+            self.keep_visible();
+        }
+    }
+
+    /// The focused list's scroll, height, length, and the selection's place in it.
     fn active_position(&self) -> (usize, usize, usize, usize) {
         if self.focus == Focus::History {
-            (
+            return (
                 self.history_offset,
                 self.history_height,
                 self.history_rows.len(),
                 self.history_selected,
+            );
+        }
+        let panel = self.list_panel();
+        let rows = self.list_rows(panel);
+        let position = rows
+            .iter()
+            .position(|i| *i == self.selected)
+            .unwrap_or_default();
+        if panel == Panel::Projects {
+            (
+                self.projects_offset,
+                self.projects_height,
+                rows.len(),
+                position,
             )
         } else {
-            (self.offset, self.height, self.rows.len(), self.selected)
+            (self.offset, self.height, rows.len(), position)
         }
     }
 
+    /// Select the focused list's `index`th row.
     fn select_position(&mut self, index: usize) {
         if self.focus == Focus::History {
             self.history_selected = index.min(self.history_rows.len().saturating_sub(1));
         } else {
-            self.selected = index.min(self.rows.len().saturating_sub(1));
+            let rows = self.list_rows(self.list_panel());
+            if let Some(row) = rows.get(index).or(rows.last()) {
+                self.selected = *row;
+            }
         }
         self.keep_visible();
     }
@@ -1884,6 +2011,10 @@ impl App {
             return !self.query.is_empty() || self.expanded.get(key).copied().unwrap_or(false);
         }
         let session = !key.contains('\x1f');
+        // The projects view lists a project's agents apart from it.
+        if session && self.projects_view() {
+            return true;
+        }
         if !self.query.is_empty() && (session || self.query.contains('%')) {
             return true;
         }
@@ -2651,13 +2782,32 @@ impl App {
         self.history_offset = self
             .history_offset
             .min(self.history_rows.len().saturating_sub(height));
-        if self.selected < self.offset {
-            self.offset = self.selected;
+        if !self.projects_view() {
+            self.offset = scrolled(self.offset, self.height, self.rows.len(), self.selected);
+            return;
         }
-        if self.selected >= self.offset + self.height {
-            self.offset = self.selected.saturating_sub(self.height.saturating_sub(1));
+        let projects = self.project_rows();
+        let project = self.current_project().unwrap_or_default();
+        self.projects_offset = scrolled(
+            self.projects_offset,
+            self.projects_height,
+            projects.len(),
+            projects
+                .iter()
+                .position(|i| *i == project)
+                .unwrap_or_default(),
+        );
+        let agents = self.agent_rows();
+        match agents.iter().position(|i| *i == self.selected) {
+            Some(position) => {
+                self.offset = scrolled(self.offset, self.height, agents.len(), position);
+                let key = self.rows[self.selected].key.clone();
+                self.agent_memory
+                    .insert(self.rows[project].key.clone(), key);
+            }
+            // Beside the projects, a project's agents show from the top.
+            None => self.offset = 0,
         }
-        self.offset = self.offset.min(self.rows.len().saturating_sub(self.height));
     }
 
     fn move_by(&mut self, delta: isize) {
@@ -2704,6 +2854,14 @@ impl App {
         let Some(row) = self.rows.get(self.selected).cloned() else {
             return;
         };
+        // A project's agents are beside it, always open: right goes into
+        // them, and left from the first level comes back.
+        if self.projects_view() && row.kind == Kind::Session {
+            if open {
+                self.enter_agents();
+            }
+            return;
+        }
         if open
             && row.kind != Kind::Pane
             && row.archive.is_none()
@@ -3532,6 +3690,7 @@ impl App {
         let (min_width, min_height) = if compact { (20, 6) } else { (35, 8) };
         if area.width < min_width || area.height < min_height {
             self.tree_area = Rect::default();
+            self.projects_area = Rect::default();
             self.history_area = Rect::default();
             self.preview_area = Rect::default();
             frame.render_widget(
@@ -3558,7 +3717,11 @@ impl App {
             }),
             Constraint::Min(1),
             Constraint::Length(if compact {
-                u16::from(!self.error.is_empty() || self.worker_error.is_some())
+                u16::from(
+                    !self.error.is_empty()
+                        || self.worker_error.is_some()
+                        || self.config.layout.error.is_some(),
+                )
             } else {
                 2
             }),
@@ -3613,7 +3776,14 @@ impl App {
             header.push(Span::styled(format!("{count}  "), MUTED));
         }
         frame.render_widget(Paragraph::new(Line::from(header)), layout[0]);
-        if let Some(error) = &self.worker_error
+        let problem = self.worker_error.clone().or_else(|| {
+            self.config
+                .layout
+                .error
+                .as_ref()
+                .map(|error| format!("{error}; using the default layout"))
+        });
+        if let Some(error) = problem.as_deref()
             && layout[0].height > 1
         {
             frame.render_widget(
@@ -3667,98 +3837,320 @@ impl App {
                 .style(Style::default().fg(MUTED)),
             layout[1],
         );
+        let body = layout[2];
         let preview_visible = self.preview_visible(area.width, area.height);
-        let body = if compact && self.interaction.is_some() {
-            Layout::horizontal([Constraint::Length(0), Constraint::Min(1)]).split(layout[2])
-        } else if preview_visible {
-            Layout::horizontal([
-                Constraint::Percentage(100 - self.config.preview.width_percent),
-                Constraint::Percentage(self.config.preview.width_percent),
-            ])
-            .split(layout[2])
+        let history_shown = self.history_shown();
+        let list = self.list_panel();
+        let focus = if self.interaction.is_some() {
+            Panel::Preview
+        } else if self.focus == Focus::History && history_shown {
+            Panel::History
         } else {
-            Layout::horizontal([Constraint::Percentage(100)]).split(layout[2])
+            list
         };
-        let (tree_rect, history_rect) =
-            if self.config.history.enabled && body[0].height >= if compact { 6 } else { 10 } {
-                let constraints = if compact {
-                    let history_height = (u32::from(body[0].height)
-                        * u32::from(self.config.history.height_percent)
-                        / 100) as u16;
-                    let history_height = history_height.clamp(3, body[0].height - 3);
-                    [
-                        Constraint::Length(body[0].height - history_height),
-                        Constraint::Length(history_height),
-                    ]
-                } else {
-                    [
-                        Constraint::Percentage(100 - self.config.history.height_percent),
-                        Constraint::Percentage(self.config.history.height_percent),
-                    ]
-                };
-                let halves = Layout::vertical(constraints).split(body[0]);
-                (halves[0], Some(halves[1]))
-            } else if self.config.history.enabled && self.focus == Focus::History {
-                (Rect::default(), Some(body[0]))
+        let placed = if compact && self.interaction.is_some() {
+            // Typing takes the whole screen.
+            vec![(Panel::Preview, body)]
+        } else if compact {
+            // One list with history in its lower half. The projects view's
+            // list is the projects, or the selected project's agents.
+            if history_shown && body.height >= 6 {
+                let history = (body.height / 2).clamp(3, body.height - 3);
+                let halves = Layout::vertical([
+                    Constraint::Length(body.height - history),
+                    Constraint::Length(history),
+                ])
+                .split(body);
+                vec![(list, halves[0]), (Panel::History, halves[1])]
+            } else if focus == Panel::History {
+                vec![(Panel::History, body)]
             } else {
-                (body[0], None)
+                vec![(list, body)]
+            }
+        } else {
+            self.config.layout.place(
+                body,
+                |panel| match panel {
+                    Panel::History => history_shown,
+                    Panel::Preview => preview_visible,
+                    _ => true,
+                },
+                focus,
+            )
+        };
+        self.tree_area = Rect::default();
+        self.projects_area = Rect::default();
+        self.history_area = Rect::default();
+        self.preview_area = Rect::default();
+        // The lists first: history and the preview follow their selection.
+        for (panel, rect) in &placed {
+            if matches!(panel, Panel::Tree | Panel::Projects | Panel::Agents) {
+                self.draw_list(frame, *rect, *panel, compact);
+            }
+        }
+        for (panel, rect) in placed {
+            match panel {
+                Panel::History => self.draw_history(frame, rect, compact),
+                Panel::Preview => self.draw_preview(frame, rect, compact),
+                _ => {}
+            }
+        }
+        let hint_action = if self.config.confirm_jumps {
+            "select"
+        } else {
+            "open"
+        };
+        let hint_result = if self.config.confirm_jumps {
+            "Selects the row; confirm opens"
+        } else {
+            "Opens the row immediately"
+        };
+        let first_hint = self.config.keys.hint(0, self.jump_hints().count.max(2));
+        let next_hint = self.config.keys.hint(1, self.jump_hints().count.max(2));
+        let hint_origin = if self.config.relative_jumps {
+            format!("{first_hint} is the selection; {next_hint} is the next visible row")
+        } else {
+            format!("{first_hint} is the first visible row")
+        };
+        // Compact mode has no header, where the worker's problem shows.
+        let worker_error = problem.as_deref().filter(|_| compact);
+        let footer = if !self.error.is_empty() {
+            self.error.clone()
+        } else if let Some(error) = worker_error {
+            clean(error)
+        } else if !self.warning.is_empty() {
+            self.warning.clone()
+        } else if !self.notice.is_empty() {
+            self.notice.clone()
+        } else if self.interaction.is_some() {
+            format!(
+                "Typing in terminal · {} returns to navigation",
+                self.preview_return_keys()
+            )
+        } else if matches!(self.mode, Mode::Search) {
+            // Letters type into the search, so only other keys act.
+            let keys = &self.config.keys;
+            crate::dialog::hint_text([
+                (keys.typing_label(Action::Confirm), "keep filter"),
+                (keys.typing_label(Action::Cancel), "clear"),
+                (keys.typing_label(Action::Down), "move"),
+                (keys.typing_label(Action::NextProject), "project"),
+                (keys.typing_label(Action::ClearInput), "clear text"),
+            ])
+        } else if !self.tags.is_empty() {
+            let keys = &self.config.keys;
+            // Tagged agents can get a manager: a new one, or the selected agent.
+            let agents = !self.tagged_team_agents().is_empty();
+            let team = |action: Action| {
+                if agents {
+                    keys.label(action)
+                } else {
+                    String::new()
+                }
             };
+            crate::dialog::hint_text([
+                (self.tags.len().to_string(), "tagged"),
+                (keys.label(Action::Tag), "tag/untag"),
+                (team(Action::NewAgent), "new manager"),
+                (team(Action::Absorb), "selected manages them"),
+                (team(Action::Release), "release"),
+                (keys.label(Action::CloseTagged), "close tagged"),
+                (keys.label(Action::Stop), "stop tagged"),
+                (keys.label(Action::ClearTags), "clear tags"),
+                (keys.label(Action::Help), "help"),
+            ])
+        } else if self.selected_entry().is_some_and(|entry| entry.exited) {
+            let keys = &self.config.keys;
+            crate::dialog::hint_text([
+                (keys.label(Action::NewSession), "new session"),
+                (keys.label(Action::Confirm), "restore"),
+                (keys.label(Action::Close), "delete history"),
+                (keys.label(Action::Schedule), "schedule"),
+                (keys.label(Action::FocusHistory), self.focus_hint()),
+                (keys.label(Action::Help), "help"),
+            ])
+        } else {
+            let hints = [
+                (Action::NewSession, "new session"),
+                (Action::NewAgent, "new agent"),
+                (Action::Schedule, "schedule"),
+                (Action::Tasks, "tasks"),
+                (Action::Calendar, "calendar"),
+                (Action::Overview, "overview"),
+                (Action::FocusHistory, self.focus_hint()),
+                (Action::Down, "move"),
+                // In the projects view, the way to the other list.
+                (Action::Expand, "agents"),
+                (Action::Collapse, "projects"),
+                (Action::NextProject, "project"),
+                (Action::Confirm, "open"),
+                (Action::PreviewEnter, "type"),
+                (Action::Jump, "jump"),
+                (Action::Search, "search"),
+                (Action::Attention, "waiting"),
+                (Action::Tag, "select"),
+                (Action::Release, "release from team"),
+                (Action::Stop, "stop"),
+                (Action::Help, "help"),
+                (Action::Quit, "close"),
+            ]
+            .into_iter()
+            .filter(|(action, _)| {
+                (!matches!(action, Action::Tasks | Action::Calendar)
+                    || !matches!(self.hub, crate::tasks_ui::Hub::Off))
+                    && (*action != Action::Expand
+                        || (self.focus == Focus::Tree && self.list_panel() == Panel::Projects))
+                    && (*action != Action::Collapse
+                        || (self.focus == Focus::Tree && self.list_panel() == Panel::Agents))
+                    // Release only while the selection is in a team.
+                    && (*action != Action::Release
+                        || self
+                            .selected_team_agents()
+                            .iter()
+                            .any(|agent| agent.manager || agent.managed_by.is_some()))
+            })
+            .map(|(action, label)| (self.config.keys.label(action), label));
+            crate::dialog::hint_text(hints)
+        };
+        frame.render_widget(
+            Paragraph::new(footer)
+                .style(
+                    Style::default().fg(if !self.error.is_empty() || worker_error.is_some() {
+                        RED
+                    } else if !self.warning.is_empty() {
+                        YELLOW
+                    } else if !self.notice.is_empty() {
+                        GREEN
+                    } else {
+                        MUTED
+                    }),
+                )
+                .wrap(Wrap { trim: true }),
+            layout[3],
+        );
+        match &self.mode {
+            Mode::Help => {
+                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n{} manager: the agents it manages are listed beneath it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Manager), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                let help = self.help_text(frame.area(), &legend);
+                self.overlay(frame, "Keys", help, 140);
+            }
+            Mode::Jump { input, .. } => self.overlay(frame, "Jump", format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
+            Mode::Rename(input) => {
+                let title = self.rename_subject().map_or_else(|| "Rename".to_owned(), |(subject, _)| format!("Rename {subject}"));
+                self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
+            }
+            Mode::Name { .. } => self.draw_name(frame),
+            Mode::Kill { deletion } => {
+                let deletion = deletion.clone();
+                self.draw_deletion(frame, &deletion);
+            }
+            Mode::Stop(targets) => {
+                let targets = targets.clone();
+                self.draw_stop(frame, &targets);
+            }
+            Mode::Absorb { .. } | Mode::Release(_) => self.draw_team(frame),
+            _ => {}
+        }
+        // Small dialogs float over the chooser they were opened from.
+        if let Some(dialog) = &self.session_dialog {
+            dialog.draw(frame, &self.config.keys);
+        } else if let Some(dialog) = &self.launch_dialog {
+            dialog.draw(frame, &self.config.keys);
+        }
+    }
+
+    /// The tree, the projects, or the selected project's agents, in `rect`.
+    fn draw_list(&mut self, frame: &mut Frame, rect: Rect, panel: Panel, compact: bool) {
+        let active =
+            self.focus == Focus::Tree && self.interaction.is_none() && self.list_panel() == panel;
+        let project = self.current_project();
+        // While its agents have the selection, their project stays marked.
+        let context = project.filter(|_| panel == Panel::Projects && !active);
+        let list = self.list_rows(panel);
+        let name = project.map_or("Agents", |project| self.rows[project].label.as_str());
+        let title = if compact {
+            let filter = if self.attention_only {
+                format!(" {}", self.icons.get(Icon::Input))
+            } else {
+                match self.agent_filter {
+                    View::All => String::new(),
+                    View::Agents => " · agents".into(),
+                    provider => {
+                        format!(" {}", self.icons.provider(provider.provider().unwrap()).0)
+                    }
+                }
+            };
+            let name = match panel {
+                Panel::Tree => "Sessions",
+                Panel::Projects => "Projects",
+                _ => name,
+            };
+            format!(" {}{filter} ", clean(name))
+        } else {
+            let marked = if panel == Panel::Projects {
+                project
+            } else {
+                Some(self.selected)
+            };
+            let position = list
+                .iter()
+                .position(|i| Some(*i) == marked)
+                .map_or(0, |position| position + 1);
+            let name = match panel {
+                Panel::Tree => "Projects / tabs / panes".to_owned(),
+                Panel::Projects => "Projects".to_owned(),
+                _ => format!("{} · tabs / panes", clean(name)),
+            };
+            format!(" {name}  {position}/{} ", list.len())
+        };
         let mut block = Block::default()
             .borders(if compact { Borders::TOP } else { Borders::ALL })
-            .border_style(Style::default().fg(
-                if self.focus == Focus::Tree && self.interaction.is_none() {
-                    BLUE
-                } else {
-                    Color::Rgb(69, 71, 90)
-                },
-            ))
-            .title(if compact {
-                format!(
-                    " Sessions{} ",
-                    if self.attention_only {
-                        format!(" {}", self.icons.get(Icon::Input))
-                    } else {
-                        match self.agent_filter {
-                            View::All => String::new(),
-                            View::Agents => " · agents".into(),
-                            provider => {
-                                format!(" {}", self.icons.provider(provider.provider().unwrap()).0)
-                            }
-                        }
-                    }
-                )
-            } else {
-                format!(
-                    " Projects / tabs / panes  {}/{} ",
-                    self.selected + usize::from(!self.rows.is_empty()),
-                    self.rows.len()
-                )
-            });
+            .border_style(Style::default().fg(if active { BLUE } else { Color::Rgb(69, 71, 90) }))
+            .title(title);
         if compact {
-            let help = self.config.keys.label(Action::Help);
-            let focus = if self.config.history.enabled {
-                self.config.keys.label(Action::FocusHistory)
+            let keys = &self.config.keys;
+            let help = keys.label(Action::Help);
+            let focus = if self.history_shown() {
+                keys.label(Action::FocusHistory)
             } else {
                 String::new()
+            };
+            // The projects view's one list says how to reach the other.
+            let other = match panel {
+                Panel::Projects => format!("{} ", keys.first_label(Action::Expand)),
+                Panel::Agents => format!("{} ", keys.first_label(Action::Collapse)),
+                _ => String::new(),
             };
             let shortcuts = if self.selected_entry().is_some_and(|entry| entry.exited) {
                 format!(
                     " {} restore {} delete {help} ",
-                    self.config.keys.label(Action::Confirm),
-                    self.config.keys.label(Action::Close),
+                    keys.label(Action::Confirm),
+                    keys.label(Action::Close),
                 )
             } else {
-                format!(" {focus} {help} ")
+                format!(" {other}{focus} {help} ")
             };
             // Don't let lengthy user bindings displace the list title on a phone.
-            if Span::raw(&shortcuts).width() + 20 <= tree_rect.width as usize {
+            if Span::raw(&shortcuts).width() + 20 <= rect.width as usize {
                 block = block.title_top(Line::from(shortcuts).right_aligned());
             }
         }
-        self.tree_area = block.inner(tree_rect);
-        self.height = self.tree_area.height as usize;
+        let area = block.inner(rect);
+        if panel == Panel::Projects {
+            self.projects_area = area;
+            self.projects_height = area.height as usize;
+        } else {
+            self.tree_area = area;
+            self.height = area.height as usize;
+        }
         self.keep_visible();
-        frame.render_widget(block, tree_rect);
+        frame.render_widget(block, rect);
+        let offset = if panel == Panel::Projects {
+            self.projects_offset
+        } else {
+            self.offset
+        };
         let jump_hints = self.jump_hints();
         // Each row one level beneath its parent: a manager's members beneath it.
         let mut depths: HashMap<&str, usize> = HashMap::new();
@@ -3777,20 +4169,24 @@ impl App {
                 );
             depths.insert(&row.key, depth);
         }
-        for (visible, row) in self
-            .rows
+        // The agents list starts a level down, beneath its project.
+        let base = usize::from(panel == Panel::Agents);
+        for (visible, &index) in list
             .iter()
-            .skip(self.offset)
-            .take(self.height)
+            .skip(offset)
+            .take(usize::from(area.height))
             .enumerate()
         {
-            let selected = self.focus == Focus::Tree
-                && self.interaction.is_none()
-                && self.selected == self.offset + visible;
+            let row = &self.rows[index];
+            let selected = active && self.selected == index;
             let p = row.pane.and_then(|index| self.panes.get(index));
             let state = states(row, &self.panes, &self.unplaced).min_by_key(|s| s.priority());
-            let indent = " ".repeat(depths[row.key.as_str()] * if compact { 1 } else { 2 });
-            let arrow = if row.kind == Kind::Pane
+            let indent = " ".repeat(
+                depths[row.key.as_str()].saturating_sub(base) * if compact { 1 } else { 2 },
+            );
+            let arrow = if panel == Panel::Projects {
+                ""
+            } else if row.kind == Kind::Pane
                 || row.archive.is_some()
                 || row.hostless().is_some()
                 || row.key.starts_with("cron:")
@@ -3806,10 +4202,16 @@ impl App {
             } else {
                 " "
             };
-            let hint = if self.focus == Focus::Tree && self.interaction.is_none() {
-                jump_hints.label(self.offset + visible)
+            let hint = if active {
+                jump_hints.label(offset + visible)
             } else {
                 String::new()
+            };
+            // The projects list has no fold to show.
+            let arrow = if arrow.is_empty() {
+                String::new()
+            } else {
+                format!("{arrow} ")
             };
             let marker = if selected {
                 self.icons.get(Icon::Selected)
@@ -3818,7 +4220,7 @@ impl App {
             };
             let prefix = if compact {
                 format!(
-                    "{marker}{hint:>2} {}{indent}{arrow} ",
+                    "{marker}{hint:>2} {}{indent}{arrow}",
                     if self.tags.contains(&row.key) {
                         tag
                     } else {
@@ -3826,24 +4228,9 @@ impl App {
                     }
                 )
             } else {
-                format!(
-                    "{} {:>2} {tag} {indent}{arrow} ",
-                    if selected {
-                        self.icons.get(Icon::Selected)
-                    } else {
-                        " "
-                    },
-                    if self.focus == Focus::Tree && self.interaction.is_none() {
-                        jump_hints.label(self.offset + visible)
-                    } else {
-                        String::new()
-                    }
-                )
+                format!("{marker} {hint:>2} {tag} {indent}{arrow}")
             };
-            let available = self
-                .tree_area
-                .width
-                .saturating_sub(prefix.chars().count() as u16);
+            let available = area.width.saturating_sub(prefix.chars().count() as u16);
             // Open personal tasks filed under this project.
             let tasks = self
                 .hub
@@ -3887,14 +4274,11 @@ impl App {
             } else {
                 &row.label
             };
-            let rect = Rect::new(
-                self.tree_area.x,
-                self.tree_area.y + visible as u16,
-                self.tree_area.width,
-                1,
-            );
+            let rect = Rect::new(area.x, area.y + visible as u16, area.width, 1);
             let style = if selected {
                 Style::default().bg(Color::Rgb(49, 50, 68)).fg(FG).bold()
+            } else if context == Some(index) {
+                Style::default().bg(Color::Rgb(40, 41, 58)).fg(FG)
             } else {
                 Style::default().fg(FG)
             };
@@ -4008,9 +4392,18 @@ impl App {
             );
             frame.render_widget(Paragraph::new(suffix).style(style.fg(MUTED)), remaining);
         }
-        if self.rows.is_empty() {
+        if list.is_empty() {
             frame.render_widget(
-                Paragraph::new(if compact {
+                Paragraph::new(if panel == Panel::Agents && !self.rows.is_empty() {
+                    if compact {
+                        "No agents".into()
+                    } else {
+                        format!(
+                            " No agents in this project. {} starts one.",
+                            self.config.keys.label(Action::NewAgent)
+                        )
+                    }
+                } else if compact {
                     "No matches".into()
                 } else if self.hidden_matches && self.attention_only {
                     // Esc would also clear the search that found them.
@@ -4030,279 +4423,118 @@ impl App {
                     )
                 })
                 .style(Style::default().fg(MUTED)),
-                self.tree_area,
+                area,
             );
         }
-        self.history_area = Rect::default();
-        if let Some(rect) = history_rect {
-            self.draw_history(frame, rect, compact);
-        }
-        self.preview_area = Rect::default();
-        if preview_visible {
-            let selected = self.selected_pane().cloned();
-            let title = selected
-                .as_ref()
-                .map(|p| {
-                    if self.interaction.is_some() {
-                        format!(
-                            " Terminal · {} · {} return ",
-                            p.id,
-                            self.preview_return_keys()
-                        )
-                    } else {
-                        format!(" Preview · {} ", p.id)
-                    }
-                })
-                .unwrap_or_else(|| " Preview ".into());
-            let block = Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(if self.interaction.is_some() {
-                    GREEN
+    }
+
+    /// The selected pane's terminal, live, in `rect`.
+    fn draw_preview(&mut self, frame: &mut Frame, rect: Rect, compact: bool) {
+        let selected = self.selected_pane().cloned();
+        let title = selected
+            .as_ref()
+            .map(|p| {
+                if self.interaction.is_some() {
+                    format!(
+                        " Terminal · {} · {} return ",
+                        p.id,
+                        self.preview_return_keys()
+                    )
                 } else {
-                    Color::Rgb(69, 71, 90)
-                }))
-                .title(title);
-            let inner = block.inner(body[1]);
-            frame.render_widget(block, body[1]);
-            let pieces = Layout::vertical([
-                Constraint::Length(if compact { 0 } else { 2 }),
-                Constraint::Min(1),
-            ])
-            .split(inner);
-            if let Some(p) = &selected {
-                let title = titles(p.agents.iter());
+                    format!(" Preview · {} ", p.id)
+                }
+            })
+            .unwrap_or_else(|| " Preview ".into());
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(if self.interaction.is_some() {
+                GREEN
+            } else {
+                Color::Rgb(69, 71, 90)
+            }))
+            .title(title);
+        let inner = block.inner(rect);
+        frame.render_widget(block, rect);
+        let pieces = Layout::vertical([
+            Constraint::Length(if compact { 0 } else { 2 }),
+            Constraint::Min(1),
+        ])
+        .split(inner);
+        if let Some(p) = &selected {
+            let title = titles(p.agents.iter());
+            frame.render_widget(
+                Paragraph::new(clean(&format!(
+                    "{}\n{}",
+                    if title.is_empty() { &p.title } else { &title },
+                    crate::dialog::short_path(&p.cwd, usize::from(pieces[0].width))
+                )))
+                .style(Style::default().fg(BLUE)),
+                pieces[0],
+            );
+        }
+        self.preview_area = pieces[1];
+        if let (None, Some(found)) = (&selected, self.selected_hostless()) {
+            let agent = &found.agent;
+            frame.render_widget(
+                Paragraph::new(clean(&format!(
+                    "{}\n{}",
+                    if agent.title.is_empty() {
+                        agent.provider.as_str()
+                    } else {
+                        &agent.title
+                    },
+                    crate::dialog::short_path(&agent.cwd, usize::from(pieces[0].width))
+                )))
+                .style(Style::default().fg(BLUE)),
+                pieces[0],
+            );
+            frame.render_widget(
+                Paragraph::new(clean(&format!(
+                    "Runs outside tmux · {} · pid {}\n{} {}\n\n{} switches to its terminal window on Hyprland.",
+                    agent.provider,
+                    agent.pid,
+                    agent.state.label(),
+                    agent.detail,
+                    self.config.keys.label(Action::Confirm)
+                )))
+                .wrap(ratatui::widgets::Wrap { trim: false })
+                .style(Style::default().fg(MUTED)),
+                pieces[1],
+            );
+        }
+        if selected.is_some() {
+            if let Some(preview) = &self.preview {
+                let viewport = preview.viewport(&mut self.preview_scroll, pieces[1]);
                 frame.render_widget(
-                    Paragraph::new(clean(&format!(
-                        "{}\n{}",
-                        if title.is_empty() { &p.title } else { &title },
-                        crate::dialog::short_path(&p.cwd, usize::from(pieces[0].width))
-                    )))
-                    .style(Style::default().fg(BLUE)),
-                    pieces[0],
+                    tui_term::widget::PseudoTerminal::new(&viewport).style(crate::preview::style()),
+                    pieces[1],
                 );
-            }
-            self.preview_area = pieces[1];
-            if let (None, Some(found)) = (&selected, self.selected_hostless()) {
-                let agent = &found.agent;
-                frame.render_widget(
-                    Paragraph::new(clean(&format!(
-                        "{}\n{}",
-                        if agent.title.is_empty() {
-                            agent.provider.as_str()
-                        } else {
-                            &agent.title
-                        },
-                        crate::dialog::short_path(&agent.cwd, usize::from(pieces[0].width))
-                    )))
-                    .style(Style::default().fg(BLUE)),
-                    pieces[0],
+                let (height, width) = preview.size();
+                let position = format!(
+                    " {width}×{height} · {},{} {} ",
+                    self.preview_scroll.col + 1,
+                    self.preview_scroll.row + 1,
+                    if self.preview_scroll.follow {
+                        self.icons.get(Icon::Follow)
+                    } else {
+                        self.icons.get(Icon::Pan)
+                    }
                 );
                 frame.render_widget(
-                    Paragraph::new(clean(&format!(
-                        "Runs outside tmux · {} · pid {}\n{} {}\n\n{} switches to its terminal window on Hyprland.",
-                        agent.provider,
-                        agent.pid,
-                        agent.state.label(),
-                        agent.detail,
-                        self.config.keys.label(Action::Confirm)
-                    )))
-                    .wrap(ratatui::widgets::Wrap { trim: false })
-                    .style(Style::default().fg(MUTED)),
+                    Paragraph::new(position).style(Style::default().fg(MUTED)),
+                    Rect::new(
+                        rect.x + 1,
+                        rect.bottom().saturating_sub(1),
+                        rect.width.saturating_sub(2),
+                        1,
+                    ),
+                );
+            } else {
+                frame.render_widget(
+                    Paragraph::new(clean(&self.preview_error)).style(Style::default().fg(MUTED)),
                     pieces[1],
                 );
             }
-            if selected.is_some() {
-                if let Some(preview) = &self.preview {
-                    let viewport = preview.viewport(&mut self.preview_scroll, pieces[1]);
-                    frame.render_widget(
-                        tui_term::widget::PseudoTerminal::new(&viewport)
-                            .style(crate::preview::style()),
-                        pieces[1],
-                    );
-                    let (height, width) = preview.size();
-                    let position = format!(
-                        " {width}×{height} · {},{} {} ",
-                        self.preview_scroll.col + 1,
-                        self.preview_scroll.row + 1,
-                        if self.preview_scroll.follow {
-                            self.icons.get(Icon::Follow)
-                        } else {
-                            self.icons.get(Icon::Pan)
-                        }
-                    );
-                    frame.render_widget(
-                        Paragraph::new(position).style(Style::default().fg(MUTED)),
-                        Rect::new(
-                            body[1].x + 1,
-                            body[1].bottom().saturating_sub(1),
-                            body[1].width.saturating_sub(2),
-                            1,
-                        ),
-                    );
-                } else {
-                    frame.render_widget(
-                        Paragraph::new(clean(&self.preview_error))
-                            .style(Style::default().fg(MUTED)),
-                        pieces[1],
-                    );
-                }
-            }
-        }
-        let hint_action = if self.config.confirm_jumps {
-            "select"
-        } else {
-            "open"
-        };
-        let hint_result = if self.config.confirm_jumps {
-            "Selects the row; confirm opens"
-        } else {
-            "Opens the row immediately"
-        };
-        let first_hint = self.config.keys.hint(0, self.jump_hints().count.max(2));
-        let next_hint = self.config.keys.hint(1, self.jump_hints().count.max(2));
-        let hint_origin = if self.config.relative_jumps {
-            format!("{first_hint} is the selection; {next_hint} is the next visible row")
-        } else {
-            format!("{first_hint} is the first visible row")
-        };
-        // Compact mode has no header, where the worker's problem shows.
-        let worker_error = self.worker_error.as_ref().filter(|_| compact);
-        let footer = if !self.error.is_empty() {
-            self.error.clone()
-        } else if let Some(error) = worker_error {
-            clean(error)
-        } else if !self.warning.is_empty() {
-            self.warning.clone()
-        } else if !self.notice.is_empty() {
-            self.notice.clone()
-        } else if self.interaction.is_some() {
-            format!(
-                "Typing in terminal · {} returns to navigation",
-                self.preview_return_keys()
-            )
-        } else if matches!(self.mode, Mode::Search) {
-            // Letters type into the search, so only other keys act.
-            let keys = &self.config.keys;
-            crate::dialog::hint_text([
-                (keys.typing_label(Action::Confirm), "keep filter"),
-                (keys.typing_label(Action::Cancel), "clear"),
-                (keys.typing_label(Action::Down), "move"),
-                (keys.typing_label(Action::NextProject), "project"),
-                (keys.typing_label(Action::ClearInput), "clear text"),
-            ])
-        } else if !self.tags.is_empty() {
-            let keys = &self.config.keys;
-            // Tagged agents can get a manager: a new one, or the selected agent.
-            let agents = !self.tagged_team_agents().is_empty();
-            let team = |action: Action| {
-                if agents {
-                    keys.label(action)
-                } else {
-                    String::new()
-                }
-            };
-            crate::dialog::hint_text([
-                (self.tags.len().to_string(), "tagged"),
-                (keys.label(Action::Tag), "tag/untag"),
-                (team(Action::NewAgent), "new manager"),
-                (team(Action::Absorb), "selected manages them"),
-                (team(Action::Release), "release"),
-                (keys.label(Action::CloseTagged), "close tagged"),
-                (keys.label(Action::Stop), "stop tagged"),
-                (keys.label(Action::ClearTags), "clear tags"),
-                (keys.label(Action::Help), "help"),
-            ])
-        } else if self.selected_entry().is_some_and(|entry| entry.exited) {
-            let keys = &self.config.keys;
-            crate::dialog::hint_text([
-                (keys.label(Action::NewSession), "new session"),
-                (keys.label(Action::Confirm), "restore"),
-                (keys.label(Action::Close), "delete history"),
-                (keys.label(Action::Schedule), "schedule"),
-                (keys.label(Action::FocusHistory), "tree/history"),
-                (keys.label(Action::Help), "help"),
-            ])
-        } else {
-            let hints = [
-                (Action::NewSession, "new session"),
-                (Action::NewAgent, "new agent"),
-                (Action::Schedule, "schedule"),
-                (Action::Tasks, "tasks"),
-                (Action::Calendar, "calendar"),
-                (Action::Overview, "overview"),
-                (Action::FocusHistory, "tree/history"),
-                (Action::Down, "move"),
-                (Action::NextProject, "project"),
-                (Action::Confirm, "open"),
-                (Action::PreviewEnter, "type"),
-                (Action::Jump, "jump"),
-                (Action::Search, "search"),
-                (Action::Attention, "waiting"),
-                (Action::Tag, "select"),
-                (Action::Release, "release from team"),
-                (Action::Stop, "stop"),
-                (Action::Help, "help"),
-                (Action::Quit, "close"),
-            ]
-            .into_iter()
-            .filter(|(action, _)| {
-                (!matches!(action, Action::Tasks | Action::Calendar)
-                    || !matches!(self.hub, crate::tasks_ui::Hub::Off))
-                    // Release only while the selection is in a team.
-                    && (*action != Action::Release
-                        || self
-                            .selected_team_agents()
-                            .iter()
-                            .any(|agent| agent.manager || agent.managed_by.is_some()))
-            })
-            .map(|(action, label)| (self.config.keys.label(action), label));
-            crate::dialog::hint_text(hints)
-        };
-        frame.render_widget(
-            Paragraph::new(footer)
-                .style(
-                    Style::default().fg(if !self.error.is_empty() || worker_error.is_some() {
-                        RED
-                    } else if !self.warning.is_empty() {
-                        YELLOW
-                    } else if !self.notice.is_empty() {
-                        GREEN
-                    } else {
-                        MUTED
-                    }),
-                )
-                .wrap(Wrap { trim: true }),
-            layout[3],
-        );
-        match &self.mode {
-            Mode::Help => {
-                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n{} manager: the agents it manages are listed beneath it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Manager), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
-                let help = self.help_text(frame.area(), &legend);
-                self.overlay(frame, "Keys", help, 140);
-            }
-            Mode::Jump { input, .. } => self.overlay(frame, "Jump", format!("Type the hint beside a visible row: {input}█\n{hint_origin}\n{hint_result} · {} opens · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::Cancel)), 78),
-            Mode::Rename(input) => {
-                let title = self.rename_subject().map_or_else(|| "Rename".to_owned(), |(subject, _)| format!("Rename {subject}"));
-                self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
-            }
-            Mode::Name { .. } => self.draw_name(frame),
-            Mode::Kill { deletion } => {
-                let deletion = deletion.clone();
-                self.draw_deletion(frame, &deletion);
-            }
-            Mode::Stop(targets) => {
-                let targets = targets.clone();
-                self.draw_stop(frame, &targets);
-            }
-            Mode::Absorb { .. } | Mode::Release(_) => self.draw_team(frame),
-            _ => {}
-        }
-        // Small dialogs float over the chooser they were opened from.
-        if let Some(dialog) = &self.session_dialog {
-            dialog.draw(frame, &self.config.keys);
-        } else if let Some(dialog) = &self.launch_dialog {
-            dialog.draw(frame, &self.config.keys);
         }
     }
 
@@ -5118,6 +5350,14 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                                 {
                                     app.selected = index;
                                     app.keep_visible();
+                                    // The projects view starts on the project;
+                                    // its agents start on the one opened from.
+                                    if let Some(project) =
+                                        app.current_project().filter(|_| app.projects_view())
+                                    {
+                                        app.selected = project;
+                                        app.keep_visible();
+                                    }
                                 }
                             }
                             if let Some(target) = app.launched_target.clone()
@@ -5387,8 +5627,16 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             let position = Position::new(mouse.column, mouse.row);
                             if app.history_area.contains(position) {
                                 app.focus = Focus::History;
+                            } else if app.projects_area.contains(position) {
+                                app.focus = Focus::Tree;
+                                if let Some(project) = app.current_project() {
+                                    app.selected = project;
+                                }
                             } else if app.tree_area.contains(position) {
                                 app.focus = Focus::Tree;
+                                if app.projects_view() && app.on_project() {
+                                    app.enter_agents();
+                                }
                             } else {
                                 continue;
                             }
@@ -5410,12 +5658,34 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         }
                         MouseEventKind::Down(event::MouseButton::Left)
                             if app
+                                .projects_area
+                                .contains(Position::new(mouse.column, mouse.row)) =>
+                        {
+                            app.focus = Focus::Tree;
+                            let rows = app.project_rows();
+                            let position =
+                                app.projects_offset + (mouse.row - app.projects_area.y) as usize;
+                            if let Some(&row) = rows.get(position).or(rows.last()) {
+                                app.selected = row;
+                                app.keep_visible();
+                            }
+                        }
+                        MouseEventKind::Down(event::MouseButton::Left)
+                            if app
                                 .tree_area
                                 .contains(Position::new(mouse.column, mouse.row)) =>
                         {
                             app.focus = Focus::Tree;
-                            app.selected = (app.offset + (mouse.row - app.tree_area.y) as usize)
-                                .min(app.rows.len().saturating_sub(1));
+                            let rows = app.list_rows(if app.projects_view() {
+                                Panel::Agents
+                            } else {
+                                Panel::Tree
+                            });
+                            let position = app.offset + (mouse.row - app.tree_area.y) as usize;
+                            if let Some(&row) = rows.get(position).or(rows.last()) {
+                                app.selected = row;
+                                app.keep_visible();
+                            }
                         }
                         _ => {}
                     }
@@ -5791,7 +6061,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 Some(Action::PreviewExit) => {}
                 Some(Action::FocusHistory) => {
-                    if app.config.history.enabled {
+                    if app.history_shown() {
                         app.focus = if app.focus == Focus::Tree {
                             Focus::History
                         } else {
@@ -5932,7 +6202,14 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     }
                 }
                 Some(Action::TagAll) => {
-                    for row in app.rows.iter().skip(app.offset).take(app.height) {
+                    let (offset, height, _, _) = app.active_position();
+                    for index in app
+                        .list_rows(app.list_panel())
+                        .into_iter()
+                        .skip(offset)
+                        .take(height)
+                    {
+                        let row = &app.rows[index];
                         if row.pane.is_some() || row.hostless().is_some() {
                             app.tags.insert(row.key.clone());
                         }
@@ -6009,6 +6286,14 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
 
 #[cfg(test)]
 mod tests {
+    /// The tree layout: every project's agents in one list.
+    fn tree() -> Config {
+        Config {
+            layout: crate::chooser_layout::Layout::tree(),
+            ..Config::default()
+        }
+    }
+
     fn hint(index: usize, count: usize) -> String {
         crate::keys::Keys::default().hint(index, count)
     }
@@ -6020,7 +6305,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             icons: crate::icons::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.icons = IconSet::detect(crate::icons::Icons::Text);
         let agent = |pid: u32, title: &str| crate::codex::Agent {
@@ -6281,7 +6566,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         let agent = |pid: u32, session: &str, title: &str| crate::codex::Agent {
             provider: Provider::Claude,
@@ -6329,7 +6614,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -6356,7 +6641,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         let public = panes().remove(0);
         let mut private = public.clone();
@@ -6455,7 +6740,7 @@ mod tests {
                     view: View::All,
                     expand: Expand::Sessions,
                     sort,
-                    ..Config::default()
+                    ..tree()
                 });
                 app.panes = tracked_panes();
                 for (i, name) in ["alpha", "beta", "z-master"].into_iter().enumerate() {
@@ -6500,7 +6785,7 @@ mod tests {
 
     #[test]
     fn escape_shows_every_project_even_one_with_no_agent() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         app.panes = panes();
         app.query = "x".into();
         app.attention_only = true;
@@ -6510,7 +6795,7 @@ mod tests {
         assert!(app.agent_filter == View::All);
         // The fixture's project has no agent, so only All lists it.
         assert!(app.rows.iter().any(|row| row.label == "project"));
-        app.agent_filter = Config::default().view;
+        app.agent_filter = tree().view;
         app.rebuild();
         assert!(!app.rows.iter().any(|row| row.label == "project"));
         app.clear_filters();
@@ -6519,7 +6804,7 @@ mod tests {
 
     #[test]
     fn focus_master_cancels_modes_clears_filters_and_reports_absence() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         app.panes = panes();
         app.config.master.project = "project".into();
         for mode in [
@@ -6557,7 +6842,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         for (pane, state) in [(1, State::Unknown), (2, State::Input)] {
@@ -6596,7 +6881,7 @@ mod tests {
     fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
         // %0 is the project's selected terminal; the Master agent runs elsewhere.
         for (agent, kind) in [(2, Kind::Window), (1, Kind::Pane)] {
-            let mut app = App::new(Config::default());
+            let mut app = App::new(tree());
             app.panes = panes();
             app.config.master.project = "project".into();
             app.panes[agent].agents.push(crate::codex::Agent {
@@ -6627,7 +6912,7 @@ mod tests {
         for kind in 0..3 {
             let mut app = App::new(Config {
                 view: View::All,
-                ..Config::default()
+                ..tree()
             });
             app.config.master.project = "project".into();
             app.panes = panes();
@@ -6724,13 +7009,250 @@ mod tests {
             })
             .collect()
     }
+    /// The projects view with two projects: alpha with two tabs, the first
+    /// of two panes, and beta with one.
+    fn projects_fixture() -> App {
+        let mut app = App::new(Config {
+            view: View::All,
+            sort: Sort::Name,
+            icons: crate::icons::Icons::Text,
+            ..Config::default()
+        });
+        let mut panes = tracked_panes();
+        for pane in &mut panes {
+            pane.session_name = "alpha".into();
+        }
+        panes[0].agents[0].title = "Alpha one".into();
+        panes[2].agents[0].title = "Alpha two".into();
+        let mut beta = panes[0].clone();
+        beta.session = "$2".into();
+        beta.session_name = "beta".into();
+        beta.window = "@7".into();
+        beta.id = "%7".into();
+        beta.pid = 400;
+        beta.agents[0].pid = 400;
+        beta.agents[0].title = "Beta one".into();
+        panes.push(beta);
+        app.panes = panes;
+        app.rebuild();
+        app
+    }
+
+    fn labels(app: &App, rows: Vec<usize>) -> Vec<String> {
+        rows.into_iter()
+            .map(|index| app.rows[index].label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_projects_view_lists_projects_and_the_selected_ones_agents() {
+        let mut app = projects_fixture();
+        app.selected = 0;
+        let text = rendered(&mut app, 200, 50);
+        assert_eq!(app.list_panel(), Panel::Projects);
+        assert_eq!(labels(&app, app.project_rows()), ["alpha", "beta"]);
+        let agents = labels(&app, app.agent_rows());
+        assert_eq!(agents.len(), 2, "{agents:?}");
+        assert!(agents[0].starts_with("0: Alpha one") && agents[1].starts_with("1: Alpha two"));
+        assert!(
+            text.contains("Alpha two") && !text.contains("Beta one"),
+            "{text}"
+        );
+        assert!(text.contains("Projects  1/2") && text.contains("alpha · tabs / panes  0/2"));
+        // Moving through the projects shows each one's agents.
+        app.move_by(1);
+        assert_eq!(app.rows[app.selected].label, "beta");
+        let text = rendered(&mut app, 200, 50);
+        assert!(
+            text.contains("Beta one") && !text.contains("Alpha two"),
+            "{text}"
+        );
+        app.move_by(1);
+        assert_eq!(app.rows[app.selected].label, "beta");
+        // Right goes into a project's agents, which keep to it; left comes back.
+        app.move_by(-1);
+        app.branch(true);
+        assert_eq!(app.list_panel(), Panel::Agents);
+        assert!(app.rows[app.selected].label.starts_with("0: Alpha one"));
+        app.move_by(1);
+        app.move_by(1);
+        assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
+        assert!(rendered(&mut app, 200, 50).contains("alpha · tabs / panes  2/2"));
+        app.branch(false);
+        assert_eq!(app.rows[app.selected].label, "alpha");
+        // Back in, at the agent last selected there.
+        app.branch(true);
+        assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
+        // A project's agents fold and unfold as in the tree, then left leaves.
+        app.move_by(-1);
+        app.branch(true);
+        assert!(app.is_expanded(&app.rows[app.selected].key));
+        assert_eq!(app.agent_rows().len(), 4);
+        app.branch(false);
+        assert_eq!(app.agent_rows().len(), 2);
+        app.branch(false);
+        assert_eq!(app.list_panel(), Panel::Projects);
+        // Tab selects the next project, from either list.
+        app.branch(true);
+        app.move_project(1);
+        assert_eq!(app.rows[app.selected].label, "beta");
+        assert_eq!(app.list_panel(), Panel::Projects);
+        // Hints number the focused list's own rows from its selection.
+        rendered(&mut app, 200, 50);
+        assert_eq!(app.jump_hints().count, 2);
+        app.activate_hint(1);
+        assert_eq!(app.rows[app.selected].label, "alpha");
+        app.branch(true);
+        rendered(&mut app, 200, 50);
+        assert_eq!(app.jump_hints().count, 2);
+        app.activate_hint(1);
+        assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
+        // Enter on a project opens the project; on an agent row, that tab.
+        assert_eq!(
+            app.selected_target(),
+            Some(TerminalRef::new("test,1".into(), "$1:@1".into()))
+        );
+        app.branch(false);
+        assert_eq!(
+            app.selected_target(),
+            Some(TerminalRef::new("test,1".into(), "$1".into()))
+        );
+    }
+
+    #[test]
+    fn the_projects_view_searches_into_agents_and_esc_shows_every_project() {
+        let mut app = projects_fixture();
+        app.query = "beta one".into();
+        app.rebuild();
+        app.select_search_match();
+        assert_eq!(app.list_panel(), Panel::Agents);
+        assert!(app.rows[app.selected].label.starts_with("0: Beta one"));
+        assert_eq!(labels(&app, app.project_rows()), ["beta"]);
+        // A project with no agent is listed once filters are cleared.
+        app.panes.extend(panes().into_iter().map(|mut pane| {
+            pane.session = "$3".into();
+            pane.session_name = "quiet".into();
+            pane.server = "test,1".into();
+            pane
+        }));
+        app.agent_filter = View::Agents;
+        app.clear_filters();
+        assert_eq!(labels(&app, app.project_rows()), ["alpha", "beta", "quiet"]);
+        assert!(app.rows[app.selected].label.starts_with("0: Beta one"));
+        app.move_project(1);
+        assert_eq!(app.rows[app.selected].label, "quiet");
+        let text = rendered(&mut app, 200, 50);
+        assert!(
+            text.contains("tab 0") && !text.contains("No agents"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_default_layout_puts_projects_and_agents_left_and_history_and_preview_right() {
+        let mut app = projects_fixture();
+        app.selected = 0;
+        app.update_history(vec![activity(&app.panes[0], State::Input, 1)]);
+        let text = rendered(&mut app, 200, 50);
+        assert!(text.contains("Activity history") && text.contains("Preview"));
+        assert_eq!(app.projects_area.x, app.tree_area.x);
+        assert!(app.tree_area.y > app.projects_area.y + app.projects_area.height);
+        assert!(app.history_area.x > app.projects_area.x + app.projects_area.width);
+        assert_eq!(app.preview_area.x, app.history_area.x);
+        assert!(app.preview_area.y > app.history_area.y + app.history_area.height);
+        // Narrower than the preview's least width, history takes its column.
+        rendered(&mut app, 110, 40);
+        assert_eq!(app.preview_area, Rect::default());
+        assert_eq!(
+            app.history_area.height,
+            app.projects_area.height + app.tree_area.height + 2
+        );
+        // Without history, the preview does.
+        app.config.history.enabled = false;
+        rendered(&mut app, 200, 50);
+        assert_eq!(app.history_area, Rect::default());
+        assert!(app.preview_area.height > 35);
+        // The tree layout, from the configuration.
+        let config: Config = toml::from_str(
+            "[layout]\ncolumns = [{ panels = ['tree', 'history'] }, { width = 40, panels = ['preview'] }]",
+        )
+        .unwrap();
+        app.config.layout = config.layout;
+        app.config.history.enabled = true;
+        app.rebuild();
+        rendered(&mut app, 200, 50);
+        assert_eq!(app.projects_area, Rect::default());
+        assert_eq!(app.list_panel(), Panel::Tree);
+        assert!(app.history_area.y > app.tree_area.y && app.preview_area.x > app.tree_area.x);
+        assert_eq!(app.preview_area.x, 121);
+    }
+
+    #[test]
+    fn compact_projects_view_shows_the_projects_or_one_projects_agents() {
+        let mut app = projects_fixture();
+        app.selected = 0;
+        app.update_history(vec![activity(&app.panes[0], State::Input, 1)]);
+        let text = rendered(&mut app, 40, 24);
+        assert!(
+            text.contains("Projects") && text.contains("History"),
+            "{text}"
+        );
+        assert!(text.contains("alpha") && text.contains("beta") && !text.contains("Alpha two"));
+        assert!(text.contains("Right g ?"), "{text}");
+        assert_eq!(app.tree_area, Rect::default());
+        assert!(app.projects_area.height > 0 && app.history_area.height > 0);
+        app.branch(true);
+        let text = rendered(&mut app, 40, 24);
+        assert!(text.contains(" alpha ") && text.contains("Alpha two") && !text.contains("beta"));
+        assert!(text.contains("Left g ?"), "{text}");
+        assert_eq!(app.projects_area, Rect::default());
+        assert!(app.tree_area.height > 0);
+        app.branch(false);
+        rendered(&mut app, 40, 24);
+        assert!(app.projects_area.height > 0 && app.tree_area == Rect::default());
+    }
+
+    #[test]
+    fn the_footer_names_the_way_to_the_other_list() {
+        let mut app = projects_fixture();
+        app.selected = 0;
+        let footer = |app: &mut App| rendered(app, 200, 50).replace('\u{a0}', " ");
+        let text = footer(&mut app);
+        assert!(
+            text.contains("g projects/history") && text.contains("Right/l agents"),
+            "{text}"
+        );
+        assert!(!text.contains("Left/h projects"));
+        app.branch(true);
+        let text = footer(&mut app);
+        assert!(
+            text.contains("g agents/history") && text.contains("Left/h projects"),
+            "{text}"
+        );
+        app.focus = Focus::History;
+        assert!(!footer(&mut app).contains("Left/h projects"));
+    }
+
+    #[test]
+    fn a_layout_that_makes_no_sense_falls_back_and_says_why() {
+        let config: Config =
+            toml::from_str("view = 'all'\n[layout]\ncolumns = [{ panels = ['agents'] }]").unwrap();
+        assert!(config.layout.projects());
+        let mut app = App::new(config);
+        app.panes = tracked_panes();
+        app.rebuild();
+        let said = "[layout] lists agents without projects; using the default layout";
+        assert!(rendered(&mut app, 200, 50).contains(said));
+        assert!(rendered(&mut app, 60, 30).contains("using the default"));
+    }
+
     #[test]
     fn stop_targets_the_selection_or_every_tagged_row_without_duplicates() {
         // Live PIDs, so each target pins a real process start.
         let live = [std::process::id(), std::os::unix::process::parent_id()];
         let mut app = App::new(Config {
             view: View::All,
-            ..Config::default()
+            ..tree()
         });
         app.panes = tracked_panes();
         for (index, pane) in app.panes.iter_mut().enumerate() {
@@ -6773,7 +7295,7 @@ mod tests {
         let live = [std::process::id(), std::os::unix::process::parent_id()];
         let mut app = App::new(Config {
             view: View::All,
-            ..Config::default()
+            ..tree()
         });
         app.panes = tracked_panes();
         for (index, pane) in app.panes.iter_mut().enumerate() {
@@ -6870,7 +7392,7 @@ mod tests {
 
     #[test]
     fn an_exited_agent_without_a_tab_or_title_is_named_by_its_provider() {
-        let app = App::new(Config::default());
+        let app = App::new(tree());
         let mut entry = archived(&panes()[0]);
         entry.server.clear();
         entry.tab.clear();
@@ -6884,7 +7406,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -6927,7 +7449,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         // The chooser runs in the project's first pane.
@@ -6947,7 +7469,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -6998,7 +7520,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.server = "/tmp/muxscope-test,200,2000".into();
         let ordinary = panes().remove(0);
@@ -7029,7 +7551,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.server = "/tmp/muxscope-test,200,2000".into();
         let mut ordinary = panes().remove(0);
@@ -7068,7 +7590,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Sessions,
-            ..Config::default()
+            ..tree()
         });
         let mut managed = panes().remove(0);
         managed.managed_project = Some("project".into());
@@ -7114,7 +7636,7 @@ mod tests {
             expand: Expand::Panes,
             confirm_jumps: false,
             relative_jumps: false,
-            ..Config::default()
+            ..tree()
         });
         app.server = "/tmp/muxscope-test,200,2000".into();
         app.panes = panes();
@@ -7171,7 +7693,7 @@ mod tests {
 
     #[test]
     fn archive_locations_survive_closed_projects_and_reused_tmux_ids() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         app.server = "/tmp/muxscope-test,200,2000".into();
         let mut entry = archived(&panes()[0]);
         entry.tab = "7: editor".into();
@@ -7209,7 +7731,7 @@ mod tests {
 
     #[test]
     fn archive_refresh_and_deletion_preserve_other_conversations() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         app.server = "/tmp/muxscope-test,200,2000".into();
         let first = archived(&panes()[0]);
         let mut second = archived(&panes()[2]);
@@ -7242,7 +7764,7 @@ mod tests {
 
     #[test]
     fn archive_tree_uses_provider_search_and_namespace_filters_not_history_visibility() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         app.server = "/tmp/muxscope-test,200,2000".into();
         app.config.history.enabled = false;
         app.config.history.events.clear();
@@ -7275,7 +7797,7 @@ mod tests {
     fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
         let mut app = App::new(Config {
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.server = "/tmp/muxscope-test,200,2000".into();
         app.update_history(vec![archived(&panes()[0])]);
@@ -7307,7 +7829,7 @@ mod tests {
     fn an_ended_agent_on_the_board_is_restored_or_deleted_by_its_conversation() {
         let mut app = App::new(Config {
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.server = "/tmp/muxscope-test,200,2000".into();
         let mut other = archived(&panes()[0]);
@@ -7365,7 +7887,7 @@ mod tests {
     fn archive_rows_render_muted_with_restore_guidance_in_compact_and_full_views() {
         let mut app = App::new(Config {
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.server = "/tmp/muxscope-test,200,2000".into();
         app.config.history.enabled = false;
@@ -7410,7 +7932,7 @@ mod tests {
             view: View::All,
             expand: Expand::Panes,
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         let base = panes().remove(0);
         for (index, provider) in Provider::ALL.into_iter().enumerate() {
@@ -7481,7 +8003,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.panes = tracked_panes();
         app.panes[0].agents[0].title = "Build dashboard".into();
@@ -7528,7 +8050,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -7554,7 +8076,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -7576,7 +8098,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -7609,7 +8131,7 @@ mod tests {
     fn compact_help_wraps_and_scrolls_to_the_last_shortcut() {
         let mut app = App::new(Config {
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.mode = Mode::Help;
         assert!(rendered(&mut app, 32, 18).contains("Move down"));
@@ -7627,7 +8149,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.panes = tracked_panes();
         app.rebuild();
@@ -7674,7 +8196,7 @@ mod tests {
 
     #[test]
     fn history_order_stays_fixed_until_the_chooser_is_reopened() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         app.panes = panes();
         app.focus = Focus::History;
         let first = activity(&app.panes[0], State::Running, 3);
@@ -7705,7 +8227,7 @@ mod tests {
             app.history.iter().map(|e| e.pid).collect::<Vec<_>>(),
             vec![100, 101, 102]
         );
-        let mut reopened = App::new(Config::default());
+        let mut reopened = App::new(tree());
         reopened.update_history(incoming);
         assert_eq!(
             reopened.history.iter().map(|e| e.pid).collect::<Vec<_>>(),
@@ -7717,7 +8239,7 @@ mod tests {
     fn history_targets_the_recorded_session_for_linked_panes() {
         let mut app = App::new(Config {
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.panes = tracked_panes();
         let entry = activity(&app.panes[0], State::Input, 1);
@@ -7737,7 +8259,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -7786,7 +8308,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -7823,7 +8345,7 @@ mod tests {
             view: View::All,
             expand: Expand::Panes,
             sort: Sort::Name,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         for (i, name) in ["alpha", "beta", "gamma"].into_iter().enumerate() {
@@ -7876,7 +8398,7 @@ mod tests {
             view: View::All,
             expand: Expand::Panes,
             relative_jumps: false,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -7918,7 +8440,7 @@ mod tests {
 
     #[test]
     fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         app.panes = panes();
         app.panes[0].agents.push(crate::codex::Agent {
             question_pending: false,
@@ -7946,7 +8468,7 @@ mod tests {
     fn session_shows_each_status_in_tab_pane_and_process_order() {
         let mut app = App::new(Config {
             icons: crate::config::Icons::Text,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         for (pane, pid, provider, state) in [
@@ -8003,7 +8525,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -8019,7 +8541,7 @@ mod tests {
     }
     #[test]
     fn finished_one_time_schedules_fold_under_a_browsable_group() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         let record = |id: &str, cron: Option<&str>, at: Option<&str>, claimed: bool| {
             crate::scheduling::Record {
                 schedule: crate::scheduling::Schedule {
@@ -8090,7 +8612,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Sessions,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.query = "%1".into();
@@ -8106,7 +8628,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Tabs,
-            ..Config::default()
+            ..tree()
         });
         let mut agents = panes();
         for (index, pane) in agents.iter_mut().enumerate() {
@@ -8165,7 +8687,7 @@ mod tests {
             let mut app = App::new(Config {
                 view: View::All,
                 expand,
-                ..Config::default()
+                ..tree()
             });
             app.panes = panes();
             app.rebuild();
@@ -8182,7 +8704,7 @@ mod tests {
 
     #[test]
     fn originating_project_without_agents_keeps_a_selectable_header() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         assert_ne!(app.config.view, View::All);
         app.panes = panes();
         app.rebuild();
@@ -8199,7 +8721,7 @@ mod tests {
 
     #[test]
     fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
-        let mut app = App::new(Config::default());
+        let mut app = App::new(tree());
         app.panes = tracked_panes();
         let dir = crate::test_support::tempdir().unwrap();
         let cwd = dir.path().join("project");
@@ -8281,7 +8803,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Tabs,
-            ..Config::default()
+            ..tree()
         });
         let mut agent = panes().remove(0);
         agent.managed_project = Some("project".into());
@@ -8317,7 +8839,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         let mut managed = app.panes[0].clone();
@@ -8385,7 +8907,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
@@ -8408,7 +8930,7 @@ mod tests {
         let mut app = App::new(Config {
             view: View::All,
             expand: Expand::Panes,
-            ..Config::default()
+            ..tree()
         });
         app.panes = panes();
         app.rebuild();
