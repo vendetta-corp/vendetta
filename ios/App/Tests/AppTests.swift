@@ -6,6 +6,9 @@ import XCTest
 
 @testable import Muxscope
 
+/// Every async test also throws: isim's XCTest retains an error argument from
+/// each async test's completion, which a non-throwing test never passes, so
+/// the run crashed now and then on whatever that register held.
 @MainActor
 final class AppModelTests: XCTestCase {
     var directory: URL!
@@ -36,7 +39,7 @@ final class AppModelTests: XCTestCase {
         return check()
     }
 
-    func testConnectsAndLoadsTheTree() async {
+    func testConnectsAndLoadsTheTree() async throws {
         let model = model()
         model.start()
         let online = await wait { model.isOnline }
@@ -53,7 +56,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.state.topics["t-master"]?.currentTool)
     }
 
-    func testSendingConfirmsDeliveryAndShowsTheReply() async {
+    func testSendingConfirmsDeliveryAndShowsTheReply() async throws {
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
@@ -67,7 +70,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "hello" }.count, 1)
     }
 
-    func testOfflineSendsFailAndAreNeverRetriedAutomatically() async {
+    func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {
         let model = model()
         model.send(text: "while offline", topic: "t-running")
         let failed = await wait { model.state.messages["t-running"]?.last?.delivery == .failed }
@@ -79,7 +82,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-running"]?.first { $0.text == "while offline" }?.delivery, .failed)
     }
 
-    func testMutingGoesThroughTheWorkerAndLeavesTheBadge() async {
+    func testMutingGoesThroughTheWorkerAndLeavesTheBadge() async throws {
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
@@ -363,7 +366,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(bad.hasCredentials)
     }
 
-    func testPhotosDownloadThroughTheBlobCache() async {
+    func testPhotosDownloadThroughTheBlobCache() async throws {
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
@@ -372,7 +375,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(model.blobs.url("b-chart"))
     }
 
-    func testTasksLoad() async {
+    func testTasksLoad() async throws {
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
@@ -383,7 +386,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.tasks?.tasks.first?.overdue(at: Date()), true)
     }
 
-    func testUnpairClearsCredentialsAndHistory() async {
+    func testUnpairClearsCredentialsAndHistory() async throws {
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
@@ -416,7 +419,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.pinning.isEmpty)
     }
 
-    func testAPageSavesAndLoadsItsState() async {
+    func testAPageSavesAndLoadsItsState() async throws {
         let saved = MockSocket.pageState
         defer { MockSocket.pageState = saved }
         let model = model()
@@ -506,7 +509,7 @@ final class AppModelTests: XCTestCase {
         }
     }
 
-    func testATimerRingsWhenDueAndOnlyThen() async {
+    func testATimerRingsWhenDueAndOnlyThen() async throws {
         let restore = freshTimer(1.5)
         defer { restore() }
         let model = model()
@@ -540,7 +543,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.toast?.text, "That timer has already ended")
     }
 
-    func testInterruptEndsOnlyARunningTurnWithOneRequest() async {
+    func testInterruptEndsOnlyARunningTurnWithOneRequest() async throws {
         defer { MockSocket.interrupted = [] }
         let model = model()
         model.start()
@@ -1163,7 +1166,7 @@ final class AppModelTests: XCTestCase {
             held.children.compactMap { ($0 as? UIMenu)?.children.map(\.title) })
     }
 
-    func testWindowPicturesAndHeightsWaitWhileTheBoardMovesAndFollowWhenItRests() async {
+    func testWindowPicturesAndHeightsWaitWhileTheBoardMovesAndFollowWhenItRests() async throws {
         let cache = RasterCache()
         let square = { (side: CGFloat) in AnyView(Color.red.frame(width: side, height: side)) }
         cache.holding = true
@@ -1204,7 +1207,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(remeasured, "\(heights)")
     }
 
-    func testHistoryPersistsAcrossLaunches() async {
+    func testHistoryPersistsAcrossLaunches() async throws {
         let first = model()
         first.start()
         _ = await wait { first.isOnline }
