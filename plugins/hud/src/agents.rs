@@ -105,11 +105,15 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
             } else {
                 format!("{}:{}", item.placement.project, item.placement.window_index)
             };
+            let mut shown = vec![
+                Span::new(glyph, terminal_color(color)),
+                Span::new(icons.state(agent.state), state_color(agent.state)),
+            ];
+            if agent.muted {
+                shown.push(Span::new(icons.get(Icon::Muted), Color::Muted));
+            }
             Row {
-                icons: vec![
-                    Span::new(glyph, terminal_color(color)),
-                    Span::new(icons.state(agent.state), state_color(agent.state)),
-                ],
+                icons: shown,
                 text: Text::from(title.trim()),
                 detail: place.into(),
                 tooltip: if agent.pane.is_empty() {
@@ -164,17 +168,19 @@ mod tests {
                 window_index: 0,
                 window_name: "Agents".into(),
             }],
+            muted: false,
         }
     }
 
     #[test]
     fn running_agents_lead_and_open_on_click() {
         let icons = IconSet::detect(Icons::Text);
-        let agents = vec![
+        let mut agents = vec![
             agent(1, State::Idle, "Older idle"),
             agent(2, State::Running, ""),
             agent(3, State::Input, "Asks"),
         ];
+        agents[2].muted = true;
         let section = section(&agents, 2, &icons);
         assert_eq!(section.rows.len(), 2);
         assert_eq!(section.rows[0].text, Text::from("Agents"));
@@ -183,6 +189,12 @@ mod tests {
         assert_eq!(
             section.rows[0].icons[1],
             Span::new("▶", Color::hex(0xa6e3a1))
+        );
+        assert_eq!(section.rows[0].icons.len(), 2, "unmuted");
+        assert_eq!(
+            section.rows[1].icons[2],
+            Span::new("⊘", Color::Muted),
+            "a muted agent says so"
         );
         let Text::Spans(summary) = &section.summary else {
             panic!("a summary of states");

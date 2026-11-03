@@ -178,6 +178,7 @@ mod tests {
             window_index: 1,
             window_name: "tab".into(),
             sessions: Vec::new(),
+            muted: false,
         }
     }
 

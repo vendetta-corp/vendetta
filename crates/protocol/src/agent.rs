@@ -78,6 +78,9 @@ pub struct AgentInfo {
     /// Every session that shows this pane, ordered by session ID.
     #[serde(default)]
     pub sessions: Vec<Placement>,
+    /// Its alerts reach the owner nowhere, or its manager instead.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 impl AgentInfo {

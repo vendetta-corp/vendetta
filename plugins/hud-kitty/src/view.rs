@@ -174,6 +174,7 @@ mod tests {
                 window_index: pid,
                 window_name: "tab".into(),
             }],
+            muted: false,
         }
     }
 
