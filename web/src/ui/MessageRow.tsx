@@ -1,8 +1,8 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, AppWindow, BellRing, Brain, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, AppWindow, BellRing, Brain, Clock, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
+import { type Blob, type Message, images, isFinal, resendText, spoken, takesInput } from "../kit/models";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
@@ -23,7 +23,49 @@ function isPage(blob: Blob) {
   return blob.mime === "text/html";
 }
 
+/** What the agent did with a prompt Muxscope accepted: waiting, read, or dropped, with Resend while the chat takes input. */
+function ReceiptMark({ message }: { message: Message }) {
+  const open = useApp((s) => !!message.topic && !!s.state.topics[message.topic] && takesInput(s.state.topics[message.topic].state) && s.link.kind === "online");
+  switch (message.receipt) {
+    case "waiting":
+      return (
+        <span className="receipt" title="Muxscope has it; the agent has not read it yet">
+          <Clock size={12} aria-hidden /> Waiting
+        </span>
+      );
+    case "read":
+      return (
+        <span className="receipt" title="The agent has it in its input">
+          Read
+        </span>
+      );
+    case "dropped": {
+      const text = resendText(message);
+      return (
+        <span className="receipt receipt--dropped">
+          <AlertCircle size={12} aria-hidden /> Not delivered
+          {text && (
+            <button
+              type="button"
+              className="receipt__resend"
+              disabled={!open}
+              title={open ? "Send it again, as a new message" : "The chat takes no prompt now"}
+              onClick={() => store.send(text, message.topic)}
+            >
+              Resend
+            </button>
+          )}
+        </span>
+      );
+    }
+    default:
+      return null;
+  }
+}
+
 export function DeliveryMark({ message }: { message: Message }) {
+  // Once Muxscope accepted a prompt, what the agent did with it says more than how it arrived.
+  if (message.receipt && message.delivery !== "failed" && message.delivery !== "rejected") return <ReceiptMark message={message} />;
   switch (message.delivery) {
     case "sending":
       return <Loader2 className="spin" size={12} aria-label="Sending" />;
@@ -354,7 +396,8 @@ export const MessageRow = memo(function MessageRow({
             <CornerUpLeft size={14} aria-hidden /> Reply
           </button>
         )}
-        {lastInRun && (
+        {/* A prompt that did not get through says so even within a run. */}
+        {(lastInRun || (owner && (message.receipt === "dropped" || message.delivery === "failed"))) && (
           <div className="message__meta">
             {message.history && <History size={12} aria-label="From the transcript" />}
             {message.edited !== undefined && message.format !== "progress" && !message.timer && <span>edited</span>}

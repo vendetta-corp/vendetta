@@ -37,6 +37,11 @@ export function agentState(value: unknown): AgentState {
   return STATES.includes(value as AgentState) ? (value as AgentState) : "unknown";
 }
 
+/** Whether a chat takes a prompt now: idle or at work, or exited, which a prompt resumes; never with a question or approval open. */
+export function takesInput(state: AgentState): boolean {
+  return state === "idle" || state === "running" || state === "exited";
+}
+
 /** Approval and questions need the owner; they sort and badge first. */
 export function needsAttention(state: AgentState): boolean {
   return state === "approval" || state === "question";
@@ -249,6 +254,8 @@ export interface Message {
   clientId?: string;
   edited?: number;
   delivery?: Delivery;
+  /** What became of an accepted owner prompt, as the server last said: live messages only. */
+  receipt?: Wire.Receipt;
   error?: string;
   /** Read back from the agent's transcript: never unread, and a live copy wins. */
   history?: boolean;
@@ -332,6 +339,7 @@ export function fromWire(message: Wire.Message): Message {
     clientId: message.client_id,
     edited: message.edited,
     delivery: message.outcome ?? (message.from === "owner" && !history ? "queued" : undefined),
+    receipt: message.from === "owner" && !history ? message.receipt : undefined,
     history: history || undefined,
     transcript: message.transcript,
     links: message.links,
@@ -479,6 +487,11 @@ export function groupingImages(messages: Message[]): Message[] {
     }
   }
   return grouped;
+}
+
+/** What sending a prompt the agent dropped again sends: its text, or a voice note's transcript, as text. */
+export function resendText(message: Message): string {
+  return (message.kind === "voice" ? message.transcript ?? "" : message.text).trim();
 }
 
 /** A one-line preview for lists and notifications. */

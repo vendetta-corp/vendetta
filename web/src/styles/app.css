@@ -1934,6 +1934,31 @@ button.thinking__label {
   font: inherit;
   cursor: pointer;
 }
+/* A prompt's receipt: waiting and read in the meta's quiet ink, dropped in the error color. */
+.receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+}
+.receipt--dropped {
+  color: var(--color-error);
+}
+.receipt__resend {
+  margin-left: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.receipt__resend:disabled {
+  color: var(--color-muted);
+  text-decoration: none;
+  cursor: default;
+}
 .failed-mark__retry {
   text-decoration: underline;
   text-underline-offset: 2px;
