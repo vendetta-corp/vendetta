@@ -6,6 +6,7 @@
 use anyhow::{Result, bail};
 use muxscope_dictation::{Recipient, Taken, kept::Destination};
 use muxscope_protocol::{Client, InputBlockReason, State};
+use muxscope_ui_common::plugin::control_socket;
 use muxscope_ui_common::{desktop::descendant, tmux::Tmux};
 use serde::Deserialize;
 use serde_json::json;
@@ -13,6 +14,7 @@ use std::{
     collections::BTreeSet,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
@@ -22,6 +24,8 @@ use std::{
 /// A pick lists the agents and asks tmux for its clients.
 const PICK: Duration = Duration::from_secs(5);
 const SUBMIT: Duration = Duration::from_secs(15);
+/// How often the agents' states are read again while the text is transcribed.
+const WATCH: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Deserialize)]
 struct Agent {
@@ -69,6 +73,62 @@ pub struct Target {
     /// Master; otherwise whichever agent was picked.
     meant: Option<Destination>,
     handover: Arc<Mutex<Option<Handover>>>,
+    /// What the agents were doing, read while the text was transcribed.
+    watch: Option<Watch>,
+}
+
+/// The agents' states, read over and over on a connection of its own, since
+/// the worker answers one connection's requests in turn and the submission
+/// must not wait behind a listing.
+struct Watch {
+    /// Each running agent's process, as last read.
+    running: Arc<Mutex<Option<BTreeSet<u32>>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Watch {
+    fn start() -> Option<Self> {
+        let control = control_socket().ok()?;
+        let running: Arc<Mutex<Option<BTreeSet<u32>>>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (read, stopped) = (running.clone(), stop.clone());
+        thread::Builder::new()
+            .name("dictation-watch".into())
+            .spawn(move || {
+                let Ok(client) = Client::connect(&control, "dictation") else {
+                    return;
+                };
+                while !stopped.load(Ordering::Acquire) {
+                    if let Ok(agents) = list(&client) {
+                        *read.lock().unwrap() = Some(
+                            agents
+                                .iter()
+                                .filter(|agent| agent.state == State::Running)
+                                .map(|agent| agent.pid)
+                                .collect(),
+                        );
+                    }
+                    let next = Instant::now() + WATCH;
+                    while Instant::now() < next && !stopped.load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { running, stop })
+    }
+
+    /// The last reading, ending the watch.
+    fn take(self) -> Option<BTreeSet<u32>> {
+        self.stop.store(true, Ordering::Release);
+        self.running.lock().unwrap().take()
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
 }
 
 impl Target {
@@ -79,6 +139,7 @@ impl Target {
             choice: Choice::Unfocused,
             meant: None,
             handover: Arc::default(),
+            watch: None,
         }
     }
 
@@ -111,6 +172,7 @@ impl Target {
             choice,
             meant: Some(meant),
             handover: Arc::default(),
+            watch: None,
         }
     }
 
@@ -138,6 +200,7 @@ impl Target {
             choice,
             meant: Some(Destination::Master),
             handover: Arc::default(),
+            watch: None,
         }
     }
 
@@ -204,13 +267,19 @@ impl Recipient for Target {
             bail!("No agent was picked");
         };
         // A working agent reads the prompt once its current step ends; only
-        // what the dictation says depends on it.
+        // what the dictation says depends on it. Read while the text was
+        // transcribed, else now.
         let started = Instant::now();
-        let working = list(&self.client).is_ok_and(|agents| {
-            agents
-                .iter()
-                .any(|now| now.pid == agent.pid && now.state == State::Running)
+        let running = self.watch.take().and_then(Watch::take).or_else(|| {
+            list(&self.client).ok().map(|agents| {
+                agents
+                    .iter()
+                    .filter(|agent| agent.state == State::Running)
+                    .map(|agent| agent.pid)
+                    .collect()
+            })
         });
+        let working = running.is_some_and(|running| running.contains(&agent.pid));
         let checked = Instant::now();
         // An unconfirmed submission stays `Uncertain`: it may have arrived.
         let reply = self.client.call_timeout(
@@ -229,6 +298,12 @@ impl Recipient for Target {
         let reason = serde_json::from_value::<InputBlockReason>(reply["reason"].clone())
             .unwrap_or(InputBlockReason::Unavailable);
         bail!("{}", reason.message().trim_end_matches('.'))
+    }
+
+    fn transcribing(&mut self) {
+        if self.watch.is_none() {
+            self.watch = Watch::start();
+        }
     }
 
     fn destination(&mut self) -> Destination {

@@ -195,7 +195,11 @@ impl Store {
             resolved: false,
         };
         item.meta.owner = Some(Owner::current());
-        item.save()?;
+        if let Err(error) = item.save() {
+            // Unclaimed: it stays kept as it was.
+            item.resolved = true;
+            return Err(error);
+        }
         Ok(item)
     }
 

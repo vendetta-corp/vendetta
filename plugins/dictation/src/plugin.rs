@@ -349,33 +349,35 @@ fn replay(shared: &Shared, id: Option<&str>) -> Result<Item, String> {
             None => "No dictation is kept".into(),
         });
     };
-    if wanted.uncertain {
-        let mut confirming = shared.confirming.lock().unwrap();
-        let confirmed = confirming
-            .as_ref()
-            .is_some_and(|(id, at)| *id == wanted.id && at.elapsed() < CONFIRM);
-        if !confirmed {
-            *confirming = Some((wanted.id.clone(), Instant::now()));
-            let message = format!(
-                "{} may already have the dictation of {}; retry again within {} s to send it anyway",
-                wanted.destination.describe(),
-                clock(wanted.created_ms),
-                CONFIRM.as_secs()
-            );
-            report(
-                &shared.client,
-                &Event::Error {
-                    message: message.clone(),
-                    kept: Some(wanted.id.clone()),
-                },
-            );
-            return Err(message);
-        }
-        *confirming = None;
+    if wanted.uncertain && !confirmed(&mut shared.confirming.lock().unwrap(), &wanted.id) {
+        let message = format!(
+            "{} may already have the dictation of {}; retry again within {} s to send it anyway",
+            wanted.destination.describe(),
+            clock(wanted.created_ms),
+            CONFIRM.as_secs()
+        );
+        report(
+            &shared.client,
+            &Event::Error {
+                message: message.clone(),
+                kept: Some(wanted.id.clone()),
+            },
+        );
+        return Err(message);
     }
     store
         .claim(Some(&wanted.id))
         .map_err(|error| format!("{error:#}"))
+}
+
+/// Whether this retry of `id` follows one that asked to confirm it, soon
+/// enough; otherwise it asks, and the next one confirms.
+fn confirmed(confirming: &mut Option<(String, Instant)>, id: &str) -> bool {
+    let confirmed = confirming
+        .as_ref()
+        .is_some_and(|(asked, at)| asked == id && at.elapsed() < CONFIRM);
+    *confirming = (!confirmed).then(|| (id.to_owned(), Instant::now()));
+    confirmed
 }
 
 /// The local time of day a recording began.
@@ -597,4 +599,23 @@ fn report(client: &Client, event: &Event) {
         serde_json::json!({ "state": event }),
         REPORT,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_that_may_have_arrived_is_sent_on_a_second_retry_soon_after() {
+        let mut confirming = None;
+        assert!(!confirmed(&mut confirming, "20261103-212805"));
+        // Another recording asks again; then the second retry of it confirms.
+        assert!(!confirmed(&mut confirming, "20261103-212900"));
+        assert!(confirmed(&mut confirming, "20261103-212900"));
+        // Confirmed once, the next retry asks again.
+        assert!(!confirmed(&mut confirming, "20261103-212900"));
+        // Too late to confirm.
+        confirming = Some(("20261103-212900".into(), Instant::now() - CONFIRM));
+        assert!(!confirmed(&mut confirming, "20261103-212900"));
+    }
 }

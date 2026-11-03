@@ -70,6 +70,9 @@ pub trait Recipient {
     fn submit(&mut self, text: &str) -> Result<Taken>;
     /// Where the text is meant to go, kept with a recording that fails.
     fn destination(&mut self) -> Destination;
+    /// The text is being transcribed: what [`Recipient::submit`] needs to
+    /// know of the agent can be read now, rather than holding up the submission.
+    fn transcribing(&mut self) {}
 }
 
 /// How the agent took a transcript.
@@ -335,6 +338,7 @@ impl Run<'_> {
             ..Status::default()
         };
         self.emit(Event::Transcribing)?;
+        self.recipient.transcribing();
         // Transcription goes on; the keyboard decides only where the text goes.
         let intent = match self.request(Request::ReleaseKeyboard, RELEASE, true)? {
             Reply::Answer { ok: true, .. } => Intent::CapturedTarget,
@@ -359,6 +363,7 @@ impl Run<'_> {
             ..Status::default()
         };
         self.emit(Event::Transcribing)?;
+        self.recipient.transcribing();
         let texts = match texts {
             Ok(texts) => texts,
             Err(error) => {

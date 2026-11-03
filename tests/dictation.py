@@ -80,9 +80,11 @@ with open(received, 'ab', buffering=0) as log:
 MASTER = 'dictation-master'
 
 TRANSCRIBE = r'''
-import os, sys
+import os, sys, time
 audio = sys.stdin.buffer.read()
 assert audio[:4] == b'RIFF' and audio[8:12] == b'WAVE'
+# As long as a service takes, so what dictation reads meanwhile is ready.
+time.sleep(0.5)
 # While this file exists, the service is down.
 if os.path.exists(sys.argv[1]):
     sys.exit('synthetic transcription failure')
