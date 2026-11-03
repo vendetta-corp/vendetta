@@ -122,7 +122,12 @@ The server prepares what clients show:
   done, back, submit, and cancel buttons), `extras` (the custom answer and note
   given so far), and `submits_on_pick`. Picking presses the option's `data`.
   Messages live in the plugin's memory, so after it restarts a question still open
-  comes again as a new menu.
+  comes again as a new menu. A menu that takes no more answers (answered, cancelled,
+  or resolved in the terminal) loses its buttons and keeps its card with
+  `resolved: true`; a `buttons_cleared` event says so for a menu a client holds.
+- The receipt for an answer the agent took carries `answered`: `cancelled` and
+  `items` `[{header?, question, choices?, custom?, note?}]`, each question as asked
+  with what was picked or typed, beside its plain text.
 
 When the plugin first sees a conversation, it adds that conversation's recent
 prompts, in-between responses, and final replies from the agent transcript as one `messages`

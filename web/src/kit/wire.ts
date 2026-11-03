@@ -54,6 +54,28 @@ export interface Question {
 	extras: string[];
 	/** Picking an option answers at once. */
 	submits_on_pick: boolean;
+	/**
+	 * The menu takes no more answers: answered, cancelled, or resolved in the
+	 * agent's terminal. Its buttons are gone.
+	 */
+	resolved?: boolean;
+}
+
+/** One question of an answer, as asked, with what was picked or typed. */
+export interface AnsweredItem {
+	header?: string;
+	question: string;
+	/** The options picked, in their order. */
+	choices?: string[];
+	custom?: string;
+	note?: string;
+}
+
+/** What the owner answered to an agent's question, once the agent took it. */
+export interface Answered {
+	/** Cancelled instead of answered. */
+	cancelled: boolean;
+	items: AnsweredItem[];
 }
 
 export type PlanStatus = "pending" | "active" | "done" | "blocked" | "abandoned";
@@ -116,6 +138,8 @@ export interface Message {
 	footer?: Styled;
 	buttons?: Button[][];
 	question?: Question;
+	/** The answer the agent took, on its receipt. */
+	answered?: Answered;
 	/** The agent waits for a typed reply to this message. */
 	reply_prompt?: boolean;
 	reply_to?: string;

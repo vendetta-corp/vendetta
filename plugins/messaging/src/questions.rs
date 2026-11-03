@@ -108,6 +108,34 @@ impl Draft {
         Ok(json!({ "text": text, "callback_data": data }))
     }
 
+    /// The answer as the agent took it, for clients that show it as a card;
+    /// cancelled, the questions with nothing picked.
+    pub(crate) fn answered(&self, cancelled: bool) -> crate::app_wire::Answered {
+        let items = self
+            .question
+            .questions
+            .iter()
+            .zip(&self.selections)
+            .map(|(item, selection)| crate::app_wire::AnsweredItem {
+                header: item.header.clone(),
+                question: item.question.clone(),
+                choices: if cancelled {
+                    Vec::new()
+                } else {
+                    item.options
+                        .iter()
+                        .zip(&selection.options)
+                        .filter(|(_, selected)| **selected)
+                        .map(|(option, _)| option.label.clone())
+                        .collect()
+                },
+                custom: selection.custom.clone().filter(|_| !cancelled),
+                note: selection.note.clone().filter(|_| !cancelled),
+            })
+            .collect();
+        crate::app_wire::Answered { cancelled, items }
+    }
+
     pub(crate) fn submitted_summary(&self) -> String {
         let mut text = String::from("Question answered.\n");
         self.render_answers(&mut text);
@@ -251,6 +279,7 @@ impl Draft {
                 ],
                 extras: Vec::new(),
                 submits_on_pick: false,
+                resolved: false,
             });
         }
         let item = &self.question.questions[self.page];
@@ -306,6 +335,7 @@ impl Draft {
                 .map(str::to_owned)
                 .collect(),
             submits_on_pick: !item.multi && self.selections.len() == 1,
+            resolved: false,
         })
     }
 

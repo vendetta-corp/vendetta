@@ -1817,6 +1817,7 @@ struct Content {
     footer: Option<wire::Styled>,
     buttons: Vec<Vec<wire::Button>>,
     question: Option<wire::Question>,
+    answered: Option<wire::Answered>,
 }
 
 impl Content {
@@ -1832,6 +1833,7 @@ impl Content {
         message.footer = self.footer;
         message.buttons = self.buttons;
         message.question = self.question;
+        message.answered = self.answered;
     }
 }
 
@@ -1905,6 +1907,10 @@ fn content(payload: &Value) -> Result<Content> {
             .map(serde_json::from_value)
             .transpose()
             .context("Invalid question card")?,
+        answered: parse("answered")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid answer card")?,
     })
 }
 
@@ -2444,7 +2450,10 @@ impl Transport for App {
             return Ok(());
         };
         if !std::mem::take(&mut current.buttons).is_empty() {
-            current.question = None;
+            // A question menu stays a card, marked resolved, not its text.
+            if let Some(question) = current.question.as_mut() {
+                question.resolved = true;
+            }
             state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
             drop(state);
             self.hub.changed.notify_all();
