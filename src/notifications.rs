@@ -640,6 +640,22 @@ fn run(
                     Message::from_entry(&entry, &config.master.project, &settings)
                 {
                     transitions.alerted(message.chat.clone(), Instant::now());
+                    let key = muxscope_protocol::conversation_key(
+                        &entry.boot,
+                        &entry.provider,
+                        entry.pid,
+                        &entry.process_start,
+                        &entry.session_id,
+                    );
+                    let process = muxscope_protocol::process_key(
+                        &entry.boot,
+                        &entry.provider,
+                        entry.pid,
+                        &entry.process_start,
+                    );
+                    if muted(&key, &process) {
+                        return;
+                    }
                     if settings.hud
                         && let Some(control) = &control
                         && let Some(activity) = entry.activity
@@ -663,13 +679,6 @@ fn run(
                             control.notify(notice);
                         }
                     }
-                    let key = muxscope_protocol::conversation_key(
-                        &entry.boot,
-                        &entry.provider,
-                        entry.pid,
-                        &entry.process_start,
-                        &entry.session_id,
-                    );
                     let now = Instant::now();
                     awaiting.hold(
                         key,
@@ -685,6 +694,9 @@ fn run(
             transitions.observe(&listing, Instant::now());
         }
         for alert in transitions.due(Instant::now()) {
+            if muted(&alert.key, &alert.process) {
+                continue;
+            }
             let reply = (settings.include_reply && alert.activity == Activity::Completed)
                 .then(|| latest_reply(&alert.provider, &alert.session, None))
                 .flatten();
@@ -1313,6 +1325,11 @@ fn hud_notice(
         serde_json::json!({"agent": agent, "project": project, "pane": pane,
         "provider": provider, "event": event, "text": shown}),
     )
+}
+
+/// Whether the owner muted this agent, so its alerts reach them nowhere.
+fn muted(conversation: &str, process: &str) -> bool {
+    crate::mutes::muted(&crate::mutes::current(), conversation, process)
 }
 
 /// What an agent asks or reports, unless it marks the Claude bridge's own records.
