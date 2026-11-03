@@ -472,6 +472,10 @@ pub(crate) struct HistoryEntry {
     /// The agent's readable thinking, a response of its own.
     #[serde(default)]
     pub thinking: bool,
+    /// A final reply's reference anchor, over all its text before the core
+    /// shortened it.
+    #[serde(default)]
+    pub anchor: Option<String>,
 }
 
 /// One bound agent chat, as the router last read it.

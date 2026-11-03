@@ -1478,10 +1478,7 @@ impl App {
         content(&message.payload)?.apply(&mut body);
         body.anchor = message.payload["anchor"]
             .as_str()
-            .filter(|anchor| {
-                anchor.len() == muxscope_protocol::reference::ANCHOR_LEN
-                    && anchor.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
+            .filter(|anchor| valid_anchor(anchor))
             .map(str::to_owned);
         let mut delivered = Vec::new();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
@@ -1528,6 +1525,14 @@ impl App {
         self.hub.changed.notify_all();
         Ok(id)
     }
+}
+
+/// A reply anchor as `muxscope_protocol::reference` makes them.
+fn valid_anchor(anchor: &str) -> bool {
+    anchor.len() == muxscope_protocol::reference::ANCHOR_LEN
+        && anchor
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// Where agents save pages for the app, as Muxscope's page skill tells them.
@@ -2746,7 +2751,7 @@ impl Transport for App {
                 }
             } else if !entry.owner {
                 message.format = TextFormat::Markdown;
-                message.anchor = Some(muxscope_protocol::reference::reply_anchor(&entry.text));
+                message.anchor = entry.anchor.clone().filter(|anchor| valid_anchor(anchor));
             }
             message.history = true;
             message.derive();

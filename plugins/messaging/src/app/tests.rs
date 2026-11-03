@@ -630,6 +630,7 @@ fn a_snapshot_leaves_out_history_the_device_already_holds() {
         key,
         response: false,
         thinking: false,
+        anchor: None,
     };
     app.show_history(
         &destination,
@@ -675,6 +676,7 @@ fn history_arrives_as_one_frame() {
         key,
         response,
         thinking: false,
+        anchor: None,
     };
     app.show_history(
         &destination,
@@ -682,6 +684,7 @@ fn history_arrives_as_one_frame() {
             entry(true, false, "Fix it", 1),
             crate::HistoryEntry {
                 thinking: true,
+                anchor: None,
                 ..entry(false, true, "Weighing it", 2)
             },
             entry(false, true, "Looking", 3),
@@ -1266,6 +1269,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
         key: 3,
         response: false,
         thinking: false,
+        anchor: None,
     };
     app.show_history(&destination, std::slice::from_ref(&entry))
         .unwrap();

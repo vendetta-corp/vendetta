@@ -248,7 +248,9 @@ fn app_final_replies_carry_their_anchor_live_and_in_history() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let long = format!("{}\n\nThe end.", "A paragraph of the reply.\n\n".repeat(1600));
     harness.lock().transcript_history = vec![
-        json!({"owner":false,"text":"Earlier answer.","ts_ms":1_700_000_000_000_i64,"key":1}),
+        // The core cuts long history short; its anchor is over the whole reply.
+        json!({"owner":false,"text":"Earlier answer, cut short…","ts_ms":1_700_000_000_000_i64,"key":1,
+            "anchor":muxscope_protocol::reference::reply_anchor("Earlier answer.")}),
         json!({"owner":true,"text":"Earlier question?","ts_ms":1_700_000_000_001_i64,"key":2}),
     ];
     router.tick().unwrap();
@@ -262,7 +264,7 @@ fn app_final_replies_carry_their_anchor_live_and_in_history() {
     let messages = app_messages(&hub);
     let earlier = messages
         .iter()
-        .find(|message| message["text"] == "Earlier answer.")
+        .find(|message| message["text"] == "Earlier answer, cut short…")
         .unwrap();
     assert_eq!(earlier["history"], true);
     assert_eq!(
