@@ -33,6 +33,16 @@ export function DeliveryMark({ message }: { message: Message }) {
     case "accepted":
       return <CircleCheck size={13} className="tone-live-text" aria-label="Accepted" />;
     case "rejected":
+      // A refused voice note is not typed again as text is: it offers to go once more.
+      if (message.kind === "voice") {
+        return (
+          <button type="button" className="failed-mark" onClick={() => store.resend(message)} title="Send again">
+            <CircleX size={13} aria-label="Rejected" />
+            Refused
+            <span className="failed-mark__retry">Retry</span>
+          </button>
+        );
+      }
       return <CircleX size={13} className="tone-alarm-text" aria-label="Rejected" />;
     case "failed":
       return (

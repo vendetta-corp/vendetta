@@ -103,6 +103,14 @@ export class BlobCache {
     }
   }
 
+  /** Forgets one attachment, as a discarded message's. */
+  remove(id: string) {
+    const url = this.urls.get(id);
+    if (url) URL.revokeObjectURL(url);
+    this.urls.delete(id);
+    del(id, blobStore).catch(() => {});
+  }
+
   async clear() {
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();

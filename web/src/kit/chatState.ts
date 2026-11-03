@@ -452,7 +452,9 @@ export function upsert(state: ChatState, incoming: Message): ChatState {
   } else {
     const local = message.from === "owner" && message.clientId ? list.findIndex((m) => m.clientId === message.clientId && m.from === "owner") : -1;
     if (local >= 0) {
-      message = { ...message, delivery: later(list[local].delivery, message.delivery) };
+      // A send that read as failed, as when the connection dropped before Muxscope confirmed it, reached it after all.
+      const mine = list[local].delivery;
+      message = { ...message, delivery: mine === "failed" ? message.delivery : later(mine, message.delivery) };
       list.splice(local, 1);
     }
     list.push(message);
@@ -493,8 +495,8 @@ function confirmSent(state: ChatState, clientId: string, messageId: string): Cha
     if (index < 0) continue;
     if (list.some((m) => m.id === messageId && m.clientId !== clientId)) return state;
     const copy = list.slice();
-    const m = copy[index];
-    copy[index] = { ...m, id: m.id.startsWith("local-") ? messageId : m.id, delivery: later(m.delivery, "queued") };
+    const { error: _, ...m } = copy[index];
+    copy[index] = { ...m, id: m.id.startsWith("local-") ? messageId : m.id, delivery: m.delivery === "failed" ? "queued" : later(m.delivery, "queued") };
     copy.sort((a, b) => sortKey(a) - sortKey(b));
     return { ...state, messages: { ...state.messages, [k]: copy } };
   }
@@ -511,6 +513,20 @@ export function removeWhere(state: ChatState, topic: string | undefined, matches
   if (kept.length) messages[k] = kept;
   else delete messages[k];
   return { ...state, messages };
+}
+
+/** The client IDs of the owner's messages still waiting for Muxscope to confirm them. */
+export function unconfirmed(state: ChatState): string[] {
+  return Object.values(state.messages).flatMap((list) => list.flatMap((m) => (m.from === "owner" && m.delivery === "sending" && m.clientId ? [m.clientId] : [])));
+}
+
+/** The owner's message a send placed in the chat, until Muxscope confirms it. */
+export function findLocal(state: ChatState, clientId: string): Message | undefined {
+  for (const list of Object.values(state.messages)) {
+    const found = list.find((m) => m.clientId === clientId && m.from === "owner");
+    if (found) return found;
+  }
+  return undefined;
 }
 
 /** A failed message is only ever resent by the owner, never automatically. */

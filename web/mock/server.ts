@@ -493,6 +493,8 @@ let schedulerRunning = true;
 const delays: Record<string, number> = {};
 /** Test hook: requests refused with this message, by "<type>.<action>"; "narrate" fails after `after` pieces; "brief" and "notice" leave a new manager without its brief, or a manager untold of its team's change, for this reason. */
 const failures: Record<string, { message: string; after: number }> = {};
+/** Test hook: frames of these types close their connection instead of arriving, once each, as a connection that drops mid-upload. */
+const drops = new Set<string>();
 /** Conversations resumed into new chats, by chat. */
 const resumed: Record<string, string> = {};
 /** Conversations deleted from history, by conversation key. */
@@ -530,6 +532,7 @@ function reset() {
   schedulerRunning = true;
   for (const k of Object.keys(delays)) delete delays[k];
   for (const k of Object.keys(failures)) delete failures[k];
+  drops.clear();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
   tidy();
@@ -1532,6 +1535,8 @@ function handle(ws: any, frame: J) {
       const topic = frame.topic ?? null;
       if (topic && !topics[topic]) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));
       if (frame.page !== undefined && !pageNameOf(frame.page)) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "That page is no longer available" }));
+      // `/fail?request=send` refuses sends, as the server does an attachment it cannot take.
+      if (failures.send) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: failures.send.message }));
       const atts = frame.attachments ?? [];
       const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
       const owner = add({
@@ -2290,6 +2295,11 @@ Bun.serve({
       else delete delays[key];
       return new Response("delayed");
     }
+    if (url.pathname === "/drop") {
+      // The next frame of this type ("send") closes its connection unread.
+      drops.add(url.searchParams.get("request") ?? "send");
+      return new Response("dropping");
+    }
     if (url.pathname === "/fail") {
       // Refuses a request, as "<type>.<action>", with the given message; a narration ("narrate") first sends `after` pieces.
       const key = url.searchParams.get("request") ?? "";
@@ -2351,6 +2361,7 @@ Bun.serve({
         out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
         return ws.close();
       }
+      if (drops.delete(frame.type)) return ws.close();
       const key = `${frame.type}.${frame.action}`;
       const respond = () =>
         key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message })) : handle(ws, frame);

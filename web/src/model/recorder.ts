@@ -20,6 +20,14 @@ class Tap extends AudioWorkletProcessor {
 registerProcessor("muxscope-tap", Tap);
 `;
 
+/** Recordings under way on this page: closing it would lose them, so the browser asks first. */
+let recording = 0;
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", (event) => {
+    if (recording > 0) event.preventDefault();
+  });
+}
+
 export class Recorder {
   static readonly maxDuration = 300;
   static readonly minDuration = 0.6;
@@ -83,6 +91,7 @@ export class Recorder {
     };
     source.connect(this.node);
     this.active = true;
+    recording++;
     this.limitReached = false;
     this.elapsed = 0;
     this.levels = Array(Recorder.levelCount).fill(0);
@@ -118,6 +127,7 @@ export class Recorder {
     const rate = this.rate;
     this.chunks = [];
     this.active = false;
+    recording--;
     this.locked = false;
     this.level = 0;
     this.elapsed = 0;
