@@ -687,7 +687,7 @@ fn context_tokens(usage: &Value) -> u64 {
 }
 
 /// Claude Code's configuration folder, holding the `projects` folder of a transcript.
-fn config_root(transcript: &Path) -> Option<PathBuf> {
+pub(crate) fn config_root(transcript: &Path) -> Option<PathBuf> {
     let projects = transcript.parent()?.parent()?;
     (projects.file_name()? == "projects")
         .then(|| projects.parent().map(Path::to_path_buf))
