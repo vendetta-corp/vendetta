@@ -578,6 +578,7 @@ impl State {
                 Vec::new()
             },
             pins: self.pins(topic),
+            muted: false,
         }
     }
 

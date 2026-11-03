@@ -240,6 +240,22 @@ public struct WireTimer: Codable, Equatable, Sendable {
 	}
 }
 
+/// A link to another agent's chat, or to one final reply in it.
+public struct WireRef: Codable, Equatable, Sendable {
+	/// The link as the text has it.
+	public let link: String
+	/// The app chat of that conversation, when there is one.
+	public let topic: String?
+	/// The reply's anchor, for a link to one reply.
+	public let anchor: String?
+
+	public init(link: String, topic: String?, anchor: String?) {
+		self.link = link
+		self.topic = topic
+		self.anchor = anchor
+	}
+}
+
 public struct WireMessage: Codable, Equatable, Sendable {
 	public let id: String
 	/// Absent for the root chat.
@@ -284,8 +300,14 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// An agent's timer: a countdown to an alert, edited when it rings or
 	/// is cancelled.
 	public let timer: WireTimer?
+	/// The reply's reference anchor, on the first message of each agent final
+	/// reply: what `muxscope://conversation/HASH/reply/ANCHOR` names.
+	public let anchor: String?
+	/// The `muxscope://conversation/…` links in the text, in order and
+	/// without repeats.
+	public let refs: [WireRef]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -314,6 +336,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.alert = alert
 		self.page = page
 		self.timer = timer
+		self.anchor = anchor
+		self.refs = refs
 	}
 }
 
@@ -406,8 +430,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let tools: [WireToolCall]?
 	/// The pages pinned to this chat, in the order they were pinned.
 	public let pins: [WirePin]?
+	/// The agent is muted: its chat notifies no one, but for its alerts.
+	public let muted: Bool
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -420,6 +446,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.avatar = avatar
 		self.tools = tools
 		self.pins = pins
+		self.muted = muted
 	}
 }
 

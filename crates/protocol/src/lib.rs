@@ -12,6 +12,7 @@ mod pages;
 pub mod process;
 mod provider;
 mod questions;
+pub mod reference;
 mod session;
 mod shortcuts;
 mod state;

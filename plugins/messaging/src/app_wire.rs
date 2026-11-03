@@ -287,6 +287,29 @@ pub struct Message {
     /// is cancelled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<Timer>,
+    /// The reply's reference anchor, on the first message of each agent final
+    /// reply: what `muxscope://conversation/HASH/reply/ANCHOR` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
+    /// The `muxscope://conversation/…` links in the text, in order and
+    /// without repeats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<Ref>,
+}
+
+/// A link to another agent's chat, or to one final reply in it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ref {
+    /// The link as the text has it.
+    pub link: String,
+    /// The app chat of that conversation, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// The reply's anchor, for a link to one reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
 }
 
 /// A countdown an agent set: the alert it ends with sounds at `ends_ms`.
@@ -358,6 +381,8 @@ pub struct Topic {
     /// The pages pinned to this chat, in the order they were pinned.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<Pin>,
+    /// The agent is muted: its chat notifies no one, but for its alerts.
+    pub muted: bool,
 }
 
 /// A page pinned to a chat, as its file now is.
@@ -942,6 +967,8 @@ impl Message {
             alert: None,
             page: None,
             timer: None,
+            anchor: None,
+            refs: Vec::new(),
         }
     }
 
