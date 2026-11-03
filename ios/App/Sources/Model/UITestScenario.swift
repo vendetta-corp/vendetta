@@ -73,6 +73,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// Each manager's team, by chat, as the worker keeps it: Release lead runs
     /// Fix flaky tests here and Deploy in shop.
     nonisolated(unsafe) static var teams: [String: [String]] = ["t-lead": ["t-running", "t-approval"]]
+    /// Muted chats, as the worker keeps them: Release lead started Fix flaky
+    /// tests, so it started muted.
+    nonisolated(unsafe) static var muted: Set<String> = ["t-running"]
     /// Agents the create action started: their chat, title, and project's group.
     nonisolated(unsafe) static var created: [(id: String, title: String, group: String)] = []
     /// Groups of projects that had no chats before an agent started there, by project.
@@ -161,6 +164,19 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             if topic == "t-coach" {
                 coach(after: frame["text"].string ?? "")
+                return
+            }
+            if let chat = topic.string, ["/mute", "/unmute"].contains(frame["text"].string ?? "") {
+                // As the router: the chat's topic event, then a notice.
+                let muted = frame["text"] == "/mute"
+                if muted { Self.muted.insert(chat) } else { Self.muted.remove(chat) }
+                if let changed = snapshot()["topics"].array?.first(where: { $0["id"].string == chat }) {
+                    event(["type": "topic", "topic": changed])
+                }
+                event(["type": "message", "message": [
+                    "id": .string(next()), "topic": topic, "from": "agent", "ts": now(), "kind": "text", "format": "plain",
+                    "text": .string(muted ? "Muted: this agent notifies no one but for its alerts." : "Unmuted."),
+                ]])
                 return
             }
             if message["kind"] == "voice" {
@@ -355,6 +371,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     command("gateway:search", "Search the homelab gateway's tools", "<query>", "mcp"),
                     command("queue", "Queue a prompt to send after this turn", "<prompt>", "muxscope"),
                     command("transcribe", "Transcribe the voice note you reply to", nil, "muxscope"),
+                    command("mute", "Stop this agent notifying you, but for its alerts", nil, "muxscope"),
+                    command("unmute", "Let this agent notify you again", nil, "muxscope"),
                 ]]
             case "stop":
                 // As the server: the agent exits and its chat says so; nothing is added to it.
@@ -423,6 +441,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     return
                 }
                 value = screens(list)
+            case "mute":
+                // As the server: the chat's topic event follows the answer.
+                let topic = frame["args"]["topic"].string ?? ""
+                let muted = frame["args"]["muted"].bool == true
+                if muted { Self.muted.insert(topic) } else { Self.muted.remove(topic) }
+                value = ["conversation_key": .string("conv-\(topic)"), "muted": .bool(muted)]
+                renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "rename":
                 // As the server: the chat's new title follows the answer as its topic event.
                 let topic = frame["args"]["topic"].string ?? ""
@@ -750,7 +775,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
             "group": .string(group),
             "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
-            "muted": false,
+            "muted": .bool(muted.contains(id)),
         ]
         if let manager = teams.first(where: { $0.value.contains(id) })?.key { topic["managed_by"] = .string(manager) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
@@ -759,6 +784,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if topic["state"] == "running" { topic["tools"] = tools[id] }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         return .object(topic)
+    }
+
+    /// The anchor of Fix flaky tests' findings, the reply Release lead links.
+    static let findingsAnchor = "f1d1f1d1f1d1f1d1"
+
+    /// A reference link to a conversation, or to one reply in it.
+    static func link(_ conversation: String, reply: String? = nil) -> String {
+        "muxscope://conversation/\(SHA256Hex.of(conversation).prefix(32))" + (reply.map { "/reply/\($0)" } ?? "")
     }
 
     /// Fixed for the app's run, so every snapshot names the same messages.
@@ -809,7 +842,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         var messages: [JSON] = []
         messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown"]))
         messages.append(message(2, "t-running", "owner", 2, "Run the suite and fix flakes"))
-        messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown"]))
+        messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown", "anchor": .string(Self.findingsAnchor)]))
         let responses: JSON = [
             "I'll reproduce the flake first by running the scheduler tests in a loop.",
             "**Tracing the race**\n\nThe retry helper re-arms the lease timer before the previous attempt released it, so a slow run overlaps the next. Holding the timer until the attempt settles should close the window.",
@@ -860,10 +893,20 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ["timer": ["id": "timer-set5", "ends_ms": .number(base + 8.5 * 60_000), "state": "done"], "alert": "chime"]))
         if Self.timerEnds == nil { Self.timerEnds = ((Date().timeIntervalSince1970 + Self.timerSeconds) * 1000).rounded() }
         messages.append(Self.restTimer())
+        // The manager's relay links the reply it sums up, a chat only history
+        // names, and a reply this device no longer holds.
+        let findingsLink = Self.link("conv-running", reply: Self.findingsAnchor)
+        let docsLink = Self.link("conv-docs")
+        let goneLink = Self.link("conv-running", reply: "00000000000000aa")
         messages.append(message(
             21, "t-lead", "agent", 2.5,
-            "**Fix flaky tests** is on the retry race. **Deploy** waits for your approval to push the release.",
-            ["format": "markdown"]))
+            "**Fix flaky tests** is on the retry race: [its findings](\(findingsLink)). **Deploy** waits for your approval to push the release.\n\n[Docs pass](\(docsLink)) started the refactor; [the first try](\(goneLink)) is gone.",
+            ["format": "markdown", "anchor": "1ead1ead1ead1ead",
+             "refs": [
+                ["link": .string(findingsLink), "topic": "t-running", "anchor": .string(Self.findingsAnchor)],
+                ["link": .string(docsLink)],
+                ["link": .string(goneLink), "topic": "t-running", "anchor": "00000000000000aa"],
+             ]]))
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
         // Docs pass ended after starting Refactor.
         messages.append(message(19, "t-docs", "owner", -2_880, "Go through the docs and fix anything out of date."))

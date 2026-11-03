@@ -703,6 +703,8 @@ extension ChatAction {
         case .voiceNote: "Send Voice Note"
         case .pin: "Pin"
         case .unpin: "Unpin"
+        case .mute: "Mute"
+        case .unmute: "Unmute"
         case .status: "Check Status"
         case .terminal: "View Terminal"
         case .rename: "Rename…"
@@ -721,6 +723,8 @@ extension ChatAction {
         case .voiceNote: "mic"
         case .pin: "pin"
         case .unpin: "pin.slash"
+        case .mute: "bell.slash"
+        case .unmute: "bell"
         case .status: "info.circle"
         case .terminal: "apple.terminal"
         case .rename: "pencil"
@@ -887,6 +891,7 @@ struct ChatActions: ViewModifier {
             Task { await model.interrupt(topic: topic.id) }
         case .voiceNote: recording = true
         case .pin, .unpin: model.updatePins { $0.toggle(chat: topic.id) }
+        case .mute, .unmute: Task { await model.setMuted(topic: topic.id, action == .mute) }
         case .status: model.inspect(.status, topic: topic.id)
         case .terminal: model.inspect(.terminal, topic: topic.id)
         case .rename: renaming = true
@@ -1176,11 +1181,12 @@ struct TopicRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: 32)
-                    UnreadBadge(count: unread)
+                    UnreadBadge(count: unread, muted: topic.muted)
                 }
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
                     ManagerMark(topic: topic)
+                    MutedMark(topic: topic)
                 }
                 if topic.state.needsAttention {
                     StateChip(state: topic.state)
@@ -1212,9 +1218,10 @@ struct TopicRow: View {
                         .font(.body.weight(unread > 0 ? .semibold : .medium))
                         .lineLimit(1)
                     ManagerMark(topic: topic)
-                    if model.renaming.contains(topic.id) {
+                    MutedMark(topic: topic)
+                    if model.renaming.contains(topic.id) || model.muting.contains(topic.id) {
                         Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
-                            .accessibilityLabel("Renaming")
+                            .accessibilityLabel(model.renaming.contains(topic.id) ? "Renaming" : "Muting")
                     }
                     Spacer(minLength: 4)
                     if let latest {
@@ -1241,7 +1248,7 @@ struct TopicRow: View {
                         Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
                             .accessibilityLabel("Pinned")
                     }
-                    UnreadBadge(count: unread)
+                    UnreadBadge(count: unread, muted: topic.muted)
                 }
             }
             // Separators start under the text, like Telegram's, not under the avatar.
@@ -1267,6 +1274,22 @@ struct ManagerMark: View {
                 .font(.caption)
                 .foregroundStyle(.tint)
                 .accessibilityLabel("Manager")
+        }
+    }
+}
+
+/// The mark of a muted agent, whose chat notifies no one but for its alerts.
+struct MutedMark: View {
+    var topic: Topic
+    var size: CGFloat? = nil
+
+    var body: some View {
+        if topic.muted {
+            Image(systemName: "bell.slash.fill")
+                .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Muted")
+                .accessibilityIdentifier("muted-\(topic.id)")
         }
     }
 }
@@ -1311,6 +1334,8 @@ struct PendingAgentRow: View {
 
 struct UnreadBadge: View {
     var count: Int
+    /// A muted chat's count is gray: it notifies no one.
+    var muted = false
 
     var body: some View {
         if count > 0 {
@@ -1319,7 +1344,7 @@ struct UnreadBadge: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Color.app, in: Capsule())
+                .background(muted ? Color(uiColor: .systemGray2) : Color.app, in: Capsule())
                 .contentTransition(.numericText())
                 .accessibilityLabel("\(count) unread")
         }

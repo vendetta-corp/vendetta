@@ -1,3 +1,4 @@
+import MuxscopeKit
 import SwiftUI
 import UIKit
 
@@ -51,6 +52,10 @@ private struct PageLinkKey: EnvironmentKey {
     static let defaultValue: (@MainActor (URL) -> Bool)? = nil
 }
 
+private struct ReferenceKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (Reference, [WireRef]?) -> Void)? = nil
+}
+
 extension EnvironmentValues {
     var messageInk: MessageInk {
         get { self[MessageInkKey.self] }
@@ -74,6 +79,13 @@ extension EnvironmentValues {
     var openPageLink: (@MainActor (URL) -> Bool)? {
         get { self[PageLinkKey.self] }
         set { self[PageLinkKey.self] = newValue }
+    }
+
+    /// Opens a reference link in the chat it was tapped in, with the linking
+    /// message's `refs`; without it the system hands the link back to the app.
+    var openReference: (@MainActor (Reference, [WireRef]?) -> Void)? {
+        get { self[ReferenceKey.self] }
+        set { self[ReferenceKey.self] = newValue }
     }
 }
 
@@ -354,8 +366,12 @@ struct LinkText: UIViewRepresentable {
             let address = mail
                 ? String(url.absoluteString.dropFirst("mailto:".count).prefix { $0 != "?" }).removingPercentEncoding
                 : nil
+            let reference = Reference(url) != nil
             return [
-                UIAction(title: "Open", image: UIImage(systemName: mail ? "envelope" : "globe")) { _ in open() },
+                UIAction(
+                    title: reference ? "Go to Chat" : "Open",
+                    image: UIImage(systemName: mail ? "envelope" : reference ? "arrowshape.turn.up.right" : "globe")
+                ) { _ in open() },
                 UIAction(title: mail ? "Copy Email" : "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in
                     if let address { UIPasteboard.general.string = address } else { UIPasteboard.general.url = url }
                 },

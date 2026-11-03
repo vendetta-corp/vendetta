@@ -114,15 +114,18 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var tools: [ToolCall] = []
     /// The pages pinned to the chat, in the order they were pinned; the last is the newest.
     public var pins: [PagePin] = []
+    /// The agent is muted: its chat still updates and counts unread, but
+    /// nothing about it notifies the owner except its alerts.
+    public var muted = false
 
     enum CodingKeys: String, CodingKey {
-        case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins
+        case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins, muted
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managedBy: String? = nil, read: UInt64 = 0, createdMs: Int64 = 0,
-        picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = []
+        picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -136,6 +139,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.picture = picture
         self.tools = tools
         self.pins = pins
+        self.muted = muted
     }
 
     public init(wire: WireTopic) {
@@ -144,7 +148,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             master: wire.master, manager: wire.manager, managedBy: wire.managed_by, read: UInt64(wire.read) ?? 0,
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
-            pins: (wire.pins ?? []).map(PagePin.init(wire:)))
+            pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted)
     }
 
     /// Saved chats keep their pins and teams, so a resumed connection, which
@@ -161,7 +165,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             read: try values.decode(UInt64.self, forKey: .read),
             createdMs: try values.decode(Int64.self, forKey: .createdMs),
             picture: try values.decodeIfPresent(ChatPicture.self, forKey: .picture),
-            pins: try values.decodeIfPresent([PagePin].self, forKey: .pins) ?? [])
+            pins: try values.decodeIfPresent([PagePin].self, forKey: .pins) ?? [],
+            muted: try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false)
     }
 
     /// The newest call in flight while the agent runs, and how many others are;
@@ -409,6 +414,12 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var page: String?
     /// An agent's countdown to the alert it ends with.
     public var timer: AgentTimer?
+    /// On the first message of an agent's final reply: what a reference
+    /// link to that reply names it by.
+    public var anchor: String?
+    /// The reference links in its text, in order and without repeats, each
+    /// with the chat it names when the app has one.
+    public var refs: [WireRef]?
 
     public var isHistory: Bool { history == true }
 
@@ -460,7 +471,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             $0.drop { $0 == ">" || $0 == " " }
         }
         let line = lines.last { !$0.isEmpty } ?? ""
-        return String(line).replacingOccurrences(of: "**", with: "")
+        return Self.linkLabels(String(line)).replacingOccurrences(of: "**", with: "")
             .replacingOccurrences(of: "`", with: "")
             .trimmingCharacters(in: .whitespaces)
     }
@@ -593,6 +604,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         alert = wire.alert.map(AlertSound.init)
         page = wire.page
         timer = wire.timer.map(AgentTimer.init(wire:))
+        anchor = wire.anchor
+        refs = wire.refs
     }
 
     /// A message frame's payload, when it is one.
@@ -621,10 +634,16 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             if timer != nil { return "⏱ \(text)" }
             let shown = responses.map { spoken($0).last ?? "Thinking…" } ?? text
             let line = shown.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-            return line.replacingOccurrences(of: "**", with: "")
+            return Self.linkLabels(line).replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "`", with: "")
                 .trimmingCharacters(in: .whitespaces)
         }
+    }
+
+    /// Markdown links as their labels, as a one-line preview shows them.
+    static func linkLabels(_ text: String) -> String {
+        guard text.contains("](") else { return text }
+        return text.replacing(#/!?\[([^\]]*)\]\([^)\s]*\)/#) { String($0.output.1) }
     }
 
     public var hasChoices: Bool { !buttons.isEmpty }

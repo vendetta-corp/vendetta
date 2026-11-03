@@ -174,6 +174,11 @@ final class AppModel {
     private(set) var stopping: Set<String> = []
     /// Chats whose agent's turn is being interrupted, until the server answers.
     private(set) var interrupting: Set<String> = []
+    /// Chats being muted or unmuted, until the server answers.
+    private(set) var muting: Set<String> = []
+    /// A reply a reference link opened, for its chat to scroll to and
+    /// highlight once.
+    private(set) var referenceTarget: ReferenceTarget?
     private(set) var projects: [ProjectSession] = []
     /// Pinned projects and chats, kept on this device.
     private(set) var pins: Pins = {
@@ -1078,17 +1083,48 @@ final class AppModel {
         }
     }
 
-    /// Opens the chat a notification names by `muxscope://conversation/<hash>`:
-    /// the first 32 hex digits of SHA-256 over its conversation key.
-    func openConversation(_ hash: String) async {
-        let hash = hash.lowercased()
-        guard hash.count == 32, hash.allSatisfy(\.isHexDigit) else { return }
+    /// A reply a reference link names, in the chat it opened.
+    struct ReferenceTarget: Equatable {
+        let id = UUID()
+        var topic: String
+        /// The message to scroll to, the newest carrying the reply's anchor;
+        /// nil for the chat's end.
+        var message: String?
+    }
+
+    /// Opens what a reference link names: its chat, as the linking message's
+    /// `refs` say or else the history entry whose conversation key hashes to
+    /// it, and with an anchor the newest reply carrying it, which the chat
+    /// scrolls to and highlights. A reply it cannot find opens the chat at its
+    /// end; a chat it cannot find opens nothing. Either says so in a toast.
+    /// `from` is the chat the link was tapped in: another chat opens over it,
+    /// so going back returns there.
+    func openReference(_ reference: Reference, refs: [WireRef]? = nil, from: String? = nil) async {
+        guard let topic = await chat(for: reference, refs: refs) else { return }
+        var target = ReferenceTarget(topic: topic, message: nil)
+        if let anchor = reference.anchor {
+            target.message = state.reply(anchored: anchor, in: topic)?.id
+            if target.message == nil {
+                toast = Toast(text: "Couldn't find that reply; showing the latest.", isError: true)
+            }
+        }
+        referenceTarget = target
+        if case .topic(topic)? = current { return }
+        if let from, case .topic(from)? = current { push(.topic(topic)) } else { show(.topic(topic)) }
+    }
+
+    /// The chat a reference link names, or nil with a toast saying why.
+    private func chat(for reference: Reference, refs: [WireRef]?) async -> String? {
+        if let topic = state.topic(for: reference, linkedFrom: refs) { return topic }
+        let hash = reference.hash
+        func named(_ entry: HistoryEntry) -> Bool {
+            !entry.conversationKey.isEmpty && SHA256Hex.of(entry.conversationKey).prefix(32) == hash
+        }
         func chat() -> String? {
-            history.first { !$0.conversationKey.isEmpty && SHA256Hex.of($0.conversationKey).prefix(32) == hash }?.topic
-                .flatMap { state.topics[$0] != nil ? $0 : nil }
+            history.first(where: named)?.topic.flatMap { state.topics[$0] != nil ? $0 : nil }
         }
         // History already loaded usually names it, with no round trip.
-        if let topic = chat() { return show(.topic(topic)) }
+        if let topic = chat() { return topic }
         // A tap often wakes the app before its connection is back, so a
         // failed request is retried; only a loaded history decides it's gone.
         let deadline = Date().addingTimeInterval(30)
@@ -1099,14 +1135,21 @@ final class AppModel {
             }
             if !loaded { try? await Task.sleep(nanoseconds: 500_000_000) }
         }
-        if let topic = chat() {
-            show(.topic(topic))
-        } else if !loaded {
+        if let topic = chat() { return topic }
+        if !loaded {
             toast = .init(text: "Couldn't reach Muxscope to open that conversation", isError: true)
         } else {
-            let known = history.contains { !$0.conversationKey.isEmpty && SHA256Hex.of($0.conversationKey).prefix(32) == hash }
-            toast = .init(text: known ? "That conversation has no chat in the app" : "That conversation is no longer in Muxscope's history", isError: true)
+            toast = .init(
+                text: history.contains(where: named)
+                    ? "That conversation has no chat in the app" : "That conversation is no longer in Muxscope's history",
+                isError: true)
         }
+        return nil
+    }
+
+    /// The chat scrolled to the reply a reference opened.
+    func reachedReference(_ id: UUID) {
+        if referenceTarget?.id == id { referenceTarget = nil }
     }
 
     /// Agents and open tasks the message box can @mention. History supplies
@@ -1276,6 +1319,25 @@ final class AppModel {
         case .failed(let message), .uncertain(let message):
             Haptics.error()
             toast = Toast(text: message, isError: true)
+        }
+    }
+
+    /// Mutes or unmutes a chat's agent for every app: a muted agent's chat
+    /// still updates and counts unread, but notifies no one except for its
+    /// alerts. The chat's topic event brings the change.
+    func setMuted(topic: String, _ muted: Bool) async {
+        guard muting.insert(topic).inserted else { return }
+        defer { muting.remove(topic) }
+        switch await request("agents", "mute", ["topic": .string(topic), "muted": .bool(muted)]) {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: muted ? "Muted \(state.displayName(topic))" : "Unmuted \(state.displayName(topic))")
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have changed; the chat shows which.", isError: true)
         }
     }
 

@@ -79,6 +79,69 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-running"]?.first { $0.text == "while offline" }?.delivery, .failed)
     }
 
+    func testMutingGoesThroughTheWorkerAndLeavesTheBadge() async {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        // Release lead started Fix flaky tests, so it started muted: its unread
+        // stays in the list but not on the badge.
+        XCTAssertEqual(model.state.topics["t-running"]?.muted, true)
+        XCTAssertGreaterThan(model.state.unread("t-running"), 0)
+        let unmutedUnread = model.state.topics.values.filter { !$0.muted }.reduce(0) { $0 + model.state.unread($1.id) }
+        XCTAssertEqual(model.state.totalUnread, unmutedUnread)
+        await model.setMuted(topic: "t-running", false)
+        let unmuted = await wait { model.state.topics["t-running"]?.muted == false }
+        XCTAssertTrue(unmuted)
+        XCTAssertEqual(model.state.totalUnread, unmutedUnread + model.state.unread("t-running"))
+        XCTAssertTrue(model.muting.isEmpty)
+        await model.setMuted(topic: "t-coach", true)
+        let muted = await wait { model.state.topics["t-coach"]?.muted == true }
+        XCTAssertTrue(muted)
+        await model.setMuted(topic: "t-coach", false)
+        await model.setMuted(topic: "t-running", true)
+    }
+
+    func testAReferenceOpensItsChatAndTheReplyItNames() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let lead = try XCTUnwrap(model.state.messages["t-lead"]?.first { $0.refs != nil })
+        let refs = try XCTUnwrap(lead.refs)
+        XCTAssertEqual(refs.count, 3)
+        // A reply in a chat the message names: opened over the chat it was tapped in.
+        model.show(.topic("t-lead"))
+        await model.openReference(try XCTUnwrap(Reference(link: refs[0].link)), refs: refs, from: "t-lead")
+        XCTAssertEqual(model.path, [.topic("t-lead"), .topic("t-running")])
+        let findings = try XCTUnwrap(model.state.messages["t-running"]?.first { $0.anchor == MockSocket.findingsAnchor })
+        XCTAssertEqual(model.referenceTarget?.message, findings.id)
+        XCTAssertEqual(model.referenceTarget?.topic, "t-running")
+        // A chat only history names, by its conversation's hash.
+        await model.openReference(try XCTUnwrap(Reference(link: refs[1].link)), refs: refs, from: "t-running")
+        XCTAssertEqual(model.path.last, .topic("t-docs"))
+        XCTAssertNil(model.referenceTarget?.message)
+        // A reply no longer held opens its chat at the end, and says so.
+        model.toast = nil
+        model.show(.topic("t-lead"))
+        await model.openReference(try XCTUnwrap(Reference(link: refs[2].link)), refs: refs, from: "t-lead")
+        XCTAssertEqual(model.path.last, .topic("t-running"))
+        XCTAssertNil(model.referenceTarget?.message)
+        XCTAssertEqual(model.toast?.isError, true)
+        // Already open, the chat stays as it is and scrolls to the reply.
+        await model.openReference(try XCTUnwrap(Reference(link: refs[0].link)), refs: refs, from: "t-running")
+        XCTAssertEqual(model.path, [.topic("t-lead"), .topic("t-running")])
+        XCTAssertEqual(model.referenceTarget?.message, findings.id)
+        // From outside the app, the same link opens the chat in place of what shows.
+        model.show(.topic("t-coach"))
+        await model.openReference(try XCTUnwrap(Reference(link: refs[0].link)))
+        XCTAssertEqual(model.path, [.topic("t-running")])
+        XCTAssertEqual(model.referenceTarget?.message, findings.id)
+        // A conversation no one knows opens nothing.
+        model.toast = nil
+        await model.openReference(try XCTUnwrap(Reference(hash: String(repeating: "ab", count: 16))))
+        XCTAssertEqual(model.path, [.topic("t-running")])
+        XCTAssertEqual(model.toast?.text, "That conversation is no longer in Muxscope's history")
+    }
+
     func testPressingAChoiceSendsThatExactButton() async throws {
         defer { MockSocket.asked = MockSocket.Asked() }
         let model = model()
@@ -648,7 +711,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(menu.title, "Fix flaky tests")
         XCTAssertEqual(
             titles(menu),
-            [["Interrupt"], ["Send Voice Note", "Pin", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
         XCTAssertFalse(try XCTUnwrap(action(menu, "Interrupt")).attributes.contains(.disabled))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Stop Agent")).attributes.contains(.destructive))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Delete Agent…")).attributes.contains(.destructive))
@@ -659,14 +722,17 @@ final class AppModelTests: XCTestCase {
         // An idle Master: nothing to interrupt, unpin, and no rename or delete.
         let master = Topic(id: "t-master", title: "Master", state: .idle, master: true)
         let idle = ChatAction.uiMenu(for: master, title: "Master", interrupt: true, pinned: true, interrupting: false) { _ in }
-        XCTAssertEqual(titles(idle), [["Interrupt"], ["Send Voice Note", "Unpin", "Check Status", "View Terminal", "Change Picture…", "Stop Agent"]])
+        XCTAssertEqual(titles(idle), [["Interrupt"], ["Send Voice Note", "Unpin", "Mute", "Check Status", "View Terminal", "Change Picture…", "Stop Agent"]])
         XCTAssertTrue(try XCTUnwrap(action(idle, "Interrupt")).attributes.contains(.disabled))
         // A board window's menu opens the chat or records a voice note first, then the rest, each once.
         let board = ChatAction.uiMenu(for: running, title: "Fix flaky tests", interrupt: true, pinned: false, interrupting: false, open: true) { _ in }
         XCTAssertEqual(
             titles(board),
             [["Open Chat", "Send Voice Note"], ["Interrupt"],
-             ["Pin", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+             ["Pin", "Mute", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+        var muted = running
+        muted.muted = true
+        XCTAssertNotNil(action(ChatAction.uiMenu(for: muted, title: "Fix flaky tests", interrupt: false, pinned: false, interrupting: false) { _ in }, "Unmute"))
     }
 
     func testAPressAWindowsMenuWaitsOnNeverKeepsTheBoardFromPanningOrPinching() throws {

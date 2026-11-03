@@ -283,6 +283,7 @@ struct MessageContent: View {
     var toggle: (() -> Void)?
     /// A page one of its links names, open full screen.
     @State private var opening: PageRef?
+    @Environment(\.openReference) private var openReference
 
     var body: some View {
         content
@@ -291,12 +292,19 @@ struct MessageContent: View {
     }
 
     /// Its links to the pages it carries open them in the app, as the server's
-    /// `?page=` links and the pages' `file://` paths name them.
+    /// `?page=` links and the pages' `file://` paths name them; its reference
+    /// links open the chat and reply they name, with the chats its `refs` say.
     private var pageLinks: (@MainActor (URL) -> Bool)? {
         let pages = message.blobs.filter(\.isPage)
-        guard !pages.isEmpty else { return nil }
+        let reference = openReference
+        guard !pages.isEmpty || reference != nil else { return nil }
         let open = $opening
+        let refs = message.refs
         return { url in
+            if let target = Reference(url), let reference {
+                reference(target, refs)
+                return true
+            }
             guard let blob = PageLink.page(url, in: pages) else { return false }
             open.wrappedValue = PageRef(blob)
             return true

@@ -87,7 +87,7 @@ public struct SearchHit: Equatable, Sendable, Identifiable {
     /// bold, code, or heading marks, and from just before the match when it
     /// comes later, so the match shows.
     public func snippet(_ query: String) -> String {
-        let plain = message.text
+        let plain = Message.linkLabels(message.text)
             .replacingOccurrences(of: "**", with: "")
             .replacingOccurrences(of: "`", with: "")
             .split(whereSeparator: \.isNewline)
@@ -649,9 +649,11 @@ public struct ChatState: Codable, Equatable, Sendable {
         return count
     }
 
-    /// Unread across agent chats and Master; the root command chat is not shown.
+    /// Unread across the chats that notify, as the app icon counts them:
+    /// agent chats and Master, without muted ones; the root command chat is
+    /// not shown.
     public var totalUnread: Int {
-        topics.keys.reduce(0) { $0 + unread($1) }
+        topics.values.reduce(0) { $0 + ($1.muted ? 0 : unread($1.id)) }
     }
 
     public func latest(_ topic: String?) -> Message? {

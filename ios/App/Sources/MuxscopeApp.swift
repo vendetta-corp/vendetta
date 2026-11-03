@@ -85,9 +85,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        let topic = notification.request.content.userInfo["topic"] as? String
-        let viewing = await MainActor.run { Self.model?.isViewing(topic) ?? false }
-        return viewing ? [] : [.banner, .list, .sound]
+        let info = notification.request.content.userInfo
+        let topic = info["topic"] as? String
+        // An agent's alert plays its own bundled sound, even from a muted chat.
+        let alert = ((info["aps"] as? [String: Any])?["sound"] as? String)?.hasPrefix("alert-") == true
+        let (viewing, muted) = await MainActor.run {
+            (Self.model?.isViewing(topic) ?? false, topic.flatMap { Self.model?.state.topics[$0]?.muted } ?? false)
+        }
+        return viewing || (muted && !alert) ? [] : [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
