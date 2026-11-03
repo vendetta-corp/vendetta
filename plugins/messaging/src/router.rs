@@ -5289,6 +5289,12 @@ impl Router {
         // Chats whose agents wrote to their transcripts come first, so a reply
         // reaches the owner at the next tick, not after a round of every chat,
         // and never after the alert about it.
+        self.keep_written(
+            &agents
+                .iter()
+                .map(|agent| agent.process_key.as_str())
+                .collect(),
+        );
         let fresh: Vec<usize> = (0..count)
             .map(|step| (self.next_topic + step) % count)
             .filter(|&index| {
@@ -5297,7 +5303,7 @@ impl Router {
                     && !topic.superseded
                     && agents.iter().any(|agent| {
                         agent.conversation_key == topic.conversation_key
-                            && self.read_due(&agent.process_key)
+                            && self.wrote(&agent.process_key)
                     })
             })
             .take(TOPICS_PER_TICK)
@@ -5328,7 +5334,12 @@ impl Router {
                 .collect();
             let result = if let [agent] = matches.as_slice() {
                 if unique(agents, agent) {
-                    self.sync_topic(index, agent, master.as_deref() == Some(&agent.id))
+                    let synced =
+                        self.sync_topic(index, agent, master.as_deref() == Some(&agent.id));
+                    if synced.is_ok() {
+                        self.synced(&agent.process_key);
+                    }
+                    synced
                 } else {
                     self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "○"))
                 }
@@ -19840,18 +19851,40 @@ mod tests {
         }
         let count = router.state.topics.len();
         assert!(count > 2 * TOPICS_PER_TICK, "{count} chats");
+        // Other agents keep changing; their agents events must not bury a reply.
+        for _ in 0..3 {
+            inbox.push(muxscope_protocol::Event::Agents);
+            router.tick().unwrap();
+        }
         // The chat the rotation reaches last.
         let far = (router.next_topic + count - 1) % count;
-        let process = router.state.topics[far].process_key.clone();
-        harness.lock().batches.insert(
-            Some("baseline".into()),
-            batch("next", &[("reply", "hello")], false),
-        );
+        let key = router.state.topics[far].conversation_key.clone();
+        let (process, id) = {
+            let harness = harness.lock();
+            let agent = harness
+                .agents
+                .iter()
+                .find(|agent| agent["conversation_key"] == key.as_str())
+                .unwrap();
+            (
+                agent["process_key"].as_str().unwrap().to_owned(),
+                agent["id"].clone(),
+            )
+        };
+        harness.lock().calls.clear();
         inbox.push(muxscope_protocol::Event::Transcript {
             process_key: process,
         });
+        inbox.push(muxscope_protocol::Event::Agents);
         router.tick().unwrap();
-        assert_eq!(replies(&harness), ["hello"]);
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, args)| name == "read_agent_messages" && args["id"] == id),
+            "the chat whose agent wrote was not read this tick"
+        );
     }
 
     #[test]

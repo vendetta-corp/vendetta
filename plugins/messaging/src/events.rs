@@ -32,6 +32,9 @@ pub(super) struct Observed {
     /// Names the owner gave conversations, by conversation key, as
     /// `list_history` last listed them; valid until a history event.
     names: Option<HashMap<String, String>>,
+    /// Process keys whose transcripts grew since their chats last synced:
+    /// those chats go first. Agents events keep it; only a sync clears one.
+    written: HashSet<String>,
 }
 
 impl Observed {
@@ -57,8 +60,10 @@ impl Router {
             match event {
                 Event::Agents | Event::Resync => {
                     let inbox = self.observed.inbox.take();
+                    let written = std::mem::take(&mut self.observed.written);
                     self.observed = Observed {
                         inbox,
+                        written,
                         ..Observed::default()
                     };
                     // A lost event may have been an alert.
@@ -67,6 +72,7 @@ impl Router {
                 Event::Alerts => self.alerts.due = true,
                 Event::Transcript { process_key } => {
                     self.observed.current.remove(&process_key);
+                    self.observed.written.insert(process_key.clone());
                     self.observed
                         .idle
                         .retain(|_, (process, _)| *process != process_key);
@@ -139,6 +145,24 @@ impl Router {
 
     pub(super) fn read_failed(&mut self, process_key: &str) {
         self.observed.failed.insert(process_key.to_owned());
+    }
+
+    /// Whether this agent wrote to its transcript since its chat last synced;
+    /// without events, any agent may have.
+    pub(super) fn wrote(&self, process_key: &str) -> bool {
+        self.observed.inbox.is_none() || self.observed.written.contains(process_key)
+    }
+
+    /// Its chat synced: what it wrote has been read.
+    pub(super) fn synced(&mut self, process_key: &str) {
+        self.observed.written.remove(process_key);
+    }
+
+    /// Forgets what agents no longer live wrote.
+    pub(super) fn keep_written(&mut self, live: &HashSet<&str>) {
+        self.observed
+            .written
+            .retain(|process_key| live.contains(process_key.as_str()));
     }
 
     /// Mark an agent's reads current after a complete, successful sync.
