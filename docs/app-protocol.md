@@ -98,7 +98,7 @@ A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`)
 `text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
 Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
-`[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `edited`,
+`[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
@@ -107,6 +107,12 @@ marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
 even with notifications muted, and never for a snapshot or history copy.
+`receipt`, on an accepted owner prompt, is `waiting` until the agent has it in
+its input, then `read`, or `dropped` when it never will (Claude refused it after
+Escape in its terminal, or the agent exited first): clients mark a dropped one
+not delivered and offer to send its text again, as a new message. Each change
+comes as an `edit`; one without `receipt` is untracked or no longer known.
+Photos, albums, and slash commands carry none, nor do history copies.
 `page` is the title of the page an owner message was sent from. `timer`
 `{id,ends_ms,state}` is an agent's countdown: clients count down to `ends_ms`
 while `state` is `running`; `done` and `cancelled` end it. `anchor`, on the

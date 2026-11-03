@@ -3,7 +3,8 @@
 //! them, so both clients merge the same way. `UPDATE_WIRE=1` rewrites them.
 //!
 //! A state lists topics by ID (`id`, `title`, `state`, `read`), each chat's
-//! messages in order (`id`, `from`, `text`, `history`, owner `delivery`), the
+//! messages in order (`id`, `from`, `text`, `history`, owner `delivery`, and
+//! `receipt` where the server gave one), the
 //! queued item IDs per chat, and unread counts; the root chat's key is "".
 use super::*;
 use crate::app_wire::{self as wire, Features, Group, Message, Queue, QueueItem, Snapshot};
@@ -158,6 +159,51 @@ fn sync() -> Value {
             },
             "queues": {"t1": ["q1"]},
             "unread": {"t0": 0, "t1": 1, "t3": 0},
+        },
+    })
+}
+
+/// An owner prompt's receipt follows each `edit`: waiting, then read or
+/// dropped; an edit without one clears it, as when the worker forgot it.
+fn receipts() -> Value {
+    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let owner = |id: &str, text: &str, receipt: Option<wire::Receipt>| {
+        let mut message = message(id, Some("t1"), Sender::Owner, text);
+        message.outcome = Some(wire::Outcome::Accepted);
+        message.receipt = receipt;
+        message
+    };
+    let frames = vec![
+        snapshot(
+            "a",
+            3,
+            vec![chat],
+            vec![
+                owner("301", "read this", Some(wire::Receipt::Waiting)),
+                owner("302", "and this", Some(wire::Receipt::Waiting)),
+                owner("303", "untracked", None),
+                owner("304", "forgotten", Some(wire::Receipt::Waiting)),
+            ],
+        ),
+        event(4, json!({"type": "edit", "message": owner("301", "read this", Some(wire::Receipt::Read))})),
+        event(5, json!({"type": "edit", "message": owner("302", "and this", Some(wire::Receipt::Dropped))})),
+        event(6, json!({"type": "edit", "message": owner("304", "forgotten", None)})),
+    ];
+    json!({
+        "description": "Owner prompts' receipts: one read, one dropped, one untracked, one the server forgot.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "301", "from": "owner", "text": "read this", "history": false, "delivery": "accepted", "receipt": "read"},
+                    {"id": "302", "from": "owner", "text": "and this", "history": false, "delivery": "accepted", "receipt": "dropped"},
+                    {"id": "303", "from": "owner", "text": "untracked", "history": false, "delivery": "accepted"},
+                    {"id": "304", "from": "owner", "text": "forgotten", "history": false, "delivery": "accepted"},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 0},
         },
     })
 }
@@ -361,6 +407,7 @@ fn client_fixtures_are_current() {
         ("history", history_matching()),
         ("backfill", backfill()),
         ("catch-up", catch_up()),
+        ("receipts", receipts()),
         ("../speakable", speakable()),
     ] {
         let path = directory.join(format!("{name}.json"));
