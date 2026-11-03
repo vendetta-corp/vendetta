@@ -66,9 +66,9 @@ right are activity history, with exited conversations ready to restore, and a pr
 the selected terminal, which you can also type into. The panels can go anywhere, or keep
 every project in one tree. Every row has a jump hint and every key can be rebound.
 
-![The chooser: projects and agents with status icons on the left, activity history below, and a live preview on the right](docs/images/chooser.png)
+![The chooser: projects on the left with the selected project's agents beneath them, activity history top right, and a live preview below it](docs/images/chooser.png)
 
-<img align="right" width="300" src="docs/images/compact.png" alt="The chooser in compact mode at phone size">
+<img align="right" width="300" src="docs/images/compact.png" alt="The chooser in compact mode at phone size: one project's agents with history below">
 
 Below 100 columns it drops to a compact layout that works over SSH from a phone, down to
 20×6.

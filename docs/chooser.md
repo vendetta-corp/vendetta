@@ -1,6 +1,6 @@
 # The chooser
 
-![The chooser: projects and agents with status icons on the left, activity history below, and a live preview on the right](images/chooser.png)
+![The chooser: projects on the left with the selected project's agents beneath them, activity history top right, and a live preview below it](images/chooser.png)
 
 ## Using the chooser
 
