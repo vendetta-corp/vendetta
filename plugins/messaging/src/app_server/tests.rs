@@ -714,6 +714,66 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
 }
 
 #[test]
+fn mute_names_the_chats_conversation_and_every_device_hears_at_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "mute_agents" => Some(Ok(
+            json!({"agents":params["agents"],"muted":params["muted"]}),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let thread = app.create("✓ omp / Worker", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-omp","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"m","action":"mute","args":{"topic":thread,"muted":true}}),
+    );
+    // The chat's topic event and the reply, in either order.
+    let (mut reply, mut topic) = (Value::Null, Value::Null);
+    for _ in 0..50 {
+        let frame = next(&mut socket);
+        match frame["type"].as_str() {
+            Some("agents_result") => reply = frame,
+            Some("topic") if frame["topic"]["id"] == thread => topic = frame,
+            _ => {}
+        }
+        if !reply.is_null() && !topic.is_null() {
+            break;
+        }
+    }
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(
+        reply["value"],
+        json!({"conversation_key":"conv-omp","muted":true})
+    );
+    assert_eq!(
+        calls.lock().unwrap().last().unwrap(),
+        &(
+            "mute_agents".to_owned(),
+            json!({"agents":["conv-omp"],"muted":true})
+        )
+    );
+    assert_eq!(topic["topic"]["muted"], true, "{topic}");
+    // A chat with no conversation behind it is refused before the worker.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"n","action":"mute","args":{"topic":"t999","muted":true}}),
+    );
+    let refused = next_of(&mut socket, "error");
+    assert_eq!(refused["id"], "n");
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn a_chats_commands_are_its_agents_and_the_routers_own() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
@@ -765,6 +825,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
             ("compact", "builtin"),
             ("delete", "muxscope"),
             ("help", "muxscope"),
+            ("mute", "muxscope"),
             ("new", "muxscope"),
             ("photo", "muxscope"),
             ("queue", "muxscope"),
@@ -774,6 +835,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
             ("stop", "muxscope"),
             ("todo", "muxscope"),
             ("transcribe", "muxscope"),
+            ("unmute", "muxscope"),
         ]
     );
     let photo = commands.iter().find(|c| c["name"] == "photo").unwrap();

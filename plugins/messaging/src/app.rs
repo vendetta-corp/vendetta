@@ -191,6 +191,15 @@ pub(crate) struct State {
     /// Each chat's place in a team, as the core's teams last read: whether
     /// it manages one, and its manager's chat. Never persisted.
     teams: HashMap<String, Placement>,
+    /// Each bound chat by its conversation's reference hash, as the router
+    /// last reported them. Never persisted.
+    chats: HashMap<String, String>,
+    /// The chats whose agent is muted.
+    muted: HashSet<String>,
+    /// Each chat's muted flag as the router last reported it. A report
+    /// changes only the chats it changed since the one before, so a mute
+    /// made here stands until the router catches up instead of flickering.
+    reported_muted: HashMap<String, bool>,
 }
 
 /// A chat's place in a team.
@@ -261,6 +270,9 @@ impl Hub {
                 shown_pins: HashMap::new(),
                 pins_checked: None,
                 teams: HashMap::new(),
+                chats: HashMap::new(),
+                muted: HashSet::new(),
+                reported_muted: HashMap::new(),
             }),
             changed: Condvar::new(),
         })
@@ -578,7 +590,65 @@ impl State {
                 Vec::new()
             },
             pins: self.pins(topic),
-            muted: false,
+            muted: self.muted.contains(&topic.id),
+        }
+    }
+
+    /// The router's bound chats, each `(topic, conversation_key, muted)`:
+    /// references resolve to them, and every device gets the `topic` event
+    /// of each chat whose muted flag the report changed.
+    pub(crate) fn set_chats(&mut self, chats: Vec<(String, String, bool)>) {
+        let mut reported = HashMap::new();
+        self.chats.clear();
+        for (topic, key, muted) in chats {
+            self.chats.insert(
+                muxscope_protocol::reference::conversation_hash(&key),
+                topic.clone(),
+            );
+            reported.insert(topic, muted);
+        }
+        let mut changed = Vec::new();
+        for (topic, muted) in &reported {
+            if self.reported_muted.get(topic) != Some(muted) && self.muted.contains(topic) != *muted
+            {
+                changed.push(topic.clone());
+            }
+        }
+        changed.extend(
+            self.muted
+                .iter()
+                .filter(|topic| !reported.contains_key(*topic))
+                .cloned(),
+        );
+        self.reported_muted = reported;
+        for topic in changed {
+            let muted = self.reported_muted.get(&topic) == Some(&true);
+            self.set_muted(&topic, muted);
+        }
+    }
+
+    /// Mutes or unmutes a chat at once, as the worker just confirmed; every
+    /// device gets its `topic` event.
+    pub(crate) fn set_muted(&mut self, topic: &str, muted: bool) {
+        let changed = if muted {
+            self.muted.insert(topic.to_owned())
+        } else {
+            self.muted.remove(topic)
+        };
+        if changed
+            && let Some(meta) = self.persisted.topics.get(topic).cloned()
+            && !meta.deleted
+        {
+            self.emit_topic(&meta);
+        }
+    }
+
+    /// Points each reference at the app chat of its conversation.
+    fn link_refs(&self, message: &mut wire::Message) {
+        for reference in &mut message.refs {
+            reference.topic = muxscope_protocol::reference::parse(&reference.link)
+                .and_then(|parsed| self.chats.get(&parsed.hash))
+                .cloned();
         }
     }
 
@@ -1203,6 +1273,7 @@ impl State {
 
     pub(crate) fn push_message(&mut self, mut message: wire::Message) {
         message.derive();
+        self.link_refs(&mut message);
         self.push_quiet(message.clone());
         self.emit(json!({"type": "message", "message": message}));
     }
@@ -1213,7 +1284,11 @@ impl State {
             return;
         };
         message.derive();
-        let message = message.clone();
+        let mut message = message.clone();
+        self.link_refs(&mut message);
+        if let Some(stored) = self.message_mut(topic, id) {
+            stored.refs = message.refs.clone();
+        }
         self.emit(json!({"type": "edit", "message": message}));
     }
 
@@ -1282,13 +1357,14 @@ impl State {
         })
     }
 
-    /// Unread agent messages across topics, for the app icon badge.
+    /// Unread agent messages across unmuted topics, for the app icon badge.
     pub(crate) fn unread(&self) -> usize {
         self.messages
             .iter()
             .map(|(topic, messages)| {
                 let read = match topic {
                     None => self.persisted.root_read,
+                    Some(id) if self.muted.contains(id) => return 0,
                     Some(id) => match self.topic(id) {
                         Some(topic) => topic.read,
                         None => return 0,
@@ -1400,6 +1476,13 @@ impl App {
             String::new(),
         );
         content(&message.payload)?.apply(&mut body);
+        body.anchor = message.payload["anchor"]
+            .as_str()
+            .filter(|anchor| {
+                anchor.len() == muxscope_protocol::reference::ANCHOR_LEN
+                    && anchor.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .map(str::to_owned);
         let mut delivered = Vec::new();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path
@@ -1921,6 +2004,11 @@ fn notify(state: &mut State, message: &wire::Message) {
         return;
     };
     let topic = message.topic.clone();
+    // A muted chat notifies no one, but for its agent's alerts.
+    let muted = topic.as_ref().is_some_and(|id| state.muted.contains(id));
+    if muted && message.alert.is_none() {
+        return;
+    }
     // An alert reaches every device not in the foreground, where the app
     // plays it as it arrives; anything else waits while any device looks.
     let except = if message.alert.is_some() {
@@ -1964,7 +2052,7 @@ fn notify(state: &mut State, message: &wire::Message) {
         body,
         topic,
         question,
-        badge: state.unread() + 1,
+        badge: state.unread() + usize::from(!muted),
         sound: message.alert,
         except,
     });
@@ -2376,6 +2464,33 @@ impl Transport for App {
         Ok(rendered)
     }
 
+    /// The anchor goes on the reply's first part.
+    fn render_final(&self, text: &str, anchor: &str) -> Result<Vec<Rendered>> {
+        let mut parts = self.render(text, Format::Markdown)?;
+        if let Some(first) = parts.first_mut() {
+            first.payload["anchor"] = json!(anchor);
+        }
+        Ok(parts)
+    }
+
+    fn native_references(&self) -> bool {
+        true
+    }
+
+    fn set_chats(&mut self, chats: &[crate::Chat]) {
+        let mut state = self.hub.lock();
+        let chats = chats
+            .iter()
+            .filter_map(|chat| {
+                let topic = Self::check(&state, &chat.destination).ok()??;
+                Some((topic, chat.conversation_key.clone(), chat.muted))
+            })
+            .collect();
+        state.set_chats(chats);
+        drop(state);
+        self.hub.changed.notify_all();
+    }
+
     fn render_progress(&self, text: &str) -> Result<Rendered> {
         Ok(Rendered {
             payload: json!({"text": crate::utf16_tail(text, PROGRESS_UNITS), "format": "progress"}),
@@ -2631,9 +2746,11 @@ impl Transport for App {
                 }
             } else if !entry.owner {
                 message.format = TextFormat::Markdown;
+                message.anchor = Some(muxscope_protocol::reference::reply_anchor(&entry.text));
             }
             message.history = true;
             message.derive();
+            state.link_refs(&mut message);
             // The chat already shows what it sent itself.
             let live = state.messages.get(&topic).is_some_and(|messages| {
                 messages.iter().any(|shown| {
