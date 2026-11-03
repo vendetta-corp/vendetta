@@ -3,8 +3,6 @@ import XCTest
 @testable import MuxscopeKit
 
 final class MuteTests: XCTestCase {
-    let hash = "0123456789abcdef0123456789abcdef"
-
     func state() -> ChatState {
         var state = ChatState()
         _ = state.apply(
@@ -57,19 +55,19 @@ final class MuteTests: XCTestCase {
 }
 
 final class ReferenceTests: XCTestCase {
-    let hash = "0123456789abcdef0123456789abcdef"
-    let other = "fedcba9876543210fedcba9876543210"
+    let conversation = "0123456789abcdef0123456789abcdef"
+    let otherConversation = "fedcba9876543210fedcba9876543210"
 
     func testLinksNameAChatOrOneReply() {
-        XCTAssertEqual(Reference(link: "muxscope://conversation/\(hash)"), Reference(hash: hash))
-        let reply = Reference(link: "muxscope://conversation/\(hash.uppercased())/reply/00FF00FF00FF00FF")
-        XCTAssertEqual(reply?.hash, hash)
+        XCTAssertEqual(Reference(link: "muxscope://conversation/\(conversation)"), Reference(hash: conversation))
+        let reply = Reference(link: "muxscope://conversation/\(conversation.uppercased())/reply/00FF00FF00FF00FF")
+        XCTAssertEqual(reply?.hash, conversation)
         XCTAssertEqual(reply?.anchor, "00ff00ff00ff00ff")
-        XCTAssertEqual(reply?.link, "muxscope://conversation/\(hash)/reply/00ff00ff00ff00ff")
+        XCTAssertEqual(reply?.link, "muxscope://conversation/\(conversation)/reply/00ff00ff00ff00ff")
         for bad in [
-            "muxscope://conversation/abc", "muxscope://topic/\(hash)", "https://conversation/\(hash)",
-            "muxscope://conversation/\(hash)/reply", "muxscope://conversation/\(hash)/reply/xyz",
-            "muxscope://conversation/\(hash)/answer/00ff", "muxscope://conversation/\(hash)/reply/00ff/more",
+            "muxscope://conversation/abc", "muxscope://topic/\(conversation)", "https://conversation/\(conversation)",
+            "muxscope://conversation/\(conversation)/reply", "muxscope://conversation/\(conversation)/reply/xyz",
+            "muxscope://conversation/\(conversation)/answer/00ff", "muxscope://conversation/\(conversation)/reply/00ff/more",
         ] {
             XCTAssertNil(Reference(link: bad), bad)
         }
@@ -79,15 +77,15 @@ final class ReferenceTests: XCTestCase {
         let message = Message(
             json: wire([
                 "id": "1", "topic": "t", "from": "agent", "format": "markdown",
-                "text": .string("[Done](muxscope://conversation/\(hash))"),
+                "text": .string("[Done](muxscope://conversation/\(conversation))"),
                 "anchor": "00ff00ff00ff00ff",
-                "refs": [["link": .string("muxscope://conversation/\(hash)"), "topic": "t2"]],
+                "refs": [["link": .string("muxscope://conversation/\(conversation)"), "topic": "t2"]],
             ]))
         XCTAssertEqual(message?.anchor, "00ff00ff00ff00ff")
         // Lists preview a link by its label.
         XCTAssertEqual(message?.preview, "Done")
         XCTAssertEqual(SearchHit(topic: "t", message: message!).snippet(""), "Done")
-        XCTAssertEqual(message?.refs, [WireRef(link: "muxscope://conversation/\(hash)", topic: "t2", anchor: nil)])
+        XCTAssertEqual(message?.refs, [WireRef(link: "muxscope://conversation/\(conversation)", topic: "t2", anchor: nil)])
     }
 
     func testAReferenceOpensTheChatItsLinksNameAndTheNewestReplyWithItsAnchor() {
@@ -102,21 +100,21 @@ final class ReferenceTests: XCTestCase {
                     wire(["id": "3", "topic": "a", "from": "agent", "ts": 3, "format": "markdown", "text": "other", "anchor": "bb"]),
                     wire([
                         "id": "4", "topic": "lead", "from": "agent", "ts": 4, "text": "see",
-                        "refs": [["link": .string("muxscope://conversation/\(hash)/reply/aa"), "topic": "a", "anchor": "aa"]],
+                        "refs": [["link": .string("muxscope://conversation/\(conversation)/reply/aa"), "topic": "a", "anchor": "aa"]],
                     ]),
                 ],
                 "root_read": "0", "queues": [],
             ])
-        let reference = Reference(link: "muxscope://conversation/\(hash)/reply/AA")!
+        let reference = Reference(link: "muxscope://conversation/\(conversation)/reply/AA")!
         // The tapped message's own refs first, then any other message's.
         XCTAssertEqual(state.topic(for: reference), "a")
         XCTAssertEqual(
-            state.topic(for: reference, linkedFrom: [WireRef(link: "muxscope://conversation/\(hash)", topic: "b", anchor: nil)]),
+            state.topic(for: reference, linkedFrom: [WireRef(link: "muxscope://conversation/\(conversation)", topic: "b", anchor: nil)]),
             "b")
         // A ref naming a chat the app lacks, or another conversation, names none.
-        XCTAssertNil(state.topic(for: Reference(hash: other)!))
+        XCTAssertNil(state.topic(for: Reference(hash: otherConversation)!))
         XCTAssertEqual(
-            state.topic(for: reference, linkedFrom: [WireRef(link: "muxscope://conversation/\(hash)", topic: "gone", anchor: nil)]),
+            state.topic(for: reference, linkedFrom: [WireRef(link: "muxscope://conversation/\(conversation)", topic: "gone", anchor: nil)]),
             "a")
         XCTAssertEqual(state.reply(anchored: "AA", in: "a")?.id, "2", "the newest of several")
         XCTAssertEqual(state.reply(anchored: "bb", in: "a")?.id, "3")
