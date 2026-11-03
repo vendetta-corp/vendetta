@@ -634,10 +634,21 @@ final class AppModel {
     /// Keeps the app running in the background until a send is answered, as
     /// long as the system allows.
     private func holdAwake(_ clientId: String) {
-        let task = UIApplication.shared.beginBackgroundTask(withName: "Send") { [weak self] in
-            MainActor.assumeIsolated { self?.letSleep(clientId) }
+        // The task ends itself when its time is up, even with the model gone.
+        let held = HeldTask()
+        held.id = UIApplication.shared.beginBackgroundTask(withName: "Send") { [weak self] in
+            MainActor.assumeIsolated {
+                self?.sendsOut[clientId] = nil
+                if held.id != .invalid { UIApplication.shared.endBackgroundTask(held.id) }
+                held.id = .invalid
+            }
         }
-        if task != .invalid { sendsOut[clientId] = task }
+        if held.id != .invalid { sendsOut[clientId] = held.id }
+    }
+
+    /// A background task's identifier, for its own expiration handler.
+    private final class HeldTask: @unchecked Sendable {
+        var id = UIBackgroundTaskIdentifier.invalid
     }
 
     private func letSleep(_ clientId: String) {
