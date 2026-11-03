@@ -97,7 +97,7 @@ pub(crate) fn build(
             json!({"id":entry["id"],"title":title,"provider":entry["provider"],
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
                 "pane":"","pid":entry["pid"],"process_key":entry["process_key"],
-                "conversation_key":entry["conversation_key"]})
+                "conversation_key":entry["conversation_key"],"muted":entry["muted"] == true})
         })
         .collect();
     ended.sort_by_key(|entry| std::cmp::Reverse(entry["updated_ms"].as_i64().unwrap_or_default()));
@@ -146,7 +146,8 @@ pub(crate) fn agent(entry: &Value) -> Value {
     json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
         "project":entry["project"],"state":state,"detail":detail,
         "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
-        "process_key":entry["process_key"],"conversation_key":entry["conversation_key"]})
+        "process_key":entry["process_key"],"conversation_key":entry["conversation_key"],
+        "muted":entry["muted"] == true})
 }
 
 /// Each project with live agents and how many need the owner, run, or are

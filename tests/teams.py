@@ -2,8 +2,10 @@
 """Teams through an owned worker on an owned tmux server: a manager launched
 with members and a request, briefed once it takes input; agents assigned to
 and released from a team, with the manager told; refusals; the `teams` event;
-`muxscope agent team|assign|release|adopt`; and an agent a manager creates
-joining its team. Every agent is a harmless fixture that logs its input."""
+`muxscope agent team|assign|release|adopt`; an agent a manager creates
+joining its team, muted; and muting: who may mute whom, refusals, `muted` on
+every listing, and the change events. Every agent is a harmless fixture that
+logs its input."""
 import json
 import os
 from pathlib import Path
@@ -154,8 +156,9 @@ def main():
                  if pid in {p for _, p in fixtures.values()} and agent['session_id']}),
                 'The fixture agents were not listed')
             key = {name: listed[pid]['conversation_key'] for name, (_, pid) in fixtures.items()}
-            assert all(not agent['manager'] and agent['managed_by'] is None for agent in listed.values())
-            print('PASS agents list with no team')
+            assert all(not agent['manager'] and agent['managed_by'] is None
+                       and agent['muted'] is False for agent in listed.values())
+            print('PASS agents list with no team, unmuted')
 
             watcher = owned_worker.Control(env, 'teams-test-events')
             watcher.call('subscribe', {'topics': ['teams']})
@@ -254,20 +257,22 @@ def main():
                                if agent['conversation_key'] == lead)
             before = typed(receipt['pane'])
 
-            def run_as_manager(*arguments):
+            def run_as_manager(*arguments, code=0):
                 (temp / f'run-{manager_pid}').write_text(json.dumps([str(BINARY), 'agent', *arguments]))
                 ran = wait_for(lambda: (temp / f'ran-{manager_pid}').exists()
                                and json.loads((temp / f'ran-{manager_pid}').read_text()),
                                f'The manager did not run {arguments}', timeout=60)
                 (temp / f'ran-{manager_pid}').unlink()
-                assert ran['code'] == 0, ran
-                return json.loads(ran['stdout'])
+                assert ran['code'] == code, ran
+                return json.loads(ran['stdout']) if code == 0 else ran
 
             created = run_as_manager('create', '--provider', 'omp', '--project', 'work',
                                      '--cwd', str(workdir))
+            assert created['muted'] is True, created
             joined = wait_for(lambda: next((agent for agent in agents().values()
                                             if agent['pane'] == created['pane'] and agent['session_id']), None),
                               'The created agent was not listed')
+            assert joined['muted'] is True, joined
             wait_for(lambda: rpc.call('teams')['teams'] == [
                 {'manager': lead, 'members': [key['a'], joined['conversation_key']]}],
                 lambda: f'The created agent did not join: {rpc.call("teams")}')
@@ -276,8 +281,41 @@ def main():
             own = run_as_manager('team')
             assert own['manager']['conversation_key'] == lead
             assert typed(receipt['pane']) == before, 'A manager was told of its own change'
-            print('PASS an agent its manager creates joins the team, and a manager adopting '
-                  'is not told of it')
+            print('PASS an agent its manager creates joins the team muted, and a manager '
+                  'adopting is not told of it')
+
+            # Muting: the manager mutes its own members only; anyone else, any agent.
+            new = joined['conversation_key']
+            changes = owned_worker.Control(env, 'teams-test-mutes')
+            changes.call('subscribe', {'topics': ['agents', 'history']})
+            changed = Events(changes)
+            changed.drain()
+            assert run_as_manager('mute', key['c']) == {'agents': [key['c']], 'muted': True}
+            changed.expect('agents')
+            changed.expect('history')
+            refused = run_as_manager('mute', key['d'], code=1)
+            assert 'only members of its own team' in refused['stderr'], refused
+            assert run_as_manager('unmute', new) == {'agents': [new], 'muted': False}
+            process_key = listed[fixtures['d'][1]]['process_key']
+            assert rpc.call('mute_agents', {'agents': [process_key], 'muted': True}) == {
+                'agents': [key['d']], 'muted': True}
+            assert 'Unknown agent' in rpc.call('mute_agents', {
+                'agents': [key['a'], 'muxscope:conversation:v1/3:omp/7:unknown'], 'muted': True},
+                error=True)
+            muted = {agent['conversation_key']: agent['muted'] for agent in agents().values()}
+            assert muted == {lead: False, key['a']: False, key['b']: False, key['c']: True,
+                             key['d']: True, new: False}, muted
+            history = {entry['conversation_key']: entry['muted']
+                       for entry in rpc.call('list_history', {'limit': 50})['entries']}
+            assert history[key['c']] is True and history[key['a']] is False, history
+            team = json.loads(cli('team', lead).stdout)
+            assert {member['conversation_key']: member['muted'] for member in team['members']} == {
+                key['a']: False, new: False, key['c']: True}, team
+            assert json.loads(cli('unmute', key['c'], key['d']).stdout) == {
+                'agents': [key['c'], key['d']], 'muted': False}
+            assert not any(agent['muted'] for agent in agents().values())
+            print('PASS a manager mutes only its members, others any agent; unknown keys '
+                  'refuse; every listing carries muted, and a change is an agents event')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)

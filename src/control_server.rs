@@ -934,6 +934,7 @@ struct Observed {
     statuses: Option<u64>,
     names: Option<u64>,
     teams: Option<u64>,
+    mutes: Option<u64>,
     scanned: Option<Instant>,
 }
 
@@ -1050,7 +1051,14 @@ fn scan(
     if teams {
         events.push(Event::Teams);
     }
-    if statuses || names || teams || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN) {
+    // So does muting.
+    let mutes = changed(&mut observed.mutes, fingerprint(&crate::mutes::stamp()));
+    if statuses
+        || names
+        || teams
+        || mutes
+        || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN)
+    {
         observed.scanned = Some(Instant::now());
         scan_agents(control, host, observed, &mut events);
     }
@@ -1077,6 +1085,7 @@ fn scan(
         directory_stamp(&crate::history::directory()),
     ) || names
         || teams
+        || mutes
     {
         events.push(Event::History);
     }
