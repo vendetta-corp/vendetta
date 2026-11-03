@@ -5251,9 +5251,28 @@ impl Router {
         }
         self.offer_initial_sessions(agents)?;
         let count = self.state.topics.len();
-        for step in 0..count.min(TOPICS_PER_TICK) {
+        // Chats whose agents wrote to their transcripts come first, so a reply
+        // reaches the owner at the next tick, not after a round of every chat,
+        // and never after the alert about it.
+        let fresh: Vec<usize> = (0..count)
+            .map(|step| (self.next_topic + step) % count)
+            .filter(|&index| {
+                let topic = &self.state.topics[index];
+                !topic.deleted
+                    && !topic.superseded
+                    && agents.iter().any(|agent| {
+                        agent.conversation_key == topic.conversation_key
+                            && self.read_due(&agent.process_key)
+                    })
+            })
+            .take(TOPICS_PER_TICK)
+            .collect();
+        let rotation: Vec<usize> = (0..count.min(TOPICS_PER_TICK))
+            .map(|step| (self.next_topic + step) % count)
+            .filter(|index| !fresh.contains(index))
+            .collect();
+        for index in fresh.into_iter().chain(rotation) {
             self.active()?;
-            let index = (self.next_topic + step) % count;
             if self.state.topics[index].pending.is_some()
                 || self.state.topics[index].superseded
                 || self.state.topics[index].deleted
@@ -19762,6 +19781,42 @@ mod tests {
             .iter()
             .map(|(name, _)| name.clone())
             .collect()
+    }
+
+    #[test]
+    fn a_reply_reaches_its_chat_at_the_next_tick_however_many_chats_there_are() {
+        let (_directory, harness, mut router) = fixture("idle");
+        {
+            let mut harness = harness.lock();
+            for n in 0..30 {
+                let mut extra = agent("idle");
+                extra["id"] = json!(format!("live-{n}"));
+                extra["conversation_key"] = json!(format!("conversation-{n}"));
+                extra["process_key"] = json!(format!("process-{n}"));
+                extra["session_id"] = json!(format!("session-{n}"));
+                extra["pane"] = json!(format!("%{}", n + 10));
+                harness.agents.push(extra);
+            }
+        }
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        for _ in 0..20 {
+            router.tick().unwrap();
+        }
+        let count = router.state.topics.len();
+        assert!(count > 2 * TOPICS_PER_TICK, "{count} chats");
+        // The chat the rotation reaches last.
+        let far = (router.next_topic + count - 1) % count;
+        let process = router.state.topics[far].process_key.clone();
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("reply", "hello")], false),
+        );
+        inbox.push(muxscope_protocol::Event::Transcript {
+            process_key: process,
+        });
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["hello"]);
     }
 
     #[test]
