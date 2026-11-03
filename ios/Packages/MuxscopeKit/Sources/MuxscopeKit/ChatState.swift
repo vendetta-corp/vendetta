@@ -515,7 +515,7 @@ public struct ChatState: Codable, Equatable, Sendable {
                 if let index = position(message.id) {
                     let previous = list[index]
                     if message.from == .owner {
-                        message.delivery = Self.later(previous.delivery, message.delivery)
+                        message.delivery = Self.delivery(previous, message)
                     }
                     if Self.sortKey(previous) != Self.sortKey(message) { sorted = false }
                     list[index] = message
@@ -524,7 +524,7 @@ public struct ChatState: Codable, Equatable, Sendable {
                 if message.from == .owner, let client = message.clientId,
                     let index = list.firstIndex(where: { $0.clientId == client && $0.from == .owner })
                 {
-                    message.delivery = Self.later(list[index].delivery, message.delivery)
+                    message.delivery = Self.delivery(list[index], message)
                     list.remove(at: index)
                     positions = nil
                 }
@@ -551,6 +551,36 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     static func later(_ left: Delivery?, _ right: Delivery?) -> Delivery? {
         rank(left) >= rank(right) ? left : right
+    }
+
+    /// An owner message's delivery as a new copy of it arrives. The server's
+    /// own copy means the server has it, whatever this device last feared.
+    static func delivery(_ previous: Message, _ incoming: Message) -> Delivery? {
+        if previous.delivery == .failed, !incoming.id.hasPrefix("local-") { return incoming.delivery }
+        return later(previous.delivery, incoming.delivery)
+    }
+
+    /// What a send says when nothing confirmed it: the connection that carried
+    /// it dropped, or the app ended, before Muxscope said whether it took it.
+    public static let unconfirmed = "Not confirmed"
+
+    /// Sends still waiting to hear whether Muxscope took them become failed,
+    /// for the owner to send again or discard: the connection that carried
+    /// them is gone, so no answer will come. Nothing is resent. A copy from
+    /// the server, as a reconnect brings one it had, clears the failure.
+    /// Returns their client IDs.
+    @discardableResult
+    public mutating func failUnconfirmed() -> [String] {
+        var failed: [String] = []
+        for key in Array(messages.keys) {
+            guard messages[key]?.contains(where: { $0.from == .owner && $0.delivery == .sending }) == true else { continue }
+            for index in messages[key]!.indices where messages[key]![index].from == .owner && messages[key]![index].delivery == .sending {
+                messages[key]![index].delivery = .failed
+                messages[key]![index].error = Self.unconfirmed
+                if let client = messages[key]![index].clientId { failed.append(client) }
+            }
+        }
+        return failed
     }
 
     /// A local placeholder for a message being sent; `page` is the title of
@@ -588,7 +618,13 @@ public struct ChatState: Codable, Equatable, Sendable {
             else { continue }
             if list.contains(where: { $0.id == id && $0.clientId != clientId }) { return }
             if list[index].id.hasPrefix("local-") { list[index].id = id }
-            list[index].delivery = Self.later(list[index].delivery, .queued)
+            // Muxscope took it, whatever this device last feared.
+            if list[index].delivery == .failed {
+                list[index].delivery = .queued
+                list[index].error = nil
+            } else {
+                list[index].delivery = Self.later(list[index].delivery, .queued)
+            }
             list.sort { Self.sortKey($0) < Self.sortKey($1) }
             messages[key] = list
             return

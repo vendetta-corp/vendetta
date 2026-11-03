@@ -168,22 +168,37 @@ final class StatePersistence: @unchecked Sendable {
     }
 }
 
-/// Downloaded and uploaded attachments by blob ID.
+/// Downloaded and uploaded attachments by blob ID. What the owner is sending
+/// is kept apart, outside the system's caches, until Muxscope has it or the
+/// owner discards it: the cache can be cleared, and an unsent voice note
+/// exists nowhere else.
 final class BlobCache: @unchecked Sendable {
     let directory: URL
+    /// Where kept blobs live; without one they share `directory`.
+    let kept: URL?
     private let lock = NSLock()
-    /// Each stored blob's file by ID, read from the directory once: views ask
-    /// on every redraw.
+    /// Each stored blob's file by ID, read from the directories once: views
+    /// ask on every redraw.
     private var index: [String: URL]?
 
-    init(directory: URL) {
+    init(directory: URL, kept: URL? = nil) {
         self.directory = directory
+        self.kept = kept
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if var kept {
+            try? FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? kept.setResourceValues(values)
+        }
     }
 
     static func standard() -> BlobCache {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return BlobCache(directory: base.appendingPathComponent("blobs", isDirectory: true))
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return BlobCache(
+            directory: caches.appendingPathComponent("blobs", isDirectory: true),
+            kept: support.appendingPathComponent("outgoing", isDirectory: true))
     }
 
     private func safe(_ id: String) -> String {
@@ -194,9 +209,12 @@ final class BlobCache: @unchecked Sendable {
     private func indexed() -> [String: URL] {
         if let index { return index }
         var found: [String: URL] = [:]
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
-            guard let dot = name.lastIndex(of: "."), dot > name.startIndex else { continue }
-            found[String(name[..<dot])] = directory.appendingPathComponent(name)
+        // Kept blobs last, so they win.
+        for folder in [directory] + (kept.map { [$0] } ?? []) {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                guard let dot = name.lastIndex(of: "."), dot > name.startIndex else { continue }
+                found[String(name[..<dot])] = folder.appendingPathComponent(name)
+            }
         }
         index = found
         return found
@@ -217,10 +235,11 @@ final class BlobCache: @unchecked Sendable {
 
     func has(_ id: String) -> Bool { url(id) != nil }
 
+    /// Stores a blob; `keep` holds it outside the caches until `release`.
     @discardableResult
-    func store(id: String, data: Data, mime: String) -> URL {
+    func store(id: String, data: Data, mime: String, keep: Bool = false) -> URL {
         let ext = UTType(mimeType: mime)?.preferredFilenameExtension ?? "bin"
-        let url = directory.appendingPathComponent("\(safe(id)).\(ext)")
+        let url = (keep ? kept ?? directory : directory).appendingPathComponent("\(safe(id)).\(ext)")
         lock.withLock {
             guard (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
             else { return }
@@ -230,10 +249,22 @@ final class BlobCache: @unchecked Sendable {
         return url
     }
 
+    /// Forgets a blob, as one kept until Muxscope had it.
+    func release(_ id: String) {
+        lock.withLock {
+            let key = safe(id)
+            guard let url = indexed()[key] else { return }
+            try? FileManager.default.removeItem(at: url)
+            index?[key] = nil
+        }
+    }
+
     func clear() {
         lock.withLock {
-            try? FileManager.default.removeItem(at: directory)
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            for folder in [directory] + (kept.map { [$0] } ?? []) {
+                try? FileManager.default.removeItem(at: folder)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
             index = [:]
         }
     }

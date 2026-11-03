@@ -23,7 +23,7 @@ struct UITestScenario {
         return AppModel(
             factory: MockServer(), keychain: MemoryCredentialStore(credentials),
             persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
-            blobs: BlobCache(directory: base.appendingPathComponent("blobs")))
+            blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
     }
 }
 
