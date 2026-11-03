@@ -188,7 +188,7 @@ fn app_questions_use_native_buttons_and_answer_exactly() {
 }
 
 #[test]
-fn app_approvals_surface_without_any_approval_control() {
+fn app_approvals_the_owner_cannot_answer_surface_without_buttons() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
     hub.lock().push = Some(sender);
@@ -208,6 +208,33 @@ fn app_approvals_surface_without_any_approval_control() {
             .iter()
             .any(|(name, _)| name.contains("approve"))
     );
+}
+
+#[test]
+fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["state"] = json!("approval");
+        harness.approval = Some(json!({"id": "a".repeat(32), "tool": "Bash",
+            "input": {"command": "rm -f /tmp/scratch/archive.zip"}, "reason": null}));
+    }
+    router.tick().unwrap();
+    let messages = app_messages(&hub);
+    let menu = messages
+        .iter()
+        .find(|message| message.get("buttons").is_some())
+        .expect("an approval menu");
+    assert!(menu["text"].as_str().unwrap().contains("Bash: rm -f /tmp/scratch/archive.zip"));
+    let buttons = &menu["buttons"][0];
+    assert_eq!(buttons[0]["text"], "Allow");
+    assert!(buttons[0].get("role").is_none());
+    assert_eq!(buttons[1]["text"], "Deny");
+    assert_eq!(buttons[1]["role"], "cancel");
+    assert!(!messages.iter().any(|message| message["text"]
+        .as_str()
+        .is_some_and(|text| text.contains("approve only in its provider terminal"))));
 }
 
 #[test]

@@ -13,6 +13,16 @@ const MAX_SHOWN = 4;
 const WORKING = new Set(['pending', 'running', 'waiting']);
 const RESERVED = new Set(['tool', 'tool_use_id', 'agentId', 'consent', 'requestMeta']);
 const INTERRUPTED = 'The owner interrupted this turn from Muxscope.';
+// The owner's answer to a permission dialog from Muxscope. An approved call
+// ends unrun, so it never runs beside the dialog's own; the same call, made
+// again, runs once.
+const APPROVED = 'The owner approved this call from Muxscope, but it has not run yet. Make exactly the same call again, unchanged, to run it.';
+const DECLINED = 'The owner declined this call from Muxscope.';
+// How long an approved call waits to be made again.
+const APPROVAL_MS = 120000;
+// Tools whose dialog only a person in the terminal settles: a hook's allow
+// does not dismiss it.
+const PERSON_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode', 'EnterPlanMode']);
 const steering = text => `The user sent a new message while you were working:\n${text}`;
 const MAX_COMMANDS = 512;
 const MAX_COMMAND_BYTES = 200000;
@@ -85,6 +95,8 @@ export class NativeBridge {
     this.state = 'unknown';
     this.tools = new Map();
     this.asks = new Map();
+    // A call the owner approved from Muxscope, awaiting being made again.
+    this.approved = null;
     // Subagents Claude lists as working, and their calls in flight.
     this.working = new Set();
     this.calls = new Map();
@@ -144,6 +156,7 @@ export class NativeBridge {
     for (const entry of this.tools.values()) entry.race?.claim('stale');
     this.tools.clear();
     this.asks.clear();
+    this.approved = null;
     this.working.clear();
     this.calls.clear();
     this.lastCall = null;
@@ -184,7 +197,35 @@ export class NativeBridge {
     if (typeof e.tool_use_id !== 'string' || result?.decision !== 'ask' || e.approver !== 'person' ||
         e.tool === 'AskUserQuestion') return;
     if (this.asks.size >= MAX_ASKS) this.asks.delete(this.asks.keys().next().value);
-    this.asks.set(e.tool_use_id, { agent: e.agentId ?? null, tool: e.tool, input: JSON.stringify(e.input ?? null), shown: false });
+    // Only the main loop's own call can be answered from Muxscope: a
+    // subagent's runs in its own loop, maybe its own folder, and a tool that
+    // needs the person, or a ceiling, stays the terminal's.
+    const remote = e.agentId === undefined && !PERSON_TOOLS.has(e.tool) && e.ceiling === undefined &&
+      e.input !== null && typeof e.input === 'object';
+    this.asks.set(e.tool_use_id, {
+      agent: e.agentId ?? null, tool: e.tool, input: JSON.stringify(e.input ?? null), shown: false,
+      remote, id: remote ? crypto.randomUUID().replaceAll('-', '') : null,
+      shownInput: remote ? shownInput(e.input) : null, reason: clip(result.reason ?? '', 300) || null,
+    });
+  }
+  // The one permission dialog the owner can answer from Muxscope: the main
+  // loop's, open now, alone.
+  approval() {
+    const open = [...this.asks].filter(([, ask]) => ask.shown);
+    if (open.length !== 1) return null;
+    const [toolUseId, ask] = open[0];
+    if (!ask.remote || !this.tools.get(toolUseId)?.interrupt) return null;
+    return { id: ask.id, tool: ask.tool, input: ask.shownInput, reason: ask.reason };
+  }
+  // A call the owner approved from Muxscope, made again unchanged and soon,
+  // is allowed once, where Claude would have asked; never past a deny.
+  takeApproval(e, now) {
+    const approved = this.approved;
+    if (!approved || e.agentId !== undefined || approved.session !== this.session) return false;
+    if (!(now <= approved.until)) { this.approved = null; return false; }
+    if (approved.tool !== e.tool || approved.input !== JSON.stringify(e.input ?? null)) return false;
+    this.approved = null;
+    return true;
   }
   // The dialog follows the ask just made, told apart by its input where it
   // can be; a settings hook's decision opens none.
@@ -297,9 +338,11 @@ export class NativeBridge {
   }
   snapshot() {
     const question = this.question();
+    const approval = this.suspended ? null : this.approval();
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state: this.shownState(),
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
-      tools: this.suspended ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped };
+      tools: this.suspended ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped,
+      ...(approval ? { approval } : {}) };
   }
   async post(api, socket, path, body) {
     const response = await api.http.fetch(`http://localhost/${path}`, {
@@ -410,6 +453,7 @@ export class NativeBridge {
     if (!/^[a-f0-9]{32}$/.test(command.id ?? '')) return;
     if (this.pending || command.session_id !== this.session || this.suspended || socket !== this.socket) return this.settle(api, command, 'rejected', socket);
     if (command.op === 'interrupt') return this.interrupt(api, command, socket);
+    if (command.op === 'approve') return this.approve(api, command, socket);
     if (command.op === 'answer') {
       const wire = this.question();
       const entry = [...this.tools.values()].find(t => t.wire === wire && wire !== null);
@@ -497,6 +541,30 @@ export class NativeBridge {
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
     void this.publish(api);
+  }
+  // The owner's answer to the open permission dialog from Muxscope: the call
+  // ends, which closes the dialog. Declined, it is refused; approved, it ends
+  // unrun and the same call, made again soon, runs once. Settled when the
+  // call has ended.
+  async approve(api, command, socket) {
+    const approval = this.approval();
+    const toolUseId = [...this.asks].find(([, ask]) => ask.shown && ask.id === approval?.id)?.[0];
+    const entry = toolUseId && this.tools.get(toolUseId);
+    if (!approval || approval.id !== command.approval_id || typeof command.allow !== 'boolean' ||
+        !entry?.interrupt || entry.approval) return this.settle(api, command, 'rejected', socket);
+    if (command.allow) {
+      let now;
+      try { now = Math.floor(await api.clock.now()); } catch { return this.settle(api, command, 'rejected', socket); }
+      // The guards above, again after the wait.
+      if (this.approval()?.id !== command.approval_id || this.tools.get(toolUseId) !== entry || entry.approval) {
+        return this.settle(api, command, 'rejected', socket);
+      }
+      const ask = this.asks.get(toolUseId);
+      this.approved = { session: this.session, tool: ask.tool, input: ask.input, until: now + APPROVAL_MS };
+    }
+    this.pending = command;
+    entry.approval = { command, socket };
+    entry.interrupt({ deny: command.allow ? APPROVED : DECLINED });
   }
   // A step of the turn being interrupted ends it without a model request.
   interruptsStep(e) {
@@ -685,6 +753,12 @@ export class NativeBridge {
       const { command, result: expected, socket } = entry.remote;
       if (this.pending === command) this.pending = null;
       await this.settle(api, command, !failed && sameNativeAnswer(result, expected) ? 'accepted' : 'uncertain', socket);
+    }
+    // The dialog closed as the call ended with the owner's answer.
+    if (entry?.approval) {
+      const { command, socket } = entry.approval;
+      if (this.pending === command) this.pending = null;
+      await this.settle(api, command, failed ? 'uncertain' : 'accepted', socket);
     }
     await this.finishCancellation(api);
     void this.publish(api);

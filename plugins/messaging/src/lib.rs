@@ -519,6 +519,11 @@ pub(crate) trait Transport: Send {
     fn question_cards(&self) -> bool {
         false
     }
+    /// Whether the owner may answer a provider's permission dialog here, with
+    /// buttons bound to it: the app's devices, never a chat service.
+    fn approval_buttons(&self) -> bool {
+        false
+    }
     /// Whether a message this transport sent still shows, where it can tell:
     /// `Some(false)` for one it no longer holds, as the app's chats after a
     /// restart; `None` when it cannot know, as a chat service's.

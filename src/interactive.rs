@@ -129,6 +129,8 @@ struct Response {
     stopped: bool,
     #[serde(default)]
     config: Option<std::path::PathBuf>,
+    #[serde(default)]
+    approval: Option<crate::claude_bridge::Approval>,
 }
 
 fn deserialize_todos<'de, D: serde::Deserializer<'de>>(
@@ -171,6 +173,10 @@ enum Operation<'a> {
         text: &'a str,
     },
     Interrupt,
+    Approve {
+        approval_id: &'a str,
+        allow: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -376,6 +382,47 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native image target is unavailable"))?
         .send_image(images, text)
+}
+
+/// The main loop's permission dialog a Claude agent has open now, which the
+/// owner can answer from Muxscope; `None` when there is none to answer.
+pub(crate) fn read_approval(
+    agent: &Agent,
+    start: &str,
+) -> Result<Option<crate::claude_bridge::Approval>> {
+    if agent.provider != Provider::Claude {
+        return Ok(None);
+    }
+    let client = Client::new(agent, start, directory()?)?;
+    let Some(response) = client.exchange(Operation::Inspect)? else {
+        return Ok(None);
+    };
+    if let Some(approval) = &response.approval {
+        approval.validate()?;
+    }
+    Ok(response.approval)
+}
+
+/// The owner's answer to that dialog, once: the Mod ends the call it asks
+/// about, refused, or, approved, unrun for the agent to make again. Accepted
+/// only once the call has ended.
+pub(crate) fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Result<()> {
+    let client = directory()
+        .and_then(|directory| Client::new(agent, start, directory))
+        .map_err(|_| rejection("Native approval target is unavailable"))?;
+    let current = read_approval(agent, start)
+        .ok()
+        .flatten()
+        .filter(|approval| approval.id == approval_id);
+    current.ok_or_else(|| rejection("That permission dialog is no longer open"))?;
+    let response = client
+        .exchange(Operation::Approve { approval_id, allow })?
+        .context("Native approval outcome is unknown")?;
+    ensure!(
+        response.submitted == Some(true),
+        "Native approval was not acknowledged"
+    );
+    Ok(())
 }
 
 /// Ends the agent's running turn through its native bridge, as Escape does.

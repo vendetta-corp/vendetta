@@ -169,8 +169,14 @@ accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
 A reply to a question prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
-quoted context. A `reply_to` the server no longer holds fails the send. The app
-never approves provider dialogs: approvals appear only as topic state and a notice.
+quoted context. A `reply_to` the server no longer holds fails the send.
+
+A Claude Code session's main-loop permission dialog comes as a message naming the
+call, `Approval needed`, with `Allow` and `Deny` buttons bound to that dialog of that
+process; a press answers it once (`answer_agent_approval`), its buttons go, and a
+notice says what was done. Approved, the call ends unrun and the agent makes it again,
+which runs once; declined, it is refused. The buttons go when the dialog closes in the
+terminal or changes. Other dialogs appear only as topic state and a notice.
 
 ### Tasks
 

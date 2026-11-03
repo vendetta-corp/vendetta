@@ -48,8 +48,9 @@ attaches it to the chat:
   `AskUserQuestion`, OMP's `ask`, or OpenCode's question tool. The owner gets
   the options as buttons and can type their own answer. Codex has no such tool,
   so ask in your reply.
-- Tool permission and approval prompts can only be answered at this terminal.
-  The owner sees that you are waiting but cannot approve from their phone.
+- The owner answers tool permission prompts at this terminal or, for Claude Code's
+  own (not a subagent's), from the app. If one you asked for comes back saying the
+  owner approved it from Muxscope, make exactly the same call again.
 
 ## Messages you receive
 

@@ -67,6 +67,54 @@ struct Snapshot {
     /// there since: Claude drops the Mod's prompts.
     #[serde(default)]
     stopped: bool,
+    /// The main loop's permission dialog open now, which the owner can answer
+    /// from Muxscope.
+    #[serde(default)]
+    approval: Option<Approval>,
+}
+/// A permission dialog as the Mod describes it: which call asks, the first
+/// line of each string field of its input, and why Claude asks.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Approval {
+    pub(crate) id: String,
+    pub(crate) tool: String,
+    pub(crate) input: std::collections::BTreeMap<String, String>,
+    pub(crate) reason: Option<String>,
+}
+impl Approval {
+    pub(crate) fn validate(&self) -> Result<()> {
+        let line = |text: &str, chars: usize| {
+            text.chars().count() <= chars && !text.chars().any(|c| c.is_control())
+        };
+        ensure!(
+            self.id.len() == 32
+                && self
+                    .id
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "Invalid approval id"
+        );
+        ensure!(
+            !self.tool.is_empty() && line(&self.tool, 128),
+            "Invalid approval tool"
+        );
+        ensure!(
+            self.input.len() <= 16
+                && self
+                    .input
+                    .iter()
+                    .all(|(key, value)| !key.is_empty() && line(key, 64) && line(value, 200)),
+            "Invalid approval input"
+        );
+        ensure!(
+            self.reason
+                .as_deref()
+                .is_none_or(|reason| line(reason, 300)),
+            "Invalid approval reason"
+        );
+        Ok(())
+    }
 }
 /// The account's rate-limit windows as Claude's last response reported them,
 /// when the Mod read them as the newest, and what the session has cost so far.
@@ -185,6 +233,10 @@ enum Operation {
         cancel: bool,
     },
     Interrupt,
+    Approve {
+        approval_id: String,
+        allow: bool,
+    },
 }
 struct Pending {
     id: String,
@@ -924,6 +976,10 @@ impl Host {
                 if let Some(question) = &snapshot.question {
                     question.validate()?;
                 }
+                if let Some(approval) = &snapshot.approval {
+                    ensure!(snapshot.state == State::Approval, "An approval outside one");
+                    approval.validate()?;
+                }
                 if let Some(todos) = &snapshot.todos {
                     ensure!(snapshot.todos_supported, "Unsupported todos");
                     todos.validate()?;
@@ -1078,6 +1134,11 @@ impl Host {
                 };
                 response["stopped"] =
                     json!(self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.stopped));
+                response["approval"] = if self.fresh() {
+                    json!(self.snapshot.as_ref().and_then(|s| s.approval.as_ref()))
+                } else {
+                    Value::Null
+                };
                 Ok(None)
             }
             Operation::Todos => {
@@ -1175,6 +1236,22 @@ impl Host {
                     "Interrupt unavailable"
                 );
                 Ok(Some(json!({"op":"interrupt"})))
+            }
+            Operation::Approve { approval_id, allow } => {
+                // The Mod repeats these guards against its own open dialog.
+                ensure!(
+                    self.fresh() && self.pending.is_none(),
+                    "Approval unavailable"
+                );
+                let approval = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.approval.as_ref())
+                    .context("No permission dialog to answer")?;
+                ensure!(approval.id == approval_id, "Stale approval");
+                Ok(Some(
+                    json!({"op":"approve","approval_id":approval_id,"allow":allow}),
+                ))
             }
         }
     }
@@ -1489,6 +1566,7 @@ mod tests {
                 shown: Vec::new(),
                 usage: None,
                 stopped: false,
+                approval: None,
             }),
             healthy: Some(Instant::now()),
             pending: None,
@@ -1621,6 +1699,66 @@ mod tests {
         host.snapshot.as_mut().unwrap().state = State::Running;
         host.healthy = None;
         assert!(interrupt(&host).is_err(), "stale");
+    }
+    #[test]
+    fn the_owner_answers_only_the_open_dialog_the_mod_named() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        let id = "c".repeat(32);
+        let state = |approval: Value| {
+            serde_json::to_vec(&json!({"v":1,"seq":2,"session_id":"session","cwd":"/tmp",
+                "state":"approval","can_submit":false,"question":null,"todos":null,
+                "todos_supported":false,"tools":[],"approval":approval}))
+            .unwrap()
+        };
+        host.control(
+            "/state",
+            &state(json!({"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null})),
+        )
+        .unwrap();
+        let mut inspected = host.response();
+        host.operation(
+            External {
+                v: 1,
+                identity: host.identity.clone(),
+                op: Operation::Inspect,
+            },
+            &mut inspected,
+        )
+        .unwrap();
+        assert_eq!(inspected["approval"]["tool"], "Bash");
+        let approve = |host: &Host, approval_id: &str| {
+            host.operation(
+                External {
+                    v: 1,
+                    identity: host.identity.clone(),
+                    op: Operation::Approve {
+                        approval_id: approval_id.into(),
+                        allow: true,
+                    },
+                },
+                &mut host.response(),
+            )
+        };
+        assert!(approve(&host, &"d".repeat(32)).is_err(), "a stale dialog");
+        assert_eq!(
+            approve(&host, &id).unwrap(),
+            Some(json!({"op":"approve","approval_id":id,"allow":true}))
+        );
+        host.healthy = None;
+        assert!(approve(&host, &id).is_err(), "stale state");
+        // The Mod names only a dialog it holds, valid and while it reads as one.
+        host.healthy = Some(Instant::now());
+        for invalid in [
+            json!({"id":"short","tool":"Bash","input":{},"reason":null}),
+            json!({"id":id,"tool":"","input":{},"reason":null}),
+            json!({"id":id,"tool":"Bash","input":{"command":"a\u{7}b"},"reason":null}),
+        ] {
+            assert!(host.control("/state", &state(invalid)).is_err());
+        }
+        let idle = br#"{"v":1,"seq":9,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approval":{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}}"#;
+        assert!(host.control("/state", idle).is_err());
     }
     #[test]
     fn an_open_permission_dialog_reads_as_an_approval_that_takes_no_input() {

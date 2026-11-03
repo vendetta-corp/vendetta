@@ -240,8 +240,9 @@ There is no App Store build of the iPhone app yet;
 
 ## Safety
 
-- **Approvals stay local.** Muxscope never answers a provider's permission dialog, on any
-  client. Your phone can see that an agent is waiting, and you approve at the terminal.
+- **Approvals are yours alone.** A Claude Code session's permission dialog shows Allow
+  and Deny in the iPhone and web apps, and you answer it there or at the terminal.
+  Telegram, Discord, agents, the Master, and schedules never answer one.
 - **Agents Muxscope starts run in YOLO mode by default.** Tools are auto-approved, and
   Codex runs without its sandbox. Use it only in projects you trust, or
   [change the arguments](docs/agents.md#launch-arguments). Agents you start by hand keep
@@ -294,8 +295,9 @@ Its integration isn't loaded. Install it, and restart the agent or trust its hoo
 [Provider integrations](docs/install.md#provider-integrations)
 
 **Can I approve a tool call from my phone?**
-No, on purpose. You'll see that the agent is waiting, and you approve at its terminal,
-which the chooser can reach over SSH.
+For Claude Code, yes, in the iPhone or web app: the chat shows the call with Allow and
+Deny. Other providers, and a subagent's dialog, you approve at the terminal, which the
+chooser can reach over SSH.
 
 **Does a Master agent have to run?**
 No. It is optional, and nothing else depends on it.
