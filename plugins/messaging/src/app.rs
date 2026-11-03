@@ -2102,6 +2102,10 @@ impl Transport for App {
         true
     }
 
+    fn holds_alerts(&self) -> bool {
+        true
+    }
+
     /// The owner's own paired devices answer permission dialogs.
     fn approval_buttons(&self) -> bool {
         true

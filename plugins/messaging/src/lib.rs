@@ -519,6 +519,11 @@ pub(crate) trait Transport: Send {
     fn question_cards(&self) -> bool {
         false
     }
+    /// Whether the worker holds agents' alerts until this transport shows
+    /// what they announce, as the app does, whose pushes open its chats.
+    fn holds_alerts(&self) -> bool {
+        false
+    }
     /// Whether the owner may answer a provider's permission dialog here, with
     /// buttons bound to it: the app's devices, never a chat service.
     fn approval_buttons(&self) -> bool {
@@ -797,6 +802,7 @@ impl Runtime {
                         heartbeat.beat();
                         let connected = (|| -> Result<(router::Router, Backend, Arc<muxscope_protocol::Client>)> {
                             let transport = platform.connect(shutdown.clone())?;
+                            let holds_alerts = transport.holds_alerts();
                             let path = directory.join(format!(
                                 "messaging-{}-{}-{}.json",
                                 transport.platform(), transport.account(), transport.owner()
@@ -820,6 +826,9 @@ impl Runtime {
                             router.configure_master_start(master.start.clone());
                             router.configure_sessions(master.sessions.clone());
                             router.configure_idle_timeout(idle_timeout);
+                            // Without the hold, alerts go out on their own time.
+                            router.configure_alert_hold(holds_alerts
+                                && client.call("hold_alerts", serde_json::json!({})).is_ok());
                             Ok((router, backend, client))
                         })();
                         match connected {

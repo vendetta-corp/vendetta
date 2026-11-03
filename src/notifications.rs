@@ -31,6 +31,11 @@ const POLL: Duration = Duration::from_secs(1);
 const EXPIRY: Duration = Duration::from_secs(60);
 /// How long an observed transition waits for a hook alert to supersede it.
 const HOLD: Duration = Duration::from_secs(3);
+/// How long a due alert waits for a plugin that shows agents' replies to
+/// show what it announces, so a push never arrives before its message.
+const SHOWN_WAIT: Duration = Duration::from_secs(12);
+/// How often held alerts check whether their chat was shown.
+const SHOWN_POLL: Duration = Duration::from_millis(100);
 /// One alert per conversation within this window, whichever source saw it first.
 const REPEAT: Duration = Duration::from_secs(20);
 const QUEUE_LIMIT: usize = 32;
@@ -614,6 +619,7 @@ fn run(
     };
     let mut scanner = Scanner::new(state.started_ms);
     let mut transitions = Transitions::default();
+    let mut awaiting = Awaiting::default();
     let listings = control.as_ref().map(Server::watch_agents);
     let directory = history::directory();
     let heartbeat =
@@ -657,7 +663,21 @@ fn run(
                             control.notify(notice);
                         }
                     }
-                    dispatcher.enqueue(Arc::new(message), Instant::now() + remaining, None);
+                    let key = muxscope_protocol::conversation_key(
+                        &entry.boot,
+                        &entry.provider,
+                        entry.pid,
+                        &entry.process_start,
+                        &entry.session_id,
+                    );
+                    let now = Instant::now();
+                    awaiting.hold(
+                        key,
+                        entry.updated_ms,
+                        Arc::new(message),
+                        now + remaining,
+                        now,
+                    );
                 }
             },
         )?;
@@ -697,8 +717,23 @@ fn run(
                         control.notify(notice);
                     }
                 }
-                dispatcher.enqueue(Arc::new(message), Instant::now() + EXPIRY, None);
+                let now = Instant::now();
+                awaiting.hold(
+                    alert.key,
+                    alert.updated_ms,
+                    Arc::new(message),
+                    now + EXPIRY,
+                    now,
+                );
             }
+        }
+        let shown = |key: &str, updated_ms| {
+            control
+                .as_ref()
+                .and_then(|control| control.shown(key, updated_ms))
+        };
+        for (message, deadline) in awaiting.released(Instant::now(), shown) {
+            dispatcher.enqueue(message, deadline, None);
         }
         let plugins = supervisor
             .as_ref()
@@ -710,7 +745,11 @@ fn run(
             paths.save("status.json", &state)?;
             drop(launch.take());
         }
-        thread::sleep(POLL);
+        thread::sleep(if awaiting.held.is_empty() {
+            POLL
+        } else {
+            SHOWN_POLL
+        });
     }
     drop(dispatcher);
     drop(supervisor);
@@ -933,6 +972,60 @@ struct Observed {
     detail: String,
     /// The tmux pane it shows in; empty outside tmux.
     pane: String,
+    /// The listing's time, which the app reports once it shows it.
+    updated_ms: i64,
+}
+
+/// Due alerts held until a plugin that shows agents' replies, the app, shows
+/// their chat as listed when they fired, or [`SHOWN_WAIT`] passes.
+#[derive(Default)]
+struct Awaiting {
+    held: Vec<Held>,
+}
+
+struct Held {
+    until: Instant,
+    key: String,
+    updated_ms: i64,
+    message: Arc<Message>,
+    deadline: Instant,
+}
+
+impl Awaiting {
+    fn hold(
+        &mut self,
+        key: String,
+        updated_ms: i64,
+        message: Arc<Message>,
+        deadline: Instant,
+        now: Instant,
+    ) {
+        self.held.push(Held {
+            until: now + SHOWN_WAIT,
+            key,
+            updated_ms,
+            message,
+            deadline,
+        });
+    }
+
+    /// The alerts to send now, with their deadlines: shown, out of time, or
+    /// with no plugin to wait for (`shown` answers none).
+    fn released(
+        &mut self,
+        now: Instant,
+        shown: impl Fn(&str, i64) -> Option<bool>,
+    ) -> Vec<(Arc<Message>, Instant)> {
+        let mut released = Vec::new();
+        self.held.retain(|held| {
+            let ready = now >= held.until || shown(&held.key, held.updated_ms) != Some(false);
+            if ready {
+                released.push((held.message.clone(), held.deadline));
+            }
+            !ready
+        });
+        released
+    }
 }
 
 impl Transitions {
@@ -981,6 +1074,7 @@ impl Transitions {
                             key: key.to_owned(),
                             detail: agent["detail"].as_str().unwrap_or("").to_owned(),
                             pane: agent["pane"].as_str().unwrap_or("").to_owned(),
+                            updated_ms: agent["updated_ms"].as_i64().unwrap_or(0),
                         },
                     ));
                 }
@@ -1847,6 +1941,45 @@ mod tests {
             .into_iter()
             .map(|alert| (alert.process, alert.activity as u8))
             .collect()
+    }
+
+    #[test]
+    fn alerts_wait_until_their_chat_is_shown_or_the_wait_ends() {
+        let start = Instant::now();
+        let message = |title: &str| {
+            Arc::new(Message {
+                title: title.into(),
+                body: String::new(),
+                chat: None,
+            })
+        };
+        let titles = |released: Vec<(Arc<Message>, Instant)>| {
+            released
+                .iter()
+                .map(|(message, _)| message.title.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut awaiting = Awaiting::default();
+        for key in ["a", "b", "c"] {
+            awaiting.hold(key.into(), 10, message(key), start + EXPIRY, start);
+        }
+        // a's chat was shown as listed when it fired; b's only as listed before.
+        let shown = |key: &str, updated_ms: i64| {
+            Some(match key {
+                "a" => updated_ms <= 10,
+                "b" => updated_ms <= 5,
+                _ => false,
+            })
+        };
+        assert_eq!(titles(awaiting.released(start, shown)), ["a"]);
+        assert!(awaiting.released(start + SHOWN_WAIT / 2, shown).is_empty());
+        let late = awaiting.released(start + SHOWN_WAIT, shown);
+        assert!(late.iter().all(|(_, deadline)| *deadline == start + EXPIRY));
+        assert_eq!(titles(late), ["b", "c"]);
+        // With no plugin that shows replies, nothing waits.
+        awaiting.hold("d".into(), 10, message("d"), start + EXPIRY, start);
+        assert_eq!(titles(awaiting.released(start, |_, _| None)), ["d"]);
+        assert!(awaiting.held.is_empty());
     }
 
     #[test]

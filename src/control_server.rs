@@ -127,7 +127,21 @@ struct Hub {
     /// The actions for desktop-wide keys each plugin's connection offers, with
     /// its name; the worker's own under [`OWN_ACTIONS`].
     actions: std::collections::BTreeMap<u64, (String, Vec<muxscope_protocol::Action>)>,
+    /// What plugins that show agents' replies have shown, so alerts follow it.
+    shown: Shown,
 }
+
+/// The connections of plugins that show agents' replies, holding alerts until
+/// they report each chat shown, and the newest listing they showed by
+/// conversation key.
+#[derive(Default)]
+struct Shown {
+    holders: HashSet<u64>,
+    listings: HashMap<String, i64>,
+}
+
+/// How many conversations' shown listings are remembered.
+const MAX_SHOWN: usize = 1024;
 
 impl Hub {
     fn publish(&mut self, event: &Event) {
@@ -206,6 +220,19 @@ impl Server {
     /// the last [`NOTIFICATIONS`], read through `notifications`.
     pub(crate) fn notify(&self, notice: Value) {
         notify(&self.hub, notice);
+    }
+
+    /// Whether a plugin that shows agents' replies has shown this
+    /// conversation's listing of `updated_ms` or a newer one; none while no
+    /// such plugin is connected, so nothing waits for it.
+    pub(crate) fn shown(&self, conversation: &str, updated_ms: i64) -> Option<bool> {
+        let hub = self.hub.lock().unwrap();
+        (!hub.shown.holders.is_empty()).then(|| {
+            hub.shown
+                .listings
+                .get(conversation)
+                .is_some_and(|shown| *shown >= updated_ms)
+        })
     }
 
     /// Agent listings as they change, keeping the scan running without plugins.
@@ -461,6 +488,8 @@ fn serve(
                 }
                 "dictation_state" => Ok(dictation_state(hub)),
                 "set_actions" => set_actions(hub, supervision.plugin(peer_pid), connection, params),
+                "hold_alerts" => hold_alerts(hub, supervision.plugin(peer_pid), connection),
+                "report_shown" => report_shown(hub, supervision.plugin(peer_pid), params),
                 "actions" => Ok(actions(hub)),
                 "test_notification" => {
                     notify(
@@ -494,8 +523,10 @@ fn serve(
         hub.lock().unwrap().subscribers.remove(&key);
         let _ = thread.join();
     }
-    // A dictation outlives no plugin that reported it, nor do its keys.
+    // A dictation outlives no plugin that reported it, nor do its keys, nor
+    // does its hold on alerts.
     let mut hub = hub.lock().unwrap();
+    hub.shown.holders.remove(&connection);
     if hub.actions.remove(&connection).is_some() {
         hub.publish(&Event::Actions);
     }
@@ -654,6 +685,45 @@ fn set_actions(
         hub.actions.insert(connection, (plugin, request.actions));
     }
     hub.publish(&Event::Actions);
+    Ok(json!({}))
+}
+
+/// A supervised plugin that shows agents' replies, such as the app, holds
+/// their alerts while its connection lasts, so a push never arrives before
+/// what it announces.
+fn hold_alerts(hub: &Mutex<Hub>, plugin: Option<String>, connection: u64) -> Result<Value> {
+    plugin.context("hold_alerts is only available to supervised plugins")?;
+    hub.lock().unwrap().shown.holders.insert(connection);
+    Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShownReport {
+    conversation_key: String,
+    updated_ms: i64,
+}
+
+/// A supervised plugin showed this conversation as listed at `updated_ms`:
+/// its replies, question, or approval as of that listing.
+fn report_shown(hub: &Mutex<Hub>, plugin: Option<String>, params: Value) -> Result<Value> {
+    plugin.context("report_shown is only available to supervised plugins")?;
+    let report: ShownReport = serde_json::from_value(params)?;
+    ensure!(
+        !report.conversation_key.is_empty() && report.conversation_key.len() <= 1024,
+        "Name the conversation by its key"
+    );
+    let mut hub = hub.lock().unwrap();
+    let listings = &mut hub.shown.listings;
+    if listings.len() >= MAX_SHOWN && !listings.contains_key(&report.conversation_key) {
+        // The oldest listings belong to turns whose alerts have long gone out.
+        let mut ages: Vec<i64> = listings.values().copied().collect();
+        ages.sort_unstable();
+        let cutoff = ages[ages.len() / 2];
+        listings.retain(|_, shown| *shown > cutoff);
+    }
+    let shown = listings.entry(report.conversation_key).or_insert(i64::MIN);
+    *shown = (*shown).max(report.updated_ms);
     Ok(json!({}))
 }
 
@@ -1435,6 +1505,55 @@ mod tests {
         );
         let listed = binder.call("actions", json!({})).unwrap();
         assert_eq!(listed["actions"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn alerts_wait_for_a_plugin_that_shows_replies_until_it_reports_the_chat() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let supervision = Supervision::default();
+        let server = Server::bind(
+            directory.path().join("control/test.sock"),
+            directory.path().join("no-tmux"),
+            supervision.clone(),
+        )
+        .unwrap();
+        let connect = |name| Client::connect(server.path(), name).unwrap();
+        let report = |updated_ms: i64| json!({"conversation_key": "conversation-a", "updated_ms": updated_ms});
+        let stranger = connect("stranger");
+        assert!(stranger.call("hold_alerts", json!({})).is_err());
+        assert!(stranger.call("report_shown", report(2000)).is_err());
+        assert_eq!(server.shown("conversation-a", 2000), None);
+        let pid = std::process::id();
+        supervision.trust("messaging", pid, crate::codex::process_start(pid));
+        let app = connect("messaging");
+        app.call("hold_alerts", json!({})).unwrap();
+        assert_eq!(server.shown("conversation-a", 2000), Some(false));
+        app.call("report_shown", report(1000)).unwrap();
+        assert_eq!(server.shown("conversation-a", 2000), Some(false));
+        app.call("report_shown", report(2000)).unwrap();
+        assert_eq!(server.shown("conversation-a", 2000), Some(true));
+        assert_eq!(server.shown("conversation-a", 3000), Some(false));
+        assert_eq!(server.shown("conversation-b", 0), Some(false));
+        // An older listing never takes back a newer one.
+        app.call("report_shown", report(1000)).unwrap();
+        assert_eq!(server.shown("conversation-a", 2000), Some(true));
+        for bad in [
+            json!({"conversation_key": "", "updated_ms": 1}),
+            json!({"conversation_key": "conversation-a"}),
+            json!({"conversation_key": "conversation-a", "updated_ms": 1, "other": 1}),
+        ] {
+            assert!(app.call("report_shown", bad).is_err());
+        }
+        // The hold ends with the plugin's connection.
+        drop(app);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while server.shown("conversation-a", 3000).is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "the hold outlived its connection"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

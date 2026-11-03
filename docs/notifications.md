@@ -57,3 +57,6 @@ already runs it through launchd.
   the reply only when you enable them. They never carry prompts or paths.
 - Delivery is best-effort: alerts expire after 60 s and are not replayed after
   downtime.
+- With [`[plugins.messaging.app]`](apps.md) configured, an alert waits until the
+  agent's chat shows what it announces, up to 12 s, so the push never beats the
+  message.

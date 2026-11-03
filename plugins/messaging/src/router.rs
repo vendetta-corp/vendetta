@@ -1223,6 +1223,9 @@ pub(crate) struct Router {
     /// When each uncertain fence or notice intent was first seen.
     fence_seen: HashMap<String, Instant>,
     alerts: alerts::Alerts,
+    /// While the worker holds agents' alerts until this transport shows their
+    /// chat, the newest listing of each conversation reported shown.
+    shown: Option<HashMap<String, i64>>,
 }
 
 impl Router {
@@ -1322,7 +1325,37 @@ impl Router {
             fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
             alerts: alerts::Alerts::default(),
+            shown: None,
         })
+    }
+
+    /// The worker holds agents' alerts until this transport reports their chat
+    /// shown, so a push never arrives before what it announces.
+    pub(crate) fn configure_alert_hold(&mut self, held: bool) {
+        self.shown = held.then(HashMap::new);
+    }
+
+    /// Tell the worker this chat shows the agent as listed: its replies,
+    /// question, or approval. Best effort: without the report, its alert goes
+    /// out when the worker's wait ends.
+    fn report_shown(&mut self, agent: &Agent) {
+        let Some(shown) = self.shown.as_mut() else {
+            return;
+        };
+        if shown
+            .get(&agent.conversation_key)
+            .is_some_and(|reported| *reported >= agent.updated_ms)
+        {
+            return;
+        }
+        if shown.len() >= 1024 {
+            shown.clear();
+        }
+        shown.insert(agent.conversation_key.clone(), agent.updated_ms);
+        let _ = self.call(
+            "report_shown",
+            json!({"conversation_key": agent.conversation_key, "updated_ms": agent.updated_ms}),
+        );
     }
 
     pub(crate) fn configure_master_start(
@@ -6301,6 +6334,15 @@ impl Router {
                 self.notice(&destination, status(shown))?;
             }
         }
+        // An agent no longer running is shown as listed once its chat has
+        // read everything it wrote.
+        if due
+            && streaming.is_ok()
+            && matches!(drained, Ok(true))
+            && !matches!(agent.state, AgentState::Running | AgentState::Unknown)
+        {
+            self.report_shown(agent);
+        }
         // A throttled progress edit still needs later ticks to publish.
         if due
             && streaming.is_ok()
@@ -10646,6 +10688,7 @@ mod tests {
                     )
                 }
                 "confirm_master_start" => Ok(json!({"confirmed":true})),
+                "report_shown" => Ok(json!({})),
                 "alerts" => Ok(json!({"alerts":harness.alerts})),
                 "deletions_list" => Ok(json!({"requests":harness.deletions})),
                 "deletions_transition" => {
@@ -19885,6 +19928,61 @@ mod tests {
                 .any(|(name, args)| name == "read_agent_messages" && args["id"] == id),
             "the chat whose agent wrote was not read this tick"
         );
+    }
+
+    #[test]
+    fn a_chat_reports_each_listing_it_shows_once_it_read_what_the_agent_wrote() {
+        let reports = |harness: &Arc<Mutex<Harness>>| {
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(name, _)| name == "report_shown")
+                .map(|(_, args)| args.clone())
+                .collect::<Vec<_>>()
+        };
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().agents[0]["updated_ms"] = json!(1);
+        router.configure_alert_hold(true);
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert!(reports(&harness).is_empty(), "a running agent was reported");
+        // The turn ends with a reply.
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("reply", "done")], false),
+        );
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["state"] = json!("idle");
+            harness.agents[0]["updated_ms"] = json!(2);
+        }
+        inbox.push(muxscope_protocol::Event::Agents);
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["done"]);
+        assert_eq!(
+            reports(&harness),
+            [json!({"conversation_key": "conversation-a", "updated_ms": 2})]
+        );
+        // Each listing once, however often the chat rereads it.
+        inbox.push(muxscope_protocol::Event::Transcript {
+            process_key: "process-a".into(),
+        });
+        router.tick().unwrap();
+        assert_eq!(reports(&harness).len(), 1);
+        harness.lock().agents[0]["updated_ms"] = json!(3);
+        inbox.push(muxscope_protocol::Event::Agents);
+        router.tick().unwrap();
+        assert_eq!(reports(&harness).len(), 2);
+        // Without the worker's hold, nothing is reported.
+        let (_directory, harness, mut router) = fixture("idle");
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert!(reports(&harness).is_empty());
     }
 
     #[test]
