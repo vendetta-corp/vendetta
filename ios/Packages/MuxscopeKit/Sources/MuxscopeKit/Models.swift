@@ -384,6 +384,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var clientId: String?
     public var edited: Int64?
     public var delivery: Delivery?
+    /// What became of an accepted owner prompt, as the server knows it:
+    /// waiting, read, or dropped; nil when untracked or no longer known.
+    public var receipt: WireReceipt?
     public var error: String?
     /// Read back from the agent's transcript: never unread, and a live copy wins.
     public var history: Bool?
@@ -606,6 +609,15 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         timer = wire.timer.map(AgentTimer.init(wire:))
         anchor = wire.anchor
         refs = wire.refs
+        receipt = wire.receipt
+    }
+
+    /// What sending a dropped prompt again sends, as a new message: its text,
+    /// or a voice note's transcript; nil when there is none.
+    public var resendText: String? {
+        let text = kind == .voice ? transcript ?? "" : text
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// A message frame's payload, when it is one.

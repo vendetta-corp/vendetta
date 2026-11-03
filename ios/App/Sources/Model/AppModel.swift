@@ -699,6 +699,22 @@ final class AppModel {
         return attachments
     }
 
+    /// Whether a dropped prompt can be sent again now: there is text to send,
+    /// the app is connected, and its agent takes input, with no question or
+    /// approval open, where Muxscope would refuse it.
+    func canResend(_ message: Message) -> Bool {
+        guard message.resendText != nil, isOnline else { return false }
+        let agent = message.topic.flatMap { state.topics[$0]?.state }
+        return !(agent?.needsAttention ?? false)
+    }
+
+    /// Sends a dropped prompt's text again as a new message, or a voice note's
+    /// transcript; the dropped one stays as it was. Nothing is replayed.
+    func resendDropped(_ message: Message) {
+        guard canResend(message), let text = message.resendText else { return }
+        send(text: text, topic: message.topic)
+    }
+
     func discard(_ message: Message) {
         guard let client = message.clientId else { return }
         state.discard(clientId: client)
