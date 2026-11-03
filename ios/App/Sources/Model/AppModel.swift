@@ -207,6 +207,10 @@ final class AppModel {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var blobWaiters: [String: [CheckedContinuation<URL?, Never>]] = [:]
     @ObservationIgnored private var localUploads: [String: [OutgoingAttachment]] = [:]
+    /// Sends out, by client ID, each keeping the app running in the background
+    /// until Muxscope answers it, so leaving the app right after sending a
+    /// voice note does not cut its upload short.
+    @ObservationIgnored private var sendsOut: [String: UIBackgroundTaskIdentifier] = [:]
     @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
     @ObservationIgnored private(set) var foreground = true
     /// When the app last left the foreground.
@@ -240,6 +244,9 @@ final class AppModel {
         self.persistence = persistence
         self.blobs = blobs
         state = persistence.load() ?? ChatState()
+        // A send the app ended before Muxscope answered is no longer on its way:
+        // it waits as failed for the owner to send again or discard.
+        state.failUnconfirmed()
         speaker.narrate = { [weak self] text, piece in await self?.narrate(text, piece: piece) ?? false }
         if let credentials = keychain.load() {
             server = credentials.server
@@ -340,11 +347,19 @@ final class AppModel {
         path = []
         selection = nil
         UNUserNotificationCenter.current().setBadgeCount(0)
+        sendsOut.keys.forEach(letSleep)
     }
 
     private func linkChanged(_ state: LinkState) {
         link = state
         if state != .online {
+            // Sends the old connection carried will hear nothing more: each
+            // waits as failed for the owner, cleared if Muxscope had it after all.
+            let unconfirmed = self.state.failUnconfirmed()
+            if !unconfirmed.isEmpty {
+                unconfirmed.forEach(letSleep)
+                scheduleSave()
+            }
             // Replies to fetches on the old connection will not arrive.
             for id in Array(blobWaiters.keys) { failFetch(id) }
             for id in Array(requests.keys) {
@@ -385,14 +400,22 @@ final class AppModel {
         if !launches.isEmpty && (state.topics != before.topics || state.groups != before.groups) { arriveLaunches() }
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
-                let client = event["message"]["client_id"].string, let uploads = localUploads[client]
+                let client = event["message"]["client_id"].string,
+                let sent = event["message"]["blobs"].array, !sent.isEmpty
             else { continue }
-            // Our own uploads are cached under their server IDs without a download.
-            let ids = (event["message"]["blobs"].array ?? [event["message"]["blob"]]).compactMap { $0["id"].string }
-            for (id, upload) in zip(ids, uploads) {
-                blobs.store(id: id, data: upload.data, mime: upload.mime)
+            // Our own uploads are cached under their server IDs without a
+            // download; the copies kept until Muxscope had them go.
+            let uploads = localUploads.removeValue(forKey: client)
+            for (index, blob) in sent.enumerated() {
+                guard let id = blob["id"].string else { continue }
+                let local = "local-\(client)-\(index)"
+                if let uploads, uploads.indices.contains(index) {
+                    blobs.store(id: id, data: uploads[index].data, mime: uploads[index].mime)
+                } else if !blobs.has(id), let url = blobs.url(local), let data = try? Data(contentsOf: url) {
+                    blobs.store(id: id, data: data, mime: blob["mime"].string ?? "application/octet-stream")
+                }
+                blobs.release(local)
             }
-            localUploads[client] = nil
         }
         for effect in effects {
             switch effect {
@@ -408,8 +431,10 @@ final class AppModel {
             case .sendFailed(let client, let message):
                 toast = Toast(text: message, isError: true)
                 Haptics.error()
+                letSleep(client)
                 settleSend(client, .failed(message))
             case .sent(let client, let id):
+                letSleep(client)
                 settleSend(client, .accepted(id))
             case .alerted(let message):
                 // A new alert, or a timer's edit as it rings.
@@ -550,7 +575,8 @@ final class AppModel {
         }
         let local = attachments.enumerated().map { index, attachment in
             let id = "local-\(clientId)-\(index)"
-            blobs.store(id: id, data: attachment.data, mime: attachment.mime)
+            // Kept outside the caches until Muxscope has it or the owner discards it.
+            blobs.store(id: id, data: attachment.data, mime: attachment.mime, keep: true)
             return Blob(
                 id: id, mime: attachment.mime, size: attachment.data.count,
                 fileName: attachment.fileName, duration: attachment.duration)
@@ -578,10 +604,14 @@ final class AppModel {
                 })
         }
         Haptics.send()
+        holdAwake(clientId)
+        // Offline, nothing went out; a write that failed on a live link may
+        // have reached Muxscope, so it is unconfirmed rather than unsent.
+        let online = isOnline
         let task = send(.object(frame))
         Task { [weak self] in
             if await task.value == false {
-                self?.failLocal(clientId: clientId, message: "Offline. Not sent.")
+                self?.failLocal(clientId: clientId, message: online ? ChatState.unconfirmed : "Offline. Not sent.")
             }
         }
         scheduleSave()
@@ -591,19 +621,44 @@ final class AppModel {
     private func failLocal(clientId: String, message: String) {
         _ = state.apply(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)]))
         Haptics.error()
+        letSleep(clientId)
         settleSend(clientId, .failed(message))
+        scheduleSave()
+    }
+
+    /// Keeps the app running in the background until a send is answered, as
+    /// long as the system allows.
+    private func holdAwake(_ clientId: String) {
+        let task = UIApplication.shared.beginBackgroundTask(withName: "Send") { [weak self] in
+            MainActor.assumeIsolated { self?.letSleep(clientId) }
+        }
+        if task != .invalid { sendsOut[clientId] = task }
+    }
+
+    private func letSleep(_ clientId: String) {
+        guard let task = sendsOut.removeValue(forKey: clientId) else { return }
+        UIApplication.shared.endBackgroundTask(task)
     }
 
     /// Send a failed or refused message again as a new message. A failed one
-    /// never reached the server and is replaced; a refused one stays as it was.
+    /// is replaced, but only once its copy is on its way: one whose
+    /// attachments are gone stays as it was, never dropped. A refused one
+    /// stays as it was.
     func resend(_ message: Message) {
         switch message.delivery {
         case .failed:
             guard let client = message.clientId else { return }
-            let attachments = localUploads[client] ?? []
+            // Kept on this device until sent or discarded, across launches.
+            guard let attachments = localUploads[client] ?? savedAttachments(message) else {
+                toast = Toast(text: "Its attachments are no longer on this iPhone.", isError: true)
+                return
+            }
+            guard post(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments) else {
+                return
+            }
             state.discard(clientId: client)
             localUploads[client] = nil
-            send(text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments)
+            release(message)
         case .rejected:
             guard let attachments = savedAttachments(message) else {
                 toast = Toast(text: "Its attachments are no longer on this iPhone.", isError: true)
@@ -632,7 +687,13 @@ final class AppModel {
         guard let client = message.clientId else { return }
         state.discard(clientId: client)
         localUploads[client] = nil
+        release(message)
         scheduleSave()
+    }
+
+    /// Lets go of the copies of a message's attachments kept until Muxscope had them.
+    private func release(_ message: Message) {
+        for blob in message.blobs where blob.id.hasPrefix("local-") { blobs.release(blob.id) }
     }
 
     func press(_ button: Choice, on message: Message) {

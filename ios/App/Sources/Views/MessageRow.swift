@@ -206,6 +206,8 @@ struct MessageRow: View, Equatable {
 struct DeliveryMark: View {
     @Environment(AppModel.self) private var model
     let message: Message
+    /// Asking before sending again one Muxscope may already have.
+    @State private var confirming = false
 
     var body: some View {
         switch message.delivery {
@@ -220,14 +222,22 @@ struct DeliveryMark: View {
         case .rejected:
             Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Rejected")
         case .failed:
+            let unconfirmed = message.error == ChatState.unconfirmed
             Button {
-                model.resend(message)
+                if unconfirmed { confirming = true } else { model.resend(message) }
             } label: {
                 Label(message.error ?? "Not sent", systemImage: "exclamationmark.circle.fill")
                     .foregroundStyle(.red)
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Sends it again")
+            .accessibilityHint(unconfirmed ? "Asks to send it again or discard it" : "Sends it again")
+            .accessibilityIdentifier("delivery-failed")
+            .confirmationDialog("Send this again?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Send Again") { model.resend(message) }
+                Button("Discard", role: .destructive) { model.discard(message) }
+            } message: {
+                Text("The connection dropped before Muxscope confirmed it, so it may have it already. If it does, it shows here once the app reconnects.")
+            }
         case .none:
             EmptyView()
         }

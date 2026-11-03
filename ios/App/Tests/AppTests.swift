@@ -24,7 +24,7 @@ final class AppModelTests: XCTestCase {
             keychain: MemoryCredentialStore(
                 paired ? StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d") : nil),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
-            blobs: BlobCache(directory: directory.appendingPathComponent("blobs")))
+            blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
     }
 
     func wait(_ timeout: TimeInterval = 5, _ check: @escaping () -> Bool) async -> Bool {
@@ -140,6 +140,64 @@ final class AppModelTests: XCTestCase {
         await model.openReference(try XCTUnwrap(Reference(hash: String(repeating: "ab", count: 16))))
         XCTAssertEqual(model.path, [.topic("t-running")])
         XCTAssertEqual(model.toast?.text, "That conversation is no longer in Muxscope's history")
+    }
+
+    func voiceNote() -> OutgoingAttachment {
+        OutgoingAttachment(
+            kind: .voice, mime: "audio/mp4", data: Data(repeating: 7, count: 2048), fileName: "voice-note.m4a", duration: 3)
+    }
+
+    func testAFailedVoiceNoteSurvivesARelaunchAndAClearedCacheAndSendsAgain() async throws {
+        let first = model()
+        first.send(text: "", topic: "t-running", attachments: [voiceNote()])
+        let failed = await wait { first.state.messages["t-running"]?.last?.delivery == .failed }
+        XCTAssertTrue(failed)
+        first.flush()
+        // The system clears the caches while the app is gone.
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("blobs"))
+        let second = model()
+        let note = try XCTUnwrap(second.state.messages["t-running"]?.last)
+        XCTAssertEqual(note.kind, .voice)
+        XCTAssertEqual(note.delivery, .failed)
+        let local = try XCTUnwrap(note.blobs.first?.id)
+        XCTAssertNotNil(second.blobs.url(local), "its audio is kept until sent or discarded")
+        second.start()
+        _ = await wait { second.isOnline }
+        second.resend(note)
+        let sent = await wait {
+            second.state.messages["t-running"]?.contains { $0.kind == .voice && $0.from == .owner && $0.delivery == .accepted } == true
+        }
+        XCTAssertTrue(sent)
+        let voices = second.state.messages["t-running"]?.filter { $0.from == .owner && $0.kind == .voice && $0.history != true } ?? []
+        XCTAssertEqual(voices.count, 1, "sent once, the failed copy replaced")
+        let blob = try XCTUnwrap(voices.first?.blobs.first?.id)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(second.blobs.url(blob))), voiceNote().data, "shown from this device's copy")
+        XCTAssertNil(second.blobs.url(local), "the kept copy goes once Muxscope has it")
+        let kept = try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("kept").path)
+        XCTAssertEqual(kept, [])
+    }
+
+    func testDiscardingAFailedVoiceNoteLetsGoOfItsAudio() async throws {
+        let model = model()
+        model.send(text: "", topic: "t-running", attachments: [voiceNote()])
+        _ = await wait { model.state.messages["t-running"]?.last?.delivery == .failed }
+        let note = try XCTUnwrap(model.state.messages["t-running"]?.last)
+        let local = try XCTUnwrap(note.blobs.first?.id)
+        XCTAssertNotNil(model.blobs.url(local))
+        model.discard(note)
+        XCTAssertNil(model.blobs.url(local))
+        XCTAssertFalse(model.state.messages["t-running"]?.contains { $0.clientId == note.clientId } ?? false)
+    }
+
+    func testASendTheAppEndedBeforeMuxscopeAnsweredWaitsAsUnconfirmed() throws {
+        var saved = ChatState()
+        saved.epoch = "mock"
+        saved.addOutgoing(clientId: "c-cut", topic: "t-running", text: "Ship it")
+        StatePersistence(url: directory.appendingPathComponent("state.json")).saveNow(saved)
+        let model = model()
+        let message = try XCTUnwrap(model.state.sent(clientId: "c-cut", in: "t-running"))
+        XCTAssertEqual(message.delivery, .failed)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
     }
 
     func testPressingAChoiceSendsThatExactButton() async throws {
