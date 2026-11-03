@@ -908,7 +908,12 @@ fn read_response(stream: &mut UnixStream, deadline: Instant, limit: usize) -> io
     let mut body = Vec::with_capacity(8192);
     let mut chunk = [0; 8192];
     loop {
-        stream.set_read_timeout(Some(remaining(deadline)?))?;
+        // macOS refuses socket options once the peer has closed, as a peer
+        // that wrote its whole reply may have; a read then never blocks.
+        match stream.set_read_timeout(Some(remaining(deadline)?)) {
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
+            result => result?,
+        }
         let capacity = chunk.len().min(limit + 1 - body.len());
         let read = match stream.read(&mut chunk[..capacity]) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -1178,6 +1183,19 @@ mod tests {
         let requests = server.join().unwrap();
         assert_eq!(requests[0]["op"], "inspect");
         fixture.no_dispatch();
+    }
+
+    #[test]
+    fn reads_a_whole_reply_whose_peer_already_closed() {
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        // Written whole and closed before the reader starts; it fits the
+        // socket's buffer on macOS too.
+        let mut reply = vec![b'x'; 4096];
+        reply.push(b'\n');
+        writer.write_all(&reply).unwrap();
+        drop(writer);
+        let body = read_response(&mut reader, Instant::now() + TIMEOUT, 64 * 1024).unwrap();
+        assert_eq!(body.len(), 4096);
     }
 
     #[test]
