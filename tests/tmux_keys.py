@@ -84,7 +84,7 @@ while True:
 """
 
 
-def layout_key(tmux, env, temp):
+def layout_key(tmux, env, temp, config):
     """Alt+Z in a client: in the Agents window, zoomed lays every agent out with
     focus staying put, and laid out zooms the pane in focus, the one moved to. From
     another window it shows the Agents laid out; with no Agents, nothing moves."""
@@ -142,9 +142,13 @@ def layout_key(tmux, env, temp):
         # The owner moves to another agent in tmux; Alt+Z zooms that one.
         subprocess.check_call([*tmux, 'select-pane', '-t', agents[1]], env=env)
         press(['keys', window, '1', agents[1]], 'Alt+Z did not zoom the agent moved to')
-        press(['keys', window, '0', agents[1]], 'Alt+Z did not lay the agents out again')
+        # A desktop-wide key in this terminal, as the shortcuts plugin runs it.
+        subprocess.run([str(BINARY), '--config', str(config), 'shortcut', 'layout', '--key', 'alt+z',
+                        '--window', str(os.getpid())], env=env, check=True, timeout=30)
+        wait_for(lambda: shown() == ['keys', window, '0', agents[1]],
+                 lambda: f'muxscope:layout did not lay the agents out again: {shown()}')
         press(['keys', window, '1', agents[1]], 'Alt+Z did not zoom the same agent again')
-        print('PASS Alt+Z toggles the Agents window between the agent in focus and all of them')
+        print('PASS Alt+Z and muxscope:layout toggle the Agents window between the agent in focus and all of them')
         # The zoomed agent exits: tmux lays out the rest itself, and Alt+Z zooms the one in focus.
         os.kill(int((temp / 'marks' / f'pid-{agents[1]}').read_text()), 15)
         wait_for(lambda: shown()[:3] == ['keys', window, '0'] and shown()[3] in (agents[0], agents[2]),
@@ -230,7 +234,7 @@ def main():
                 print('PASS the tmux host binds its keys table in its server')
                 desktop_key(tmux, env, config)
                 assert 'agents-layout' in bound('M-z'), bound('M-z')
-                layout_key(tmux, env, temp)
+                layout_key(tmux, env, temp, config)
                 config.write_text(owned_worker.tmux_table(socket)
                                   + '[plugins.host-tmux.keys]\nchooser = "alt+y"\nagents = ""\n')
                 wait_for(lambda: 'display-popup' in bound('M-y'), 'The changed key was not bound')
