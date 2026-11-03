@@ -24,10 +24,22 @@ device's own voice without it.
 **Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
 does in its terminal; the agent keeps running, and your queued messages go on.
 
-Your messages to Claude, Codex, and omp agents read **Waiting** until the agent has
-them, then **Read**. One the agent will never read, as when Escape in Claude's
-terminal stopped it first, is marked **Not delivered**, with Resend, which sends its
-text again as a new message.
+Once Muxscope accepts a message to a Claude, Codex, or omp agent, its mark under the
+bubble says what the agent did with it:
+
+- **Waiting**, with a clock: the agent has not taken it yet, as while Claude holds it
+  for its running turn or Codex and omp have not written it to their transcripts.
+- **Read**: it is in the agent's input: it started a turn or joined the running one.
+- **Not delivered**, in red: the agent will never read it, as when Escape in Claude's
+  terminal dropped it, or the agent exited or its conversation was replaced first.
+  **Resend** sends the same text as a new message (a voice note's transcript, as
+  text), whenever the chat takes a prompt: idle, at work, or exited, which it
+  resumes; not while a question or approval waits. Nothing is resent for you.
+
+Messages to OpenCode, Gemini, and Aider agents, photos and albums, and slash commands
+show only how they arrived. A mark the worker forgets, as when it restarts, goes
+away; it never turns into Read. On Telegram a dropped message's 👍 turns 👎, with one
+"Not delivered" reply to it; Discord sends the reply alone.
 
 **Mute** in a chat's menu, or a row's, silences that agent everywhere (see
 [muted agents](messaging.md#talking-to-agents)); `/mute` and `/unmute` in the chat do
