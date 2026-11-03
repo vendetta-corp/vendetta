@@ -4395,8 +4395,22 @@ impl App {
         if list.is_empty() {
             frame.render_widget(
                 Paragraph::new(if panel == Panel::Agents && !self.rows.is_empty() {
+                    // Members listed beneath a manager in another project.
+                    let elsewhere = project.is_some_and(|project| {
+                        let row = &self.rows[project];
+                        row_agents(row, &self.panes, &self.unplaced)
+                            .next()
+                            .is_some()
+                    });
                     if compact {
-                        "No agents".into()
+                        if elsewhere {
+                            "With their manager"
+                        } else {
+                            "No agents"
+                        }
+                        .into()
+                    } else if elsewhere {
+                        " Its agents are listed beneath their manager's.".into()
                     } else {
                         format!(
                             " No agents in this project. {} starts one.",
@@ -6460,6 +6474,29 @@ mod tests {
                 "1 %1  fish",
                 "1: Fix A"
             ]
+        );
+    }
+
+    #[test]
+    fn the_projects_view_lists_members_beneath_their_manager_in_its_project() {
+        let mut app = team_fixture();
+        app.config.layout = crate::chooser_layout::Layout::default();
+        app.rebuild();
+        assert_eq!(labels(&app, app.project_rows()), ["other", "project"]);
+        app.selected = 1;
+        assert_eq!(
+            labels(&app, app.agent_rows()),
+            ["0: Lead *", "other / Fix B", "Fix A"]
+        );
+        let screen = rendered(&mut app, 200, 50);
+        assert!(screen.contains("other / Fix B"), "{screen}");
+        // Their own project says where they went.
+        app.selected = 0;
+        assert!(app.agent_rows().is_empty());
+        let screen = rendered(&mut app, 200, 50);
+        assert!(
+            screen.contains("Its agents are listed beneath their manager's."),
+            "{screen}"
         );
     }
 
