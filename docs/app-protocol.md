@@ -220,8 +220,10 @@ Reusing a `mutation_id` with the same change returns the first result.
 `delete`, `start` (the worker), and `preview` (a draft's `cron`, `at`, and
 `timezone` checked, with its `next_run` and `description`, for editors). `args` are those tools' arguments:
 `create` and `update` take one of `cron`, `at`, or `on_demand: true` (no time of its own:
-`run` or a webhook runs it), and one of `new: true`, `reuse: true` (the same agent each run), or
-`session_id`, and `list` shows a reusing schedule's agent as its record's `conversation`. Personal
+`run` or a webhook runs it), and one of `new: true`, `reuse: true` (the same agent each run,
+starting from the newest one its runs started), `reuse_from` (a conversation key to reuse), or
+`session_id`. `list` shows a reusing schedule's agent as its record's `conversation`, and their
+reply as its own `conversation`. Personal
 hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
 that chat as `topic`.
 

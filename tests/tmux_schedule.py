@@ -37,14 +37,20 @@ def user_texts(request):
         block['text'] for block in content if block.get('type') == 'text']
 
 
+def conversation_key(provider, session):
+    return f'muxscope:conversation:v1/{len(provider)}:{provider}/{len(session)}:{session}'
+
+
 def reuse_schedule(schedule, call, agents, ready, received, transcript, assert_native_arguments,
-                   assert_managed, pane_set, project, earlier):
-    """One `--reuse` schedule's four runs: a new agent, the same one live, the
-    same one resumed after it exited, and a new one once its transcript is gone.
-    Returns how many runs it recorded."""
+                   assert_managed, pane_set, project, earlier, named):
+    """One `--reuse` schedule's runs: a new agent, the same one live, the same
+    one resumed after it exited, and a new one once its transcript is gone; then
+    switched away and back it takes that newest one again, and `--reuse-from`
+    takes the `named` conversation. Returns how many runs it recorded."""
     prompt = 'Owned same-agent occurrence.'
-    schedule('add', '--id', 'reuse', '--provider', 'omp', '--cwd', str(project),
-             '--tmux-session', 'owned-reuse', '--prompt', prompt, '--cron', '* * * * *', '--reuse')
+    target = ['--id', 'reuse', '--provider', 'omp', '--cwd', str(project),
+              '--tmux-session', 'owned-reuse', '--prompt', prompt, '--cron', '* * * * *']
+    schedule('add', *target, '--reuse')
 
     def run(count):
         assert schedule('run-now', '--id', 'reuse') == [{'id': 'reuse', 'status': 'succeeded'}]
@@ -101,6 +107,28 @@ def reuse_schedule(schedule, call, agents, ready, received, transcript, assert_n
     assert history[-1]['receipt']['replaced'] == {
         'session_id': first['session_id'], 'reason': 'missing'}, history[-1]
     assert history[-1]['receipt']['session_id'] == replacement['session_id']
+
+    # Switched away and back, it takes the newest agent its runs started.
+    schedule('update', *target, '--new')
+    assert 'conversation' not in row()
+    switched = schedule('update', *target, '--reuse')
+    assert switched['conversation']['session_id'] == replacement['session_id'], switched
+    run(5)
+    again = wait_for(lambda: ready(replacement['session_id']), 'Seeded agent did not finish')
+    assert again['pid'] == replacement['pid'], 'Seeding started another agent'
+
+    # --reuse-from takes a conversation it never started, by its key.
+    switched = schedule('update', *target, '--reuse-from', conversation_key('omp', named))
+    assert switched['reuse'] is True and switched['conversation']['session_id'] == named, switched
+    refused = subprocess.run(schedule.cli + ['update', *target, '--reuse-from',
+                                             conversation_key('omp', first['session_id'])],
+                             env=schedule.env, capture_output=True, text=True, timeout=60)
+    assert refused.returncode != 0 and 'cannot be reused' in refused.stderr, refused
+    assert row()['conversation']['session_id'] == named
+    run(6)
+    history = schedule('history', '--id', 'reuse')
+    assert history[-1]['receipt']['session_id'] == named, history[-1]
+    assert [record['receipt']['action'] for record in history[4:]] == ['live', 'live'], history
     stop(replacement)
     schedule('remove', '--id', 'reuse')
     return len(history)
@@ -215,6 +243,7 @@ def main():
                 assert result.returncode == 0, (arguments, result.stdout, result.stderr)
                 return json.loads(result.stdout)
             return result
+        schedule.cli, schedule.env = cli, env
 
         def call(name, arguments=None):
             return rpc.call(name, arguments)
@@ -434,7 +463,8 @@ def main():
 
             reuse_runs = reuse_schedule(schedule, call, agents, ready, received, transcript,
                                         assert_native_arguments, assert_managed, pane_set,
-                                        directory / 'project', set(fresh_ids) | {session_id})
+                                        directory / 'project', set(fresh_ids) | {session_id},
+                                        session_id)
             print('PASS reuse mode starts one agent, prompts it live, resumes it, replaces it once gone')
 
             # Removing a stopped project must recreate that real project

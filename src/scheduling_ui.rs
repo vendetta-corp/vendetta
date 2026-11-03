@@ -145,6 +145,7 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
             session_id,
             new,
             reuse,
+            reuse_from,
             session_file,
             cwd,
             tmux_session,
@@ -160,6 +161,7 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
             session_id,
             new,
             reuse,
+            reuse_from,
             session_file,
             cwd,
             tmux_session,
@@ -169,6 +171,9 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
                 "tmux_session": tmux_session, "prompt": prompt});
             if reuse {
                 params["reuse"] = json!(true);
+            }
+            if let Some(key) = reuse_from {
+                params["reuse_from"] = json!(key);
             }
             if on_demand {
                 params["on_demand"] = json!(true);
@@ -625,6 +630,7 @@ impl Manager {
                 provider: Some(provider),
                 new,
                 reuse,
+                reuse_from: None,
                 session_id,
                 session_file,
                 cwd,
@@ -641,6 +647,7 @@ impl Manager {
                 provider: Some(provider),
                 new,
                 reuse,
+                reuse_from: None,
                 session_id,
                 session_file,
                 cwd,
@@ -1921,6 +1928,7 @@ mod tests {
                 session_id: None,
                 new: false,
                 reuse: true,
+                reuse_from: None,
                 session_file: None,
                 cwd: "/tmp".into(),
                 tmux_session: "project".into(),

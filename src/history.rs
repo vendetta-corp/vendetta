@@ -348,6 +348,24 @@ pub(crate) fn conversation_deleted(provider: &str, session_id: &str) -> Result<b
     conversation_deleted_in(&directory(), provider, session_id)
 }
 
+/// The transcript the history last recorded for this conversation, if any.
+pub(crate) fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
+    session_file_in(&directory(), provider, session_id)
+}
+
+fn session_file_in(dir: &Path, provider: &str, session_id: &str) -> Option<String> {
+    load(dir, chrono::Utc::now().timestamp_millis())
+        .into_iter()
+        .filter(|entry| {
+            entry.provider == provider
+                && entry.session_id == session_id
+                && !session_id.is_empty()
+                && !entry.session_file.is_empty()
+        })
+        .max_by_key(|entry| entry.updated_ms)
+        .map(|entry| entry.session_file)
+}
+
 fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Result<bool> {
     let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
     Ok(!session_id.is_empty()
@@ -1778,5 +1796,24 @@ mod tests {
         assert!(!deleted("other-provider", &exited.session_id));
         assert!(!deleted(&exited.provider, "another-session"));
         assert!(!deleted(&exited.provider, ""));
+    }
+
+    #[test]
+    fn a_conversations_transcript_comes_from_its_newest_entry() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut older = entry();
+        older.session_file = "/old/thread.jsonl".into();
+        append(dir.path(), "hook", &older).unwrap();
+        let mut newer = older.clone();
+        newer.pid -= 1;
+        newer.updated_ms += 1;
+        newer.session_file = "/new/thread.jsonl".into();
+        append(dir.path(), "hook", &newer).unwrap();
+        assert_eq!(
+            session_file_in(dir.path(), &older.provider, &older.session_id).as_deref(),
+            Some("/new/thread.jsonl")
+        );
+        assert_eq!(session_file_in(dir.path(), "omp", &older.session_id), None);
+        assert_eq!(session_file_in(dir.path(), &older.provider, ""), None);
     }
 }

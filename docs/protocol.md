@@ -152,8 +152,13 @@ only while it is still current.
 `create_schedule` and `update_schedule` take one of `cron`, `at`, or
 `on_demand: true` (no time of its own: it runs only through `run_schedule` or
 `trigger_schedule`), and one of `new: true` (a new agent each run), `reuse: true`
-(the same agent each run), or `session_id` (one exact conversation). A reusing schedule's record carries `conversation:
-{provider, session_id, conversation_key, since_ms}` once a run started one; a
+(the same agent each run), or `session_id` (one exact conversation). `reuse_from`, a
+conversation key, reuses that conversation (and implies `reuse`); otherwise a schedule
+switched to reuse takes the newest conversation its own runs started that still exists
+in its folder. A reusing schedule's record carries `conversation:
+{provider, session_id, conversation_key, session_file?, since_ms}`, and the reply to
+`create_schedule` or `update_schedule` has it too, once a run started one or it was
+taken this way; a
 run that found it deleted or missing started another, and its receipt has
 `replaced: {session_id, reason}`, `reason` `deleted` or `missing`.
 

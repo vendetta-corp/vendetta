@@ -545,6 +545,7 @@ struct ScheduleConfig {
     new: bool,
     #[serde(default)]
     reuse: bool,
+    reuse_from: Option<String>,
     session_file: Option<String>,
     cwd: PathBuf,
     tmux_session: String,
@@ -2677,6 +2678,7 @@ impl Control {
                                 session_id: args.session_id,
                                 new: args.new,
                                 reuse: args.reuse,
+                                reuse_from: args.reuse_from,
                                 session_file: args.session_file,
                                 cwd: args.cwd,
                                 tmux_session: args.tmux_session,
@@ -2693,6 +2695,7 @@ impl Control {
                                 session_id: args.session_id,
                                 new: args.new,
                                 reuse: args.reuse,
+                                reuse_from: args.reuse_from,
                                 session_file: args.session_file,
                                 cwd: args.cwd,
                                 tmux_session: args.tmux_session,

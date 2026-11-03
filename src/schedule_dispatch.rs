@@ -320,6 +320,32 @@ fn gone(provider: Provider, session_id: &str, hint: Option<&Path>) -> Result<Opt
     )
 }
 
+/// The transcript of a conversation a reusing schedule may take on: one the
+/// owner has not deleted, whose transcript is where it was (`hint`) or where
+/// its provider keeps them, and which ran in the schedule's folder.
+pub(crate) fn reusable(
+    schedule: &Schedule,
+    session_id: &str,
+    hint: Option<&Path>,
+) -> Result<Option<std::path::PathBuf>> {
+    let provider = Provider::parse(&schedule.provider)
+        .filter(|provider| resumable(*provider))
+        .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
+    if crate::history::conversation_deleted(provider.as_str(), session_id)? {
+        return Ok(None);
+    }
+    let hint = hint.filter(|file| file.is_file());
+    let Some(file) = crate::providers::resolve_session_file(provider, session_id, hint)? else {
+        return Ok(None);
+    };
+    let mut opened = std::fs::File::open(&file).context("Open the conversation's transcript")?;
+    Ok(
+        crate::providers::session_metadata_file(&mut opened, provider, session_id)
+            .filter(|(_, cwd)| Path::new(cwd) == Path::new(&schedule.cwd))
+            .map(|_| file),
+    )
+}
+
 /// A reusing schedule names the conversation it remembers as `session_id`, or
 /// none before its first run. One that is live gets the prompt in place, one
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
