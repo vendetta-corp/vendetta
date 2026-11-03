@@ -106,6 +106,7 @@ Discord layout and behavior:
 | `/photo <path>` | Send an image file from the agent's machine; a relative path starts at its directory |
 | `/transcribe` | Read the latest final answer aloud, on Telegram and in the app (see below) |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. For Claude, use `/clear` locally. |
+| `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |
 
 Other slash commands go to the provider literally. Optional: register `queue` and
 `transcribe` with BotFather's `/setcommands` so they appear in the menu.
@@ -155,6 +156,18 @@ Other slash commands go to the provider literally. Optional: register `queue` an
 - **Replying** to an earlier text message, yours or the agent's, sends up to
   2,000 characters of it (on Telegram, just the part you quote) as quoted context
   before your message. Replying to a question's prompt answers it instead.
+
+- **Links to other agents**: an agent can link another agent's chat, or one of its
+  replies, as `muxscope://conversation/…` (the `muxscope` skill tells it how). The
+  app opens them in place. Discord links to that channel or reply message; otherwise
+  the link goes to the web client when `[plugins.messaging.app] public_url` is set,
+  and is shown as its label alone without it.
+
+**Muted agents** keep their topics current, but nothing they send makes a sound:
+Telegram delivers silently, Discord suppresses notifications, and the app sends no
+push and leaves them out of its badge. Their alerts still sound. Agents a manager
+starts are muted, and the manager tells you what matters. `/mute` and `/unmute` in
+an agent's topic change it, as do `muxscope agent mute` and the chooser.
 
 Input is refused while the agent has a pending question or approval, is in an
 unknown state, or has been replaced by a new process. A refused message is never
