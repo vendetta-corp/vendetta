@@ -166,7 +166,9 @@ Other slash commands go to the provider literally. Optional: register `queue` an
 **Muted agents** keep their topics current, but nothing they send makes a sound:
 Telegram delivers silently, Discord suppresses notifications, and the app sends no
 push and leaves them out of its badge. Their alerts still sound. Agents a manager
-starts are muted, and the manager tells you what matters. `/mute` and `/unmute` in
+starts are muted, and the manager tells you what matters. The manager's own turns
+that its team's updates start go the same way, reply and progress, unless it flags
+one for you; their questions and approvals still notify. `/mute` and `/unmute` in
 an agent's topic change it, as do `muxscope agent mute` and the chooser.
 
 Input is refused while the agent has a pending question or approval, is in an

@@ -106,6 +106,10 @@ struct Agent {
     /// Its messages notify the owner nowhere, but for its alerts.
     #[serde(default)]
     muted: bool,
+    /// Its turn, running or the one that ended last, is quiet: its final
+    /// reply and progress notify no one.
+    #[serde(default)]
+    quiet: bool,
 }
 
 impl Agent {
@@ -2570,10 +2574,12 @@ impl Router {
                     .edit(&destination, id, rendered)
                     .map_err(|_| anyhow::anyhow!("Running-message edit outcome is uncertain"))?;
             } else {
-                let id = self
-                    .transport
-                    .send_tracked(&destination, rendered)
-                    .map_err(|_| anyhow::anyhow!("Running-message send outcome is uncertain"))?;
+                // A quiet turn's progress notifies no one.
+                self.transport.set_quiet(agent.quiet);
+                let sent = self.transport.send_tracked(&destination, rendered);
+                self.transport.set_quiet(false);
+                let id =
+                    sent.map_err(|_| anyhow::anyhow!("Running-message send outcome is uncertain"))?;
                 let running = self.state.topics[index].running.as_mut().unwrap();
                 ensure!(
                     bounded(&id, 256)
@@ -6609,6 +6615,8 @@ impl Router {
                     });
                     self.save()?;
                     self.active()?;
+                    // A quiet turn's reply shows as any does, without a sound.
+                    self.transport.set_quiet(agent.quiet);
                     let delivery = if let Some(part) = parts.get(chunk) {
                         if self.transport.status_root().is_some() {
                             self.transport
@@ -6628,6 +6636,7 @@ impl Router {
                         self.transport
                             .send_image(&destination, &images[chunk - parts.len()], None)
                     };
+                    self.transport.set_quiet(false);
                     if let Err(error) = delivery {
                         eprintln!(
                             "{} reply delivery failed ({})",
@@ -8374,6 +8383,9 @@ mod tests {
         chats: Option<Vec<crate::Chat>>,
         /// A mute reaches listings only when the test says so.
         mute_lags: bool,
+        /// The transport's quiet switch, and its state at each send.
+        quiet: bool,
+        sent_quiet: Vec<bool>,
     }
 
     struct FakeTransport(Arc<Mutex<Harness>>);
@@ -8442,6 +8454,9 @@ mod tests {
         }
         fn set_chats(&mut self, chats: &[crate::Chat]) {
             self.0.lock().chats = Some(chats.to_vec());
+        }
+        fn set_quiet(&mut self, quiet: bool) {
+            self.0.lock().quiet = quiet;
         }
         fn silent_renames(&self) -> bool {
             self.0.lock().silent_renames
@@ -8759,6 +8774,8 @@ mod tests {
                 return Err(crate::Refused { retry_after }.into());
             }
             harness.sent.push(message.payload.clone());
+            let quiet = harness.quiet;
+            harness.sent_quiet.push(quiet);
             if let Some(stop) = &harness.stop_after_send {
                 stop.store(true, Ordering::Release);
             }

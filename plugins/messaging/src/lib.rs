@@ -578,6 +578,9 @@ pub(crate) trait Transport: Send {
     /// The router's bound agent chats, after each change: the conversation
     /// each shows, and whether its agent is muted.
     fn set_chats(&mut self, _chats: &[Chat]) {}
+    /// While set, what is sent goes without a sound, as into a muted chat:
+    /// the router sets it around a quiet turn's final reply and progress.
+    fn set_quiet(&mut self, _quiet: bool) {}
     /// Whether this transport's clients open `muxscope://` references
     /// themselves; for any other the router rewrites them first.
     fn native_references(&self) -> bool {

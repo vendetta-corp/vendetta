@@ -1375,6 +1375,8 @@ pub(crate) struct App {
     pages: PathBuf,
     /// The endpoint's `public_url`, whose web links to pages attach them too.
     public_url: Option<String>,
+    /// What is delivered now belongs to a quiet turn: no push.
+    quiet: bool,
 }
 
 impl App {
@@ -1404,6 +1406,7 @@ impl App {
             inbox: None,
             pages: pages_directory(),
             public_url: None,
+            quiet: false,
         }
     }
 
@@ -1491,7 +1494,9 @@ impl App {
             // Only `open` reads it; the reply goes either way.
             let _ = state.save();
         }
-        notify(&mut state, &body);
+        if !self.quiet {
+            notify(&mut state, &body);
+        }
         state.push_message(body);
         drop(state);
         self.hub.changed.notify_all();
@@ -2454,6 +2459,10 @@ impl Transport for App {
         true
     }
 
+    fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
+    }
+
     fn set_chats(&mut self, chats: &[crate::Chat]) {
         let mut state = self.hub.lock();
         let chats = chats
@@ -2622,7 +2631,9 @@ impl Transport for App {
             file_name: None,
             duration: None,
         });
-        notify(&mut state, &message);
+        if !self.quiet {
+            notify(&mut state, &message);
+        }
         state.push_message(message);
         drop(state);
         self.hub.changed.notify_all();
