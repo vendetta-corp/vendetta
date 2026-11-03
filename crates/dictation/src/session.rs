@@ -907,14 +907,18 @@ mod tests {
         (root, store)
     }
 
+    const FAILED_LISTENING: &str = "Transcription failed; the recording will be kept to send again";
+
     /// One session from `source`, its frontend answering as `respond` says
-    /// and given `controls` over time; its lines.
+    /// and given `controls` over time, and `toggle_on`'s control that long
+    /// after a listening event first shows its message; its lines.
     fn session(
         source: Source<'_>,
         recipient: &mut dyn Recipient,
         respond: fn(&Request) -> Option<Message>,
         transcriber: Arc<dyn Transcriber>,
         controls: Vec<(Duration, Control)>,
+        mut toggle_on: Option<(&'static str, Duration, Control)>,
     ) -> (Result<Ended>, Vec<serde_json::Value>) {
         let (messages, inputs) = mpsc::channel();
         // A frontend reports focus as it starts.
@@ -939,6 +943,22 @@ mod tests {
             } = &line
             {
                 assert_eq!(status.lock().unwrap().phase, Phase::Sending);
+            }
+            if let Output::Event {
+                event:
+                    Event::Listening {
+                        message: Some(message),
+                        ..
+                    },
+            } = &line
+                && toggle_on.is_some_and(|(wanted, _, _)| message == wanted)
+                && let Some((_, after, control)) = toggle_on.take()
+            {
+                let messages = frontend.messages.clone();
+                thread::spawn(move || {
+                    thread::sleep(after);
+                    let _ = messages.send(Message::Control(control));
+                });
             }
             frontend.lines.push(serde_json::to_value(&line)?);
             if let Output::Request { id, request } = &line
@@ -998,12 +1018,14 @@ mod tests {
             fail_stop,
             controls,
             Some(store),
+            None,
         );
         (ended, lines)
     }
 
     /// A recording whose recorder cuts a segment every `segment_limit`; also
     /// how many segments it cut.
+    #[allow(clippy::too_many_arguments)]
     fn run_with(
         recipient: &mut dyn Recipient,
         respond: fn(&Request) -> Option<Message>,
@@ -1012,6 +1034,7 @@ mod tests {
         fail_stop: Option<&'static str>,
         controls: Vec<(Duration, Control)>,
         store: Option<&Store>,
+        toggle_on: Option<(&'static str, Duration, Control)>,
     ) -> (Result<Ended>, Vec<serde_json::Value>, usize) {
         let recording = Recording::default();
         let mut recorder = FakeRecorder {
@@ -1025,7 +1048,7 @@ mod tests {
             recorder: &mut recorder,
             store,
         };
-        let (ended, lines) = session(source, recipient, respond, transcriber, controls);
+        let (ended, lines) = session(source, recipient, respond, transcriber, controls, toggle_on);
         assert!(!recorder.started);
         (ended, lines, recorder.segments)
     }
@@ -1045,6 +1068,7 @@ mod tests {
             respond,
             transcriber,
             controls,
+            None,
         )
     }
 
@@ -1100,6 +1124,7 @@ mod tests {
             None,
             vec![(Duration::from_millis(600), Control::Toggle)],
             Some(&store),
+            None,
         );
         assert_eq!(ended.unwrap(), Ended::Delivered(Outcome::Pasted));
         assert!(segments >= 2, "{segments} segments");
@@ -1120,6 +1145,7 @@ mod tests {
             None,
             vec![(Duration::from_secs(10), Control::Toggle)],
             None,
+            None,
         );
         assert_eq!(
             ended.unwrap(),
@@ -1138,8 +1164,14 @@ mod tests {
             transcriber.clone(),
             Duration::from_millis(80),
             None,
-            vec![(Duration::from_millis(700), Control::Toggle)],
+            Vec::new(),
             Some(&store),
+            // Recording goes on after the failure until the shortcut.
+            Some((
+                FAILED_LISTENING,
+                Duration::from_millis(400),
+                Control::Toggle,
+            )),
         );
         assert_eq!(
             ended.unwrap(),
@@ -1149,8 +1181,11 @@ mod tests {
         );
         // Recording went on until the shortcut, and said why.
         assert!(segments >= 3, "{segments} segments");
-        assert!(lines.iter().any(|line| line["event"]["message"]
-            == "Transcription failed; the recording will be kept to send again"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line["event"]["message"] == FAILED_LISTENING)
+        );
         // Nothing more was sent to transcribe after the failure.
         assert_eq!(transcriber.calls(), 2);
         let kept = store.list().unwrap();
@@ -1477,6 +1512,7 @@ mod tests {
             None,
             vec![(Duration::from_millis(500), Control::Toggle)],
             Some(&store),
+            None,
         );
         assert!(matches!(ended.unwrap(), Ended::Failed(_)));
         assert!(recipient.submitted.is_empty());
