@@ -66,9 +66,17 @@ final class MuxscopeUITests: XCTestCase {
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertEqual(option.label, "SQLite")
         screenshot(app, "question")
+        // Two questions: the pick moves to the second, then Done and Submit on the review.
         option.tap()
-        XCTAssertTrue(app.staticTexts["Question answered"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Hit rate"].waitForExistence(timeout: 5))
+        app.buttons["Hit rate"].tap()
+        app.buttons["action-Done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["action-Submit"].waitForExistence(timeout: 5))
+        app.buttons["action-Submit"].tap()
+        // One card for the exchange, with what was picked and nothing left to press.
+        XCTAssertTrue(app.otherElements["answered-card"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["option-1"].exists)
+        screenshot(app, "question-answered")
     }
 
     func testApprovalsShowABannerWithoutAnApproveControl() {

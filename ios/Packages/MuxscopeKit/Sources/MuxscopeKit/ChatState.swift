@@ -377,8 +377,9 @@ public struct ChatState: Codable, Equatable, Sendable {
             upsert(message)
             if Self.bringsAlert(message, over: previous) { return [.alerted(message)] }
         case "buttons_cleared":
+            // A question menu that loses its buttons takes no more answers.
             if let id = frame["id"].id {
-                update(frame["topic"].string, id: id) { $0.buttons = [] }
+                update(frame["topic"].string, id: id) { $0.resolveQuestion() }
             }
         case "outcome":
             if let id = frame["id"].id, let outcome = Outcome(rawValue: frame["outcome"].string ?? "") {

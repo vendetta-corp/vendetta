@@ -1656,6 +1656,10 @@ struct GlanceMessage: View {
                 }
             }
             .padding(.leading, 4)
+        } else if let answered = message.answered {
+            AnsweredCard(answered: answered)
+        } else if message.isResolvedQuestion {
+            ResolvedQuestionView(thread: QuestionThread(menus: [message], ending: .resolved))
         } else if message.format == .question, let card = QuestionCard(message: message) {
             // The question and its choices, answered in the chat.
             VStack(alignment: .leading, spacing: 6) {
