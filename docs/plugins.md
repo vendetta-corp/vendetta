@@ -343,6 +343,8 @@ The rules:
 - `current_viewport` and `current_pane` find a process from its ancestry or environment. A
   viewport's `pid` is what places it inside another host's window, so a host never needs to
   know any other.
+- `zoom` shows a pane with its tab zoomed on it, or with every pane laid out and it in
+  focus; a viewport's `zoomed` says which its tab shows.
 - `shortcut` takes a desktop-wide key pressed while one of its windows has focus, as its
   own key there; `float` runs a command floating over whatever window has focus. Both say
   false when they cannot.

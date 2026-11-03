@@ -25,6 +25,8 @@ pub struct GlobalKeys {
     pub previous: String,
     /// This project's Agents.
     pub agents: String,
+    /// This project's Agents: the one in view alone, or all of them side by side.
+    pub layout: String,
 }
 
 impl Default for GlobalKeys {
@@ -36,6 +38,7 @@ impl Default for GlobalKeys {
             master: "alt+shift+a".into(),
             previous: "alt+shift+d".into(),
             agents: "alt+a".into(),
+            layout: "alt+z".into(),
         }
     }
 }
@@ -50,6 +53,7 @@ impl GlobalKeys {
             ("master", self.master.as_str()),
             ("previous", self.previous.as_str()),
             ("agents", self.agents.as_str()),
+            ("layout", self.layout.as_str()),
         ]
         .into_iter()
         .filter(|(_, key)| !key.is_empty())
@@ -275,7 +279,7 @@ mod tests {
             agents: String::new(),
             ..GlobalKeys::default()
         };
-        assert_eq!(keys.bindings().len(), 5);
+        assert_eq!(keys.bindings().len(), 6);
         assert!(
             !keys
                 .bindings()

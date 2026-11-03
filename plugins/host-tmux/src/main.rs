@@ -262,6 +262,10 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
                 format!("bind-key -n {key} run-shell -b '{program} {target} last-agent'\n")
             }
             "agents" => format!("bind-key -n {key} select-window -t :0\n"),
+            // tmux drops a job's stderr; its output is what tmux shows.
+            "layout" => format!(
+                "bind-key -n {key} run-shell -b '{program} {target} agents-layout 2>&1 || :'\n"
+            ),
             other => bail!("Unknown action {other}"),
         });
     }
@@ -356,6 +360,8 @@ mod tests {
             "bind-key -n M-D run-shell -b",
             "last-agent",
             "bind-key -n M-a select-window -t :0",
+            "bind-key -n M-z run-shell -b",
+            "agents-layout",
         ] {
             assert!(text.contains(binding), "{binding} missing from:\n{text}");
         }

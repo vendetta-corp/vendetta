@@ -29,6 +29,29 @@ pub struct Tab {
     pub is_active: bool,
     #[serde(default)]
     pub windows: Vec<Window>,
+    /// The layout in use; `stack` shows one window, as tmux's zoom does.
+    #[serde(default)]
+    pub layout: String,
+    #[serde(default)]
+    pub enabled_layouts: Vec<String>,
+}
+
+/// Kitty's layout that shows one window of a tab at a time.
+pub const STACK: &str = "stack";
+
+impl Tab {
+    /// Whether the tab shows one window alone.
+    pub fn zoomed(&self) -> bool {
+        self.layout == STACK
+    }
+
+    /// The first layout the tab may use besides stack, as Kitty names it.
+    pub fn other_layout(&self) -> Option<&str> {
+        self.enabled_layouts
+            .iter()
+            .map(String::as_str)
+            .find(|layout| layout.split(':').next() != Some(STACK))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -216,6 +239,22 @@ mod tests {
             }]
         }]))
         .unwrap()
+    }
+
+    #[test]
+    fn a_stacked_tab_is_zoomed_and_has_another_layout() {
+        let tab: Tab = serde_json::from_value(json!({
+            "id": 2, "layout": "stack", "enabled_layouts": ["stack", "tall:bias=60", "fat"]
+        }))
+        .unwrap();
+        assert!(tab.zoomed());
+        assert_eq!(tab.other_layout(), Some("tall:bias=60"));
+        let only: Tab = serde_json::from_value(
+            json!({"id": 3, "layout": "stack", "enabled_layouts": ["stack"]}),
+        )
+        .unwrap();
+        assert_eq!(only.other_layout(), None);
+        assert!(!listing()[0].tabs[0].zoomed());
     }
 
     #[test]

@@ -23,6 +23,12 @@ native channels; see [Without a host](chooser.md#without-a-host).
 | Alt+Shift+A | Open the Master |
 | Alt+Shift+D | Previous agent |
 | Alt+A | This project's Agents |
+| Alt+Z | This project's Agents side by side, or the one in focus alone |
+
+In a project's Agents tab, Alt+Z shows every agent side by side, focus staying on the one
+you were on, and again shows the one in focus alone: that one, or the one you moved to.
+From another tab of the project it shows the Agents tab side by side. tmux zooms and
+unzooms the pane; Kitty switches the tab between its stack layout and the one before.
 
 Each host binds them in its terminal from its own `keys` table, and binds them again
 whenever you change it, with no restart:
@@ -35,6 +41,7 @@ overview = "alt+w"
 master = "alt+shift+a"
 previous = "alt+shift+d"
 agents = ""         # empty leaves it unbound
+layout = "alt+z"
 
 [plugins.host-kitty.keys]
 chooser = "alt+s"   # and the same actions
@@ -149,13 +156,14 @@ with their keys:
 "muxscope:master" = "alt+shift+a"
 "muxscope:previous" = "alt+shift+d"
 "muxscope:agents" = "alt+a"
+"muxscope:layout" = "alt+z"
 "dictation:toggle" = "super+d"
 ```
 
 | Actions | Offered by | What they do |
 |---|---|---|
-| `muxscope:chooser`, `history`, `overview`, `master`, `previous`, `agents` | Muxscope | Act where you are |
-| `kitty:` and the same six | The Kitty host | Always in Kitty |
+| `muxscope:chooser`, `history`, `overview`, `master`, `previous`, `agents`, `layout` | Muxscope | Act where you are |
+| `kitty:` and the same seven | The Kitty host | Always in Kitty |
 | `dictation:toggle`, `master`, `cancel`, `retry` | [Dictation](voice.md#dictation) | `cancel` only while recording, `retry` while a failed dictation is kept |
 
 A `muxscope:` key does what the focused window would do with it. In a Kitty with its host

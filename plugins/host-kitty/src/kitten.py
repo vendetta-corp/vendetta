@@ -22,6 +22,7 @@ NAVIGATION = {
     'master': 'master-focus',
     'previous': 'last-agent',
     'agents': 'agents-focus',
+    'layout': 'agents-layout',
 }
 
 

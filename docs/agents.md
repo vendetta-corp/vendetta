@@ -14,6 +14,9 @@ and the Master all use the same launcher, unless you ask for a
   without an agent.
 - **Enter** on an agent selects and zooms its pane. tmux scrollback and copy-mode
   work normally.
+- **Alt+Z** shows all of the tab's agents side by side, and again zooms the one in
+  focus. When the agent you are looking at exits, tmux shows the rest side by side;
+  Alt+Z zooms the one it moved to.
 - Background launches never steal your focus. A missing project session is created.
 - Closing the Agents tab or its session ends its agents. The tab closes itself
   when its last agent exits.

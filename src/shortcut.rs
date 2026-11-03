@@ -15,6 +15,7 @@ pub enum Action {
     Master,
     Previous,
     Agents,
+    Layout,
 }
 
 impl Action {
@@ -26,6 +27,7 @@ impl Action {
             Self::Master => "master",
             Self::Previous => "previous",
             Self::Agents => "agents",
+            Self::Layout => "layout",
         }
     }
 }
@@ -73,6 +75,10 @@ pub(crate) fn actions(config: Option<&Path>) -> Result<Vec<muxscope_protocol::Ac
         (Action::Master, "Open the Master"),
         (Action::Previous, "Previous agent"),
         (Action::Agents, "This project's Agents"),
+        (
+            Action::Layout,
+            "This project's Agents side by side, or the one in view",
+        ),
     ]
     .into_iter()
     .map(|(action, description)| muxscope_protocol::Action {
@@ -156,6 +162,10 @@ pub(crate) fn command(
             let client = client.context("This project's Agents need a terminal that shows it")?;
             let target = hosts.agents_pane(client)?;
             hosts.show(Some(client), &target)
+        }
+        Action::Layout => {
+            let client = client.context("This project's Agents need a terminal that shows them")?;
+            navigation::toggle_agents_layout(hosts, Some(client))
         }
     }
 }

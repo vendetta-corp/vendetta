@@ -151,6 +151,8 @@ A chooser on any other server says so instead of opening.
   switches to the Master's pane. It never launches anything.
 - **Alt+Shift+D** toggles between the current and previously focused agent. The
   three hooks keep that focus list in tmux.
+- **Alt+z** shows this project's agents side by side in their Agents tab, and again
+  zooms the one in focus.
 
 Recommended terminal settings:
 
