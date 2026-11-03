@@ -7,6 +7,7 @@ export type ChatAction =
   | "voice"
   | "interrupt"
   | "pin"
+  | "mute"
   | "read"
   | "status"
   | "usage"
@@ -49,6 +50,7 @@ export function chatMenu({ window = false, interrupt = false, unread = false, ma
     ...(interrupt ? (["interrupt", RULE] as const) : []),
     ...(window ? [] : (["voice"] as const)),
     "pin",
+    "mute",
     ...(unread ? (["read"] as const) : []),
     RULE,
     "status",

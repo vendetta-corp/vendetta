@@ -7,7 +7,7 @@ import { displayed, images, isStatus, stateLabel } from "../kit/models";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Spinner, StateDot, cx, useBlobUrl } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, MutedMark, Spinner, StateDot, cx, useBlobUrl } from "./common";
 import { Gallery } from "./Media";
 import { PlanView } from "./MessageRow";
 
@@ -130,7 +130,10 @@ export function Inspector({ topic }: { topic?: string }) {
       <div className="inspector__card">
         <Avatar name={name} master={info.master} state={info.state} avatar={info.avatar} size={36} />
         <div className="inspector__who">
-          <h2>{name}</h2>
+          <h2>
+            {name}
+            {info.muted && <MutedMark />}
+          </h2>
           <p className="muted small">{project ?? (info.master ? "Your personal agent" : "No project")}</p>
         </div>
       </div>

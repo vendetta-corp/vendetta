@@ -63,7 +63,7 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Menu, type MenuItem, Spinner, cx, mod, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Menu, type MenuItem, MutedMark, Spinner, cx, mod, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
@@ -1015,6 +1015,7 @@ function WindowFrame({
       <div className="canvas-window__bar" data-handle onPointerDown={(event) => onGrab(event, w.key)} title={`${title} · ${ended ? "Ended" : stateLabel[state]}. Drag to move; double-click to open the chat.`}>
         <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} />
         <span className="canvas-window__title">{title}</span>
+        {topic?.muted && <MutedMark className="canvas-window__muted" />}
         {ended && <span className="canvas-window__ended">Ended</span>}
         {busy && <Spinner size={12} label={w.topic && store.stopping.has(w.topic) ? "Stopping" : "Interrupting"} />}
         <span className="canvas-window__provider">{PROVIDERS[w.provider] ?? w.provider}</span>

@@ -77,6 +77,8 @@ export interface Topic {
   tools?: ToolCall[];
   /** The pages pinned to this chat, in the order they were pinned. */
   pins?: Pin[];
+  /** Nothing about it notifies the owner, but for its alerts; its chat still counts unread. */
+  muted: boolean;
 }
 
 /** A page pinned to a chat, as its file now is. */
@@ -164,6 +166,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     ...(topic.managed_by ? { managedBy: topic.managed_by } : {}),
     read: Number(topic.read) || 0,
     createdMs: topic.created_ms,
+    muted: topic.muted === true,
     ...(avatar ? { avatar } : {}),
     ...(tools.length ? { tools } : {}),
     ...(pins.length ? { pins } : {}),

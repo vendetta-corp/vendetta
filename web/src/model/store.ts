@@ -234,6 +234,8 @@ export class AppStore {
   stopping: ReadonlySet<string> = new Set();
   /** Chats whose agents' turns are being interrupted, until Muxscope answers. */
   interrupting: ReadonlySet<string> = new Set();
+  /** Chats whose agents are being muted or unmuted, until Muxscope answers. */
+  muting: ReadonlySet<string> = new Set();
   /** Exited conversations whose deletion is being planned or carried out, by the key `resumeKey` gives. */
   deleting: ReadonlyMap<string, "planning" | "deleting"> = new Map();
   pairingError?: string;
@@ -1094,7 +1096,8 @@ export class AppStore {
 
   private notify(message: Message) {
     if (!this.notificationsEnabled || !("Notification" in window) || Notification.permission !== "granted") return;
-    if (message.topic && !this.state.topics[message.topic]) return;
+    // A muted chat notifies no one; its alerts still sound, as `alert` does.
+    if (message.topic && (!this.state.topics[message.topic] || this.state.topics[message.topic].muted)) return;
     const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
     const n = new Notification(title, { body: preview(message) || "New message", tag: `muxscope-${message.topic ?? "root"}` });
     n.onclick = () => {
@@ -1763,6 +1766,22 @@ export class AppStore {
     if (outcome.kind === "done") return true;
     this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The picture may have changed.` : outcome.message, true);
     return false;
+  }
+
+  /** Mutes or unmutes a chat's agent for every app; the chat's topic event brings the change. Never resent. */
+  async muteAgent(topic: string, muted: boolean): Promise<RequestOutcome> {
+    this.muting = new Set(this.muting).add(topic);
+    this.changed();
+    const outcome = await this.call("agents", "mute", { topic, muted }, 20);
+    const muting = new Set(this.muting);
+    muting.delete(topic);
+    this.muting = muting;
+    const name = this.state.topics[topic]?.master ? "Master" : displayName(this.state, topic);
+    if (outcome.kind === "done") this.showToast(`${muted ? "Muted" : "Unmuted"} ${name}`);
+    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} It may have changed; the chat shows which.`, true);
+    this.changed();
+    return outcome;
   }
 
   /** Ends a chat's agent with the core's guarded shutdown: nothing is typed to it

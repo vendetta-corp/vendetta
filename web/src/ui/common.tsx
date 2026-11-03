@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { Crown, Loader2 } from "lucide-react";
+import { BellOff, Crown, Loader2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentState, Avatar as ChatAvatar } from "../kit/models";
@@ -115,6 +115,15 @@ function AvatarImage({ id, fallback }: { id: string; fallback: ReactNode }) {
   const [broken, setBroken] = useState<string>();
   if (!url || url === broken) return fallback;
   return <img className="avatar__image" src={url} alt="" draggable={false} onError={() => setBroken(url)} />;
+}
+
+/** A muted agent's mark beside its name: nothing about it notifies the owner, but for its alerts. */
+export function MutedMark({ className }: { className?: string }) {
+  return (
+    <span className={cx("muted-mark", className)} role="img" aria-label="Muted" title="Muted: no notifications but its alerts">
+      <BellOff size={12} aria-hidden />
+    </span>
+  );
 }
 
 export function UnreadBadge({ count }: { count: number }) {

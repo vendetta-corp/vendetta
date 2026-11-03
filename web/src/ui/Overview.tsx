@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type Topic, stateLabel } from "../kit/models";
 import { type OverviewAgent, type OverviewMessage, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { store, useApp } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows, StateDot, cx } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, MutedMark, SkeletonRows, StateDot, cx } from "./common";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
@@ -71,6 +71,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const state = resuming ? "starting" : agent.state;
   const topic = useApp((s) => (agent.topic && state !== "exited" ? s.view.topics[agent.topic] : undefined));
   const avatar = useApp((s) => (agent.topic ? s.state.topics[agent.topic]?.avatar : undefined));
+  const muted = useApp((s) => !!agent.topic && !!s.state.topics[agent.topic]?.muted);
   // Ready agents show only their last reply, so a long list stays short.
   const said = latest ? agent.peek?.slice(-1) : agent.peek;
   const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
@@ -78,7 +79,10 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
     <>
       <Avatar name={agent.title} state={state} avatar={avatar} size={28} dim={state === "exited"} />
       <span className="overview__text">
-        <strong>{agent.title}</strong>
+        <strong>
+          {agent.title}
+          {muted && <MutedMark />}
+        </strong>
         <span className="muted small">{agent.detail && state !== "exited" ? agent.detail : meta}</span>
       </span>
       <span className="overview__aside muted small" title={stateLabel[state]}>

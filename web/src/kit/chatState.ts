@@ -572,9 +572,9 @@ export function unread(state: ChatState, topic?: string): number {
   return (state.messages[key(topic)] ?? []).filter((m) => m.from === "agent" && !m.history && !isQuiet(m.timer) && numericId(m) > read).length;
 }
 
-/** Unread across agent chats and Master; the root command chat is not shown. */
+/** Unread across agent chats and Master, but for muted ones; the root command chat is not shown. */
 export function totalUnread(state: ChatState): number {
-  return Object.keys(state.topics).reduce((sum, t) => sum + unread(state, t), 0);
+  return Object.values(state.topics).reduce((sum, t) => sum + (t.muted ? 0 : unread(state, t.id)), 0);
 }
 
 export function latest(state: ChatState, topic?: string): Message | undefined {
