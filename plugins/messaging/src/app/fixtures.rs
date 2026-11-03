@@ -185,9 +185,18 @@ fn receipts() -> Value {
                 owner("304", "forgotten", Some(wire::Receipt::Waiting)),
             ],
         ),
-        event(4, json!({"type": "edit", "message": owner("301", "read this", Some(wire::Receipt::Read))})),
-        event(5, json!({"type": "edit", "message": owner("302", "and this", Some(wire::Receipt::Dropped))})),
-        event(6, json!({"type": "edit", "message": owner("304", "forgotten", None)})),
+        event(
+            4,
+            json!({"type": "edit", "message": owner("301", "read this", Some(wire::Receipt::Read))}),
+        ),
+        event(
+            5,
+            json!({"type": "edit", "message": owner("302", "and this", Some(wire::Receipt::Dropped))}),
+        ),
+        event(
+            6,
+            json!({"type": "edit", "message": owner("304", "forgotten", None)}),
+        ),
     ];
     json!({
         "description": "Owner prompts' receipts: one read, one dropped, one untracked, one the server forgot.",

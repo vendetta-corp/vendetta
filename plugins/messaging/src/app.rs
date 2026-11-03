@@ -2685,6 +2685,27 @@ impl Transport for App {
         Ok(true)
     }
 
+    fn input_delivery(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        delivery: Option<wire::Receipt>,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let Some(message) = state.message_mut(&topic, message_id) else {
+            return Ok(false);
+        };
+        if message.from != Sender::Owner || message.receipt == delivery {
+            return Ok(message.from == Sender::Owner);
+        }
+        message.receipt = delivery;
+        state.emit_edit(&topic, message_id);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(true)
+    }
+
     fn show_history(
         &mut self,
         destination: &Destination,

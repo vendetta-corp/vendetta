@@ -120,6 +120,76 @@ fn app_owner_text_reaches_the_exact_agent_and_is_acknowledged() {
 }
 
 #[test]
+fn app_owner_prompts_read_waiting_then_read_or_dropped_or_unknown() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let receipt = |message: &str| {
+        app_messages(&hub)
+            .into_iter()
+            .find(|owner| owner["id"] == message)
+            .unwrap()["receipt"]
+            .clone()
+    };
+    let mut sent = Vec::new();
+    for (prompt, text) in [("p1", "read me"), ("p2", "drop me"), ("p3", "forget me")] {
+        {
+            // The worker lists each prompt it accepted.
+            let mut harness = harness.lock();
+            harness.input_receipt =
+                Some(json!({"id":"live-a","submitted":true,"prompt":prompt,"delivery":"waiting"}));
+            harness.prompts.push(json!({"prompt":prompt,"delivery":"waiting"}));
+        }
+        let id = app_text(&hub, &topic, text);
+        router.tick().unwrap();
+        assert_eq!(receipt(&id), "waiting");
+        sent.push(id);
+    }
+    // Read while idle: no receipt to follow.
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":true,"prompt":"p4","delivery":"read"}));
+    let idle = app_text(&hub, &topic, "read at once");
+    router.tick().unwrap();
+    assert_eq!(receipt(&idle), "read");
+    // An untracked prompt carries none.
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true}));
+    let untracked = app_text(&hub, &topic, "untracked");
+    router.tick().unwrap();
+    assert_eq!(receipt(&untracked), Value::Null);
+    let edits = || {
+        let state = hub.lock();
+        state
+            .events_after(&state.epoch.clone(), 0)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "edit" && event["message"]["receipt"] != Value::Null)
+            .count()
+    };
+    let before = edits();
+    // The worker restarted and forgot p3.
+    harness.lock().prompts = vec![
+        json!({"prompt":"p1","delivery":"read"}),
+        json!({"prompt":"p2","delivery":"dropped"}),
+    ];
+    router.receipts.due = true;
+    router.tick().unwrap();
+    assert_eq!(receipt(&sent[0]), "read");
+    assert_eq!(receipt(&sent[1]), "dropped");
+    assert_eq!(receipt(&sent[2]), Value::Null);
+    assert_eq!(edits(), before + 2);
+    // The app marks it on the message itself: no notice in the chat.
+    assert!(!app_messages(&hub).iter().any(|message| message["text"] == super::receipts::DROPPED));
+    router.receipts.due = true;
+    router.tick().unwrap();
+    assert_eq!(edits(), before + 2, "Each change is shown once");
+    assert_eq!(
+        harness.lock().calls.iter().filter(|(name, _)| name == "send_message").count(),
+        5
+    );
+}
+
+#[test]
 fn app_finals_render_as_markdown_messages() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();

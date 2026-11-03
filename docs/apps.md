@@ -24,6 +24,11 @@ device's own voice without it.
 **Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
 does in its terminal; the agent keeps running, and your queued messages go on.
 
+Your messages to Claude, Codex, and omp agents read **Waiting** until the agent has
+them, then **Read**. One the agent will never read, as when Escape in Claude's
+terminal stopped it first, is marked **Not delivered**, with Resend, which sends its
+text again as a new message.
+
 **Mute** in a chat's menu, or a row's, silences that agent everywhere (see
 [muted agents](messaging.md#talking-to-agents)); `/mute` and `/unmute` in the chat do
 the same. A struck-through bell marks it in the list, the chat header, the overview,

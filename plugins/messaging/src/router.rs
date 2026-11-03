@@ -50,6 +50,8 @@ mod chats;
 pub(crate) mod commands;
 #[path = "delivery_diagnostics.rs"]
 mod delivery_diagnostics;
+#[path = "receipts.rs"]
+mod receipts;
 use delivery_diagnostics::{Event as DeliveryEvent, emit as delivery_event};
 #[path = "delivery_timeout.rs"]
 mod delivery_timeout;
@@ -1239,6 +1241,7 @@ pub(crate) struct Router {
     /// When each uncertain fence or notice intent was first seen.
     fence_seen: HashMap<String, Instant>,
     alerts: alerts::Alerts,
+    receipts: receipts::Receipts,
     /// While the worker holds agents' alerts until this transport shows their
     /// chat, the newest listing of each conversation reported shown.
     shown: Option<HashMap<String, i64>>,
@@ -1345,6 +1348,7 @@ impl Router {
             fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
             alerts: alerts::Alerts::default(),
+            receipts: receipts::Receipts::default(),
             shown: None,
             chats: chats::Chats::default(),
             web_url: None,
@@ -3134,6 +3138,7 @@ impl Router {
         self.active()?;
         self.apply_events();
         self.deliver_alerts();
+        self.deliver_receipts();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         self.expire_fences()?;
         let session_cleanup_failed = match self.expire_session_menu() {
@@ -4914,6 +4919,12 @@ impl Router {
         }
         self.state.topics[index].pending = None;
         self.input_outcome(update, InputOutcome::Accepted)?;
+        // A photo's batch has no read to follow.
+        if images.is_empty()
+            && let Some(message) = update.message_id.as_deref()
+        {
+            self.follow_prompt(&update.destination, message, &receipt);
+        }
         if let Some(transcript) = voice_transcript {
             // Native display is preferred; it is local and final, so a refusal
             // falls back to the notice rather than replaying anything.
@@ -8257,6 +8268,8 @@ mod tests {
     struct Harness {
         /// The worker's fired alerts, newest first.
         alerts: Vec<Value>,
+        /// The worker's tracked prompts, as `prompts` lists them.
+        prompts: Vec<Value>,
         idle_activity: Option<String>,
         idle_eligible: bool,
         idle_state_path: Option<PathBuf>,
@@ -10761,6 +10774,7 @@ mod tests {
                 "confirm_master_start" => Ok(json!({"confirmed":true})),
                 "report_shown" => Ok(json!({})),
                 "alerts" => Ok(json!({"alerts":harness.alerts})),
+                "prompts" => Ok(json!({"prompts":harness.prompts})),
                 "deletions_list" => Ok(json!({"requests":harness.deletions})),
                 "deletions_transition" => {
                     let expected: DeletionState = serde_json::from_value(args["expected"].clone())?;
@@ -11103,6 +11117,54 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         (directory, harness, router)
+    }
+
+    #[test]
+    fn a_dropped_prompt_is_marked_on_telegram_once_and_never_sent_again() {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().input_receipt =
+            Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+        update(&mut router, &harness, 42, "held prompt", false);
+        router.tick().unwrap();
+        // Still waiting: nothing more is shown.
+        harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"waiting"})];
+        router.receipts.due = true;
+        router.tick().unwrap();
+        assert_eq!(harness.lock().acknowledgments.len(), 1);
+        harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"dropped"})];
+        router.receipts.due = true;
+        router.tick().unwrap();
+        router.receipts.due = true;
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().acknowledgments,
+            [
+                (
+                    destination.clone(),
+                    "owner-message-42".into(),
+                    InputOutcome::Accepted
+                ),
+                (
+                    destination,
+                    "owner-message-42".into(),
+                    InputOutcome::Rejected
+                ),
+            ]
+        );
+        let notices = harness
+            .lock()
+            .sent
+            .iter()
+            .filter(|value| value["text"] == receipts::DROPPED)
+            .count();
+        assert_eq!(notices, 1);
+        assert_eq!(
+            mutations(&harness).len(),
+            1,
+            "A dropped prompt is never sent again"
+        );
     }
 
     #[test]

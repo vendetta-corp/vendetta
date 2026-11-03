@@ -116,6 +116,9 @@ Other slash commands go to the provider literally. Optional: register `queue` an
 - **Text** goes to the topic's agent while it is idle, ready, or running, as a
   normal prompt and never an interrupt. In the root chat it goes to the Master.
   Telegram reacts 👍 when the agent accepts a message and 👎 when it rejects one.
+  A message the agent accepted but will never read, as when Claude drops it after
+  Escape in its terminal, turns 👎 with a "Not delivered" notice (Discord gives
+  the notice alone); send it again to retry. Nothing is resent for you.
 - **Replies** from omp, Codex, and Claude come from their transcripts, formatted.
   OpenCode, Gemini, and Aider send labelled terminal snapshots instead.
 - **Progress**: one message is edited as the agent works. It holds commentary,
