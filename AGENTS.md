@@ -231,7 +231,8 @@ messaging is explicitly configured.
   A live session's cost and its account's limits come from its Mod's reading
   of what Claude's status line shows, figures only.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
-  tool result exactly once, and fall back to Claude's own queue at turn end or reload.
+  tool result exactly once, and fall back to Claude's own queue at turn end or reload;
+  until then a band above Claude's prompt shows them, marked sent from Muxscope.
   Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work. Question cancellation requires confirmed native abort
   and tool settlement. Persist only lifetime/ownership metadata, never question,
@@ -511,6 +512,9 @@ Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which ch
 session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
 which checks Claude lists the `muxscope` skill and its system prompt points at it once.
+Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
+prompt sent while the model answers or a tool runs shows above Claude's prompt within a
+second, and is read once.
 Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
 supervised stand-in for the app decline and approve a real Claude permission dialog.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,

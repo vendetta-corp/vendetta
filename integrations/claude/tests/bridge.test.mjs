@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
-import { NativeBridge, ComposerReadiness, commandList, shownInput, shownUsage } from '../hooks/bridge.js';
+import { NativeBridge, ComposerReadiness, commandList, heldBand, shownInput, shownUsage } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
@@ -1159,6 +1159,47 @@ test('prompts held when the turn ends without a tool result run next, once', { t
     assert.deepEqual(submitted, [{ text: 'one', asUser: true }, { text: 'two\n\nthree', asUser: true }]);
     assert.deepEqual(harness.store.get('held').value, []);
   } finally { await harness.close(); }
+});
+
+test('the band shows each held prompt as one bounded paragraph, and nothing without one', () => {
+  assert.equal(heldBand(undefined), null);
+  assert.equal(heldBand([]), null);
+  assert.equal(heldBand([' \n ', 7]), null);
+  assert.deepEqual(heldBand(['also  check\nthe logs']),
+    { prompts: ['also check the logs'], hint: 'Sent from Muxscope · Claude reads it after its current step' });
+  const band = heldBand(['one', 'x'.repeat(600)]);
+  assert.equal(band.hint, 'Sent from Muxscope · Claude reads them after its current step');
+  assert.equal([...band.prompts[1]].length, 500);
+  assert.ok(band.prompts[1].endsWith('…'));
+});
+
+test('held prompts show above the prompt from acceptance until they join the turn or run next', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  globalThis.h = (tag, props, ...children) => ({ tag, props, children });
+  harness.$.ui = { resolve: () => ({ Box: 'Box', Text: 'Text' }) };
+  const words = node => typeof node === 'string' ? node : (node?.children ?? []).map(words).join('');
+  const draw = (beneath = null, props = {}) => harness.invoke('ui.render',
+    { surface: 'terminal', props: { hasSurvey: false, isWorking: true, view: {}, ...props } },
+    async () => beneath, { component: 'AbovePrompt' });
+  try {
+    assert.equal(await draw(), null);
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'also  check\nthe logs' });
+    assert.equal((await harness.settled.promise).status, 'accepted');
+    assert.equal(words(await draw()), '❯ also check the logsSent from Muxscope · Claude reads it after its current step');
+    // Drawn over what the band holds beneath; a survey keeps the band.
+    const other = { tag: 'Other', props: null, children: ['theirs'] };
+    assert.equal((await draw(other)).children.at(-1), other);
+    assert.equal(await draw(other, { hasSurvey: true }), other);
+    // Joined to the tool result, it leaves the band.
+    await append(harness, toolRow());
+    assert.equal(await draw(), null);
+    // One still held as the turn ends runs next, and leaves the band too.
+    harness.store.set('held', { value: ['later'], version: 5 });
+    assert.equal(words(await draw()), '❯ laterSent from Muxscope · Claude reads it after its current step');
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    assert.equal(await draw(), null);
+  } finally { delete globalThis.h; await harness.close(); }
 });
 
 test('holding fails closed when native state is full or refuses the write', async () => {
