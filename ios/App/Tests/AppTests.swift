@@ -200,6 +200,41 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(message.error, ChatState.unconfirmed)
     }
 
+    func testASchedulePromptsTheSameAgentOnDemandAndOpensIt() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        model.refreshSchedules()
+        _ = await wait { model.schedules != nil }
+        // The mock's own: a webhook run replaced a deleted agent with Fix flaky tests.
+        let watch = try XCTUnwrap(model.schedules?.schedules.first { $0.id == "flake-watch" })
+        XCTAssertTrue(watch.onDemand)
+        XCTAssertEqual(watch.target, .reuse)
+        XCTAssertNil(watch.nextRun)
+        XCTAssertEqual(watch.conversation?.conversationKey, "conv-running")
+        await model.refreshHistory()
+        XCTAssertEqual(model.history.first { $0.conversationKey == watch.conversation?.conversationKey }?.topic, "t-running")
+        guard case .done(let history) = await model.request("schedule", "history", ["id": "flake-watch"]) else {
+            return XCTFail("no history")
+        }
+        let runs = ScheduleRun.list(history)
+        XCTAssertEqual(runs.last?.webhook, "ci-failed")
+        XCTAssertEqual(runs.last?.replaced?.reason, "deleted")
+        // A new one saves as the scheduler takes it: on demand, the same agent.
+        var draft = Schedule(id: "standup", onDemand: true, provider: "omp", target: .reuse, cwd: "/w", tmuxSession: "w", prompt: "Go")
+        guard case .done = await model.changeSchedule("create", draft.config) else { return XCTFail("refused") }
+        _ = await wait { model.schedules?.schedules.contains { $0.id == "standup" } == true }
+        let standup = try XCTUnwrap(model.schedules?.schedules.first { $0.id == "standup" })
+        XCTAssertTrue(standup.onDemand)
+        XCTAssertEqual(standup.target, .reuse)
+        XCTAssertNil(standup.conversation, "no agent before its first run")
+        // The scheduler refuses the same agent with a provider that cannot resume.
+        draft.id = "other"
+        draft.provider = "opencode"
+        guard case .failed = await model.changeSchedule("create", draft.config) else { return XCTFail("accepted") }
+        _ = await model.changeSchedule("delete", ["id": "standup"])
+    }
+
     func testPressingAChoiceSendsThatExactButton() async throws {
         defer { MockSocket.asked = MockSocket.Asked() }
         let model = model()
