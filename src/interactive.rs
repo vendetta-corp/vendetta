@@ -1,3 +1,4 @@
+use crate::prompts::Delivery;
 use crate::{codex::Agent, mcp_messages::ToolCall, media::Image, providers::commands::Reported};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
@@ -131,6 +132,21 @@ struct Response {
     config: Option<std::path::PathBuf>,
     #[serde(default)]
     approval: Option<crate::claude_bridge::Approval>,
+    /// A Claude submission's command id, which names its fate.
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    delivery: Option<Delivery>,
+    /// The fates the Claude Mod reported of the prompts it accepted.
+    #[serde(default)]
+    deliveries: Option<Vec<Fate>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Fate {
+    pub id: String,
+    pub state: Delivery,
 }
 
 fn deserialize_todos<'de, D: serde::Deserializer<'de>>(
@@ -332,12 +348,14 @@ pub(crate) fn answer(
         .answer(question_id, answers, cancel)
 }
 
+/// Sends text through the agent's native bridge. A Claude submission answers
+/// its command id and whether Claude has read it yet.
 pub(crate) fn send_text(
     agent: &Agent,
     process_start: &str,
     text: &str,
     require_idle: bool,
-) -> Result<()> {
+) -> Result<Option<(String, Delivery)>> {
     let client = directory()
         .and_then(|directory| Client::new(agent, process_start, directory))
         .map_err(|_| rejection("Native text target is unavailable"))?;
@@ -374,7 +392,28 @@ pub(crate) fn send_text(
         response.submitted == Some(true),
         "Native text was not acknowledged"
     );
-    Ok(())
+    Ok(response
+        .prompt
+        .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .zip(response.delivery))
+}
+
+/// The fates the Claude Mod reported of the prompts it accepted, newest last.
+pub(crate) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Delivery)>> {
+    ensure!(
+        agent.provider == Provider::Claude,
+        "Only Claude reports prompt fates"
+    );
+    let client = Client::new(agent, start, directory()?)?;
+    let response = client
+        .exchange(Operation::Inspect)?
+        .context("Native inspection is unavailable")?;
+    Ok(response
+        .deliveries
+        .unwrap_or_default()
+        .into_iter()
+        .map(|fate| (fate.id, fate.state))
+        .collect())
 }
 
 pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &str) -> Result<()> {

@@ -273,6 +273,7 @@ async function nativeHookHarness() {
   const stopped = deferred();
   const settled = deferred();
   const settles = [];
+  const deliveries = [];
   const store = new Map();
   const clockNow = { value: 1_000_000 };
   let queued = null;
@@ -300,6 +301,7 @@ async function nativeHookHarness() {
         response = { v: 1, command: queued };
         queued = null;
       } else if (url.endsWith('/settle')) { settles.push(body); settled.resolve(body); }
+      else if (url.endsWith('/delivery')) deliveries.push(body);
       return { ok: true, text: JSON.stringify(response) };
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
@@ -322,7 +324,7 @@ async function nativeHookHarness() {
   await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' }, async () => ({ cwd: '/project' }));
   await ready.promise;
   return {
-    $, invoke, states, settled, settles, store, pauses, clockNow,
+    $, invoke, states, settled, settles, deliveries, store, pauses, clockNow,
     poll(command) { queued = command; timers.get(250)(); },
     heartbeat() { timers.get(500)(); },
     stateWhere(matches) {
@@ -1131,43 +1133,80 @@ test('a prompt sent mid-turn joins the next root tool result as typed input does
     harness.$.prompt.submit = async ({ text }) => { submitted++; return { text }; };
     await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'also check the logs' });
-    assert.equal((await harness.settled.promise).status, 'accepted');
+    const settlement = await harness.settled.promise;
+    assert.deepEqual([settlement.status, settlement.delivery], ['accepted', 'waiting']);
     assert.equal(submitted, 0);
     assert.equal(harness.states.at(-1).can_submit, true);
     const subagent = await append(harness, toolRow({ agentId: 'worker' }));
     assert.equal(subagent.message.content.length, 1);
+    assert.deepEqual(harness.deliveries, []);
     const row = await append(harness, toolRow());
     assert.equal(row.message.content[0].type, 'tool_result');
     assert.deepEqual(row.message.content[1], { type: 'text', text: steered('also check the logs') });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(harness.deliveries, [{ v: 1, session_id: 'session', id: commandId, state: 'read' }]);
     assert.equal((await append(harness, toolRow())).message.content.length, 1);
     await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
     assert.equal(submitted, 0);
   } finally { await harness.close(); }
 });
 
-test('prompts held when the turn ends without a tool result run next, once', { timeout: 2000 }, async () => {
+const held = (n, text) => ({ id: String(n).repeat(32), text });
+
+test('prompts held when the turn ends without a tool result run next, once, and are read', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {
     const submitted = [];
     harness.$.prompt.submit = async ({ text, asUser }) => { submitted.push({ text, asUser }); return { text }; };
     await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
-    harness.store.set('held', { value: ['one'], version: 1 });
+    harness.store.set('held', { value: [held(1, 'one')], version: 1 });
     await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
-    harness.store.set('held', { value: ['two', 'three'], version: 3 });
+    harness.store.set('held', { value: [held(2, 'two'), held(3, 'three')], version: 3 });
     await harness.invoke('turn.complete', { turnId: 'turn', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
     await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
     assert.deepEqual(submitted, [{ text: 'one', asUser: true }, { text: 'two\n\nthree', asUser: true }]);
     assert.deepEqual(harness.store.get('held').value, []);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(harness.deliveries.map(({ id, state }) => [id[0], state]), [['1', 'read'], ['2', 'read'], ['3', 'read']]);
+  } finally { await harness.close(); }
+});
+
+test('held prompts Claude refuses as the turn ends, as after Escape, are dropped, never sent again', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    let submitted = 0;
+    harness.$.prompt.submit = async () => { submitted++; return { drop: 'Escape' }; };
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
+    harness.store.set('held', { value: [held(4, 'four')], version: 1 });
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(submitted, 1);
+    assert.deepEqual(harness.deliveries.map(({ id, state }) => [id[0], state]), [['4', 'dropped']]);
+    assert.deepEqual(harness.store.get('held').value, []);
+  } finally { await harness.close(); }
+});
+
+test('a prompt submitted while idle settles as read', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    harness.$.session.turns = async () => 1;
+    harness.$.prompt.submit = async ({ text }) => ({ text });
+    await harness.invoke('ui.render', { surface: 'terminal', props: { hasSurvey: false, isWorking: false, view: {} } },
+      async () => null, { component: 'AbovePrompt' });
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'look' });
+    const settlement = await harness.settled.promise;
+    assert.deepEqual([settlement.status, settlement.delivery], ['accepted', 'read']);
   } finally { await harness.close(); }
 });
 
 test('the band shows each held prompt as one bounded paragraph, and nothing without one', () => {
   assert.equal(heldBand(undefined), null);
   assert.equal(heldBand([]), null);
-  assert.equal(heldBand([' \n ', 7]), null);
-  assert.deepEqual(heldBand(['also  check\nthe logs']),
+  assert.equal(heldBand([held(1, ' \n '), 7, 'text', { id: 'short', text: 'x' }]), null);
+  assert.deepEqual(heldBand([held(1, 'also  check\nthe logs')]),
     { prompts: ['also check the logs'], hint: 'Sent from Muxscope · Claude reads it after its current step' });
-  const band = heldBand(['one', 'x'.repeat(600)]);
+  const band = heldBand([held(1, 'one'), held(2, 'x'.repeat(600))]);
   assert.equal(band.hint, 'Sent from Muxscope · Claude reads them after its current step');
   assert.equal([...band.prompts[1]].length, 500);
   assert.ok(band.prompts[1].endsWith('…'));
@@ -1195,7 +1234,7 @@ test('held prompts show above the prompt from acceptance until they join the tur
     await append(harness, toolRow());
     assert.equal(await draw(), null);
     // One still held as the turn ends runs next, and leaves the band too.
-    harness.store.set('held', { value: ['later'], version: 5 });
+    harness.store.set('held', { value: [held(5, 'later')], version: 5 });
     assert.equal(words(await draw()), '❯ laterSent from Muxscope · Claude reads it after its current step');
     await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
     assert.equal(await draw(), null);

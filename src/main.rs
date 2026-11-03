@@ -38,6 +38,7 @@ mod pages;
 mod personal_hub;
 mod plugins;
 mod preview;
+mod prompts;
 mod providers;
 mod relay;
 mod schedule_dispatch;

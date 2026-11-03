@@ -123,6 +123,8 @@ pub struct Control {
     peer: Option<u32>,
     /// The worker's manager relay, whose team updates keep a turn quiet.
     relay: bool,
+    /// Where accepted prompts are tracked until read or dropped.
+    prompts: Option<std::sync::Arc<std::sync::Mutex<crate::prompts::Prompts>>>,
 }
 
 #[derive(Deserialize)]
@@ -621,6 +623,7 @@ impl Control {
             owner: None,
             peer: None,
             relay: false,
+            prompts: None,
         }
     }
 
@@ -664,6 +667,59 @@ impl Control {
     pub(crate) fn peer(mut self, pid: u32) -> Self {
         self.peer = Some(pid);
         self
+    }
+
+    /// Track what becomes of the prompts `send_message` accepts.
+    pub(crate) fn prompts(
+        mut self,
+        prompts: std::sync::Arc<std::sync::Mutex<crate::prompts::Prompts>>,
+    ) -> Self {
+        self.prompts = Some(prompts);
+        self
+    }
+
+    /// The agent an accepted prompt went to, while prompts are tracked.
+    fn prompt_target(&self, id: &str) -> Option<crate::prompts::Target> {
+        self.prompts.as_ref()?;
+        let identity = self.agents.get(id)?;
+        Some(crate::prompts::Target {
+            boot: identity.boot.clone(),
+            provider: identity.provider,
+            pid: identity.pid,
+            start: identity.start.clone(),
+            session_id: identity.session_id.clone(),
+            conversation_key: conversation_key(
+                &identity.boot,
+                identity.provider.as_str(),
+                identity.pid,
+                &identity.start,
+                &identity.session_id,
+            ),
+        })
+    }
+
+    /// Adds an accepted prompt's id and delivery to its receipt.
+    fn track_prompt(
+        &self,
+        receipt: &mut Value,
+        target: Option<crate::prompts::Target>,
+        delivery: crate::prompts::Delivery,
+        watch: Option<crate::prompts::Watch>,
+    ) {
+        let (Some(prompts), Some(target)) = (&self.prompts, target) else {
+            return;
+        };
+        if delivery == crate::prompts::Delivery::Waiting && watch.is_none() {
+            return;
+        }
+        let id = prompts.lock().unwrap().track(
+            target,
+            delivery,
+            watch,
+            chrono::Utc::now().timestamp_millis(),
+        );
+        receipt["prompt"] = json!(id);
+        receipt["delivery"] = json!(delivery);
     }
 
     /// The process asking: the socket peer, or this process when in-process.
@@ -3132,6 +3188,14 @@ impl Control {
                     }
                 };
                 let (_, agent) = self.resolve(&args.id)?;
+                // Slash commands run as typed and have no read to wait for. A
+                // transcript watch starts before the prompt can reach it.
+                let tracked = (!args.text.trim_start().starts_with('/'))
+                    .then(|| self.prompt_target(&args.id))
+                    .flatten();
+                let watch = tracked
+                    .as_ref()
+                    .and_then(|target| crate::prompts::Watch::transcript(target, &args.text));
                 let Some(target) = target else {
                     let start = &self
                         .agents
@@ -3144,9 +3208,25 @@ impl Control {
                         &args.text,
                         args.require_idle,
                     ) {
-                        Ok(()) => {
+                        Ok(claude) => {
                             self.prompted(&args.id);
-                            Ok(json!({"id":args.id,"submitted":true,"completed":false}))
+                            let mut receipt =
+                                json!({"id":args.id,"submitted":true,"completed":false});
+                            match claude {
+                                Some((command, delivery)) => self.track_prompt(
+                                    &mut receipt,
+                                    tracked,
+                                    delivery,
+                                    Some(crate::prompts::Watch::Claude { command }),
+                                ),
+                                None => self.track_prompt(
+                                    &mut receipt,
+                                    tracked,
+                                    crate::prompts::Delivery::Waiting,
+                                    watch,
+                                ),
+                            }
+                            Ok(receipt)
                         }
                         Err(error) if crate::interactive::rejected(&error) => {
                             // Escape in its terminal: Claude itself dropped the prompt.
@@ -3166,7 +3246,14 @@ impl Control {
                 };
                 target.submit(&args.text)?;
                 self.prompted(&args.id);
-                Ok(json!({"id":args.id,"submitted":true,"completed":false}))
+                let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
+                self.track_prompt(
+                    &mut receipt,
+                    tracked,
+                    crate::prompts::Delivery::Waiting,
+                    watch,
+                );
+                Ok(receipt)
             }
             "interrupt_agent" => {
                 let args: Id = serde_json::from_value(arguments)?;

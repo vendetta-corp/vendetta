@@ -7,7 +7,9 @@ answering, one while its tool runs; an idle session refuses the interrupt, and
 the next prompt runs as usual. Then Escape typed in the session's own terminal
 stops a running tool: Claude drops prompts from Mods until someone types there,
 so Muxscope's next prompt is refused with that reason, and once a prompt is
-typed in the terminal, Muxscope's runs again.
+typed in the terminal, Muxscope's runs again. A prompt held when Escape stops
+the tool joins its result and reads read; one held when Escape stops an answer
+reads dropped and never runs.
 """
 import http.server
 import json
@@ -35,6 +37,9 @@ ESCAPED_ID = 'toolu_owned_escaped'
 LATER = 'SYNTHETIC PROMPT after the Escape'
 LATER_REPLY = 'SYNTHETIC REPLY after the Escape'
 TYPED = 'SYNTHETIC PROMPT typed after the Escape'
+HELD = 'SYNTHETIC PROMPT held when the owner presses Escape'
+STREAMED = 'SYNTHETIC SLOW ANSWER PROMPT the owner stops with Escape'
+DROPPED = 'SYNTHETIC PROMPT held when Escape stops an answer'
 TYPED_REPLY = 'SYNTHETIC REPLY to the typed prompt'
 MARKER = f'muxscope-interrupt-{os.getpid()}'
 SLOW_TOOL = f'python3 -c "import time; time.sleep(120)" {MARKER}'
@@ -43,6 +48,7 @@ TITLE_ASK = 'Write a title of 3 to 6 words'
 kinds = []
 answering = threading.Event()
 released = threading.Event()
+streaming = threading.Event()
 
 
 def event(name, data):
@@ -88,6 +94,15 @@ class Model(http.server.BaseHTTPRequestHandler):
         elif LATER in last:
             kinds.append('later')
             answer = LATER_REPLY
+        elif STREAMED in last:
+            kinds.append('streamed')
+            # Still answering when the owner presses Escape.
+            streaming.set()
+            released.wait(120)
+            return
+        elif DROPPED in last:
+            kinds.append('dropped')
+            answer = 'The dropped prompt ran.'
         elif TYPED in last:
             kinds.append('typed')
             answer = TYPED_REPLY
@@ -244,11 +259,23 @@ def main():
         assert receipt.get('submitted') is True, receipt
         wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
         wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
+        # A prompt Muxscope sent meanwhile is held for the tool's result.
+        held = call('send_message', {'id': agent['id'], 'text': HELD})
+        assert held.get('submitted') is True and held.get('delivery') == 'waiting', held
         # The owner presses Escape in the session's own (owned) terminal.
         tmux('send-keys', '-t', 'interrupt', 'Escape')
         wait(lambda: not slow_tool_running(), lambda: f'Escape did not stop the tool:\n{screen()}')
         agent = wait(lambda: claude('idle'), lambda: f'After Escape the session never read idle: {call("list_agents")}\n{screen()}')
         assert 'escaped-result' not in kinds, f'The escaped tool turn went on: {kinds}'
+
+        def delivery():
+            return next((entry['delivery'] for entry in call('prompts')['prompts']
+                         if entry['prompt'] == held['prompt']), None)
+
+        fate = wait(lambda: delivery() if delivery() != 'waiting' else None,
+                    lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=10)
+        # Escape stopped the tool, whose result keeps the held prompt for the next turn.
+        assert fate == 'read', fate
         # Claude's own rule: a person's Stop stands until they type.
         receipt = call('send_message', {'id': agent['id'], 'text': LATER})
         assert receipt == {'id': agent['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
@@ -262,6 +289,22 @@ def main():
         assert receipt.get('submitted') is True, f'After typing, Muxscope\'s prompt was refused: {receipt}\n{screen()}'
         wait(lambda: LATER_REPLY in screen(), lambda: f'Muxscope\'s prompt after typing did not run:\n{screen()}\n{kinds}', timeout=60)
         print('PASS after Escape in the terminal, Muxscope says Claude holds its prompts, and sends again once one is typed there')
+
+        # Escape while the model still answers: no tool result takes the held
+        # prompt, and Claude refuses it as the turn ends.
+        agent = wait(lambda: claude('idle'), lambda: f'The session never read idle:\n{screen()}')
+        receipt = call('send_message', {'id': agent['id'], 'text': STREAMED})
+        assert receipt.get('submitted') is True, receipt
+        assert streaming.wait(60), f'The model was never asked:\n{screen()}\n{kinds}'
+        wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
+        held = call('send_message', {'id': agent['id'], 'text': DROPPED})
+        assert held.get('submitted') is True and held.get('delivery') == 'waiting', held
+        tmux('send-keys', '-t', 'interrupt', 'Escape')
+        fate = wait(lambda: delivery() if delivery() != 'waiting' else None,
+                    lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=10)
+        assert fate == 'dropped', fate
+        assert 'dropped' not in kinds, kinds
+        print('PASS a prompt held when Escape stops an answer reads dropped and is never sent')
     finally:
         released.set()
         if rpc is not None:

@@ -160,6 +160,16 @@ def main():
                 return subprocess.check_output(tmux + ['capture-pane', '-p', '-S', '-100', '-t', target],
                                                env=env).decode()
 
+            def delivered(receipt, expected='read'):
+                """Waits for the prompt's delivery, as the worker reads OMP's transcript."""
+                assert receipt.get('prompt') and receipt.get('delivery') == 'waiting', \
+                    (receipt, [(a['provider'], a['session_id']) for a in call('list_agents')['agents']])
+
+                def delivery():
+                    return next((entry['delivery'] for entry in call('prompts')['prompts']
+                                 if entry['prompt'] == receipt['prompt']), None)
+                wait_for(lambda: delivery() == expected, f'The prompt never read {expected}: {delivery()}')
+
             wait_for(idle, 'OMP did not become ready')
             boundary = ('Owned boundary line.\n' * 4000)[:65536 - len('BOUNDARY_SENTINEL')] + 'BOUNDARY_SENTINEL'
             prompts = ['Submit this exact owned prompt once.',
@@ -179,10 +189,11 @@ def main():
                             for block in content)), 'Prompt was changed during submission'
                 wait_for(lambda: f'OWNED_SUBMISSION_CONFIRMED_{number}' in screen(),
                          'Native OMP did not render the completed response')
+                delivered(receipt)
                 assert len(requests) == number, 'Prompt was submitted more than once'
                 assert not subprocess.check_output(tmux + ['list-buffers'], env=env).strip(), \
                     'Temporary paste buffer leaked'
-                print(f'PASS real OMP submission {number}: exact text, one turn, rendered reply')
+                print(f'PASS real OMP submission {number}: exact text, one turn, rendered reply, read')
             for request in requests[:len(prompts)]:
                 system = json.dumps([message for message in request['messages']
                                      if message['role'] in ('system', 'developer')])
@@ -211,6 +222,7 @@ def main():
                 'Running prompt was changed or duplicated'
             wait_for(lambda: 'OWNED_SUBMISSION_CONFIRMED_5' in screen(),
                      'OMP did not render the running prompt response')
+            delivered(receipt)
             assert len(requests) == 5, 'Running prompt was replayed'
             print('PASS real running OMP: normal prompt submission, exact model input, rendered reply')
             agent = wait_for(idle, 'OMP did not become ready for photo verification')

@@ -6,7 +6,8 @@ the Mod installed, and a synthetic loopback model. Idle, the prompt runs at
 once. Mid-turn, while the model writes a long answer and while a tool runs, it
 shows above Claude's prompt, marked sent from Muxscope, within a second of its
 receipt; it joins the tool result, or runs once the turn ends, exactly once,
-and leaves the band. Nothing touches the terminal.
+and leaves the band. Each prompt's delivery reads waiting until Claude has it
+in its input, then read. Nothing touches the terminal.
 """
 import http.server
 import json
@@ -189,11 +190,24 @@ def main():
                 agent = claude()
                 return agent if agent and agent['state'] == 'idle' else None
 
+            receipts = {}
+
             def send(text):
                 start = time.monotonic()
                 receipt = control.call('send_message', {'id': claude()['id'], 'text': text})
                 assert receipt.get('submitted') is True, receipt
+                assert receipt.get('prompt') and receipt.get('delivery') in ('waiting', 'read'), receipt
+                receipts[text] = receipt
                 return start, time.monotonic()
+
+            def delivery(text):
+                prompt = receipts[text]['prompt']
+                return next((entry['delivery'] for entry in control.call('prompts')['prompts']
+                             if entry['prompt'] == prompt), None)
+
+            def was_read(text):
+                wait(lambda: delivery(text) == 'read',
+                     lambda: f'{text} never read as read: {delivery(text)}', timeout=10)
 
             def shown(text, received, banded):
                 wait(lambda: text in (now := screen()) and (SENT in now) == banded,
@@ -210,6 +224,7 @@ def main():
             start, received = send(IDLE)
             print(f'idle: accepted in {received - start:.2f}s, shown {shown(IDLE, received, False):.2f}s later')
             wait(lambda: read(IDLE) in screen(), lambda: f'The idle prompt did not run:\n{screen()}')
+            was_read(IDLE)
             wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
 
             send(SLOW)
@@ -217,9 +232,11 @@ def main():
             start, received = send(STREAMING)
             print(f'while streaming: accepted in {received - start:.2f}s, '
                   f'shown {shown(STREAMING, received, True):.2f}s later')
+            assert receipts[STREAMING]['delivery'] == 'waiting' and delivery(STREAMING) == 'waiting', receipts
             with lock:
                 assert not any(STREAMING in carried for carried in requests), 'Read before the turn ended'
             joined(STREAMING, read(STREAMING))
+            was_read(STREAMING)
             wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
 
             send(TOOL)
@@ -227,7 +244,9 @@ def main():
             start, received = send(DURING)
             print(f'during a tool: accepted in {received - start:.2f}s, '
                   f'shown {shown(DURING, received, True):.2f}s later')
+            assert receipts[DURING]['delivery'] == 'waiting' and delivery(DURING) == 'waiting', receipts
             joined(DURING, read(DURING))
+            was_read(DURING)
             with lock:
                 # Joined to the tool's result, the turn's next request, as a typed prompt is.
                 result = next(carried for carried in requests if TOOL_ID in carried)
@@ -235,7 +254,8 @@ def main():
                 for marker in (IDLE, STREAMING, DURING):
                     assert max(carried.get(marker, 0) for carried in requests) == 1, \
                         f'{marker} was read more than once: {requests}'
-        print('PASS a prompt Muxscope sends a Claude session shows in its terminal within a second and is read once')
+        print('PASS a prompt Muxscope sends a Claude session shows in its terminal within a second, '
+              'reads waiting, then read, and is read once')
     finally:
         if control is not None:
             control.socket.close()

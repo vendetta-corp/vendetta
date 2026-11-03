@@ -68,12 +68,15 @@ export function shownUsage(usage) {
   return { limits, cost_usd: Number.isFinite(usd) && usd >= 0 ? usd : null };
 }
 
+/** A held prompt: the helper's command id, which names its fate, and its text. */
+const heldPrompt = prompt => /^[a-f0-9]{32}$/.test(prompt?.id ?? '') && typeof prompt.text === 'string';
+
 /** What the band above the prompt shows of the held prompts, from the moment
  * Muxscope accepted each until it joins the turn or Claude's own queue: each
  * one as a bounded paragraph, and what happens next; null with none. */
 export function heldBand(held) {
   const prompts = (Array.isArray(held) ? held : [])
-    .filter(text => typeof text === 'string' && text.trim()).map(text => clip(text, SHOWN_HELD));
+    .filter(prompt => heldPrompt(prompt) && prompt.text.trim()).map(({ text }) => clip(text, SHOWN_HELD));
   if (!prompts.length) return null;
   return { prompts, hint: `Sent from Muxscope · Claude reads ${prompts.length === 1 ? 'it' : 'them'} after its current step` };
 }
@@ -369,10 +372,19 @@ export class NativeBridge {
     if (!this.socket || !this.session || !this.cwd) return Promise.resolve();
     return this.post(api, this.socket, 'state', this.snapshot()).catch(() => {});
   }
-  settle(api, command, status, socket = this.socket) {
+  settle(api, command, status, socket = this.socket, delivery = undefined) {
     if (!socket) return Promise.resolve();
     // Never retry even if the transport loses a settlement reply.
-    return this.post(api, socket, 'settle', { v: 1, id: command.id, session_id: command.session_id, status }).catch(() => {});
+    return this.post(api, socket, 'settle', { v: 1, id: command.id, session_id: command.session_id, status,
+      ...(delivery ? { delivery } : {}) }).catch(() => {});
+  }
+  // What became of accepted prompts after their settlement: read once in
+  // Claude's input, dropped when Claude refused them. Told once, never retried.
+  delivered(api, ids, state) {
+    const socket = this.socket;
+    if (!socket || !this.session || !ids.length) return Promise.resolve();
+    return Promise.all(ids.map(id => this.post(api, socket, 'delivery', { v: 1, session_id: this.session, id, state })
+      .catch(() => {}))).then(() => {});
   }
   start(api) {
     if (this.enabled) return;
@@ -506,15 +518,20 @@ export class NativeBridge {
     this.state = 'running';
     void this.publish(api);
     let status = 'uncertain';
+    let submitted = null;
     try {
       const result = await api.prompt.submit({ text: command.text, asUser: true });
       status = typeof result?.drop === 'string' ? 'rejected' : typeof result?.text === 'string' ? 'accepted' : 'uncertain';
+      // Past the helper's deadline its settlement is lost and Claude's own queue
+      // held it, accepted as waiting: its fate follows.
+      submitted = status === 'accepted' ? 'read' : status === 'rejected' ? 'dropped' : null;
       if (status === 'accepted') this.stopped = false;
       if (status === 'rejected' && before.epoch === this.epoch && before.activity === this.activity &&
           this.activePrompts === 0 && this.tools.size === 0 && !this.suspended) this.state = before.state;
     } catch { this.state = 'unknown'; }
     if (this.pending === command) this.pending = null;
-    await this.settle(api, command, status, socket);
+    await this.settle(api, command, status, socket, status === 'accepted' ? 'read' : undefined);
+    if (submitted) await this.delivered(api, [command.id], submitted);
     void this.publish(api);
   }
   // The owner's interrupt, as local Escape, of the main loop's running turn;
@@ -612,11 +629,11 @@ export class NativeBridge {
       const { value = [], version } = await api.held.get();
       if (value.length < MAX_HELD) {
         status = 'uncertain';
-        status = (await api.held.set([...value, command.text], version)).isSet ? 'accepted' : 'rejected';
+        status = (await api.held.set([...value, { id: command.id, text: command.text }], version)).isSet ? 'accepted' : 'rejected';
       }
     } catch { /* A failed write is never retried. */ }
     if (this.pending === command) this.pending = null;
-    await this.settle(api, command, status, socket);
+    await this.settle(api, command, status, socket, status === 'accepted' ? 'waiting' : undefined);
     // The turn may have ended, and flushed, while this prompt was being held.
     if (flush && status === 'accepted' && this.currentTurn === null) await this.flushHeld(api);
     void this.publish(api);
@@ -626,22 +643,31 @@ export class NativeBridge {
     for (let attempt = 0; attempt < 4; attempt++) {
       const { value = [], version } = await api.held.get();
       if (!value.length) return [];
-      if ((await api.held.set([], version)).isSet) return value;
+      if ((await api.held.set([], version)).isSet) return value.filter(heldPrompt);
     }
     return [];
   }
-  // A held prompt joins the next main-loop tool result, as a typed one does.
+  // A held prompt joins the next main-loop tool result, as a typed one does,
+  // and is read once the row is stored.
   async deliverHeld(api, e, next) {
     if (e.agentId !== undefined) return next(e);
     const held = await this.takeHeld(api).catch(() => []);
     if (!held.length) return next(e);
-    return next({ ...e, message: { ...e.message, content: [...e.message.content, ...held.map(text => ({ type: 'text', text: steering(text) }))] } });
+    const result = await next({ ...e, message: { ...e.message, content: [...e.message.content, ...held.map(({ text }) => ({ type: 'text', text: steering(text) }))] } });
+    void this.delivered(api, held.map(({ id }) => id), 'read');
+    return result;
   }
   // Prompts still held when no tool result came (the turn ended, or the mod
-  // reloaded) take Claude's own queue, which runs them once idle.
+  // reloaded) take Claude's own queue, which runs them once idle: read when
+  // that submission enters, dropped when Claude refuses it, as after Escape.
   async flushHeld(api) {
     const held = await this.takeHeld(api).catch(() => []);
-    if (held.length) void api.prompt.submit({ text: held.join('\n\n'), asUser: true }).catch(() => {});
+    if (!held.length) return;
+    const ids = held.map(({ id }) => id);
+    void api.prompt.submit({ text: held.map(({ text }) => text).join('\n\n'), asUser: true }).then(result => {
+      const state = typeof result?.text === 'string' ? 'read' : typeof result?.drop === 'string' ? 'dropped' : null;
+      if (state) return this.delivered(api, ids, state);
+    }, () => {});
   }
   // A fresh session's first prompt is held, which accepts it, while the session
   // is named from it: idle, Claude runs the rename at once and then the prompt.

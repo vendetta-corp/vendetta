@@ -61,6 +61,7 @@ what changed, never the new data; reread it through the methods below.
 | `canvas` | A canvas window was moved, the canvas tidied, or a project's color changed; reread `canvas`. |
 | `teams` | A team changed: a manager, or who it manages; reread `teams`. `agents` and `history` follow. |
 | `actions` | The actions the worker and plugins offer for keys changed; reread `actions`. |
+| `prompts` | A prompt `send_message` accepted was read or dropped; reread `prompts`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -87,6 +88,14 @@ marks such entries `named`), and an empty `name` removes it. Changing it
 publishes `agents` and `history`; messaging retitles live topics and named
 exited ones. The Master, live or exited, is always titled `Master` and refuses
 a name.
+
+`send_message {id, text, require_idle?}`'s receipt for an accepted prompt adds
+`prompt`, an id, and `delivery`: `waiting` until the prompt is in the agent's
+input, then `read`, or `dropped` when the agent will never read it, as when
+Claude refuses a held prompt after Escape in its terminal or the agent exits
+first. Each change publishes `prompts`. Claude's Mod reports it; Codex and omp
+are read when their transcript shows the prompt as user input. Other providers
+and slash commands carry no `delivery`.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`), its presentation (`title`,
@@ -202,6 +211,7 @@ Additional methods, for any client:
 | `hub_snapshot`, `hub_mutate`, `hub_resolve`, `hub_validate_reminder`, `hub_context`, `hub_record_change` | The Personal Hub operation of the same name with a JSON request, as `muxscope hub` runs them. All but the last two only for the configured Master: the caller must be it or its descendant. |
 | `alert {text, sound?, at_ms?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. It belongs to the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time, and goes to that conversation's chat; without one, to the root chat. At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key}`, `conversation_key` `null` for the root chat. `muxscope alert` and `muxscope timer` (an alert set its duration ahead) call it. |
 | `alerts` | `{alerts: [{id, text, sound, conversation_key, set_ms, at_ms, state, ended_ms?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. |
+| `prompts` | `{prompts: [{prompt, conversation_key, delivery, changed_ms}]}`: what became of the prompts `send_message` accepted, every one still `waiting` and the newest 64 `read` or `dropped`, the most recently changed first. Kept in memory only, ids and states with no text. |
 | `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. `muxscope alert --cancel ID` and the app's timer cancel call it. |
 | `actions` | `{actions: [{plugin, name, run, description}]}`: every action offered for desktop-wide keys, the worker's own (`plugin` `muxscope`) first. |
 | `dictation_state` | `{state, age_ms}`: the latest reported dictation, or `null`, and how long ago it came. A display shows an ending for as long as it likes. |
