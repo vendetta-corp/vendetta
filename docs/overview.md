@@ -38,7 +38,8 @@ on an ended agent selects it in the history, where Enter restores it.
 | Shift+Enter | Type into its terminal, as in the preview, until pressed again |
 | S / x / s | Stop it / close its terminal (an agent outside tmux has none) / schedule it, confirmed as in the tree |
 | R | Rename the agent; every app shows the name |
-| a, Menu, Shift+F10 | The window's actions menu, each item with its key if it has one: Interrupt (only while it runs), Open, Message, Type, Rename, Schedule, Project color, Stop, Close |
+| d | Mute or unmute the agent ([muted agents](notifications.md) show `nf-fa-bell_slash`, fallback ⊘) |
+| a, Menu, Shift+F10 | The window's actions menu, each item with its key if it has one: Interrupt (only while it runs), Open, Message, Type, Rename, Schedule, Project color, Mute or unmute, Stop, Close |
 | c | Choose the window's project color: arrows move between the 12, the frame showing each, Enter applies, Esc puts it back |
 | m / M | Move the window / its whole frame: arrows move it, Shift+arrows further, Enter drops it, Esc puts it back |
 | T | Put every window back in the tree, after a confirmation |

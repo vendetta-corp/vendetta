@@ -503,6 +503,7 @@ stop = ["S"]
 rename = ["R"]
 absorb = ["m"] # the selected agent manages the tagged ones
 release = ["M"] # out of their team; on a manager, its team dissolves
+mute = ["d"] # mute or unmute the selected or tagged agents; the overview's window too
 native = ["b"]
 schedule = ["s"] # new schedule for the selection; on a schedule row, the schedules screen
 tasks = ["p"] # personal hub tasks

@@ -137,7 +137,7 @@ struct Chosen {
 /// A window's actions, in the apps' order with Interrupt first, and what
 /// each says. Each is the overview's own key's action, so it does what that
 /// key does.
-const MENU: [(Action, &str); 9] = [
+const MENU: [(Action, &str); 10] = [
     (Action::Interrupt, "Interrupt"),
     (Action::Confirm, "Open its pane"),
     (Action::Prompt, "Message"),
@@ -145,6 +145,7 @@ const MENU: [(Action, &str); 9] = [
     (Action::Rename, "Rename"),
     (Action::Schedule, "Schedule"),
     (Action::ProjectColor, "Project color…"),
+    (Action::Mute, "Mute or unmute"),
     (Action::Stop, "Stop"),
     (Action::Close, "Close its terminal"),
 ];
@@ -845,7 +846,7 @@ impl Screen {
                 Some(project) => self.open_picker(project),
                 None => self.status = Some(("Select a window to color its project.".into(), true)),
             },
-            Action::Stop | Action::Close | Action::Rename | Action::Schedule => {
+            Action::Stop | Action::Close | Action::Rename | Action::Schedule | Action::Mute => {
                 if let Some(entry) = self.target() {
                     return Outcome::Act(action, entry);
                 }
@@ -1673,7 +1674,11 @@ impl Screen {
                 if !self.compact() {
                     hints.push((Action::PreviewEnter, "type"));
                 }
-                hints.extend([(Action::Stop, "stop"), (Action::Close, "close")]);
+                hints.extend([
+                    (Action::Mute, "mute"),
+                    (Action::Stop, "stop"),
+                    (Action::Close, "close"),
+                ]);
             }
             _ => {}
         }
@@ -2651,6 +2656,14 @@ fn agent_section(
             ),
             Span::styled(format!("{badge} "), badge_color),
             Span::styled(
+                if agent["muted"] == true {
+                    format!("{} ", icons.get(Icon::Muted))
+                } else {
+                    String::new()
+                },
+                Style::default().fg(MUTED),
+            ),
+            Span::styled(
                 format!(
                     "{:>3}",
                     ago(agent["updated_ms"].as_i64().unwrap_or_default(), now)
@@ -2905,6 +2918,37 @@ mod tests {
             "schedules": {"available":true,"worker_running":true,"next":[{"id":"daily","provider":"codex","project":"a","prompt":"Report","next_ms":0}],"problems":[]},
             "tasks": {"available":true,"items":[{"id":"t1","title":"Pay","overdue":true}]},
         })
+    }
+
+    #[test]
+    fn the_side_panel_marks_a_muted_agent() {
+        let mut overview = overview();
+        overview["running"][0]["muted"] = true.into();
+        let icons = IconSet::detect(crate::config::Icons::Text);
+        let muted = icons.get(Icon::Muted);
+        let (mut lines, mut places, mut index) = (Vec::new(), Vec::new(), 0);
+        for key in ["attention", "running"] {
+            agent_section(
+                &overview,
+                key,
+                (key, "none"),
+                &icons,
+                60,
+                Utc::now(),
+                None,
+                &mut index,
+                &mut lines,
+                &mut places,
+            );
+        }
+        let text: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+        let marked = |title: &str| {
+            text.iter()
+                .find(|line| line.contains(title))
+                .unwrap()
+                .contains(muted)
+        };
+        assert!(marked("Work") && !marked("Ask"), "{text:?}");
     }
 
     fn board() -> Value {
@@ -3221,6 +3265,7 @@ mod tests {
                 (Action::Rename, "Rename"),
                 (Action::Schedule, "Schedule"),
                 (Action::ProjectColor, "Project color…"),
+                (Action::Mute, "Mute or unmute"),
                 (Action::Stop, "Stop"),
                 (Action::Close, "Close its terminal"),
             ]
@@ -3248,9 +3293,10 @@ mod tests {
                 Some(4),
                 Some(5),
                 Some(6),
-                None,
                 Some(7),
-                Some(8)
+                None,
+                Some(8),
+                Some(9)
             ]
         );
     }
@@ -3295,7 +3341,7 @@ mod tests {
         // Interrupt cannot act on a question: the arrows pass it by.
         press(&mut screen, KeyCode::Char('a'));
         press(&mut screen, KeyCode::Up);
-        assert_eq!(screen.menu.as_ref().unwrap().selected, 8);
+        assert_eq!(screen.menu.as_ref().unwrap().selected, 9);
         press(&mut screen, KeyCode::Down);
         press(&mut screen, KeyCode::Down);
         assert_eq!(screen.menu.as_ref().unwrap().selected, 2);
