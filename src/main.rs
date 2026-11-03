@@ -37,6 +37,7 @@ mod personal_hub;
 mod plugins;
 mod preview;
 mod providers;
+mod relay;
 mod schedule_dispatch;
 mod scheduling;
 mod scheduling_ui;

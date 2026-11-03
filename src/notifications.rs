@@ -3,6 +3,7 @@ use crate::{
     control_server::{Server, Supervision},
     history::{self, Activity, Entry},
     plugins::Supervisor,
+    relay::{self, Relay},
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::Provider;
@@ -621,6 +622,11 @@ fn run(
     let mut transitions = Transitions::default();
     let mut awaiting = Awaiting::default();
     let listings = control.as_ref().map(Server::watch_agents);
+    // A muted member's alerts go to its manager, through the control socket.
+    let relay = match &control {
+        Some(_) => Some(Relay::start(config.tmux_socket())?),
+        None => None,
+    };
     let directory = history::directory();
     let heartbeat =
         muxscope_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
@@ -632,112 +638,76 @@ fn run(
         {
             break;
         }
+        let router = Router {
+            settings: &settings,
+            master: &config.master.project,
+            control: control.as_ref(),
+            relay: relay.as_ref(),
+        };
         scanner.scan(
             &directory,
             chrono::Utc::now().timestamp_millis(),
             |entry, remaining| {
-                if let Some(message) =
-                    Message::from_entry(&entry, &config.master.project, &settings)
-                {
-                    transitions.alerted(message.chat.clone(), Instant::now());
-                    let key = muxscope_protocol::conversation_key(
+                let Some(activity) = entry.activity else {
+                    return;
+                };
+                let key = muxscope_protocol::conversation_key(
+                    &entry.boot,
+                    &entry.provider,
+                    entry.pid,
+                    &entry.process_start,
+                    &entry.session_id,
+                );
+                let happened = Happened {
+                    process: muxscope_protocol::process_key(
                         &entry.boot,
                         &entry.provider,
                         entry.pid,
                         &entry.process_start,
-                        &entry.session_id,
-                    );
-                    let process = muxscope_protocol::process_key(
-                        &entry.boot,
-                        &entry.provider,
-                        entry.pid,
-                        &entry.process_start,
-                    );
-                    if muted(&key, &process) {
-                        return;
-                    }
-                    if settings.hud
-                        && let Some(control) = &control
-                        && let Some(activity) = entry.activity
-                    {
-                        let text = if activity == Activity::Completed {
-                            let hint = (!entry.session_file.is_empty())
-                                .then(|| Path::new(&entry.session_file));
-                            last_reply(&entry.provider, &entry.session_id, hint).unwrap_or_default()
-                        } else {
-                            asked(&entry.detail).to_owned()
-                        };
-                        let master = !config.master.project.is_empty()
-                            && entry.project == config.master.project;
-                        if let Some(notice) = hud_notice(
-                            &entry.provider,
-                            activity,
-                            (&entry.title, &entry.project, &entry.pane),
-                            master,
-                            &text,
-                        ) {
-                            control.notify(notice);
-                        }
-                    }
-                    let now = Instant::now();
-                    awaiting.hold(
-                        key,
-                        entry.updated_ms,
-                        Arc::new(message),
-                        now + remaining,
-                        now,
-                    );
+                    ),
+                    key: key.clone(),
+                    provider: &entry.provider,
+                    activity,
+                    title: &entry.title,
+                    project: &entry.project,
+                    pane: &entry.pane,
+                    session: &entry.session_id,
+                    session_file: (!entry.session_file.is_empty())
+                        .then(|| Path::new(&entry.session_file)),
+                    detail: &entry.detail,
+                    updated_ms: entry.updated_ms,
+                    expiry: remaining,
+                };
+                if router.route(happened, &mut awaiting) {
+                    transitions.alerted(Some(chat_link(&key)), Instant::now());
                 }
             },
         )?;
         for listing in listings.iter().flat_map(Receiver::try_iter) {
             transitions.observe(&listing, Instant::now());
         }
-        for alert in transitions.due(Instant::now()) {
-            if muted(&alert.key, &alert.process) {
-                continue;
-            }
-            let reply = (settings.include_reply && alert.activity == Activity::Completed)
-                .then(|| latest_reply(&alert.provider, &alert.session, None))
-                .flatten();
-            if let Some(message) = Message::from_parts(
-                &alert.provider,
-                alert.activity,
-                &alert.title,
-                &alert.key,
-                reply.as_deref(),
-                !config.master.project.is_empty() && alert.project == config.master.project,
-                &settings,
-            ) {
-                if settings.hud
-                    && let Some(control) = &control
-                {
-                    let text = if alert.activity == Activity::Completed {
-                        last_reply(&alert.provider, &alert.session, None).unwrap_or_default()
-                    } else {
-                        asked(&alert.detail).to_owned()
-                    };
-                    let master =
-                        !config.master.project.is_empty() && alert.project == config.master.project;
-                    if let Some(notice) = hud_notice(
-                        &alert.provider,
-                        alert.activity,
-                        (&alert.title, &alert.project, &alert.pane),
-                        master,
-                        &text,
-                    ) {
-                        control.notify(notice);
-                    }
-                }
-                let now = Instant::now();
-                awaiting.hold(
-                    alert.key,
-                    alert.updated_ms,
-                    Arc::new(message),
-                    now + EXPIRY,
-                    now,
-                );
-            }
+        let due = transitions.due(Instant::now());
+        for alert in due.iter().chain(&transitions.exits()) {
+            router.route(
+                Happened {
+                    process: alert.process.clone(),
+                    key: alert.key.clone(),
+                    provider: &alert.provider,
+                    activity: alert.activity,
+                    title: &alert.title,
+                    project: &alert.project,
+                    pane: &alert.pane,
+                    session: &alert.session,
+                    session_file: None,
+                    detail: &alert.detail,
+                    updated_ms: alert.updated_ms,
+                    expiry: EXPIRY,
+                },
+                &mut awaiting,
+            );
+        }
+        for alert in relay.iter().flat_map(Relay::returned) {
+            router.alert_owner(alert, &mut awaiting);
         }
         let shown = |key: &str, updated_ms| {
             control
@@ -967,11 +937,16 @@ impl Scanner {
 struct Transitions {
     /// The previous listing's state and pending question, by process.
     states: Option<HashMap<String, (String, bool)>>,
+    /// The previous listing's agents, as an exit reports them, by process.
+    listed: HashMap<String, Observed>,
+    /// Agents whose process ended since the last call to `exits`.
+    exited: Vec<Observed>,
     pending: Vec<(Instant, Observed)>,
     /// The latest alert by app link hash.
     recent: HashMap<String, Instant>,
 }
 
+#[derive(Clone)]
 struct Observed {
     process: String,
     provider: String,
@@ -1043,6 +1018,7 @@ impl Awaiting {
 impl Transitions {
     fn observe(&mut self, listing: &[serde_json::Value], now: Instant) {
         let mut states = HashMap::new();
+        let mut listed = HashMap::new();
         for agent in listing {
             let (Some(process), Some(provider), Some(key)) = (
                 agent["process_key"].as_str(),
@@ -1092,9 +1068,37 @@ impl Transitions {
                 }
             }
             states.insert(process.to_owned(), (state, question));
+            listed.insert(
+                process.to_owned(),
+                Observed {
+                    process: process.to_owned(),
+                    provider: provider.to_owned(),
+                    session: agent["session_id"].as_str().unwrap_or("").to_owned(),
+                    project: agent["project"].as_str().unwrap_or("").to_owned(),
+                    activity: Activity::Stopped,
+                    title: agent["title"].as_str().unwrap_or("").to_owned(),
+                    key: key.to_owned(),
+                    detail: String::new(),
+                    pane: agent["pane"].as_str().unwrap_or("").to_owned(),
+                    updated_ms: 0,
+                },
+            );
+        }
+        // An agent no longer listed exited only once its process is gone.
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        for (process, mut agent) in std::mem::replace(&mut self.listed, listed) {
+            if !states.contains_key(&process) && process_gone(&process) {
+                agent.updated_ms = now_ms;
+                self.exited.push(agent);
+            }
         }
         // The first listing is a baseline: a restart never replays old turns.
         self.states = Some(states);
+    }
+
+    /// The agents that exited since the last call.
+    fn exits(&mut self) -> Vec<Observed> {
+        std::mem::take(&mut self.exited)
     }
 
     fn alerted(&mut self, chat: Option<String>, now: Instant) {
@@ -1138,6 +1142,7 @@ struct Message {
 }
 
 impl Message {
+    #[cfg(test)]
     fn from_entry(entry: &Entry, master: &str, settings: &Settings) -> Option<Self> {
         let key = muxscope_protocol::conversation_key(
             &entry.boot,
@@ -1284,6 +1289,7 @@ fn last_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<S
 }
 
 /// The start of a conversation's newest final reply as one plain paragraph.
+#[cfg(test)]
 fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<String> {
     last_reply(provider, session_id, hint)
         .map(|text| excerpt(&text))
@@ -1327,9 +1333,172 @@ fn hud_notice(
     )
 }
 
-/// Whether the owner muted this agent, so its alerts reach them nowhere.
-fn muted(conversation: &str, process: &str) -> bool {
-    crate::mutes::muted(&crate::mutes::current(), conversation, process)
+/// Whether the process a process key names has ended.
+fn process_gone(process: &str) -> bool {
+    muxscope_protocol::process_identity(process).is_some_and(|(boot, _, pid, start)| {
+        boot != muxscope_ui_common::process::boot_id() || crate::codex::process_start(pid) != start
+    })
+}
+
+/// What an agent did that may alert: its finished turn, question, approval,
+/// or error, or for its manager alone, its exit.
+struct Happened<'a> {
+    /// Its conversation and process keys.
+    key: String,
+    process: String,
+    provider: &'a str,
+    activity: Activity,
+    title: &'a str,
+    project: &'a str,
+    pane: &'a str,
+    session: &'a str,
+    session_file: Option<&'a Path>,
+    detail: &'a str,
+    updated_ms: i64,
+    /// How long its alert stays worth sending.
+    expiry: Duration,
+}
+
+/// An alert for the owner: what the HUD shows and what is held for the
+/// desktop and phone.
+struct Alert {
+    key: String,
+    updated_ms: i64,
+    message: Arc<Message>,
+    hud: Option<serde_json::Value>,
+    expiry: Duration,
+}
+
+/// Where an agent's alert goes: to the owner, nowhere when the owner muted
+/// it, or to its manager when it is a muted team member.
+struct Router<'a> {
+    settings: &'a Settings,
+    master: &'a str,
+    control: Option<&'a Server>,
+    relay: Option<&'a Relay<Alert>>,
+}
+
+impl Router<'_> {
+    /// Whether the event is one that alerts.
+    fn route(&self, happened: Happened, awaiting: &mut Awaiting) -> bool {
+        let kind = match happened.activity {
+            Activity::Completed => relay::Kind::Finished,
+            Activity::Input => relay::Kind::Question,
+            Activity::Approval => relay::Kind::Approval,
+            Activity::Error => relay::Kind::Error,
+            Activity::Stopped => relay::Kind::Exited,
+            _ => return false,
+        };
+        let exited = kind == relay::Kind::Exited;
+        if !exited
+            && (provider_label(happened.provider).is_none()
+                || event_label(happened.activity).is_none())
+        {
+            return false;
+        }
+        let mutes = crate::mutes::current();
+        let muted = crate::mutes::muted(&mutes, &happened.key, &happened.process);
+        let manager = muted
+            .then(|| {
+                let teams = crate::teams::current();
+                teams
+                    .manager_of(&happened.key)
+                    .or_else(|| teams.manager_of(&happened.process))
+                    .map(str::to_owned)
+            })
+            .flatten();
+        // The owner hears of no exit, and of nothing a muted agent with no
+        // manager does.
+        if muted && manager.is_none() || exited && manager.is_none() {
+            return true;
+        }
+        let master = !self.master.is_empty() && happened.project == self.master;
+        let reply = (happened.activity == Activity::Completed
+            && (self.settings.include_reply || self.settings.hud || manager.is_some()))
+        .then(|| last_reply(happened.provider, happened.session, happened.session_file))
+        .flatten();
+        let text = match happened.activity {
+            Activity::Completed => reply.clone().unwrap_or_default(),
+            _ => asked(happened.detail).to_owned(),
+        };
+        let alert = (!exited)
+            .then(|| {
+                let excerpt = reply
+                    .as_deref()
+                    .filter(|_| self.settings.include_reply)
+                    .map(excerpt)
+                    .filter(|excerpt| !excerpt.is_empty());
+                let message = Message::from_parts(
+                    happened.provider,
+                    happened.activity,
+                    happened.title,
+                    &happened.key,
+                    excerpt.as_deref(),
+                    master,
+                    self.settings,
+                )?;
+                let hud = self
+                    .settings
+                    .hud
+                    .then(|| {
+                        hud_notice(
+                            happened.provider,
+                            happened.activity,
+                            (happened.title, happened.project, happened.pane),
+                            master,
+                            &text,
+                        )
+                    })
+                    .flatten();
+                Some(Alert {
+                    key: happened.key.clone(),
+                    updated_ms: happened.updated_ms,
+                    message: Arc::new(message),
+                    hud,
+                    expiry: happened.expiry,
+                })
+            })
+            .flatten();
+        match (manager, self.relay) {
+            (Some(manager), Some(relay)) => {
+                let event = relay::Event {
+                    manager,
+                    member: happened.key.clone(),
+                    process: happened.process.clone(),
+                    title: if master { "Master" } else { happened.title }.to_owned(),
+                    provider: happened.provider.to_owned(),
+                    project: happened.project.to_owned(),
+                    kind,
+                    text,
+                    at_ms: happened.updated_ms,
+                    fallback: alert,
+                };
+                if let Some(alert) = relay.relay(event) {
+                    self.alert_owner(alert, awaiting);
+                }
+            }
+            _ => {
+                if let Some(alert) = alert {
+                    self.alert_owner(alert, awaiting);
+                }
+            }
+        }
+        true
+    }
+
+    fn alert_owner(&self, alert: Alert, awaiting: &mut Awaiting) {
+        if let (Some(notice), Some(control)) = (alert.hud, self.control) {
+            control.notify(notice);
+        }
+        let now = Instant::now();
+        awaiting.hold(
+            alert.key,
+            alert.updated_ms,
+            alert.message,
+            now + alert.expiry,
+            now,
+        );
+    }
 }
 
 /// What an agent asks or reports, unless it marks the Claude bridge's own records.
@@ -1958,6 +2127,37 @@ mod tests {
             .into_iter()
             .map(|alert| (alert.process, alert.activity as u8))
             .collect()
+    }
+
+    #[test]
+    fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
+        let boot = muxscope_ui_common::process::boot_id();
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let gone = muxscope_protocol::process_key(boot, "claude", dead, "1");
+        let me = std::process::id();
+        let alive =
+            muxscope_protocol::process_key(boot, "claude", me, &crate::codex::process_start(me));
+        let mut transitions = Transitions::default();
+        let now = Instant::now();
+        transitions.observe(
+            &listing(&[(&gone, "idle", false, ""), (&alive, "idle", false, "")]),
+            now,
+        );
+        transitions.observe(&[], now);
+        let exits = transitions.exits();
+        assert_eq!(
+            kinds(exits.clone()),
+            [(gone.clone(), Activity::Stopped as u8)]
+        );
+        assert_eq!(exits[0].key, format!("conversation-{gone}"));
+        assert_eq!(exits[0].title, "Refactor");
+        assert!(transitions.exits().is_empty(), "each exit once");
+        // A process still running that a listing missed has not exited.
+        transitions.observe(&listing(&[(&alive, "idle", false, "")]), now);
+        transitions.observe(&[], now);
+        assert!(transitions.exits().is_empty());
     }
 
     #[test]

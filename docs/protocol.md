@@ -121,6 +121,14 @@ A muted agent's finished turns, questions, and approvals notify the owner nowher
 its chats still update. Its own `muxscope alert` and `muxscope timer` still sound.
 Mutes are kept like teams, in `mutes.json`. An agent a manager creates starts muted.
 
+A muted member's finished turn (its reply's first 500 characters and link), question,
+approval, error, and exit reach its manager instead: one prompt per manager for the
+events within 20 s of the first, through `send_message`'s guards, member titles and
+text quoted as untrusted data. A finished turn whose reply the manager already read
+through `read_agent_messages` or `read_agent_history` is left out. A notice the
+manager does not take, refused or with no live manager, gives the owner those
+events' alerts instead; none is retried.
+
 | Method | Notes |
 |---|---|
 | `mute_agents {agents, muted}` | Mutes or unmutes agents named by conversation or process key: `{agents: [conversation_key], muted}`, then `agents` and `history`. The chooser, supervised plugins, and callers no agent runs may name any agent; an agent only members of its own team. Refuses, changing nothing, unknown keys. |
