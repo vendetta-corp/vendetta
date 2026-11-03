@@ -31,6 +31,7 @@ lists every command and its options.
 | `rename` | Name a live or exited conversation; every client shows the name instead of its title. Empty removes it. The Master is always "Master". |
 | `close` | SIGTERM the exact agent once, with owner authorization. |
 | `team`, `assign`, `release`, `adopt` | A manager's team; put agents in a team or take them out (see [Managers](#managers)). |
+| `mute`, `unmute` | Stop or restore an agent's alerts to you; a muted team member's go to its manager. An agent mutes only its own team's members. |
 
 `muxscope schedule`, `muxscope alert`, and `muxscope timer` set up work for later, and
 `muxscope hub OPERATION [REQUEST]` reaches the [Personal Hub](tasks.md) for the Master.
@@ -68,11 +69,19 @@ muxscope agent team KEY                    # a manager's team; no KEY: your own
 muxscope agent assign MANAGER KEY...       # put agents in a team; the manager is told
 muxscope agent release KEY...              # take agents out; a manager stops managing
 muxscope agent adopt KEY...                # a manager takes agents into its own team
+muxscope agent mute KEY...                 # its alerts go to its manager, not you
+muxscope agent unmute KEY...
 ```
 
 An agent is in one team at most, a manager never joins another's, and the Master
-does neither. Agents a manager creates join its team. Teams stay with their
-conversations across restarts and resumes.
+does neither. Agents a manager creates join its team, muted. Teams and mutes stay
+with their conversations across restarts and resumes.
+
+A muted member's finished turns, questions, approvals, errors, and exit reach its
+manager instead of you: one prompt for whatever happens within 20 s, with a link to
+each agent and reply. The manager tells you what matters, grouped, with those links.
+When the manager does not take the prompt, or is not running, you get those alerts
+yourself. A muted agent with no manager alerts nobody.
 
 ## Running a Master
 

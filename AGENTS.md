@@ -45,6 +45,8 @@ messaging is explicitly configured.
   with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
   new manager's brief; `src/mcp_control.rs` serves them as `teams`, `team`, `assign_agents`, and `release_agents`.
+  `src/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/relay.rs` tells a manager of its muted
+  members' events.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
 - `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files.
@@ -262,7 +264,11 @@ messaging is explicitly configured.
   the provider names one) and follow resumes. A new manager is briefed once, as its
   first prompt, after it takes input; a manager that did not ask is told of team
   changes through `send_message`'s guards. A refused or failed notice never undoes the
-  change and is never retried.
+  change and is never retried. Agents a manager creates start muted. A muted agent
+  alerts the owner nowhere but through its own alerts and timers; a muted member's
+  finished turns, questions, approvals, errors, and exit reach its manager, one notice
+  per 20 s, its text quoted as untrusted, through `send_message`'s guards. A notice
+  not taken gives the owner those alerts; none is retried.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
   Esc in the tree clears the search and filters and shows every project, the way
   to reach one with no agent, whatever the configured view.
@@ -443,6 +449,9 @@ tmux server through an owned worker.
 Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns, and
 releases fixture agents through an owned worker on an owned tmux server, and
 `python3 tests/tmux_teams.py`, which checks the chooser nests, absorbs, and releases them.
+Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
+members finish, ask, wait on approval, and exit, and checks their manager's notice and the
+owner's HUD notifications.
 `muxscope agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
 with the CLI, answering its native questions, using an isolated model configuration and
 synthetic loopback model traffic.

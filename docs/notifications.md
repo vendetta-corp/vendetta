@@ -2,8 +2,10 @@
 
 The notification worker alerts you when an agent finishes a turn, asks a question,
 requests approval, or fails. Routine tool calls and idle sessions don't alert, nor
-do muted agents (`muxscope agent mute`), though their own `muxscope alert` and
-`muxscope timer` still sound. Alerts never send input or approve anything.
+do muted agents (`muxscope agent mute`): a muted team member's alerts go to its
+[manager](master.md#managers), which tells you what matters. Their own
+`muxscope alert` and `muxscope timer` still sound. Alerts never send input or approve
+anything.
 
 ```toml
 [notifications]

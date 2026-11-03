@@ -761,7 +761,7 @@ impl Control {
 
     /// Sends a manager `text` as a prompt through the usual guards. `None`
     /// when it took it; else why not. Never retried.
-    fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
+    pub(crate) fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
         let result = (|| -> Result<Option<String>> {
             let listing = self.call("list_agents", json!({}))?;
             let Some(id) = listing["agents"]
@@ -786,6 +786,21 @@ impl Control {
             }))
         })();
         result.unwrap_or_else(|error| Some(format!("{error:#}")))
+    }
+
+    /// Notes final replies of a muted member its manager read, so the
+    /// relay does not tell the manager of them again.
+    fn read_by_manager(&mut self, member: &str, replies: impl Iterator<Item = String>) {
+        let teams = crate::teams::current();
+        let Some(manager) = teams.manager_of(member) else {
+            return;
+        };
+        if self.is_owner() || !crate::mutes::current().contains(member) {
+            return;
+        }
+        if self.launcher().as_deref() == Some(manager) {
+            crate::relay::read(manager, member, replies);
+        }
     }
 
     /// Waits for a manager it just launched to take input, then sends its
@@ -2248,6 +2263,15 @@ impl Control {
                         reasoning: args.reasoning,
                     },
                 )?;
+                let (_, _, conversation, _) = self.message_target(&args.id)?;
+                self.read_by_manager(
+                    &conversation,
+                    entries
+                        .iter()
+                        .flatten()
+                        .filter(|entry| !entry.owner && !entry.response)
+                        .map(|entry| entry.text.clone()),
+                );
                 Ok(json!({"supported":entries.is_some(),"messages":entries.unwrap_or_default()}))
             }
             "process_replaced" => {
@@ -2836,6 +2860,10 @@ impl Control {
                 if let Some(path) = &result.path {
                     self.transcript_paths.insert(args.id.clone(), path.clone());
                 }
+                self.read_by_manager(
+                    &conversation,
+                    result.messages.iter().map(|message| message.text.clone()),
+                );
                 let messages: Vec<_> = result
                     .messages
                     .iter()
