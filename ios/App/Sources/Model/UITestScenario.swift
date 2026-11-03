@@ -119,6 +119,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     func send(_ text: String) async throws {
         guard let frame = try? JSON.parse(text) else { return }
+        // One server's state, shared by every connection: frames are handled
+        // one at a time on the main thread, as the tests read that state.
+        await MainActor.run { self.handle(frame) }
+    }
+
+    private func handle(_ frame: JSON) {
         switch frame["type"].string {
         case "hello":
             if frame["token"].string == MockServer.token {
@@ -591,7 +597,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// Rings the running timer by an edit once it is due, unless cancelled first.
     private func ringLater() {
         guard Self.timerState == "running", let ends = Self.timerEnds else { return }
-        Task {
+        Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(max(0, ends / 1000 - Date().timeIntervalSince1970) * 1e9))
             guard Self.timerEnds == ends, Self.timerState == "running" else { return }
             Self.timerState = "done"
@@ -601,7 +607,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     /// The coach answers a set: working, then its reply, then an alert when the rest is over.
     private func coach(after text: String) {
-        Task {
+        Task { @MainActor in
             Self.running.insert("t-coach")
             let progress = next()
             let started = now()
@@ -672,7 +678,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let id = "t-new-\(Int64(Date().timeIntervalSince1970 * 1000))"
             let briefed = !(args["task"].string ?? "").contains("nobrief")
             let delay = Double(ProcessInfo.processInfo.environment["MUX_SLOW"] ?? "") ?? 1.5
-            Task {
+            Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 if groups[project] == nil && Self.newGroups[project] == nil {
                     Self.newGroups[project] = group
@@ -962,8 +968,35 @@ final class MockPlanner: @unchecked Sendable {
                       "cwd": "/home/me/muxscope", "tmux_session": "muxscope", "prompt": "Summarize last week's commits"],
          "recovery_needed": true,
          "last_outcome": ["status": "uncertain", "at_ms": .number((Date().timeIntervalSince1970 - 90_000) * 1000), "occurrence": "minute:2"]],
+        // On demand, prompting the same agent each run: Fix flaky tests, since a webhook run replaced a deleted one.
+        ["schedule": ["id": "flake-watch", "enabled": true, "reuse": true, "provider": "claude", "cwd": "/home/me/muxscope",
+                      "tmux_session": "muxscope", "prompt": "Rerun the flaky suite and say what changed"],
+         "recovery_needed": false,
+         "conversation": ["provider": "claude", "session_id": "s-running", "conversation_key": "conv-running",
+                          "since_ms": .number((Date().timeIntervalSince1970 - 7200) * 1000)],
+         "last_outcome": ["status": "submitted", "at_ms": .number((Date().timeIntervalSince1970 - 3600) * 1000), "occurrence": "manual:4"]],
     ]
-    private var history: [JSON] = []
+    private var history: [JSON] = [
+        ["id": "flake-watch", "occurrence": "webhook:ci-failed:run-7", "status": "submitted",
+         "started_ms": .number((Date().timeIntervalSince1970 - 7200) * 1000), "finished_ms": .number((Date().timeIntervalSince1970 - 7190) * 1000),
+         "receipt": ["tmux_session": "muxscope", "replaced": ["session_id": "s-old", "reason": "deleted"]], "topic": "t-running"],
+        ["id": "flake-watch", "occurrence": "manual:4", "status": "submitted",
+         "started_ms": .number((Date().timeIntervalSince1970 - 3600) * 1000), "finished_ms": .number((Date().timeIntervalSince1970 - 3590) * 1000),
+         "receipt": ["tmux_session": "muxscope"], "topic": "t-running"],
+    ]
+
+    /// Why a create or update is refused, as the scheduler checks it: exactly
+    /// one timing and one target, and the same agent only with providers that resume.
+    private func invalid(_ config: [String: JSON]) -> String? {
+        let timings = [config["cron"]?.string != nil, config["at"]?.string != nil, config["on_demand"] == true]
+        let targets = [config["new"] == true, config["reuse"] == true, config["session_id"]?.string != nil]
+        if timings.filter({ $0 }).count != 1 { return "Give exactly one of cron, at, or on_demand" }
+        if targets.filter({ $0 }).count != 1 { return "Give exactly one of new, reuse, or session_id" }
+        if config["reuse"] == true, !["claude", "codex", "omp"].contains(config["provider"]?.string ?? "") {
+            return "reuse works with omp, codex, and claude"
+        }
+        return nil
+    }
 
     /// A schedule's prompt, by id, as its note on the canvas shows it.
     func prompt(_ id: String) -> String? {
@@ -1027,7 +1060,9 @@ final class MockPlanner: @unchecked Sendable {
                 value = ["running": true, "schedules": .array(schedules.map { record in
                     var record = record
                     let enabled = record["schedule"]?["enabled"] == true && record["recovery_needed"] != true
-                    record["next_run"] = enabled ? .string(HubTime.stamp(Date().addingTimeInterval(3 * 3600))) : .null
+                    // On demand has no time of its own.
+                    let timed = record["schedule"]?["cron"].string != nil || record["schedule"]?["at"].string != nil
+                    record["next_run"] = enabled && timed ? .string(HubTime.stamp(Date().addingTimeInterval(3 * 3600))) : .null
                     record["description"] = record["schedule"]?["cron"] == "0 9 * * *" ? "Every day at 09:00" : .null
                     return .object(record)
                 })]
@@ -1043,12 +1078,28 @@ final class MockPlanner: @unchecked Sendable {
                 if index != nil {
                     error = "Schedule ID already exists"
                 } else if case .object(var config) = args {
+                    if let problem = invalid(config) {
+                        error = problem
+                        break
+                    }
+                    // As the scheduler stores it: on demand has neither cron nor at.
+                    config["on_demand"] = nil
                     config["enabled"] = true
                     schedules.append(["schedule": .object(config), "recovery_needed": false])
                 }
             case "update":
                 if let index, case .object(var config) = args {
-                    config["enabled"] = schedules[index]["schedule"]?["enabled"] ?? true
+                    if let problem = invalid(config) {
+                        error = problem
+                        break
+                    }
+                    let old = schedules[index]["schedule"] ?? .null
+                    config["on_demand"] = nil
+                    config["enabled"] = old["enabled"].bool.map(JSON.bool) ?? true
+                    // Another provider, folder, or target forgets the reused agent.
+                    if config["reuse"] != true || config["provider"] != old["provider"] || config["cwd"] != old["cwd"] {
+                        schedules[index]["conversation"] = nil
+                    }
                     schedules[index]["schedule"] = .object(config)
                 } else {
                     error = "Unknown schedule"
@@ -1074,6 +1125,13 @@ final class MockPlanner: @unchecked Sendable {
                 // Like a lost dispatch: the prompt may or may not have arrived.
                 schedules[index]["recovery_needed"] = true
                 schedules[index]["last_outcome"] = ["status": "uncertain", "at_ms": at, "occurrence": "manual:1"]
+                // A reusing schedule keeps the agent its run started, even an uncertain one.
+                if schedules[index]["schedule"]?["reuse"] == true, schedules[index]["conversation"] == nil {
+                    schedules[index]["conversation"] = [
+                        "provider": schedules[index]["schedule"]?["provider"] ?? "claude", "session_id": "s-running",
+                        "conversation_key": "conv-running", "since_ms": at,
+                    ]
+                }
                 history.append(["id": args["id"], "occurrence": "manual:1", "status": "uncertain", "started_ms": at,
                                 "error": "The agent did not confirm the prompt"])
                 value = ["outcomes": []]
