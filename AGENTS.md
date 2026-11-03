@@ -200,7 +200,8 @@ messaging is explicitly configured.
   abort (also outside tmux), others with one Ctrl+C in the pinned pane. Refuse
   them, sending nothing, while idle or with a question or approval open.
   Track question-menu receipts and remove their buttons after accepted answers,
-  cancellation, or local resolution. Preserve failed/uncertain answer controls;
+  cancellation, or local resolution. A question still open whose menu the app lost
+  to a restart is shown again once. Preserve failed/uncertain answer controls;
   keyboard cleanup must never replay an answer or an uncertain edit.
   After confirmed Telegram question answers, send a plain-text receipt showing
   the question and accepted selections/custom answers/notes, or cancellation.

@@ -1571,3 +1571,21 @@ fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
     assert_eq!(released[0]["id"], member.as_str());
     assert!(released[0].get("managed_by").is_none());
 }
+
+#[test]
+fn a_message_shows_until_the_hub_restarts() {
+    let (directory, _hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Pick one","format":"markdown"})),
+        )
+        .unwrap();
+    assert_eq!(app.shows_message(&destination, &id), Some(true));
+    assert_eq!(app.shows_message(&destination, "1"), Some(false));
+    // Chats keep their messages in memory: a restarted hub holds none of them.
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let app = App::with_hub(reopened, Arc::new(AtomicBool::new(false)));
+    assert_eq!(app.shows_message(&destination, &id), Some(false));
+}

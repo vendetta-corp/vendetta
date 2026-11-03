@@ -519,6 +519,12 @@ pub(crate) trait Transport: Send {
     fn question_cards(&self) -> bool {
         false
     }
+    /// Whether a message this transport sent still shows, where it can tell:
+    /// `Some(false)` for one it no longer holds, as the app's chats after a
+    /// restart; `None` when it cannot know, as a chat service's.
+    fn shows_message(&self, _destination: &Destination, _id: &str) -> Option<bool> {
+        None
+    }
     /// Optional native status presentation. Ordinary transports retain topic titles.
     fn status_root(&self) -> Option<Destination> {
         None

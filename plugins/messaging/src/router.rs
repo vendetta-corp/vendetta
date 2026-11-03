@@ -1206,6 +1206,25 @@ impl Router {
             idle_observations: BTreeMap::new(),
         });
         state.validate(transport.as_ref())?;
+        let mut state = state;
+        // An open question whose card the transport no longer shows, as the
+        // app's after a restart, is shown again: its menus are forgotten, so the
+        // next look at it finds it new. Its answer, if any came, stands.
+        for topic in &mut state.topics {
+            let Some(destination) = &topic.destination else {
+                continue;
+            };
+            if topic.question_id.is_some()
+                && !topic.question_menus.is_empty()
+                && topic
+                    .question_menus
+                    .iter()
+                    .all(|id| transport.shows_message(destination, id) == Some(false))
+            {
+                topic.question_id = None;
+                topic.question_menus.clear();
+            }
+        }
         Ok(Self {
             store,
             state,
@@ -7963,6 +7982,8 @@ mod tests {
         replaced: Vec<(String, String)>,
         finals: HashMap<String, String>,
         hub_snapshot_path: Option<PathBuf>,
+        /// The tracked messages the transport still shows, when it can tell.
+        shown: Option<HashSet<String>>,
     }
 
     struct FakeTransport(Arc<Mutex<Harness>>);
@@ -8295,6 +8316,9 @@ mod tests {
             let id = harness.send_attempts.to_string();
             harness.tracked.push((destination.clone(), id.clone()));
             Ok(id)
+        }
+        fn shows_message(&self, _destination: &Destination, id: &str) -> Option<bool> {
+            Some(self.0.lock().shown.as_ref()?.contains(id))
         }
         fn edit(
             &mut self,
@@ -15579,6 +15603,39 @@ mod tests {
             router.tick().unwrap();
             assert_eq!(harness.lock().cleared_keyboards, menus);
             assert_eq!(native_answers(&harness).len(), usize::from(cancel));
+        }
+    }
+
+    #[test]
+    fn an_open_question_whose_card_a_restart_lost_is_shown_again_once() {
+        // A chat service still shows its card and cannot say; the app's chats
+        // after a restart hold none, and one that still holds it shows it.
+        for (shown, again) in [(None, false), (Some(false), true), (Some(true), false)] {
+            let (directory, harness, mut router) = fixture("input");
+            pending_question(&harness);
+            router.tick().unwrap();
+            let menus = harness.lock().tracked.clone();
+            assert_eq!(menus.len(), 1);
+            drop(router);
+            harness.lock().shown = shown.map(|kept| {
+                menus
+                    .iter()
+                    .filter(|_| kept)
+                    .map(|(_, id)| id.clone())
+                    .collect()
+            });
+            let mut router = open(
+                directory.path().join("state.json"),
+                harness.clone(),
+                "",
+                Arc::new(AtomicBool::new(false)),
+            );
+            router.tick().unwrap();
+            router.tick().unwrap();
+            let tracked = harness.lock().tracked.len();
+            assert_eq!(tracked, if again { 2 } else { 1 }, "{shown:?}");
+            assert!(native_answers(&harness).is_empty());
+            assert!(mutations(&harness).is_empty());
         }
     }
 

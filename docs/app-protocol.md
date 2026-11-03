@@ -121,6 +121,8 @@ The server prepares what clients show:
   `[{number,label,detail?,recommended,selected,data}]`, `actions` (custom, note,
   done, back, submit, and cancel buttons), `extras` (the custom answer and note
   given so far), and `submits_on_pick`. Picking presses the option's `data`.
+  Messages live in the plugin's memory, so after it restarts a question still open
+  comes again as a new menu.
 
 When the plugin first sees a conversation, it adds that conversation's recent
 prompts, in-between responses, and final replies from the agent transcript as one `messages`
