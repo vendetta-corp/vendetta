@@ -136,6 +136,7 @@
           "id": "t0",
           "manager": false,
           "master": true,
+          "muted": false,
           "read": "0",
           "state": "idle",
           "title": "Master"
@@ -146,6 +147,7 @@
           "id": "t1",
           "manager": false,
           "master": false,
+          "muted": false,
           "read": "0",
           "state": "running",
           "title": "Fix it"
@@ -156,6 +158,7 @@
           "id": "t2",
           "manager": false,
           "master": false,
+          "muted": false,
           "read": "0",
           "state": "idle",
           "title": "Review"
@@ -166,6 +169,7 @@
           "id": "t3",
           "manager": false,
           "master": false,
+          "muted": false,
           "read": "0",
           "state": "starting",
           "title": "Resumed"
@@ -181,6 +185,7 @@
         "id": "t1",
         "manager": false,
         "master": false,
+        "muted": false,
         "read": "0",
         "state": "idle",
         "title": "Fix it"

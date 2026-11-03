@@ -120,6 +120,16 @@ export interface Timer {
 	state: TimerState;
 }
 
+/** A link to another agent's chat, or to one final reply in it. */
+export interface Ref {
+	/** The link as the text has it. */
+	link: string;
+	/** The app chat of that conversation, when there is one. */
+	topic?: string;
+	/** The reply's anchor, for a link to one reply. */
+	anchor?: string;
+}
+
 export interface Message {
 	id: string;
 	/** Absent for the root chat. */
@@ -170,6 +180,16 @@ export interface Message {
 	 * is cancelled.
 	 */
 	timer?: Timer;
+	/**
+	 * The reply's reference anchor, on the first message of each agent final
+	 * reply: what `muxscope://conversation/HASH/reply/ANCHOR` names.
+	 */
+	anchor?: string;
+	/**
+	 * The `muxscope://conversation/…` links in the text, in order and
+	 * without repeats.
+	 */
+	refs?: Ref[];
 }
 
 export interface Group {
@@ -234,6 +254,8 @@ export interface Topic {
 	tools?: ToolCall[];
 	/** The pages pinned to this chat, in the order they were pinned. */
 	pins?: Pin[];
+	/** The agent is muted: its chat notifies no one, but for its alerts. */
+	muted: boolean;
 }
 
 export interface QueueItem {

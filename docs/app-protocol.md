@@ -56,9 +56,9 @@ and `seq` with the content of its last, so a new message is still a `message`.
 Events (`type`):
 
 - `group` `{group:{id,name}}`: a project.
-- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?}}`:
-  created, renamed, or given a picture. `title` is the agent's name without
-  status symbols, icons, or the project. `state` is `running`, `idle`,
+- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted}}`:
+  created, renamed, given a picture, muted, or unmuted. `title` is the agent's
+  name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
   agent whose provider has reported nothing since its process started, a few
   minutes at most, as while a long conversation resumes. History entries and
@@ -79,7 +79,12 @@ Events (`type`):
   order they were pinned, each `{page,title,blob}`: `page` is the page's file
   name without `.html`, kept as the agent rewrites the page; `title` its
   `<title>` or readable file name; `blob` the ID `fetch` returns its current
-  content for.
+  content for. `muted`, always present, marks a muted agent: its chat updates
+  and counts unread as any other, but nothing about it notifies the owner (no
+  push, client notification, or sound) except its alerts, and the app icon's
+  badge leaves it out. Agents a manager creates start muted, and the manager
+  relays what the owner needs. Clients show a muted glyph on the chat's rows
+  and header.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `messages` `{messages}`: a conversation's transcript history, added at once.
@@ -94,15 +99,22 @@ where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
-sharing one with a live message is the same message, `alert`, `page`, and
-`timer`. `alert` (`ping`, `chime`, `bell`, or `alarm`) marks an agent's alert:
+sharing one with a live message is the same message, `alert`, `page`,
+`timer`, `anchor`, and `refs`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
 even with notifications muted, and never for a snapshot or history copy.
 `page` is the title of the page an owner message was sent from. `timer`
 `{id,ends_ms,state}` is an agent's countdown: clients count down to `ends_ms`
-while `state` is `running`; `done` and `cancelled` end it. Clients derive what agent
-text reads aloud when they read it, as `fixtures/speakable.json` shows.
+while `state` is `running`; `done` and `cancelled` end it. `anchor`, on the
+first message of each agent final reply, live and history copies alike, is
+what a reference link names that reply by (see [References](#references)).
+`refs` `[{link,topic?,anchor?}]` lists the `muxscope://conversation/…` links
+in the text, in order and without repeats: `link` as written, `topic` the app
+chat of that conversation when there is one, and `anchor` the reply it names.
+Clients derive what agent text reads aloud when they read it, as
+`fixtures/speakable.json` shows.
 
 The server prepares what clients show:
 
@@ -261,6 +273,10 @@ with an app chat carries it as `topic`), `create` (`create_agent`), `resume`
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
 
+`mute {topic, muted}` (`mute_agents`) mutes or unmutes the agent behind a chat
+and replies `{conversation_key, muted}`; every device gets the chat's `topic`
+event. Typing `/mute` or `/unmute` in the chat does the same.
+
 Teams (see [the protocol](protocol.md#teams)): `create` with `manager: true`, an
 optional `task` (the owner's request), and `members` (chat IDs) starts a manager with
 that team and replies once it was briefed, up to about a minute later: the receipt's
@@ -285,8 +301,9 @@ first-hand (`live: true`) or from its provider's vendored list, with `source`
 `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or
 `prompt`; names this router handles itself are replaced by its own that work
 from the app, `source: "muxscope"`: `/help`, `/agents`, `/status`, `/todo`,
-`/read`, `/photo <path>`, `/transcribe`, `/stop`, `/delete`, and in an OMP chat
-`/queue <prompt>` and `/new`. Nothing is kept; fetch it again after reconnecting.
+`/read`, `/photo <path>`, `/transcribe`, `/stop`, `/delete`, `/mute`,
+`/unmute`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
+fetch it again after reconnecting.
 
 `stop {topic}` ends the live agent behind a chat with the core's guarded
 shutdown (`close_agent`): one SIGTERM to its exact process, refused while a
@@ -397,9 +414,30 @@ palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), without
 A screen is untrusted terminal output: show it, never act on it.
 
 With `[notifications.ntfy] app_links = true`, an alert's tap target is
-`muxscope://conversation/HASH`: the first 32 lowercase hex digits of SHA-256
-over the conversation's `conversation_key`. Clients match it against `history`
-entries and open that entry's `topic`.
+`muxscope://conversation/HASH`, a [reference](#references) to the chat.
+
+### References
+
+A reference link names an agent's chat or one final reply in it:
+
+- `muxscope://conversation/HASH`, the chat: `HASH` is the first 32 lowercase
+  hex digits of SHA-256 over the conversation's `conversation_key`.
+- `muxscope://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
+  the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
+  the reply's trimmed text as `muxscope agent messages` returns it.
+- `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same in
+  the web client, `<web base>` as for [pages](#pages).
+
+Agents write them as Markdown links, `[Login fix is done](muxscope://…)`, and
+messages list them in `refs`. Tapping one, a client opens its `topic`, or
+without one the chat of the `history` entry whose `conversation_key` hashes to
+`HASH`. With an `ANCHOR`, it scrolls to the message whose `anchor` matches,
+the newest if several, among all the chat's messages it holds, rendering older
+ones as needed, and highlights it briefly. A reply it cannot find opens the
+chat at its end, and a chat it cannot find opens nothing; either way a toast
+says so. Telegram and Discord get the link to that message on their platform
+when the router knows it, else the web link when `public_url` is set, else
+the link's label as plain text.
 
 ### Pages
 

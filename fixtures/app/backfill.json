@@ -62,6 +62,7 @@
           "id": "t1",
           "manager": false,
           "master": false,
+          "muted": false,
           "read": "0",
           "state": "running",
           "title": "Fix it"
