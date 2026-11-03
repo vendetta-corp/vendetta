@@ -807,7 +807,11 @@ pub(crate) fn button_role(text: &str, data: &str) -> Option<ButtonRole> {
     let lower = text.to_lowercase();
     if data.starts_with("x:") && data.ends_with(":yes") {
         Some(ButtonRole::Destructive)
-    } else if lower == "cancel" || lower == "no" || data.ends_with(":no") {
+    } else if lower == "cancel"
+        || lower == "no"
+        || data.ends_with(":no")
+        || (data.starts_with("a:") && data.ends_with(":deny"))
+    {
         Some(ButtonRole::Cancel)
     } else {
         None

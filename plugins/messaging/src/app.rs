@@ -2096,6 +2096,11 @@ impl Transport for App {
         true
     }
 
+    /// The owner's own paired devices answer permission dialogs.
+    fn approval_buttons(&self) -> bool {
+        true
+    }
+
     /// Chats keep their messages in memory: after a restart the hub holds none
     /// it sent before.
     fn shows_message(&self, destination: &Destination, id: &str) -> Option<bool> {

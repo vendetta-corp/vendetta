@@ -144,7 +144,8 @@ messaging is explicitly configured.
   topics or replay uncertain operations. Fences and notice intents still
   uncertain after 15 minutes retire without replay, with an audit receipt and
   an owner notice; an uncertain deletion settles as deleted.
-  Never replay uncertain mutations or approve provider dialogs. Test with owned
+  Never replay uncertain mutations, or approve a provider dialog but on the owner's
+  press of its exact app buttons, forgotten before the answer goes out. Test with owned
   agents and synthetic Bot API credentials; never send test inputs to user agents.
   Voice transcription is transport-independent and opt-in. Download only for an
   authorized exact idle, ready, or running target with no question or approval;
@@ -192,7 +193,7 @@ messaging is explicitly configured.
   unreplayed, without blocking final delivery.
   OMP/Claude/OpenCode ordinary questions use native APIs and retain the local UI; custom
   replies bind to exact question prompts. Stale answers must never become ordinary
-  input. Provider approvals remain local. OMP/OpenCode native image input uses the
+  input. Provider approvals stay with the owner (see Claude). OMP/OpenCode native image input uses the
   same guarded bridge; other providers get explicit private-file/caption/path delivery.
   OMP/OpenCode text prompts also use the bridge when it advertises text, so long
   pastes never meet provider paste dialogs; slash commands stay terminal input.
@@ -237,7 +238,13 @@ messaging is explicitly configured.
   permission policy, trust, or unrelated plugins. Managed Claude launches pre-accept
   workspace trust for the launch's git root (or directory) through Claude's
   documented `hasTrustDialogAccepted` entry, under Claude's config lock; on any
-  failure Claude asks as usual. Never answer trust or approval dialogs.
+  failure Claude asks as usual. Never answer trust dialogs. The owner, alone, may
+  answer the main loop's permission dialog from an app device the messaging plugin
+  serves (`answer_agent_approval`, supervised plugins only): the Mod ends that exact
+  call, refused, or unrun with a one-time approval of exactly the same call made again
+  within two minutes, allowed only where Claude would ask. A subagent's dialog, a tool
+  that needs the person, and one under a ceiling stay the terminal's. Agents, the
+  Master, schedules, Telegram, and Discord never answer one.
   Claude conversation reset stays local: reject remote /new and /clear before
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain
@@ -310,7 +317,7 @@ messaging is explicitly configured.
   across chooser closes; native scrollback and terminal controls remain available.
   Preserve ordinary project windows and panes. Manual and existing live agents
   stay where started; never adopt them by name, cwd, or title. Provider approvals
-  remain human-only. Project headers open ordinary project sessions, not agents.
+  remain the owner's. Project headers open ordinary project sessions, not agents.
   Confirmed close scopes revalidate every logical member and preserve unrelated
   linked-window memberships and other projects.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
@@ -382,8 +389,8 @@ messaging is explicitly configured.
 - Match status records to both PID and Linux process start time. Quiet output
   alone must not make a running agent idle.
 - Status hooks only observe events. The OMP/OpenCode native bridge may answer
-  ordinary questions and deliver images through guarded provider APIs, never make
-  approval decisions. Integration errors must not break the local provider UI;
+  ordinary questions and deliver images through guarded provider APIs; only the owner
+  makes approval decisions. Integration errors must not break the local provider UI;
   never persist prompts, answers, messages, or tool arguments in Muxscope state.
 - Preserve other hooks, extensions, and existing config when installing.
 - Dictation submits only to the one agent the focused terminal shows as recording
@@ -490,6 +497,8 @@ Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which ch
 session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
 which checks Claude lists the `muxscope` skill and its system prompt points at it once.
+Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
+supervised stand-in for the app decline and approve a real Claude permission dialog.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
 which checks an open permission dialog, the session's or a background subagent's,
 reads as an approval that refuses Muxscope input, and idle once declined in the terminal,

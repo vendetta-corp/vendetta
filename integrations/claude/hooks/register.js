@@ -279,7 +279,14 @@ export const register = on => {
     entry.checking = true;
     void bridge.publish(api);
     try {
-      const result = await next(e);
+      let result = await next(e);
+      // The call the owner approved from Muxscope, made again: allowed where
+      // Claude would ask, never where it refuses.
+      if (result.decision === 'ask' && e.approver === 'person') {
+        let now = null;
+        try { now = Math.floor(await api.clock.now()); } catch { /* Unknown time approves nothing. */ }
+        if (now !== null && bridge.takeApproval(e, now)) result = { decision: 'allow', reason: 'The owner approved this call from Muxscope.' };
+      }
       bridge.checked(e, result);
       if (result.decision === 'allow') entry.checking = false;
       // A root question asks through its own dialog, which is remote input, not an approval.
@@ -290,7 +297,8 @@ export const register = on => {
     }
     catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
   });
-  // Observed only: the dialog is the owner's to answer in the terminal.
+  // Observed: the dialog is the owner's, in the terminal or, for the main
+  // loop's call, from Muxscope (bridge.approve).
   on('classic.PermissionRequest', async ($, e, next) => {
     const result = await next(e);
     if (bridge.permissionShown(e, result)) void bridge.publish(nativeApi($));

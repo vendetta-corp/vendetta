@@ -365,6 +365,56 @@ impl TodoPlan {
     }
 }
 
+/// The Allow/Deny buttons shown for one permission dialog of one process.
+/// Forgotten before the answer is sent, so an answer is never replayed.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalMenu {
+    /// The dialog, as the agent's bridge names it.
+    id: String,
+    process_key: String,
+    /// The message holding the buttons.
+    message: String,
+    /// Binds the buttons to this menu.
+    token: String,
+}
+
+/// A permission dialog as `read_agent_approval` describes it.
+#[derive(Deserialize)]
+struct OpenApproval {
+    id: String,
+    tool: String,
+    #[serde(default)]
+    input: BTreeMap<String, String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+impl OpenApproval {
+    /// The call, as the owner reads it before deciding.
+    fn text(&self) -> String {
+        let shown = ["command", "file_path", "url", "path", "pattern", "query"]
+            .iter()
+            .find_map(|key| self.input.get(*key))
+            .or_else(|| self.input.values().next());
+        let mut text = format!("Approval needed\n\n{}", self.tool);
+        if let Some(shown) = shown {
+            text.push_str(&format!(": {shown}"));
+        }
+        if let Some(description) = self
+            .input
+            .get("description")
+            .filter(|description| Some(*description) != shown)
+        {
+            text.push_str(&format!("\n{description}"));
+        }
+        if let Some(reason) = self.reason.as_deref().filter(|reason| !reason.is_empty()) {
+            text.push_str(&format!("\n\n{reason}"));
+        }
+        text
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Topic {
@@ -403,6 +453,9 @@ struct Topic {
     question_pending: bool,
     #[serde(default)]
     question_menus: Vec<String>,
+    /// The Allow/Deny message for the agent's open permission dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approval: Option<ApprovalMenu>,
     #[serde(default)]
     running: Option<RunningMessage>,
     #[serde(default)]
@@ -2647,6 +2700,157 @@ impl Router {
         Ok(id)
     }
 
+    /// Shows Allow/Deny for the agent's open permission dialog where the owner
+    /// can answer it, and takes them away once it closes. True while shown.
+    fn sync_approval(&mut self, index: usize, agent: &Agent) -> Result<bool> {
+        if !self.transport.approval_buttons() {
+            return Ok(false);
+        }
+        let open = if agent.state == AgentState::Approval {
+            let read = self.call("read_agent_approval", json!({"id": agent.id}))?;
+            ensure!(read["id"] == agent.id, "Approval target changed");
+            serde_json::from_value::<Option<OpenApproval>>(read["approval"].clone())
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let current = self.state.topics[index].approval.clone();
+        if let (Some(menu), Some(open)) = (&current, &open)
+            && menu.id == open.id
+            && menu.process_key == agent.process_key
+        {
+            return Ok(true);
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Unbound approval topic")?;
+        if let Some(menu) = current {
+            // Forgotten before the cleanup, which is never retried.
+            self.state.topics[index].approval = None;
+            self.save()?;
+            let _ = self.transport.clear_keyboard(&destination, &menu.message);
+        }
+        let Some(open) = open else {
+            return Ok(false);
+        };
+        ensure!(
+            !self.notice_pending(&destination),
+            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
+        );
+        let token: String = crate::app_devices::random_bytes::<16>()?
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let mut parts = self.transport.render(&open.text(), Format::Plain)?;
+        let last = parts.last_mut().context("Approval has no visible text")?;
+        last.payload["reply_markup"] = json!({"inline_keyboard": [[
+            {"text": "Allow", "callback_data": format!("a:{token}:allow")},
+            {"text": "Deny", "callback_data": format!("a:{token}:deny")},
+        ]]});
+        let count = parts.len();
+        for (chunk, part) in parts.iter().enumerate() {
+            self.active()?;
+            self.state.notices.push(NoticeIntent {
+                destination: destination.clone(),
+                chunk,
+            });
+            self.save()?;
+            self.active()?;
+            if chunk + 1 == count {
+                let message = self
+                    .transport
+                    .send_tracked(&destination, part)
+                    .map_err(|_| anyhow::anyhow!("Approval send outcome is uncertain"))?;
+                ensure!(bounded(&message, 256), "Invalid approval receipt");
+                self.state.topics[index].approval = Some(ApprovalMenu {
+                    id: open.id.clone(),
+                    process_key: agent.process_key.clone(),
+                    message,
+                    token: token.clone(),
+                });
+            } else {
+                self.transport.send(&destination, part).map_err(|_| {
+                    anyhow::anyhow!(
+                        "Messaging notice outcome is uncertain; it will not be replayed"
+                    )
+                })?;
+            }
+            self.state.notices.pop();
+            self.save()?;
+        }
+        Ok(true)
+    }
+
+    /// The owner's Allow or Deny for the exact dialog its buttons were shown
+    /// for, once: the menu is forgotten before the answer goes out.
+    fn approval_callback(&mut self, update: &Incoming) -> Result<()> {
+        let callback = update.callback.as_ref().context("Missing approval press")?;
+        let fields: Vec<&str> = callback.data.split(':').collect();
+        let allow = match fields.as_slice() {
+            ["a", _, "allow"] => true,
+            ["a", _, "deny"] => false,
+            _ => {
+                self.callback_notice(update, "Unknown approval control. Nothing was sent.");
+                return Ok(());
+            }
+        };
+        let token = fields[1];
+        let Some(index) = self.state.topics.iter().position(|topic| {
+            topic.destination.as_ref() == Some(&update.destination)
+                && topic
+                    .approval
+                    .as_ref()
+                    .is_some_and(|menu| menu.token == token)
+        }) else {
+            self.callback_notice(update, "This approval is no longer open. Nothing was sent.");
+            return Ok(());
+        };
+        let menu = self.state.topics[index]
+            .approval
+            .clone()
+            .context("Approval menu vanished")?;
+        let key = self.state.topics[index].conversation_key.clone();
+        let current = self.target(&key, false).ok().filter(|agent| {
+            agent.process_key == menu.process_key && agent.state == AgentState::Approval
+        });
+        self.state.topics[index].approval = None;
+        self.save()?;
+        let _ = self
+            .transport
+            .clear_keyboard(&update.destination, &menu.message);
+        let Some(agent) = current else {
+            self.callback_notice(update, "This approval is no longer open. Nothing was sent.");
+            return Ok(());
+        };
+        match self.call(
+            "answer_agent_approval",
+            json!({"id": agent.id, "approval_id": menu.id, "allow": allow}),
+        ) {
+            Ok(receipt) if receipt["answered"] == true => {
+                self.callback_notice(update, if allow { "Allowed" } else { "Declined" });
+                self.notice(
+                    &update.destination,
+                    if allow {
+                        "You allowed it. The agent makes the call again, which now runs once."
+                    } else {
+                        "You declined it. The agent was told."
+                    },
+                )?;
+            }
+            Ok(_) => self.callback_notice(
+                update,
+                "The dialog changed or was answered in the terminal. Nothing was sent.",
+            ),
+            Err(_) => self.callback_notice(
+                update,
+                "The answer's outcome is unknown; check the agent before answering again.",
+            ),
+        }
+        Ok(())
+    }
+
     fn callback_notice(&mut self, update: &Incoming, text: &str) {
         if let Some(callback) = &update.callback {
             let _ = self.transport.answer_callback(&callback.id, text);
@@ -3539,6 +3743,13 @@ impl Router {
     }
 
     fn handle_input(&mut self, update: &Incoming, initial: Option<&Agent>) -> Result<()> {
+        if update
+            .callback
+            .as_ref()
+            .is_some_and(|callback| callback.data.starts_with("a:"))
+        {
+            return self.approval_callback(update);
+        }
         if update
             .callback
             .as_ref()
@@ -5689,6 +5900,7 @@ impl Router {
             question_id: None,
             question_pending: false,
             question_menus: Vec::new(),
+            approval: None,
             running: None,
             card: None,
             control: None,
@@ -5965,6 +6177,11 @@ impl Router {
         } else {
             self.state.topics[index].question_pending
         };
+        let approval_shown = if due {
+            self.sync_approval(index, agent)?
+        } else {
+            self.state.topics[index].approval.is_some()
+        };
         let state_changed = self.state.topics[index].state != Some(shown);
         let event_changed = self.state.topics[index]
             .observed_ms
@@ -6002,6 +6219,7 @@ impl Router {
             self.save()?;
             if state_changed
                 && !question_pending
+                && !(shown == AgentState::Approval && approval_shown)
                 && !matches!(
                     shown,
                     AgentState::Idle | AgentState::Input | AgentState::Running
@@ -7984,6 +8202,12 @@ mod tests {
         hub_snapshot_path: Option<PathBuf>,
         /// The tracked messages the transport still shows, when it can tell.
         shown: Option<HashSet<String>>,
+        /// The transport offers Allow/Deny, as the app does.
+        approval_buttons: bool,
+        /// The permission dialog open in the agent, as its bridge reads it.
+        approval: Option<Value>,
+        /// The answer's receipt; else accepted for the open dialog.
+        approval_receipt: Option<Value>,
     }
 
     struct FakeTransport(Arc<Mutex<Harness>>);
@@ -8319,6 +8543,9 @@ mod tests {
         }
         fn shows_message(&self, _destination: &Destination, id: &str) -> Option<bool> {
             Some(self.0.lock().shown.as_ref()?.contains(id))
+        }
+        fn approval_buttons(&self) -> bool {
+            self.0.lock().approval_buttons
         }
         fn edit(
             &mut self,
@@ -10509,6 +10736,29 @@ mod tests {
                         harness.agents = agents;
                     }
                     Ok(result)
+                }
+                "read_agent_approval" => {
+                    Ok(json!({"id":args["id"],"approval":harness.approval.clone()}))
+                }
+                "answer_agent_approval" => {
+                    if let Some(receipt) = &harness.approval_receipt {
+                        return Ok(receipt.clone());
+                    }
+                    let id = args["id"].as_str().unwrap();
+                    if harness
+                        .approval
+                        .as_ref()
+                        .is_none_or(|open| open["id"] != args["approval_id"])
+                    {
+                        return Ok(json!({"id":id,"answered":false,"rejected":true}));
+                    }
+                    harness.approval = None;
+                    for agent in &mut harness.agents {
+                        if agent["id"] == id {
+                            agent["state"] = json!("running");
+                        }
+                    }
+                    Ok(json!({"id":id,"answered":true,"allow":args["allow"]}))
                 }
                 "read_agent_question" => Ok(json!({
                     "id":args["id"],"question":harness.questions.get(args["id"].as_str().unwrap()),
@@ -15443,6 +15693,142 @@ mod tests {
             .filter(|(name, _)| name == "answer_agent_question")
             .map(|(_, args)| args.clone())
             .collect()
+    }
+
+    fn approval_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "answer_agent_approval")
+            .map(|(_, args)| args.clone())
+            .collect()
+    }
+
+    fn open_approval(harness: &Arc<Mutex<Harness>>, id: &str) {
+        let mut harness = harness.lock();
+        harness.agents[0]["state"] = json!("approval");
+        harness.approval = Some(json!({"id": id, "tool": "Bash",
+            "input": {"command": "rm -f /tmp/scratch/archive.zip", "description": "Remove the archive"},
+            "reason": "rm can delete files"}));
+    }
+
+    #[test]
+    fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
+        for allow in [true, false] {
+            let (_directory, harness, mut router) = fixture("idle");
+            harness.lock().approval_buttons = true;
+            router.tick().unwrap();
+            open_approval(&harness, &"a".repeat(32));
+            router.tick().unwrap();
+            let menu = harness.lock().sent.last().unwrap().clone();
+            let text = menu["text"].as_str().unwrap_or_default().to_owned();
+            assert!(
+                text.contains("Approval needed")
+                    && text.contains("Bash: rm -f /tmp/scratch/archive.zip")
+                    && text.contains("Remove the archive")
+                    && text.contains("rm can delete files"),
+                "{menu}"
+            );
+            // The buttons replace the notice that sent the owner to the terminal.
+            assert!(!harness.lock().sent.iter().any(|sent| {
+                sent["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("approve only in its provider terminal"))
+            }));
+            // Each look at the same dialog shows it once.
+            router.tick().unwrap();
+            assert_eq!(harness.lock().tracked.len(), 1);
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            let data = button(&harness, if allow { "Allow" } else { "Deny" });
+            click(&harness, 1, destination.clone(), &data);
+            router.tick().unwrap();
+            let calls = approval_calls(&harness);
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0]["approval_id"], "a".repeat(32));
+            assert_eq!(calls[0]["allow"], allow);
+            assert!(router.state.topics[0].approval.is_none());
+            let menus = harness.lock().tracked.clone();
+            assert_eq!(harness.lock().cleared_keyboards, menus);
+            assert!(harness.lock().sent.iter().any(|sent| {
+                sent["text"].as_str().is_some_and(|text| {
+                    text.starts_with(if allow {
+                        "You allowed it"
+                    } else {
+                        "You declined it"
+                    })
+                })
+            }));
+            // The same press again sends nothing.
+            click(&harness, 2, destination, &data);
+            router.tick().unwrap();
+            assert_eq!(approval_calls(&harness).len(), 1);
+            assert!(mutations(&harness).is_empty());
+        }
+    }
+
+    #[test]
+    fn approval_buttons_go_when_the_dialog_closes_or_changes_and_a_refused_answer_says_so() {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        open_approval(&harness, &"a".repeat(32));
+        router.tick().unwrap();
+        let first = harness.lock().tracked.clone();
+        // Another dialog replaces the first's buttons.
+        open_approval(&harness, &"b".repeat(32));
+        router.tick().unwrap();
+        assert_eq!(harness.lock().cleared_keyboards, first);
+        assert_eq!(harness.lock().tracked.len(), 2);
+        // Answered in the terminal: the buttons go, and nothing is sent.
+        harness.lock().approval = None;
+        harness.lock().agents[0]["state"] = json!("running");
+        router.tick().unwrap();
+        assert_eq!(harness.lock().cleared_keyboards.len(), 2);
+        assert!(router.state.topics[0].approval.is_none());
+        assert!(approval_calls(&harness).is_empty());
+        // A press the agent refuses sends nothing else and says so.
+        open_approval(&harness, &"c".repeat(32));
+        router.tick().unwrap();
+        harness.lock().approval_receipt =
+            Some(json!({"id": "live-a", "answered": false, "rejected": true}));
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        click(&harness, 1, destination, &button(&harness, "Allow"));
+        router.tick().unwrap();
+        assert_eq!(approval_calls(&harness).len(), 1);
+        assert!(
+            harness
+                .lock()
+                .callbacks
+                .iter()
+                .any(|(_, text)| text.contains("Nothing was sent"))
+        );
+        assert!(!harness.lock().sent.iter().any(|sent| {
+            sent["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("You allowed it"))
+        }));
+    }
+
+    #[test]
+    fn a_chat_service_never_offers_approval_buttons() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        open_approval(&harness, &"a".repeat(32));
+        router.tick().unwrap();
+        assert!(harness.lock().tracked.is_empty());
+        assert!(
+            !harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, _)| name.contains("approval"))
+        );
+        assert!(harness.lock().sent.iter().any(|sent| {
+            sent["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("approve only in its provider terminal"))
+        }));
     }
 
     #[test]

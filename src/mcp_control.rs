@@ -257,6 +257,13 @@ struct Create {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AnswerApproval {
+    id: String,
+    approval_id: String,
+    allow: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TeamOf {
     /// The manager's conversation; the calling agent when omitted.
     manager: Option<String>,
@@ -2837,6 +2844,48 @@ impl Control {
                     "question":inspection.as_ref().and_then(|inspection| inspection.question.as_ref()),
                     "images_supported":inspection.as_ref().is_some_and(|inspection| inspection.images_supported),
                 }))
+            }
+            // The main loop's permission dialog a Claude agent has open, which
+            // the owner can answer from the app.
+            "read_agent_approval" => {
+                let args: Id = serde_json::from_value(arguments)?;
+                let (_, agent) = self.resolve(&args.id)?;
+                let start = self
+                    .agents
+                    .get(&args.id)
+                    .context("Agent identity unavailable")?
+                    .start
+                    .clone();
+                let approval = if agent.state == State::Approval {
+                    crate::interactive::read_approval(&agent, &start)?
+                } else {
+                    None
+                };
+                Ok(json!({"id": args.id, "approval": approval}))
+            }
+            // The owner's answer to that dialog, from an app the messaging
+            // plugin serves: never an agent's, the Master's, or a schedule's.
+            "answer_agent_approval" => {
+                self.require_supervised(name)?;
+                let args: AnswerApproval = serde_json::from_value(arguments)?;
+                let refused = json!({"id": args.id, "answered": false, "rejected": true});
+                let Ok((_, agent)) = self.resolve(&args.id) else {
+                    return Ok(refused);
+                };
+                if agent.state != State::Approval {
+                    return Ok(refused);
+                }
+                let start = self
+                    .agents
+                    .get(&args.id)
+                    .context("Agent identity unavailable")?
+                    .start
+                    .clone();
+                match crate::interactive::approve(&agent, &start, &args.approval_id, args.allow) {
+                    Ok(()) => Ok(json!({"id": args.id, "answered": true, "allow": args.allow})),
+                    Err(error) if crate::interactive::rejected(&error) => Ok(refused),
+                    Err(error) => Err(error),
+                }
             }
             "answer_agent_question" => {
                 let args: AnswerQuestion = serde_json::from_value(arguments)?;
