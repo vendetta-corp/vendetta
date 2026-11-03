@@ -926,14 +926,14 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     return Ok(None);
                 }
                 if kind == "agents" && action == "mute" {
-                    let (topic, arguments) = mute_args(shared, &value["args"])?;
+                    let arguments = mute_args(shared, &value["args"])?;
                     spawn_request(
                         shared,
                         connection,
                         kind,
                         request,
                         action.to_owned(),
-                        move |worker| mute(worker, &topic, arguments),
+                        move |worker| mute(worker, arguments),
                     )?;
                     return Ok(None);
                 }
@@ -1344,31 +1344,25 @@ fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
     Ok(json!({"conversation_key": conversation, "name": name}))
 }
 
-/// A chat to mute or unmute, and the worker's `mute_agents` for the
-/// conversation behind it.
-fn mute_args(shared: &Shared, args: &Value) -> Result<(String, Value)> {
+/// The worker's `mute_agents` for the conversation behind a chat.
+fn mute_args(shared: &Shared, args: &Value) -> Result<Value> {
     let topic = args["topic"].as_str().context("Missing chat")?;
     let muted = args["muted"].as_bool().context("Missing muted")?;
     let conversation = chat_binding(shared, topic)
         .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
         .context("That chat has no agent to mute")?;
-    Ok((
-        topic.to_owned(),
-        json!({"agents": [conversation], "muted": muted}),
-    ))
+    Ok(json!({"agents": [conversation], "muted": muted}))
 }
 
-/// Mutes or unmutes the agent behind a chat; every device gets the chat's
-/// `topic` event at once.
-fn mute(shared: &Shared, topic: &str, arguments: Value) -> Result<Value> {
+/// Mutes or unmutes the agent behind a chat. The router hears of it from the
+/// worker, and every device gets the chat's `topic` event from there.
+fn mute(shared: &Shared, arguments: Value) -> Result<Value> {
     let reply = client(shared)?.call_timeout("mute_agents", arguments, CALL_TIMEOUT)?;
     let conversation = reply["agents"][0]
         .as_str()
         .context("Invalid mute receipt")?
         .to_owned();
     let muted = reply["muted"].as_bool().context("Invalid mute receipt")?;
-    shared.hub.lock().set_muted(topic, muted);
-    shared.hub.changed.notify_all();
     Ok(json!({"conversation_key": conversation, "muted": muted}))
 }
 

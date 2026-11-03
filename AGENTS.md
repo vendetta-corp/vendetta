@@ -494,6 +494,9 @@ supervises the real `muxscope-messaging` binary and the example in `docs/plugins
 owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+Mute or reference changes in messaging also run `python3 tests/app_mute_references.py`,
+which mutes real OMP through the CLI, the app, and `/mute`, and checks a long reply's
+anchor live and in history, with an isolated model configuration and loopback model.
 Pages skill changes also run `python3 tests/page_template.py`, which runs the skill's
 starter page in headless Chrome against a stand-in page API.
 Dictation or transcription changes also run `python3 tests/dictation.py`, which has an

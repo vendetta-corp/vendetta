@@ -194,12 +194,8 @@ pub(crate) struct State {
     /// Each bound chat by its conversation's reference hash, as the router
     /// last reported them. Never persisted.
     chats: HashMap<String, String>,
-    /// The chats whose agent is muted.
+    /// The chats whose agent is muted, as the router last reported them.
     muted: HashSet<String>,
-    /// Each chat's muted flag as the router last reported it. A report
-    /// changes only the chats it changed since the one before, so a mute
-    /// made here stands until the router catches up instead of flickering.
-    reported_muted: HashMap<String, bool>,
 }
 
 /// A chat's place in a team.
@@ -272,7 +268,6 @@ impl Hub {
                 teams: HashMap::new(),
                 chats: HashMap::new(),
                 muted: HashSet::new(),
-                reported_muted: HashMap::new(),
             }),
             changed: Condvar::new(),
         })
@@ -596,50 +591,27 @@ impl State {
 
     /// The router's bound chats, each `(topic, conversation_key, muted)`:
     /// references resolve to them, and every device gets the `topic` event
-    /// of each chat whose muted flag the report changed.
+    /// of each chat whose muted flag changed.
     pub(crate) fn set_chats(&mut self, chats: Vec<(String, String, bool)>) {
-        let mut reported = HashMap::new();
         self.chats.clear();
-        for (topic, key, muted) in chats {
+        let mut muted = HashSet::new();
+        for (topic, key, flag) in chats {
             self.chats.insert(
                 muxscope_protocol::reference::conversation_hash(&key),
                 topic.clone(),
             );
-            reported.insert(topic, muted);
-        }
-        let mut changed = Vec::new();
-        for (topic, muted) in &reported {
-            if self.reported_muted.get(topic) != Some(muted) && self.muted.contains(topic) != *muted
-            {
-                changed.push(topic.clone());
+            if flag {
+                muted.insert(topic);
             }
         }
-        changed.extend(
-            self.muted
-                .iter()
-                .filter(|topic| !reported.contains_key(*topic))
-                .cloned(),
-        );
-        self.reported_muted = reported;
+        let changed: Vec<String> = self.muted.symmetric_difference(&muted).cloned().collect();
+        self.muted = muted;
         for topic in changed {
-            let muted = self.reported_muted.get(&topic) == Some(&true);
-            self.set_muted(&topic, muted);
-        }
-    }
-
-    /// Mutes or unmutes a chat at once, as the worker just confirmed; every
-    /// device gets its `topic` event.
-    pub(crate) fn set_muted(&mut self, topic: &str, muted: bool) {
-        let changed = if muted {
-            self.muted.insert(topic.to_owned())
-        } else {
-            self.muted.remove(topic)
-        };
-        if changed
-            && let Some(meta) = self.persisted.topics.get(topic).cloned()
-            && !meta.deleted
-        {
-            self.emit_topic(&meta);
+            if let Some(meta) = self.persisted.topics.get(&topic).cloned()
+                && !meta.deleted
+            {
+                self.emit_topic(&meta);
+            }
         }
     }
 

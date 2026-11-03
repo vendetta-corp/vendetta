@@ -714,7 +714,7 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
 }
 
 #[test]
-fn mute_names_the_chats_conversation_and_every_device_hears_at_once() {
+fn mute_names_the_chats_conversation_to_the_worker() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let calls = fake_control(socket_path.clone(), |method, params| match method {
@@ -737,19 +737,8 @@ fn mute_names_the_chats_conversation_and_every_device_hears_at_once() {
         &mut socket,
         json!({"type":"agents","request":"m","action":"mute","args":{"topic":thread,"muted":true}}),
     );
-    // The chat's topic event and the reply, in either order.
-    let (mut reply, mut topic) = (Value::Null, Value::Null);
-    for _ in 0..50 {
-        let frame = next(&mut socket);
-        match frame["type"].as_str() {
-            Some("agents_result") => reply = frame,
-            Some("topic") if frame["topic"]["id"] == thread => topic = frame,
-            _ => {}
-        }
-        if !reply.is_null() && !topic.is_null() {
-            break;
-        }
-    }
+    // The chat's topic event comes from its router, once the worker lists the change.
+    let reply = next_of(&mut socket, "agents_result");
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(
         reply["value"],
@@ -762,7 +751,6 @@ fn mute_names_the_chats_conversation_and_every_device_hears_at_once() {
             json!({"agents":["conv-omp"],"muted":true})
         )
     );
-    assert_eq!(topic["topic"]["muted"], true, "{topic}");
     // A chat with no conversation behind it is refused before the worker.
     write(
         &mut socket,
