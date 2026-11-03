@@ -41,6 +41,55 @@ public struct ScheduleOutcome: Equatable, Sendable {
     public var occurrence: String
 }
 
+/// Which agent each of a schedule's runs prompts.
+public enum ScheduleTarget: String, CaseIterable, Sendable {
+    /// A new agent every run.
+    case new
+    /// The same agent every run: the first run starts it, later ones prompt
+    /// it, resuming it once it exited.
+    case reuse
+    /// One exact conversation.
+    case session
+
+    public var label: String {
+        switch self {
+        case .new: return "New each time"
+        case .reuse: return "Same agent each time"
+        case .session: return "Resume one"
+        }
+    }
+
+    /// The providers that can run it.
+    public var providers: [String] {
+        switch self {
+        case .new: return ["claude", "codex", "omp", "opencode"]
+        case .reuse: return ["claude", "codex", "omp"]
+        case .session: return ["claude", "codex", "omp", "opencode", "gemini", "aider"]
+        }
+    }
+}
+
+/// The agent a reusing schedule's runs prompt, once a run started one.
+public struct ScheduleConversation: Equatable, Sendable {
+    public var provider: String
+    public var sessionId: String
+    /// What history entries name it by; theirs with an app chat opens it.
+    public var conversationKey: String
+    public var sessionFile: String?
+    public var since: Date
+
+    init?(json: JSON) {
+        guard let provider = json["provider"].string, let sessionId = json["session_id"].string,
+            let key = json["conversation_key"].string
+        else { return nil }
+        self.provider = provider
+        self.sessionId = sessionId
+        conversationKey = key
+        sessionFile = json["session_file"].string
+        since = Date(timeIntervalSince1970: (json["since_ms"].number ?? 0) / 1000)
+    }
+}
+
 /// A native Muxscope schedule. Everything but `enabled` and the recovery
 /// state is configuration, which an update replaces as a whole.
 public struct Schedule: Equatable, Sendable, Identifiable {
@@ -48,10 +97,12 @@ public struct Schedule: Equatable, Sendable, Identifiable {
     public var cron: String?
     /// A one-time run, as the scheduler stores it.
     public var at: String?
+    /// No time of its own: it runs only when run by hand or by a webhook.
+    public var onDemand: Bool
     public var timezone: String?
     public var provider: String?
     public var sessionId: String?
-    public var isNew: Bool
+    public var target: ScheduleTarget
     public var sessionFile: String?
     public var cwd: String
     public var tmuxSession: String
@@ -68,20 +119,23 @@ public struct Schedule: Equatable, Sendable, Identifiable {
     public var nextRun: Date?
     /// Its cron in words, for common patterns.
     public var description: String?
+    /// The agent a reusing schedule's runs prompt, once a run started one.
+    public var conversation: ScheduleConversation?
 
     public init(
-        id: String, cron: String? = nil, at: String? = nil, timezone: String? = nil, provider: String? = nil,
-        sessionId: String? = nil, isNew: Bool = true, sessionFile: String? = nil, cwd: String = "",
-        tmuxSession: String = "", prompt: String = "", enabled: Bool = true, recoveryNeeded: Bool = false,
-        lastOutcome: ScheduleOutcome? = nil, consumed: Bool = false
+        id: String, cron: String? = nil, at: String? = nil, onDemand: Bool = false, timezone: String? = nil,
+        provider: String? = nil, sessionId: String? = nil, target: ScheduleTarget = .new, sessionFile: String? = nil,
+        cwd: String = "", tmuxSession: String = "", prompt: String = "", enabled: Bool = true,
+        recoveryNeeded: Bool = false, lastOutcome: ScheduleOutcome? = nil, consumed: Bool = false
     ) {
         self.id = id
         self.cron = cron
         self.at = at
+        self.onDemand = onDemand
         self.timezone = timezone
         self.provider = provider
         self.sessionId = sessionId
-        self.isNew = isNew
+        self.target = target
         self.sessionFile = sessionFile
         self.cwd = cwd
         self.tmuxSession = tmuxSession
@@ -96,10 +150,14 @@ public struct Schedule: Equatable, Sendable, Identifiable {
         let schedule = record["schedule"]
         guard let id = schedule["id"].string, schedule["hub"].isNull else { return nil }
         let outcome = record["last_outcome"]
+        let target: ScheduleTarget =
+            schedule["reuse"].bool == true
+            ? .reuse : schedule["new"].bool ?? (schedule["session_id"].string == nil) ? .new : .session
         self.init(
-            id: id, cron: schedule["cron"].string, at: schedule["at"].string, timezone: schedule["timezone"].string,
-            provider: schedule["provider"].string, sessionId: schedule["session_id"].string,
-            isNew: schedule["new"].bool ?? (schedule["session_id"].string == nil),
+            id: id, cron: schedule["cron"].string, at: schedule["at"].string,
+            onDemand: schedule["cron"].string == nil && schedule["at"].string == nil,
+            timezone: schedule["timezone"].string,
+            provider: schedule["provider"].string, sessionId: schedule["session_id"].string, target: target,
             sessionFile: schedule["session_file"].string, cwd: schedule["cwd"].string ?? "",
             tmuxSession: schedule["tmux_session"].string ?? "", prompt: schedule["prompt"].string ?? "",
             enabled: schedule["enabled"].bool ?? false, recoveryNeeded: record["recovery_needed"].bool ?? false,
@@ -111,6 +169,7 @@ public struct Schedule: Equatable, Sendable, Identifiable {
             consumed: schedule["at"].string != nil && record["last_claimed_at"].string == schedule["at"].string)
         nextRun = record["next_run"].string.flatMap(HubTime.parse)
         description = record["description"].string
+        conversation = ScheduleConversation(json: record["conversation"])
     }
 
     public var once: Date? { at.flatMap(HubTime.parse) }
@@ -125,11 +184,17 @@ public struct Schedule: Equatable, Sendable, Identifiable {
             if let timezone, !timezone.isEmpty { value["timezone"] = .string(timezone) }
         } else if let at {
             value["at"] = .string(at)
+        } else {
+            value["on_demand"] = true
         }
-        if isNew {
+        switch target {
+        case .new:
             value["new"] = true
             if let provider, !provider.isEmpty { value["provider"] = .string(provider) }
-        } else {
+        case .reuse:
+            value["reuse"] = true
+            value["provider"] = provider.map(JSON.string) ?? .null
+        case .session:
             value["provider"] = provider.map(JSON.string) ?? .null
             value["session_id"] = sessionId.map(JSON.string) ?? .null
             if let sessionFile, !sessionFile.isEmpty { value["session_file"] = .string(sessionFile) }
@@ -164,9 +229,20 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
     public var finished: Date?
     public var error: String?
     public var tmuxSession: String?
+    /// Run by hand: not at its time, nor by a webhook.
     public var manual: Bool
+    /// The webhook that ran it.
+    public var webhook: String?
     /// The app chat of the conversation this run started or resumed.
     public var topic: String?
+    /// A reusing schedule's agent this run found gone, and so replaced with a new one.
+    public var replaced: (sessionId: String, reason: String)?
+
+    public static func == (a: ScheduleRun, b: ScheduleRun) -> Bool {
+        a.schedule == b.schedule && a.occurrence == b.occurrence && a.status == b.status && a.started == b.started
+            && a.finished == b.finished && a.error == b.error && a.tmuxSession == b.tmuxSession && a.topic == b.topic
+            && a.replaced?.sessionId == b.replaced?.sessionId && a.replaced?.reason == b.replaced?.reason
+    }
 
     public var id: String { "\(schedule)|\(occurrence)|\(started.timeIntervalSince1970)" }
 
@@ -182,7 +258,17 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
         error = json["error"].string
         tmuxSession = json["receipt"]["tmux_session"].string
         topic = json["topic"].string
-        manual = !occurrence.hasPrefix("minute:") && !occurrence.hasPrefix("at:")
+        // `webhook:HOOK:RUN`
+        let parts = occurrence.split(separator: ":", maxSplits: 2).map(String.init)
+        webhook = parts.count == 3 && parts[0] == "webhook" ? parts[1] : nil
+        manual = webhook == nil && !occurrence.hasPrefix("minute:") && !occurrence.hasPrefix("at:")
+        let replaced = json["receipt"]["replaced"]
+        self.replaced = replaced["session_id"].string.map { ($0, replaced["reason"].string ?? "missing") }
+    }
+
+    /// Why the agent it replaced was gone, in words.
+    public var replacedReason: String? {
+        replaced.map { $0.reason == "deleted" ? "it was deleted from the history" : "its provider no longer has it" }
     }
 
     /// Newest first.

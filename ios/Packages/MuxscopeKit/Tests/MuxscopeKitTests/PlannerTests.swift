@@ -161,7 +161,8 @@ final class PlannerTests: XCTestCase {
             ])
         let launch = status.schedules[1]
         XCTAssertTrue(launch.consumed)
-        XCTAssertFalse(launch.isNew)
+        XCTAssertEqual(launch.target, .session)
+        XCTAssertFalse(launch.onDemand)
         XCTAssertEqual(launch.config["session_id"], "s1")
         XCTAssertEqual(launch.config["at"], "2026-10-19T14:01:45Z")
         XCTAssertTrue(launch.config["new"].isNull)
@@ -182,6 +183,59 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(runs[1].tmuxSession, "w")
         XCTAssertEqual(runs[1].topic, "t7")
         XCTAssertNil(runs[0].topic)
+    }
+
+    func testAReusingOnDemandScheduleShowsItsAgentAndSavesAsItCame() {
+        let status = SchedulerStatus(json: [
+            "running": true,
+            "schedules": [
+                [
+                    "schedule": [
+                        "id": "standup", "on_demand": true, "reuse": true, "provider": "claude", "enabled": true,
+                        "cwd": "/w", "tmux_session": "w", "prompt": "Summarize",
+                    ],
+                    "conversation": [
+                        "provider": "claude", "session_id": "s9", "conversation_key": "conv-9", "since_ms": 1_000_000,
+                    ],
+                ],
+                ["schedule": ["id": "fresh", "cron": "0 9 * * *", "reuse": true, "provider": "omp", "cwd": "/w", "tmux_session": "w", "prompt": "p"]],
+            ],
+        ])
+        let standup = status.schedules[1]
+        XCTAssertEqual(standup.id, "standup")
+        XCTAssertTrue(standup.onDemand)
+        XCTAssertEqual(standup.target, .reuse)
+        XCTAssertEqual(standup.conversation?.conversationKey, "conv-9")
+        XCTAssertEqual(standup.conversation?.sessionId, "s9")
+        XCTAssertEqual(standup.conversation?.since, Date(timeIntervalSince1970: 1000))
+        XCTAssertEqual(
+            standup.config,
+            ["id": "standup", "on_demand": true, "reuse": true, "provider": "claude", "cwd": "/w", "tmux_session": "w", "prompt": "Summarize"])
+        // Before its first run, a reusing schedule has no agent yet.
+        XCTAssertEqual(status.schedules[0].target, .reuse)
+        XCTAssertFalse(status.schedules[0].onDemand)
+        XCTAssertNil(status.schedules[0].conversation)
+        XCTAssertNil(status.schedules[0].config["on_demand"].bool)
+        XCTAssertEqual(ScheduleTarget.reuse.providers, ["claude", "codex", "omp"])
+        XCTAssertEqual(ScheduleTarget.reuse.label, "Same agent each time")
+    }
+
+    func testARunSaysWhichWebhookRanItAndWhichAgentItReplaced() {
+        let runs = ScheduleRun.list([
+            "history": [
+                ["id": "standup", "occurrence": "webhook:deploy:run-1", "status": "submitted", "started_ms": 1000,
+                 "receipt": ["replaced": ["session_id": "s1", "reason": "deleted"]]],
+                ["id": "standup", "occurrence": "manual:2", "status": "submitted", "started_ms": 2000,
+                 "receipt": ["replaced": ["session_id": "s2", "reason": "missing"]]],
+            ]
+        ])
+        XCTAssertEqual(runs[1].webhook, "deploy")
+        XCTAssertFalse(runs[1].manual)
+        XCTAssertEqual(runs[1].replaced?.sessionId, "s1")
+        XCTAssertEqual(runs[1].replacedReason, "it was deleted from the history")
+        XCTAssertNil(runs[0].webhook)
+        XCTAssertTrue(runs[0].manual)
+        XCTAssertEqual(runs[0].replacedReason, "its provider no longer has it")
     }
 
     func testSchedulesAndPreviewsCarryTheSchedulersTiming() {
