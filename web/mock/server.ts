@@ -43,12 +43,18 @@ const topics: Record<string, J> = {
   t4: { id: "t4", title: "Checkout copy", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 400 * minute },
   t5: { id: "t5", title: "Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
   // A long conversation being resumed: its provider has reported nothing yet.
-  t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, managed_by: "t2", read: "0", created_ms: now - 1 * minute },
+  // Its manager started it, so it is muted: its manager relays its news.
+  t6: { id: "t6", title: "Resumed audit", state: "starting", group: "g-mux", master: false, managed_by: "t2", read: "0", created_ms: now - 1 * minute, muted: true },
   // Two pages pinned, the training log last; its fixtures follow the others'.
   t7: { id: "t7", title: "Training coach", state: "idle", group: "g-coach", master: false, read: "0", created_ms: now - 60 * minute },
   // Ended, after starting Release notes: on the canvas so that chain is whole.
   t8: { id: "t8", title: "Health check", state: "exited", group: "g-mux", master: false, read: "0", created_ms: now - 6 * 60 * minute },
 };
+
+/** Conversations resumed into new chats, by chat. */
+const resumed: Record<string, string> = {};
+/** A chat's conversation key, as history lists it. */
+const keyOf = (topic: string) => resumed[topic] ?? `k-${topic}`;
 
 const messages: J[] = [];
 const blobs: Record<string, { mime: string; data: string; file_name?: string; duration?: number }> = {};
@@ -495,8 +501,6 @@ const delays: Record<string, number> = {};
 const failures: Record<string, { message: string; after: number }> = {};
 /** Test hook: frames of these types close their connection instead of arriving, once each, as a connection that drops mid-upload. */
 const drops = new Set<string>();
-/** Conversations resumed into new chats, by chat. */
-const resumed: Record<string, string> = {};
 /** Conversations deleted from history, by conversation key. */
 const deletedHistory = new Set<string>();
 /** Bumped by every reset, so timers of an earlier test do nothing. */
@@ -629,6 +633,8 @@ const cmd = (name: string, description: string, source = "builtin", hint: string
 
 /** Messaging's own commands that work from the app, which replace the provider's of the same name. */
 const muxscopeCommands = [
+  cmd("mute", "Stop this chat notifying you, but for its alerts", "muxscope"),
+  cmd("unmute", "Let this chat notify you again", "muxscope"),
   cmd("photo", "Send an image file from the agent's machine to this chat", "muxscope", "<path>"),
   cmd("queue", "Queue a prompt for after the agent's turn", "muxscope", "<prompt>"),
   cmd("transcribe", "Read the agent's latest reply aloud", "muxscope"),
@@ -1240,10 +1246,10 @@ function screens(list: J[]): J {
 
 const sockets = new Set<any>();
 
-/** A chat as the server sends it: `manager` always, `managed_by` only while that manager has a chat. */
+/** A chat as the server sends it: `manager` and `muted` always, `managed_by` only while that manager has a chat. */
 function wireTopic(t: J): J {
   const { managed_by, ...rest } = t;
-  return { ...rest, manager: t.manager === true, ...(managed_by && topics[managed_by] ? { managed_by } : {}) };
+  return { ...rest, manager: t.manager === true, muted: t.muted === true, ...(managed_by && topics[managed_by] ? { managed_by } : {}) };
 }
 
 function emit(frame: J) {
@@ -1343,12 +1349,22 @@ function drainQueue(topic: string) {
   emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
 }
 
+/** Mutes or unmutes a chat's agent; every device gets its topic event. */
+function mute(topic: string, muted: boolean) {
+  topics[topic].muted = muted;
+  emit({ type: "topic", topic: topics[topic] });
+}
+
 function command(ws: any, topic: string | null, text: string) {
   if (text === "/status") return reply(topic, `Working on the web client.\nState: ${topic ? topics[topic].state : "idle"}\nLast activity: 2 minutes ago`, 400, { format: "plain" });
   if (text === "/read") return reply(topic, "Terminal snapshot\n$ bun test\n bun test v1.4.2\n\n src/kit/kit.test.ts:\n ✓ chat state (16)\n ✓ parsing (11)\n\n 33 pass\n 0 fail\n❯ ", 500, { format: "plain" });
   if (text === "/stop" && topic) {
     setState(topic, "exited");
     return reply(topic, "Stopped the agent. Its conversation is saved and resumes with your next prompt.", 400, { format: "plain" });
+  }
+  if ((text === "/mute" || text === "/unmute") && topic) {
+    mute(topic, text === "/mute");
+    return reply(topic, text === "/mute" ? "Muted. This chat no longer notifies you, but for its alerts." : "Unmuted. This chat notifies you again.", 300, { format: "plain" });
   }
   if (text === "/delete" && topic) {
     return reply(topic, "Delete this agent and its chat, including all messages?", 400, {
@@ -1885,6 +1901,13 @@ function handle(ws: any, frame: J) {
             return out(ws, JSON.stringify({ type: "error", code: "request", request: "agents", id: frame.request ?? null, message: "That chat has no conversation" }));
           }
           return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()) });
+        }
+        case "mute": {
+          const topic = frame.args?.topic;
+          if (typeof topic !== "string" || !topics[topic]) return fail("Unknown chat");
+          if (typeof frame.args?.muted !== "boolean") return fail("Missing muted");
+          mute(topic, frame.args.muted);
+          return ok({ conversation_key: keyOf(topic), muted: frame.args.muted });
         }
         case "commands": {
           // As the server: a chat with no conversation is refused; a list takes a moment to gather.

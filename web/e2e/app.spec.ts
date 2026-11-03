@@ -1486,6 +1486,52 @@ async function fireAlert(topic: string, text: string, options: { sound?: string;
   expect((await fetch(`${MOCK}/alert?${query}`)).ok).toBe(true);
 }
 
+/** The number in the page's title, the unread total of unmuted chats. */
+async function titleCount(page: Page): Promise<number> {
+  return Number(/^\((\d+)\)/.exec(await page.title())?.[1] ?? 0);
+}
+
+test("mutes and unmutes a chat from its row and its chat: a muted glyph, no notification but its alerts, and none of the page's unread total", async ({ page }) => {
+  const alerts = await watchAlerts(page);
+  await open(page, "#/", { notifications: "true" });
+  const muted = (scope: ReturnType<Page["locator"]>) => scope.getByRole("img", { name: "Muted" });
+  // Resumed audit's manager started it, so it came muted; its board window says so too.
+  await expect(muted(row(page, "Resumed audit"))).toBeVisible();
+  await expect(muted(canvasWindow(page, "Resumed audit"))).toBeVisible();
+  await expect(muted(row(page, "Checkout copy"))).toHaveCount(0);
+  await expect(row(page, "Checkout copy").locator(".badge")).toHaveText("2");
+  const before = await titleCount(page);
+  // The row's menu mutes it; its own unread count stays, and the page's total leaves it out.
+  await row(page, "Checkout copy").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Mute", exact: true }).click();
+  await expect(page.locator(".toast")).toHaveText("Muted Checkout copy");
+  await expect(muted(row(page, "Checkout copy"))).toBeVisible();
+  await expect(row(page, "Checkout copy").locator(".badge")).toHaveText("2");
+  await expect.poll(() => titleCount(page)).toBe(before - 2);
+  // A reply in a muted chat notifies nothing; an unmuted chat's does, and the muted chat's alert still sounds.
+  await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent("Shorter copy is in.")}`);
+  await expect(row(page, "Checkout copy").locator(".badge")).toHaveText("3");
+  await fetch(`${MOCK}/say?topic=t5&text=${encodeURIComponent("The photos are cropped.")}`);
+  await expect.poll(async () => (await alerts.seen()).notes.map((n) => n.title)).toEqual(["Product photos"]);
+  await fireAlert("t4", "Check the checkout now", { sound: "chime" });
+  await expect.poll(async () => (await alerts.seen()).tones.length).toBeGreaterThan(0);
+  expect((await alerts.seen()).notes.map((n) => n.title)).toEqual(["Product photos"]);
+  // The chat's header shows it, and its menu unmutes it.
+  await row(page, "Checkout copy").click();
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  await expect(muted(chat.locator(".chat__head"))).toBeVisible();
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Unmute" }).click();
+  await expect(page.locator(".toast")).toHaveText("Unmuted Checkout copy");
+  await expect(muted(chat.locator(".chat__head"))).toHaveCount(0);
+  await expect(muted(row(page, "Checkout copy"))).toHaveCount(0);
+  // /mute typed in the chat does the same, through Muxscope.
+  await page.getByLabel("Message", { exact: true }).fill("/mute");
+  await page.keyboard.press("Enter");
+  await expect(muted(chat.locator(".chat__head"))).toBeVisible();
+  await expect(chat.locator(".message--agent", { hasText: "Muted. This chat no longer notifies you" })).toBeVisible();
+});
+
 test("an agent's alert shows with a bell and sounds when it arrives live, never when old or from a snapshot", async ({ page }) => {
   const alerts = await watchAlerts(page);
   await open(page, "#/topic/t7");
@@ -2986,7 +3032,7 @@ const menuLayer = (page: Page) => page.locator(".menu-layer");
 const sized = (page: Page) => expect.poll(() => page.locator('[data-window="k-t4"]').evaluate((el) => parseFloat((el as HTMLElement).style.height))).toBeGreaterThan(24 * 16);
 const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 /** Checkout copy's window menu: its chat and a voice note first, then its chat's actions in their order. */
-const WINDOW_MENU = ["Open chat", "Voice note", "Interrupt", "Pin", "Mark as read", "Check status", "Usage & Context", "View terminal", "Voice mode", "Rename", "Change picture…", "Stop agent", "Delete agent and chat"];
+const WINDOW_MENU = ["Open chat", "Voice note", "Interrupt", "Pin", "Mute", "Mark as read", "Check status", "Usage & Context", "View terminal", "Voice mode", "Rename", "Change picture…", "Stop agent", "Delete agent and chat"];
 /** A menu opened where the pointer was: pointer events come in whole pixels. */
 async function expectMenuAt(page: Page, at: { x: number; y: number }) {
   const layer = (await menuLayer(page).boundingBox())!;

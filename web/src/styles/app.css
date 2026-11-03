@@ -1158,6 +1158,17 @@ input[type="range"] {
   color: var(--color-muted);
   flex: none;
 }
+/* A muted agent: a bell struck through, in the quiet ink, beside its name wherever it shows. */
+.muted-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-muted);
+  vertical-align: -1px;
+}
+.inspector__who h2 .muted-mark,
+.overview__text strong .muted-mark {
+  margin-left: 6px;
+}
 .row__state {
   font-size: var(--text-2xs);
   color: var(--color-muted);

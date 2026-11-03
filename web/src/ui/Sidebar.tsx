@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, CalendarClock, Check, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Bell, BellOff, CalendarClock, Check, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
@@ -13,7 +13,7 @@ import { between, count, inTeams, managerChoices, teamSize } from "../kit/teams"
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, MutedMark, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -153,6 +153,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   const stopping = useApp((s) => s.stopping.has(topic.id));
   const interrupting = useApp((s) => s.interrupting.has(topic.id));
+  const muting = useApp((s) => s.muting.has(topic.id));
   const menu = useMenu();
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
@@ -174,6 +175,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Interrupt", icon: <Hand size={15} />, disabled: topic.state !== "running" || interrupting, onSelect: () => void store.interruptAgent(topic.id) };
       case "pin":
         return { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) };
+      case "mute":
+        return { label: topic.muted ? "Unmute" : "Mute", icon: topic.muted ? <Bell size={15} /> : <BellOff size={15} />, disabled: muting, onSelect: () => void store.muteAgent(topic.id, !topic.muted) };
       case "read":
         return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) };
       case "status":
@@ -283,6 +286,7 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__top">
           {topic.manager && !topic.master && <ManagerMark topic={topic.id} />}
           <span className="row__title">{highlight(title, query)}</span>
+          {topic.muted && <MutedMark className="row__muted" />}
             {busy && <Spinner size={12} label={busy} className="row__busy" />}
           {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           {latest && <span className="row__time num">{relative(latest.ts)}</span>}
@@ -424,6 +428,7 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
 export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void; query: string }) {
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
   const avatar = useApp((s) => (entry.topic ? s.state.topics[entry.topic]?.avatar : undefined));
+  const muted = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.muted);
   const deleting = useApp((s) => s.deleting.get(resumeKey(entry)));
   const open = () => {
     if (entry.exited) onResume(entry);
@@ -441,6 +446,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
+            {muted && <MutedMark className="row__muted" />}
             {entry.state === "starting" ? <span className="row__state">{stateLabel.starting}</span> : entry.updatedMs > 0 && <span className="row__time num">{relative(entry.updatedMs)}</span>}
           </span>
           <span className="row__bottom">
