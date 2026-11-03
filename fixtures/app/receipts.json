@@ -1,0 +1,195 @@
+{
+  "description": "Owner prompts' receipts: one read, one dropped, one untracked, one the server forgot.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "301",
+          "receipt": "read",
+          "text": "read this"
+        },
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "302",
+          "receipt": "dropped",
+          "text": "and this"
+        },
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "303",
+          "text": "untracked"
+        },
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "304",
+          "text": "forgotten"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "idle",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 0
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [
+        {
+          "format": "plain",
+          "from": "owner",
+          "id": "301",
+          "kind": "text",
+          "outcome": "accepted",
+          "receipt": "waiting",
+          "same": [
+            "44a0ab61b75830bc"
+          ],
+          "text": "read this",
+          "topic": "t1",
+          "ts": 1700000000301
+        },
+        {
+          "format": "plain",
+          "from": "owner",
+          "id": "302",
+          "kind": "text",
+          "outcome": "accepted",
+          "receipt": "waiting",
+          "same": [
+            "aebdfbf8d08fea47"
+          ],
+          "text": "and this",
+          "topic": "t1",
+          "ts": 1700000000302
+        },
+        {
+          "format": "plain",
+          "from": "owner",
+          "id": "303",
+          "kind": "text",
+          "outcome": "accepted",
+          "same": [
+            "b5f4b3c4d8b56550"
+          ],
+          "text": "untracked",
+          "topic": "t1",
+          "ts": 1700000000303
+        },
+        {
+          "format": "plain",
+          "from": "owner",
+          "id": "304",
+          "kind": "text",
+          "outcome": "accepted",
+          "receipt": "waiting",
+          "same": [
+            "79f5c66a38e555a3"
+          ],
+          "text": "forgotten",
+          "topic": "t1",
+          "ts": 1700000000304
+        }
+      ],
+      "queues": [],
+      "root_read": "0",
+      "seq": 3,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "state": "idle",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "message": {
+        "format": "plain",
+        "from": "owner",
+        "id": "301",
+        "kind": "text",
+        "outcome": "accepted",
+        "receipt": "read",
+        "same": [
+          "44a0ab61b75830bc"
+        ],
+        "text": "read this",
+        "topic": "t1",
+        "ts": 1700000000301
+      },
+      "seq": 4,
+      "type": "edit"
+    },
+    {
+      "message": {
+        "format": "plain",
+        "from": "owner",
+        "id": "302",
+        "kind": "text",
+        "outcome": "accepted",
+        "receipt": "dropped",
+        "same": [
+          "aebdfbf8d08fea47"
+        ],
+        "text": "and this",
+        "topic": "t1",
+        "ts": 1700000000302
+      },
+      "seq": 5,
+      "type": "edit"
+    },
+    {
+      "message": {
+        "format": "plain",
+        "from": "owner",
+        "id": "304",
+        "kind": "text",
+        "outcome": "accepted",
+        "same": [
+          "79f5c66a38e555a3"
+        ],
+        "text": "forgotten",
+        "topic": "t1",
+        "ts": 1700000000304
+      },
+      "seq": 6,
+      "type": "edit"
+    }
+  ]
+}

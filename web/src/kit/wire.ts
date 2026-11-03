@@ -107,6 +107,9 @@ export type TextFormat = "plain" | "markdown" | "question" | "progress" | "style
 
 export type Outcome = "accepted" | "rejected";
 
+/** What became of an owner prompt the agent accepted. */
+export type Receipt = "waiting" | "read" | "dropped";
+
 /** The sounds an agent's alert can make. */
 export type AlertSound = "ping" | "chime" | "bell" | "alarm";
 
@@ -156,6 +159,11 @@ export interface Message {
 	blobs?: BlobRef[];
 	client_id?: string;
 	outcome?: Outcome;
+	/**
+	 * Whether the agent has read an accepted owner prompt; absent when
+	 * untracked or unknown.
+	 */
+	receipt?: Receipt;
 	edited?: number;
 	/** What an owner voice note said, once transcribed and submitted. */
 	transcript?: string;

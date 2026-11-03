@@ -212,6 +212,16 @@ public enum WireOutcome: String, Codable, Equatable, Sendable {
 	case rejected
 }
 
+/// What became of an owner prompt the agent accepted.
+public enum WireReceipt: String, Codable, Equatable, Sendable {
+	/// Not yet in the agent's input.
+	case waiting
+	/// The agent has it: it started a turn or joined the running one.
+	case read
+	/// The agent will never read it; the owner may send it again.
+	case dropped
+}
+
 /// The sounds an agent's alert can make.
 public enum WireAlertSound: String, Codable, Equatable, Sendable {
 	case ping
@@ -282,6 +292,9 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let blobs: [WireBlobRef]?
 	public let client_id: String?
 	public let outcome: WireOutcome?
+	/// Whether the agent has read an accepted owner prompt; absent when
+	/// untracked or unknown.
+	public let receipt: WireReceipt?
 	public let edited: Int64?
 	/// What an owner voice note said, once transcribed and submitted.
 	public let transcript: String?
@@ -307,7 +320,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// without repeats.
 	public let refs: [WireRef]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -328,6 +341,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.blobs = blobs
 		self.client_id = client_id
 		self.outcome = outcome
+		self.receipt = receipt
 		self.edited = edited
 		self.transcript = transcript
 		self.history = history

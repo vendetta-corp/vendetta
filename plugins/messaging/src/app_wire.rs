@@ -56,6 +56,19 @@ pub enum Outcome {
     Rejected,
 }
 
+/// What became of an owner prompt the agent accepted.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Receipt {
+    /// Not yet in the agent's input.
+    Waiting,
+    /// The agent has it: it started a turn or joined the running one.
+    Read,
+    /// The agent will never read it; the owner may send it again.
+    Dropped,
+}
+
 /// What an agent is doing, from the router's leading status symbol.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +274,10 @@ pub struct Message {
     pub client_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
+    /// Whether the agent has read an accepted owner prompt; absent when
+    /// untracked or unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<Millis>,
     /// What an owner voice note said, once transcribed and submitted.
@@ -959,6 +976,7 @@ impl Message {
             blobs: Vec::new(),
             client_id: None,
             outcome: None,
+            receipt: None,
             edited: None,
             transcript: None,
             history: false,
