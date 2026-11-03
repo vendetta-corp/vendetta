@@ -13,7 +13,9 @@
 The iOS app and the web client show Master and each project's agents as chats:
 live state, replies as they stream, questions as native cards, voice notes and
 read-aloud replies, photos and pages, a message queue for after the agent's
-turn, tasks, schedules, the [overview board](overview.md#in-the-apps), and search. Both talk to the messaging plugin over one
+turn, tasks, [schedules](scheduling.md) (a new agent each run, the same agent each
+time, or one exact conversation; on a time, once, or on demand, for Run now and
+[webhooks](webhooks.md)), the [overview board](overview.md#in-the-apps), and search. Both talk to the messaging plugin over one
 private WebSocket, the same one for every client.
 
 Listen and voice mode read replies through `[plugins.messaging.narration]`, or the
@@ -21,6 +23,24 @@ device's own voice without it.
 
 **Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
 does in its terminal; the agent keeps running, and your queued messages go on.
+
+**Mute** in a chat's menu, or a row's, silences that agent everywhere (see
+[muted agents](messaging.md#talking-to-agents)); `/mute` and `/unmute` in the chat do
+the same. A struck-through bell marks it in the list, the chat header, the overview,
+and on the board. Its chat still updates and counts unread, but it notifies nothing
+and leaves the app badge and the browser tab's count; its alerts still sound. Agents
+a manager starts begin muted, and the manager relays what you need.
+
+Agents link other chats, or one reply in one, as `muxscope://conversation/…` links,
+as a manager does for its team's results. Tapping or clicking one opens that chat, scrolls to the
+reply, and highlights it for a moment; a reply no longer there opens the chat at its
+end and says so.
+
+A voice note that fails to send, is refused, or whose connection dropped before
+Muxscope confirmed it stays in the chat, marked, with Retry, until you send or discard
+it, across restarts too. One whose connection dropped may have arrived, so check the
+chat first; nothing is resent on its own. In the web client, leaving a chat while
+recording keeps the recording there unsent.
 
 Final replies are outlined. Settings can collapse what agents write between your
 prompt and their final reply into one row, which still shows the newest line
@@ -89,6 +109,8 @@ The same port serves the web client: open
 `~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
 Each browser is its own paired device and, once you enable them in Settings, shows
 desktop notifications while its tab is in the background.
+Its address with `?conversation=HASH&reply=ANCHOR` (`reply` optional) opens that chat
+at that reply; Telegram and Discord link there when they have no message of their own.
 
 ## iOS app
 
