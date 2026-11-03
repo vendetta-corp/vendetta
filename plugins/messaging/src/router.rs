@@ -2631,6 +2631,32 @@ impl Router {
         self.notice_parts(destination, &parts)
     }
 
+    /// Shows a question's current page in the menu that was pressed, when it
+    /// fits one message. False when it did not, for a new menu instead.
+    fn turn_question_page(&mut self, key: &str, destination: &Destination, menu: &str) -> bool {
+        let Some(draft) = self.questions.get(key) else {
+            return false;
+        };
+        let Ok((text, markup)) = draft.render() else {
+            return false;
+        };
+        let Ok(card) = draft.card() else {
+            return false;
+        };
+        let Ok(mut parts) = self.transport.render(&text, Format::Question) else {
+            return false;
+        };
+        let [part] = parts.as_mut_slice() else {
+            return false;
+        };
+        part.payload["reply_markup"] = markup;
+        let Ok(card) = serde_json::to_value(card) else {
+            return false;
+        };
+        part.payload["question"] = card;
+        self.transport.edit(destination, menu, part).is_ok()
+    }
+
     fn sync_question(&mut self, index: usize, agent: &Agent, announce: bool) -> Result<bool> {
         let state = self.question_state(agent)?;
         let key = &agent.conversation_key;
@@ -2934,7 +2960,16 @@ impl Router {
             Action::Selected(text) => self.callback_notice(update, &text),
             Action::Render => {
                 self.callback_notice(update, "Question updated.");
-                self.show_question(key, &update.destination)?;
+                // A card turns its page in place, so one menu stays live.
+                let turned = match &update.callback {
+                    Some(callback) if self.transport.question_cards() => {
+                        self.turn_question_page(key, &update.destination, &callback.message_id)
+                    }
+                    _ => false,
+                };
+                if !turned {
+                    self.show_question(key, &update.destination)?;
+                }
             }
             Action::AwaitText(text) => {
                 self.callback_notice(update, "Reply to the new question prompt.");

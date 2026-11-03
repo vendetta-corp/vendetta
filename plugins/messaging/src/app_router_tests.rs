@@ -232,6 +232,50 @@ fn app_approvals_the_owner_cannot_answer_surface_without_buttons() {
 }
 
 #[test]
+fn a_multi_question_menu_turns_its_page_in_place() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["question_pending"] = json!(true);
+        harness.questions.insert("live-a".into(), json!({
+            "id": "0123456789abcdef0123456789abcdef",
+            "questions": [
+                {"id": "0", "header": "Target", "question": "Where first?",
+                    "options": [{"label": "Staging"}, {"label": "Production"}], "custom": true},
+                {"id": "1", "header": "When", "question": "Since when?",
+                    "options": [{"label": "Today"}, {"label": "Last week"}], "custom": true},
+            ],
+        }));
+    }
+    router.tick().unwrap();
+    let live = |hub: &crate::app::Hub| -> Vec<Value> {
+        app_messages(hub)
+            .into_iter()
+            .filter(|message| message.get("question").is_some() && message.get("buttons").is_some())
+            .collect()
+    };
+    let first = live(&hub);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["question"]["step"], 1);
+    assert!(app_press(&hub, &topic, "1"), "{:?}", app_messages(&hub));
+    router.tick().unwrap();
+    // The same message now shows the second page; no older page stays live.
+    let after = live(&hub);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0]["id"], first[0]["id"]);
+    assert_eq!(after[0]["question"]["step"], 2);
+    assert_eq!(
+        app_messages(&hub)
+            .iter()
+            .filter(|message| message.get("question").is_some())
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
