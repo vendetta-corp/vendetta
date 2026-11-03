@@ -335,8 +335,10 @@ fn listing(members: &[Listed]) -> String {
 /// What a manager's brief says of its muted members, whatever its instructions.
 const RELAY: &str = "\n\nAgents you create join your team muted: they never alert the owner. \
 Their finished turns, questions, approvals, errors, and exits reach you as \"Muxscope team \
-update\" prompts. Tell the owner what they must know, grouped and summarized in one reply, \
-leading with what needs them, with each agent's and reply's link.";
+update\" prompts. Your reply to one alerts nobody unless you run `muxscope agent notify` in \
+that turn: do so when the owner must know, grouping several members' news into one reply led \
+by what needs them, with each agent's and reply's link. Replies to the owner's prompts always \
+reach them.";
 
 /// The first prompt a new manager gets, or an agent that becomes one.
 pub fn brief(project: &str, members: &[Listed], task: Option<&str>) -> String {

@@ -170,10 +170,10 @@ fn deliver<T>(
     if control.is_none() {
         *control = crate::host::open(Some(tmux_socket.to_path_buf()))
             .ok()
-            .map(crate::mcp_control::Control::new);
+            .map(|host| crate::mcp_control::Control::new(host).for_relay());
     }
     let refused = match control.as_mut() {
-        Some(control) => control.tell_manager(&batch.manager, &notice(&events)),
+        Some(control) => control.tell_team_update(&batch.manager, &notice(&events)),
         None => Some("No terminal host".into()),
     };
     if let Some(reason) = refused {
@@ -282,8 +282,8 @@ pub(crate) fn notice<T>(events: &[Event<T>]) -> String {
         ));
     }
     text.push_str(
-        "\n\nTell the owner what they need to know, grouped and summarized with these links; \
-         when nothing needs them, reply in one short line.",
+        "\n\nYour reply to this update alerts nobody unless you run `muxscope agent notify` \
+         in this turn; do when the owner must know, grouped and summarized with these links.",
     );
     text
 }
@@ -336,6 +336,107 @@ fn already_read(manager: &str, member: &str, anchor: &str, at_ms: i64) -> bool {
             seen.iter()
                 .any(|(known, read_ms)| known == anchor && *read_ms >= at_ms)
         })
+}
+
+/// A manager turn a team update started, which alerts nobody unless the
+/// manager flags it. Kept in the worker's memory only: a restart forgets it,
+/// so the reply alerts as any does.
+#[derive(Clone, Copy, Debug)]
+struct Quiet {
+    /// When the update was sent, in Unix milliseconds.
+    sent_ms: i64,
+    /// A listing showed the turn running.
+    ran: bool,
+    /// A listing showed the turn over.
+    ended: bool,
+}
+
+static QUIET: Mutex<Option<HashMap<String, Quiet>>> = Mutex::new(None);
+/// How long an update sent to a manager not running may take to start its turn.
+const QUIET_START_MS: i64 = 60_000;
+
+fn quiet_turns<T>(change: impl FnOnce(&mut HashMap<String, Quiet>) -> T) -> T {
+    let mut quiet = QUIET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    change(quiet.get_or_insert_with(HashMap::new))
+}
+
+/// A team update is about to go to `manager`, which is not running: the turn
+/// it starts is quiet.
+pub(crate) fn begin_quiet(manager: &str, now_ms: i64) {
+    quiet_turns(|quiet| {
+        quiet.insert(
+            manager.to_owned(),
+            Quiet {
+                sent_ms: now_ms,
+                ran: false,
+                ended: false,
+            },
+        )
+    });
+}
+
+/// `agent`'s turn is not quiet: the update did not go out, someone else
+/// prompted it, or it was flagged.
+pub(crate) fn end_quiet(agent: &str) {
+    quiet_turns(|quiet| quiet.remove(agent));
+}
+
+/// Whether `agent`'s current or latest turn is quiet.
+pub(crate) fn quiet(agent: &str) -> bool {
+    quiet_turns(|quiet| quiet.contains_key(agent))
+}
+
+/// Flags the caller's quiet turn as needing the owner, while it runs: its
+/// reply alerts as any does. False when no quiet turn of `agent` runs.
+pub(crate) fn flag(agent: &str) -> bool {
+    quiet_turns(|quiet| match quiet.get(agent) {
+        Some(turn) if !turn.ended => {
+            quiet.remove(agent);
+            true
+        }
+        _ => false,
+    })
+}
+
+/// Follows each quiet turn through a full `list_agents` listing, and marks
+/// every entry `quiet`: true from the update's sending until the agent's next
+/// turn starts, unless flagged or prompted by another.
+pub(crate) fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
+    quiet_turns(|quiet| {
+        let listed: std::collections::HashSet<&str> = agents
+            .iter()
+            .filter_map(|agent| agent["conversation_key"].as_str())
+            .collect();
+        quiet.retain(|key, _| listed.contains(key.as_str()));
+        for agent in agents.iter() {
+            let Some(key) = agent["conversation_key"].as_str() else {
+                continue;
+            };
+            let Some(turn) = quiet.get_mut(key) else {
+                continue;
+            };
+            let running = agent["state"] == "running";
+            let changed = agent["updated_ms"].as_i64().unwrap_or(0) > turn.sent_ms;
+            if running && turn.ended {
+                // The next turn started.
+                quiet.remove(key);
+            } else if running {
+                turn.ran = true;
+            } else if turn.ran || changed {
+                turn.ended = true;
+            } else if now_ms - turn.sent_ms > QUIET_START_MS {
+                // The update never started a turn.
+                quiet.remove(key);
+            }
+        }
+    });
+    for agent in agents {
+        let key = agent["conversation_key"].as_str().unwrap_or_default();
+        let quiet = !key.is_empty() && quiet(key);
+        agent["quiet"] = serde_json::json!(quiet);
+    }
 }
 
 #[cfg(test)]
@@ -401,6 +502,51 @@ mod tests {
         );
         let many: Vec<_> = (0..45).map(|_| event(Kind::Exited, "A", "")).collect();
         assert!(notice(&many).contains("And 5 more events"));
+    }
+
+    #[test]
+    fn an_update_started_turn_is_quiet_until_the_next_turn_unless_flagged() {
+        let listing = |state: &str, updated_ms: i64| {
+            vec![serde_json::json!({"conversation_key": "q", "state": state,
+                "updated_ms": updated_ms})]
+        };
+        let observe = |state: &str, updated_ms: i64, now_ms: i64| {
+            let mut agents = listing(state, updated_ms);
+            observe_quiet(&mut agents, now_ms);
+            agents[0]["quiet"] == true
+        };
+        assert!(!observe("idle", 10, 100), "nothing sent");
+        begin_quiet("q", 1_000);
+        assert!(observe("idle", 10, 1_100), "sent, not started yet");
+        assert!(observe("running", 1_200, 1_300));
+        assert!(
+            observe("idle", 2_000, 2_100),
+            "a reply read after the turn ends"
+        );
+        assert!(!flag("q"), "too late to flag an ended turn");
+        assert!(observe("idle", 2_000, 9_000), "until the next turn");
+        assert!(!observe("running", 9_500, 9_600), "the next turn is not");
+        // A turn flagged while it runs alerts.
+        begin_quiet("q", 10_000);
+        assert!(observe("running", 10_100, 10_200));
+        assert!(flag("q") && !quiet("q"));
+        assert!(!observe("idle", 11_000, 11_100));
+        assert!(!flag("q"), "no quiet turn");
+        // A turn too fast to see running ended once its state moved.
+        begin_quiet("q", 20_000);
+        assert!(observe("idle", 20_500, 20_600));
+        assert!(!flag("q"), "it ended");
+        assert!(!observe("running", 21_000, 21_100));
+        // An update that never starts a turn stops counting; another's prompt ends it.
+        begin_quiet("q", 30_000);
+        assert!(!observe("idle", 10, 30_000 + QUIET_START_MS + 1));
+        begin_quiet("q", 40_000);
+        end_quiet("q");
+        assert!(!observe("running", 40_100, 40_200));
+        // An agent no longer listed is forgotten.
+        begin_quiet("q", 50_000);
+        observe_quiet(&mut [], 50_100);
+        assert!(!quiet("q"));
     }
 
     #[test]

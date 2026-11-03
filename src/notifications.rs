@@ -961,6 +961,8 @@ struct Observed {
     pane: String,
     /// The listing's time, which the app reports once it shows it.
     updated_ms: i64,
+    /// A manager's turn a team update started, which alerts nobody.
+    quiet: bool,
 }
 
 /// Due alerts held until a plugin that shows agents' replies, the app, shows
@@ -1063,6 +1065,7 @@ impl Transitions {
                             detail: agent["detail"].as_str().unwrap_or("").to_owned(),
                             pane: agent["pane"].as_str().unwrap_or("").to_owned(),
                             updated_ms: agent["updated_ms"].as_i64().unwrap_or(0),
+                            quiet: agent["quiet"] == true,
                         },
                     ));
                 }
@@ -1081,6 +1084,7 @@ impl Transitions {
                     detail: String::new(),
                     pane: agent["pane"].as_str().unwrap_or("").to_owned(),
                     updated_ms: 0,
+                    quiet: false,
                 },
             );
         }
@@ -1116,6 +1120,10 @@ impl Transitions {
         self.pending = held;
         let mut alerts = Vec::new();
         for (_, observed) in due {
+            // A quiet turn's end is no alert, nor does it hold back the next.
+            if observed.quiet && observed.activity == Activity::Completed {
+                continue;
+            }
             let chat = chat_link(&observed.key);
             // A turn that resumed or ended within the hold was a flicker, not an alert.
             let current = self
@@ -1405,6 +1413,10 @@ impl Router<'_> {
                 || event_label(happened.activity).is_none())
         {
             return false;
+        }
+        // A manager's reply to a team update alerts nobody unless it flagged it.
+        if happened.activity == Activity::Completed && crate::relay::quiet(&happened.key) {
+            return true;
         }
         let mutes = crate::mutes::current();
         let muted = crate::mutes::muted(&mutes, &happened.key, &happened.process);
@@ -2206,6 +2218,28 @@ mod tests {
         awaiting.hold("d".into(), 10, message("d"), start + EXPIRY, start);
         assert_eq!(titles(awaiting.released(start, |_, _| None)), ["d"]);
         assert!(awaiting.held.is_empty());
+    }
+
+    #[test]
+    fn a_quiet_turn_ends_without_an_alert_or_holding_back_the_next() {
+        let start = Instant::now();
+        let mut transitions = Transitions::default();
+        let quiet = |state: &str, quiet: bool| {
+            let mut agents = listing(&[("m", state, false, "")]);
+            agents[0]["quiet"] = serde_json::json!(quiet);
+            agents
+        };
+        transitions.observe(&quiet("idle", false), start);
+        transitions.observe(&quiet("running", true), start);
+        transitions.observe(&quiet("idle", true), start);
+        assert!(transitions.due(start + HOLD).is_empty(), "quiet");
+        transitions.observe(&quiet("running", false), start + HOLD);
+        transitions.observe(&quiet("idle", false), start + HOLD);
+        assert_eq!(
+            kinds(transitions.due(start + HOLD * 2)),
+            [("m".to_owned(), Activity::Completed as u8)],
+            "the next turn alerts at once"
+        );
     }
 
     #[test]

@@ -271,7 +271,10 @@ messaging is explicitly configured.
   alerts the owner nowhere but through its own alerts and timers; a muted member's
   finished turns, questions, approvals, errors, and exit reach its manager, one notice
   per 20 s, its text quoted as untrusted, through `send_message`'s guards. A notice
-  not taken gives the owner those alerts; none is retried.
+  not taken gives the owner those alerts; none is retried. A manager turn a notice
+  starts is quiet (`quiet` on `list_agents`): its reply alerts nobody unless the
+  manager flags it during the turn (`muxscope agent notify`); a turn anyone else
+  prompts is never quiet.
 - The default layout is the projects view: the projects on the left with the selected
   project's agents beneath them, as the tree shows them, history top right, and the
   preview below it. `[layout]` places and sizes every panel, and lists `tree` instead

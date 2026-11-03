@@ -200,6 +200,10 @@ pub(crate) enum Command {
         #[arg(required = true)]
         agents: Vec<String>,
     },
+    /// Flag this turn's reply as needing the owner. A manager's turn started
+    /// by a team update is quiet: its reply alerts nobody unless flagged
+    /// while the turn runs. Refused, changing nothing, outside such a turn.
+    Notify,
     /// Mute agents: what they finish or ask no longer notifies the owner,
     /// and a team member's reaches its manager instead. An agent mutes only
     /// its own team's members.
@@ -522,6 +526,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             "release_agents",
             json!({"agents": conversations(client, &agents)?}),
         ),
+        Command::Notify => ("notify_reply", json!({})),
         Command::Mute { agents } => (
             "mute_agents",
             json!({"agents": conversations(client, &agents)?, "muted": true}),
