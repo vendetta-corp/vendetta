@@ -18,6 +18,13 @@ Name an agent by the `process_key` or `conversation_key` that `list` prints;
 `history` lists exited conversations too. Results are JSON. `muxscope agent --help`
 lists every command and its options.
 
+`list`, `team`, and `history` entries carry the agent's `link`, and `messages` and
+`transcript` replies theirs with an `anchor`: `muxscope://conversation/HASH` and
+`…/HASH/reply/ANCHOR`. Written as Markdown links, they open that chat and reply in the
+app, the web client, Telegram, and Discord. `muxscope open LINK` opens the live agent
+in the terminal you are at; `install.sh` makes it the handler for `muxscope://` links
+unless another one is set.
+
 | Command | Purpose |
 | --- | --- |
 | `list`, `sessions`, `history` | Live agents, project sessions, and every conversation, exited ones included. |

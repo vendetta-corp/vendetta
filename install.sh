@@ -98,6 +98,26 @@ install_skill() (
     done
 )
 
+# A clicked muxscope:// link opens its agent, unless another handler has the scheme.
+install_url_handler() (
+    set -euo pipefail
+    local binary="$1" desktop=muxscope-open.desktop current
+    local applications="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    if ! command -v xdg-mime >/dev/null 2>&1; then
+        printf 'xdg-mime not found; muxscope:// links will not open agents.\n'
+        return 0
+    fi
+    current="$(xdg-mime query default x-scheme-handler/muxscope 2>/dev/null || true)"
+    if [[ -n "$current" && "$current" != "$desktop" ]]; then
+        return 0
+    fi
+    mkdir -p -- "$applications"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Muxscope' \
+        'Comment=Open the agent a Muxscope link names' "Exec=\"$binary\" open %u" \
+        'NoDisplay=true' 'MimeType=x-scheme-handler/muxscope;' >"$applications/$desktop"
+    xdg-mime default "$desktop" x-scheme-handler/muxscope
+)
+
 # Build the web client and swap it into the folder the app endpoint serves.
 # Without Bun the web client is skipped; the native app and Telegram still work.
 install_web() (
@@ -157,6 +177,7 @@ main() {
         install_launch_agent schedule
     else
         install_schedule_service integrations/muxscope-schedule.service
+        install_url_handler "$HOME/.local/bin/muxscope"
     fi
     install_skill integrations/skills/muxscope
     install_skill integrations/skills/muxscope-pages

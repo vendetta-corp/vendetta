@@ -791,7 +791,7 @@ impl Control {
 
     /// Notes final replies of a muted member its manager read, so the
     /// relay does not tell the manager of them again.
-    fn read_by_manager(&mut self, member: &str, replies: impl Iterator<Item = String>) {
+    fn read_by_manager(&mut self, member: &str, anchors: impl Iterator<Item = String>) {
         let teams = crate::teams::current();
         let Some(manager) = teams.manager_of(member) else {
             return;
@@ -800,7 +800,7 @@ impl Control {
             return;
         }
         if self.launcher().as_deref() == Some(manager) {
-            crate::relay::read(manager, member, replies);
+            crate::relay::read(manager, member, anchors);
         }
     }
 
@@ -2270,8 +2270,7 @@ impl Control {
                     entries
                         .iter()
                         .flatten()
-                        .filter(|entry| !entry.owner && !entry.response)
-                        .map(|entry| entry.text.clone()),
+                        .filter_map(|entry| entry.anchor.clone()),
                 );
                 Ok(json!({"supported":entries.is_some(),"messages":entries.unwrap_or_default()}))
             }
@@ -2863,7 +2862,10 @@ impl Control {
                 }
                 self.read_by_manager(
                     &conversation,
-                    result.messages.iter().map(|message| message.text.clone()),
+                    result
+                        .messages
+                        .iter()
+                        .map(|message| muxscope_protocol::reference::reply_anchor(&message.text)),
                 );
                 let messages: Vec<_> = result
                     .messages

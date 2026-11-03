@@ -229,6 +229,10 @@ pub(crate) struct HistoryEntry {
     /// The agent's readable thinking, a response of its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub thinking: bool,
+    /// A final reply's reference anchor, over all its text before any
+    /// truncation, as its live copy has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
 }
 
 /// What history includes besides prompts and final replies.
@@ -443,6 +447,7 @@ fn scan_history(
                     key: key.wrapping_sub(count - index as u64),
                     response: true,
                     thinking: true,
+                    anchor: None,
                 });
             }
         }
@@ -454,6 +459,7 @@ fn scan_history(
                 key,
                 response: false,
                 thinking: false,
+                anchor: None,
             })
         } else if providers::is_final_record(provider, &value)
             && !(providers::is_transient_error(provider, &value)
@@ -470,6 +476,7 @@ fn scan_history(
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| HistoryEntry {
                     owner: false,
+                    anchor: Some(muxscope_protocol::reference::reply_anchor(&text)),
                     text,
                     ts_ms,
                     key,
@@ -484,6 +491,7 @@ fn scan_history(
                 key,
                 response: true,
                 thinking: false,
+                anchor: None,
             })
         } else {
             None
@@ -2096,6 +2104,34 @@ mod tests {
             .unwrap();
         assert_eq!(changed.messages.last().unwrap().text, "Shipped");
         assert!(peek("aider", "x", None, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_long_final_reply_keeps_the_anchor_of_all_its_text() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let (path, mut file) = claude_file(dir.path());
+        let long = "x".repeat(MAX_HISTORY_TEXT_BYTES + 100);
+        let record = claude_record(
+            dir.path(),
+            "final",
+            "assistant",
+            "end_turn",
+            json!([{"type":"text","text":long}]),
+        );
+        writeln!(file, "{record}").unwrap();
+        let entries = history("claude", CLAUDE_SESSION, Some(&path), 10, false)
+            .unwrap()
+            .unwrap();
+        let reply = entries.last().unwrap();
+        assert!(reply.text.ends_with('…') && reply.text.len() < long.len());
+        assert_eq!(
+            reply.anchor.as_deref(),
+            Some(muxscope_protocol::reference::reply_anchor(&long).as_str())
+        );
+        assert!(
+            entries[0].owner && entries[0].anchor.is_none(),
+            "prompts have none"
+        );
     }
 
     #[test]

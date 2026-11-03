@@ -47,6 +47,8 @@ pub(crate) struct Event<T> {
     pub kind: Kind,
     /// A finished turn's reply, or what a question or error says.
     pub text: String,
+    /// A finished turn's reply anchor, over all its text.
+    pub anchor: String,
     /// When the agent's state changed, in Unix milliseconds.
     pub at_ms: i64,
     pub fallback: Option<T>,
@@ -159,12 +161,7 @@ fn deliver<T>(
         .into_iter()
         .filter(|event| {
             event.kind != Kind::Finished
-                || !already_read(
-                    &batch.manager,
-                    &event.member,
-                    &reference::reply_anchor(&event.text),
-                    event.at_ms,
-                )
+                || !already_read(&batch.manager, &event.member, &event.anchor, event.at_ms)
         })
         .collect();
     if events.is_empty() {
@@ -249,7 +246,7 @@ pub(crate) fn notice<T>(events: &[Event<T>]) -> String {
             Kind::Finished => {
                 let reply = reference::link(
                     &reference::conversation_hash(&event.member),
-                    Some(&reference::reply_anchor(&event.text)),
+                    Some(&event.anchor),
                 );
                 if event.text.trim().is_empty() {
                     text.push_str(" finished its turn.");
@@ -298,17 +295,18 @@ static READS: Mutex<Option<Reads>> = Mutex::new(None);
 const READ_PAIRS: usize = 1024;
 const READ_REPLIES: usize = 32;
 
-/// Records that `manager` read these final replies of `member` just now.
-pub(crate) fn read(manager: &str, member: &str, replies: impl IntoIterator<Item = String>) {
+/// Records that `manager` read the final replies of `member` with these
+/// anchors just now.
+pub(crate) fn read(manager: &str, member: &str, anchors: impl IntoIterator<Item = String>) {
     read_at(
         manager,
         member,
-        replies,
+        anchors,
         chrono::Utc::now().timestamp_millis(),
     );
 }
 
-fn read_at(manager: &str, member: &str, replies: impl IntoIterator<Item = String>, at_ms: i64) {
+fn read_at(manager: &str, member: &str, anchors: impl IntoIterator<Item = String>, at_ms: i64) {
     let mut reads = READS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -318,8 +316,7 @@ fn read_at(manager: &str, member: &str, replies: impl IntoIterator<Item = String
         reads.clear();
     }
     let seen = reads.entry(pair).or_default();
-    for text in replies {
-        let anchor = reference::reply_anchor(&text);
+    for anchor in anchors {
         seen.retain(|(known, _)| *known != anchor);
         seen.push((anchor, at_ms));
     }
@@ -354,6 +351,7 @@ mod tests {
             provider: "omp".into(),
             project: "web".into(),
             kind,
+            anchor: reference::reply_anchor(text),
             text: text.into(),
             at_ms: 0,
             fallback: None,
@@ -407,8 +405,8 @@ mod tests {
 
     #[test]
     fn a_reply_counts_as_read_only_when_read_after_its_turn_ended() {
-        read_at("m1", "a", ["Done.".to_owned()], 2_000);
         let anchor = reference::reply_anchor("Done.");
+        read_at("m1", "a", [anchor.clone()], 2_000);
         assert!(already_read("m1", "a", &anchor, 1_500));
         assert!(already_read("m1", "a", &anchor, 2_000));
         assert!(

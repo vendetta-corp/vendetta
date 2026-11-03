@@ -30,6 +30,7 @@ mod navigation;
 mod teams;
 use muxscope_media as media;
 mod notifications;
+mod open;
 mod overview;
 mod overview_ui;
 mod pages;
@@ -144,6 +145,9 @@ enum Action {
         /// The agent's exact tmux pane, such as %12.
         pane: String,
     },
+    /// Open the live agent a muxscope://conversation/… link names, in the
+    /// terminal you are at.
+    Open { link: String },
     /// Manage native cron and one-time schedules and their Muxscope worker.
     Schedule {
         #[command(subcommand)]
@@ -336,6 +340,7 @@ fn main() -> Result<()> {
         Some(Action::AgentFocus { pane }) => {
             navigation::focus_agent(&hosts, cli.client.as_deref(), &pane)
         }
+        Some(Action::Open { link }) => open::command(&hosts, cli.client.as_deref(), &link),
         Some(Action::MasterStart) => {
             anyhow::ensure!(
                 master_start::project(host::Host::socket(hosts.as_ref()))?

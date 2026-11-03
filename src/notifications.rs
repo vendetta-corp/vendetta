@@ -1276,7 +1276,13 @@ const REPLY_CHARS: usize = 400;
 
 /// A conversation's newest final reply, when its exact transcript ends with
 /// one written in the last few minutes.
+#[cfg(test)]
 fn last_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<String> {
+    last_final(provider, session_id, hint).map(|(text, _)| text)
+}
+
+/// [`last_reply`] with its reference anchor, over all its text.
+fn last_final(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<(String, String)> {
     if session_id.is_empty() {
         return None;
     }
@@ -1285,7 +1291,11 @@ fn last_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<S
     if chrono::Utc::now().timestamp_millis() - last.ts_ms > 5 * 60 * 1000 {
         return None;
     }
-    Some(last.text.clone())
+    let anchor = last
+        .anchor
+        .clone()
+        .unwrap_or_else(|| muxscope_protocol::reference::reply_anchor(&last.text));
+    Some((last.text.clone(), anchor))
 }
 
 /// The start of a conversation's newest final reply as one plain paragraph.
@@ -1415,8 +1425,10 @@ impl Router<'_> {
         let master = !self.master.is_empty() && happened.project == self.master;
         let reply = (happened.activity == Activity::Completed
             && (self.settings.include_reply || self.settings.hud || manager.is_some()))
-        .then(|| last_reply(happened.provider, happened.session, happened.session_file))
+        .then(|| last_final(happened.provider, happened.session, happened.session_file))
         .flatten();
+        let (reply, anchor) =
+            reply.map_or((None, String::new()), |(text, anchor)| (Some(text), anchor));
         let text = match happened.activity {
             Activity::Completed => reply.clone().unwrap_or_default(),
             _ => asked(happened.detail).to_owned(),
@@ -1470,6 +1482,7 @@ impl Router<'_> {
                     project: happened.project.to_owned(),
                     kind,
                     text,
+                    anchor,
                     at_ms: happened.updated_ms,
                     fallback: alert,
                 };
@@ -1558,13 +1571,9 @@ pub(crate) fn excerpt(text: &str) -> String {
     excerpt
 }
 
-/// The first 128 bits of SHA-256 over a conversation key, as the app matches it.
+/// A conversation's hash, as the app and reference links match it.
 fn chat_link(key: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(key.as_bytes())[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    muxscope_protocol::reference::conversation_hash(key)
 }
 
 /// The desktop's notifier: `notify-send` on Linux, AppleScript on macOS.

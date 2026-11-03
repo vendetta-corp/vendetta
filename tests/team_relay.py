@@ -5,15 +5,22 @@ one notice with links, their text quoted as untrusted; the owner's HUD
 notifications get none of it, nor anything from a muted agent with no manager,
 while an unmuted agent alerts as usual. A reply the manager already read is not
 relayed, and a manager that does not take a notice leaves its events to the
-owner. Every agent is a harmless fixture that logs its input."""
+owner. The CLI prints each agent's and reply's link, and `muxscope open LINK`
+switches an owned tmux client to the agent. Every agent is a harmless fixture
+that logs its input."""
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -231,6 +238,8 @@ def main():
             time.sleep(.5)
             read = run_as_manager('transcript', key['finisher'], '--limit', '1')
             assert read['messages'][-1]['text'] == second, read
+            assert read['messages'][-1]['link'] == link(key['finisher'], second), read
+            assert read['messages'][-1]['anchor'] == link(key['finisher'], second).rsplit('/', 1)[1]
             time.sleep(relay_wait := 27)
             assert NOTICE not in typed(manager_pane)[len(before):], typed(manager_pane)[len(before):]
             assert not alerted('finisher'), notifications()
@@ -250,6 +259,60 @@ def main():
             assert fallback[0]['event'] == 'finished' and 'RELAY_REPLY_THREE' in fallback[0]['text'], fallback
             assert NOTICE not in typed(manager_pane)[len(before):], 'The refused notice was typed'
             print('PASS a notice the manager does not take goes to the owner as their alert')
+
+            def cli(*arguments):
+                return subprocess.run([str(BINARY), *arguments], env=env, capture_output=True,
+                                      text=True, timeout=60)
+
+            team = json.loads(cli('agent', 'team', key['manager']).stdout)
+            assert team['manager']['link'] == link(key['manager']), team
+            assert {member['conversation_key']: member['link'] for member in team['members']} == {
+                member: link(member) for member in members}, team
+            listed = json.loads(cli('agent', 'list').stdout)['agents']
+            assert all(agent['link'] == link(agent['conversation_key']) for agent in listed), listed
+            history = json.loads(cli('agent', 'history').stdout)['entries']
+            assert any(entry['link'] == link(key['leaver']) for entry in history), history
+            print('PASS list, team, history, and transcript print each agent\'s and reply\'s link')
+
+            # An owned client, which `muxscope open` switches to the linked agent.
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 160, 0, 0))
+            viewer = subprocess.Popen([*tmux, 'attach', '-t', 'work:manager'], stdin=slave,
+                                      stdout=slave, stderr=slave, env=env, start_new_session=True)
+            os.close(slave)
+            def drain():
+                try:
+                    while os.read(master, 65536):
+                        pass
+                except OSError:
+                    pass
+
+            threading.Thread(target=drain, daemon=True).start()
+            client = wait_for(lambda: subprocess.run([*tmux, 'list-clients', '-F', '#{client_name}'],
+                                                     env=env, capture_output=True, text=True).stdout.strip(),
+                              'The owned client did not attach')
+
+            def shown():
+                return subprocess.run([*tmux, 'display-message', '-p', '-c', client, '#{pane_id}'],
+                                      env=env, capture_output=True, text=True).stdout.strip()
+
+            assert shown() == manager_pane, shown()
+            opened = cli('--socket', socket, '--client', client, 'open',
+                         link(key['asker'], 'anything'))
+            assert opened.returncode == 0, opened
+            wait_for(lambda: shown() == fixtures['asker'][0], lambda: f'Not opened: {shown()}')
+            for target, error in (
+                ('muxscope://conversation/' + '0' * 32, 'No agent Muxscope knows'),
+                (link(key['leaver']), 'has exited; resume it'),
+                ('https://example.com/', 'Not a Muxscope link'),
+            ):
+                refused = cli('--socket', socket, '--client', client, 'open', target)
+                assert refused.returncode != 0 and error in refused.stderr, (target, refused)
+            assert shown() == fixtures['asker'][0], 'A refused link moved the client'
+            viewer.terminate()
+            viewer.wait(timeout=10)
+            print('PASS muxscope open switches a client to the linked live agent, and explains '
+                  'an exited, unknown, or foreign link')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)
