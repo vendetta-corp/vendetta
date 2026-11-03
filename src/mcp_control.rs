@@ -380,6 +380,7 @@ fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::teams::Li
                     Some(found) if found["exited"] == true => "exited".into(),
                     Some(_) => text("state"),
                 },
+                muted: found.is_some_and(|found| found["muted"] == true),
             }
         })
         .collect()
