@@ -330,9 +330,81 @@ test("answers a question card with the router's own button", async ({ page }) =>
   await expect(card.getByText("Where should the HUD anchor?")).toBeVisible();
   await expect(card.getByText("recommended")).toBeVisible();
   await card.getByRole("radio", { name: /Top right/ }).click();
-  await expect(page.locator(".toast")).toHaveText("Answer sent");
+  await expect(page.locator(".toast")).toHaveText("Answer submitted.");
   await expect(card).toHaveCount(0);
+  // The menu stays a quiet line, and the answer a card.
+  await expect(page.getByRole("region", { name: "Question answered", exact: true }).locator(".asked__line")).toContainText("Where should the HUD anchor?");
+  await expect(page.getByRole("region", { name: "Answered", exact: true }).locator(".answered__choice")).toHaveText("Top right");
   await expect(page.locator(".message--agent", { hasText: "anchoring it top right" })).toBeVisible();
+});
+
+test("answers a two-question menu, then shows it as one resolved line and the answer as a card, never as text", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/ask?topic=t4`);
+  const live = page.locator(".question");
+  await expect(live.last().getByText("Where should the release go first?")).toBeVisible();
+  await expect(live.last().locator(".question__step")).toHaveText("1 of 2");
+  await live.last().getByRole("radio", { name: /Staging/ }).click();
+  await expect(live.last().getByText("When did the checkout regression start?")).toBeVisible();
+  // A typed answer, in reply to the router's prompt.
+  await live.last().getByRole("button", { name: "Other / custom" }).click();
+  await page.locator(".message--agent", { hasText: "Reply to this message with your custom answer" }).locator(".reply-prompt").click();
+  await page.getByLabel("Your answer", { exact: true }).fill("Yesterday");
+  await page.keyboard.press("Enter");
+  await expect(live.last().getByText("Review answers")).toBeVisible();
+  await live.last().getByRole("button", { name: "Submit" }).click();
+  await expect(page.locator(".toast")).toHaveText("Answer submitted.");
+  await expect(live).toHaveCount(0);
+
+  // Every page, the prompt, and the reply read as one line.
+  const asked = page.getByRole("region", { name: "Question answered", exact: true });
+  await expect(asked).toHaveCount(1);
+  await expect(asked.locator(".asked__line")).toContainText("Question · answered");
+  await expect(asked.locator(".asked__title")).toHaveText("Target");
+  await expect(asked.locator(".asked__count")).toHaveText("2 questions");
+  await expect(page.locator(".message--agent", { hasText: "Reply to this message" })).toHaveCount(0);
+  await expect(page.locator(".message--owner", { hasText: "Yesterday" })).toHaveCount(0);
+
+  const answered = page.getByRole("region", { name: "Answered", exact: true });
+  const items = answered.locator(".answered__item");
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0).locator(".answered__header")).toHaveText("Target");
+  await expect(items.nth(0).locator(".answered__question")).toHaveText("Where should the release go first?");
+  await expect(items.nth(0).locator(".answered__choice")).toHaveText("Staging");
+  await expect(items.nth(1).getByLabel("Custom answer")).toHaveText("Yesterday");
+  // Never the plain text of the pages or the receipt.
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  for (const text of ["Question answered.", "Review answers", "Custom answer:", "Choose one option.", "Question 1 of 2"]) await expect(chat.getByText(text, { exact: false })).toHaveCount(0);
+  await expect(page.locator(".message--agent", { hasText: "bisect from yesterday" })).toBeVisible();
+
+  // Opened, it shows each question as last asked, and what was typed there.
+  await asked.locator(".asked__line").click();
+  await expect(asked.locator(".asked__line")).toHaveAttribute("aria-expanded", "true");
+  await expect(asked.locator(".asked__page")).toHaveCount(2);
+  await expect(asked.locator(".asked__page").nth(0)).toContainText("1 of 2");
+  await expect(asked.locator(".asked__page").nth(0).locator(".asked__options li")).toHaveCount(3);
+  await expect(asked.locator(".asked__page").nth(1).locator(".asked__reply")).toHaveText("Yesterday");
+  await expect(asked.getByRole("radio")).toHaveCount(0);
+  await expect(asked.getByRole("button")).toHaveCount(1);
+
+  // After a reload the menus come back resolved, as the server keeps them.
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Question answered", exact: true })).toHaveCount(1);
+  await expect(page.locator(".question")).toHaveCount(0);
+});
+
+test("cancels a question: a cancelled line and card, without the text", async ({ page }) => {
+  await open(page, "#/topic/t2");
+  await page.locator(".question").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator(".toast")).toHaveText("Question cancelled.");
+  await expect(page.locator(".question")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Question cancelled", exact: true }).locator(".asked__line")).toContainText("Where should the HUD anchor?");
+  const card = page.getByRole("region", { name: "Cancelled", exact: true });
+  await expect(card).toHaveClass(/is-cancelled/);
+  await expect(card.locator(".answered__label")).toHaveText("Cancelled");
+  await expect(card.locator(".answered__question")).toHaveText("Where should the HUD anchor?");
+  await expect(card.locator(".answered__answer")).toHaveCount(0);
+  await expect(page.getByRole("main", { name: "Fix the HUD resize" }).getByText("Question cancelled.", { exact: true })).toHaveCount(0);
 });
 
 test("replies to a message and quotes it", async ({ page }) => {
@@ -543,6 +615,37 @@ test("shows a new agent starting in its project until its chat appears", async (
   await expect(started).toBeVisible({ timeout: 8000 });
   await expect(placeholder).toHaveCount(0);
   await expect(dot.locator(".row")).toHaveCount(1);
+});
+
+test("opens a new agent's chat once it appears", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Codex" }).click();
+  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await expect(page.getByRole("main", { name: "New codex" })).toBeVisible({ timeout: 8000 });
+  expect(new URL(page.url()).hash).toMatch(/^#\/topic\/t\d+$/);
+});
+
+test("leaves the owner where they are when they opened another chat while it started", async ({ page }) => {
+  await open(page, "#/topic/t4", {}, { launch: 2500 });
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Codex" }).click();
+  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await row(page, "Product photos").click();
+  await expect(page.locator(".sidebar .row:not(.row--launch)", { hasText: "New codex" })).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("main", { name: "Product photos" })).toBeVisible();
+});
+
+test("opens a new manager's chat once it appears", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Select agents" }).click();
+  await page.getByRole("checkbox", { name: "Select Checkout copy" }).click();
+  await selectionBar(page).getByRole("button", { name: "New Manager" }).click();
+  await page.getByRole("dialog", { name: "New manager" }).getByRole("button", { name: "Start manager" }).click();
+  await expect(page.getByRole("main", { name: "New manager" })).toBeVisible({ timeout: 8000 });
 });
 
 test("pins projects and chats, and reorders pins", async ({ page }) => {

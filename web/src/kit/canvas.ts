@@ -3,6 +3,7 @@
 // cells; the client draws it, moves it while the owner drags, and keeps the
 // owner's moves to undo.
 import { type Message, arr, bool, displayed, groupingImages, isBlank, isStatus, num, obj, str } from "./models";
+import { groupingQuestions } from "./question";
 import { contrast } from "./screen";
 import type * as Wire from "./wire";
 
@@ -423,7 +424,8 @@ export interface Glance {
  */
 export function glance(messages: readonly Message[], showThinking: boolean, running: boolean): Glance {
   const expanded = messages.flatMap((m) => displayed(m, showThinking));
-  const shown = groupingImages(expanded.filter((m) => !isStatus(m)));
+  // A resolved question is one message, with the owner's typed replies to it inside.
+  const shown = groupingQuestions(groupingImages(expanded.filter((m) => !isStatus(m))));
   const ownerAt = shown.findLastIndex((m) => m.from === "owner");
   return {
     owner: ownerAt >= 0 ? shown[ownerAt] : undefined,
