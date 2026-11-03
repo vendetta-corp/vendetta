@@ -1,7 +1,8 @@
 //! The microphone, through CPAL: native PipeWire on Linux and CoreAudio on
 //! macOS. Samples stay in memory, are downmixed to mono 16-bit PCM, and come
 //! back as WAV segments, each one transcription's worth, while recording goes
-//! on; nothing is written to disk.
+//! on. The recorder writes nothing; a session keeps each segment until its text
+//! is delivered.
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{

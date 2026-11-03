@@ -54,7 +54,8 @@ asks, its Markdown formatted, up to a few lines; click it to open that agent. It
 seconds, over a bar that runs out with it, so several at once stay readable as each
 times out; hover the card, or keep it open with **+**, to scroll back through the
 newest ones. While you [dictate](voice.md#dictation), the recording shows in a
-card above them all, or where `sections` places it; a card that appears pushes the
+card above them all, or where `sections` places it, and a failed one says it was kept
+to send again; a card that appears pushes the
 ones below it down. The HUD never
 takes the keyboard, and clicks outside the cards reach the windows beneath. Click
 an agent in tmux to open it in the most recently focused terminal showing Muxscope's

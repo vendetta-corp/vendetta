@@ -2,7 +2,8 @@
 //! `[plugins.dictation]`, it records when a shortcut runs
 //! `muxscope-dictation toggle`, shows the session through a desktop frontend,
 //! transcribes through the worker, and submits the transcript to an agent or
-//! has the frontend paste it. `session` runs one dictation over stdin and
+//! has the frontend paste it. A recording whose text was not delivered is
+//! kept; `retry` sends it again. `session` runs one dictation over stdin and
 //! stdout with its own transcription, for frontends that start it.
 mod agent;
 mod config;
@@ -10,9 +11,14 @@ mod frontend;
 mod plugin;
 mod trigger;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use muxscope_dictation::{Paste, Session, Status, frontend::Control, recorder::Microphone};
+use muxscope_dictation::{
+    Paste, Session, Source, Status,
+    frontend::Control,
+    kept::{self, Store},
+    recorder::Microphone,
+};
 use std::{
     io::BufReader,
     path::{Path, PathBuf},
@@ -51,6 +57,20 @@ enum Command {
     Stop,
     /// Discard the running recording.
     Cancel,
+    /// Send a dictation that failed again, where it was meant to go: the
+    /// newest kept, or the one `kept` names.
+    Retry {
+        /// A kept recording's name, from `kept`.
+        id: Option<String>,
+    },
+    /// List the dictations kept because their text was not delivered,
+    /// newest first.
+    Kept,
+    /// Delete a kept dictation.
+    Discard {
+        /// A kept recording's name, from `kept`.
+        id: String,
+    },
     /// Show the plugin's state as JSON.
     Status,
     /// List the microphones `[plugins.dictation.recording] device` can name.
@@ -83,6 +103,48 @@ fn run() -> Result<()> {
         Some(Command::Start { master }) => control(Control::Start, master),
         Some(Command::Stop) => control(Control::Stop, false),
         Some(Command::Cancel) => control(Control::Cancel, false),
+        Some(Command::Retry { id }) => {
+            if let Some(id) = &id {
+                ensure!(
+                    kept::valid_id(id),
+                    "{id} names no kept dictation; see `kept`"
+                );
+            }
+            trigger::call(&trigger::Request::Retry {
+                id,
+                environment: trigger::environment(),
+            })
+            .map(|_| ())
+        }
+        Some(Command::Kept) => {
+            for kept in Store::open_default()?.list()? {
+                let seconds = kept.recording_ms / 1_000;
+                let mut notes = String::new();
+                if kept.uncertain {
+                    notes.push_str(" (its last delivery may have arrived)");
+                }
+                if kept.busy {
+                    notes.push_str(" (in use)");
+                }
+                println!(
+                    "{}  {}  {}:{:02}  to {}  {}{notes}",
+                    kept.id,
+                    plugin::clock(kept.created_ms),
+                    seconds / 60,
+                    seconds % 60,
+                    kept.destination.describe(),
+                    kept.failure,
+                );
+            }
+            Ok(())
+        }
+        Some(Command::Discard { id }) => {
+            ensure!(
+                kept::valid_id(&id),
+                "{id} names no kept dictation; see `kept`"
+            );
+            Store::open_default()?.discard(&id)
+        }
         Some(Command::Status) => {
             let reply = trigger::call(&trigger::Request::Status)?;
             println!(
@@ -115,9 +177,16 @@ fn standalone(path: &Path) -> Result<()> {
     let mut stdout = frontend::Stdout::new();
     let mut recorder = Microphone::new(config.recording.device.clone());
     let status = Mutex::new(Status::default());
+    // A failed dictation stays in the store, named in its `error` event.
+    let store = Store::open_default()
+        .inspect_err(|error| eprintln!("Dictations that fail cannot be kept: {error:#}"))
+        .ok();
     Session {
-        recording: &config.recording,
-        recorder: &mut recorder,
+        source: Source::Microphone {
+            recording: &config.recording,
+            recorder: &mut recorder,
+            store: store.as_ref(),
+        },
         transcriber,
         recipient: &mut Paste,
         output: &mut |line| stdout.send(line),

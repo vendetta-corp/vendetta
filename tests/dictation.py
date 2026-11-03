@@ -6,8 +6,10 @@ transcription backend. The microphone is a PipeWire loopback source this test
 creates and plays a tone into; the frontend is a script that speaks the line
 protocol, reports the focus it is told, and logs it. The agents are harmless
 fixtures in panes of an owned tmux server, one shown by an attached client in
-an owned pseudo-terminal. The user's audio defaults, clipboard, windows, and
-agents are untouched, and the loopback is removed afterwards.
+an owned pseudo-terminal. A recording whose transcription fails is kept in the
+owned state directory and sent again with `retry`. The user's audio defaults,
+clipboard, windows, and agents are untouched, and the loopback is removed
+afterwards.
 
 Run: python3 tests/dictation.py [--binary target/release/muxscope]
 """
@@ -78,11 +80,16 @@ with open(received, 'ab', buffering=0) as log:
 MASTER = 'dictation-master'
 
 TRANSCRIBE = r'''
-import sys
+import os, sys
 audio = sys.stdin.buffer.read()
 assert audio[:4] == b'RIFF' and audio[8:12] == b'WAVE'
+# While this file exists, the service is down.
+if os.path.exists(sys.argv[1]):
+    sys.exit('synthetic transcription failure')
 print(f'synthetic transcript of {len(audio)} bytes')
 '''
+
+RETRY = 'SUPER + SHIFT + CTRL + ALT + R'
 
 
 def wait_for(predicate, message, timeout=20):
@@ -133,6 +140,8 @@ class Owned:
         (root / 'state/muxscope').chmod(0o700)
         self.socket = str(root / 'tmux.sock')
         self.log = root / 'frontend.jsonl'
+        self.failing = root / 'transcription-fails'
+        self.store = root / 'state/muxscope/dictation'
         (root / 'frontend.py').write_text(FRONTEND)
         (root / 'transcribe.py').write_text(TRANSCRIBE)
         (root / 'agent.py').write_text(AGENT)
@@ -162,7 +171,7 @@ project = "{MASTER}"
 
 [transcription]
 provider = "command"
-command = ["python3", {json.dumps(str(root / 'transcribe.py'))}]
+command = ["python3", {json.dumps(str(root / 'transcribe.py'))}, {json.dumps(str(self.failing))}]
 
 [plugins.dictation]
 delivery = "{delivery}"
@@ -182,6 +191,7 @@ command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprla
 "dictation:toggle" = "super+shift+ctrl+alt+g"
 "dictation:master" = "shift+ctrl+alt+g"
 "dictation:cancel" = "escape"
+"dictation:retry" = "super+shift+ctrl+alt+r"
 ''')
 
     def agent(self, session):
@@ -233,6 +243,10 @@ command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprla
             assert result.returncode == 0, result.stderr
         return result
 
+    def kept(self):
+        """The kept recordings `muxscope-dictation kept` lists, by name."""
+        return {line.split()[0]: line for line in self.cli('kept').stdout.splitlines()}
+
     def lines(self, start=0):
         if not self.log.exists():
             return []
@@ -259,6 +273,7 @@ class Display(threading.Thread):
         connection.connect(str(owned_worker.control_socket(env)))
         self.stream = connection.makefile('rw')
         self.phases = []
+        self.states = []
         self.next = 0
         for method, params in (('hello', {'plugin': 'dictation-test', 'protocol': 1}),
                                ('subscribe', {'topics': ['dictation']})):
@@ -281,6 +296,7 @@ class Display(threading.Thread):
                 self.request('dictation_state', {})
             elif frame['type'] == 'response':
                 state = frame['result']['state']
+                self.states.append(state)
                 phase = state and state['phase']
                 if not self.phases or self.phases[-1] != phase:
                     self.phases.append(phase)
@@ -307,6 +323,64 @@ def delivered(lines):
     return next(line['request'] for line in lines if line.get('request', {}).get('kind') == 'deliver')
 
 
+def keep_and_replay(owned, sink, work, master, focus, display, bound):
+    """A recording whose transcription fails is kept privately for the agent it
+    was meant for, and `retry` sends it there once the service is back."""
+    owned.failing.touch()
+    before = (work.read_bytes(), master.read_bytes())
+    lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(focus)})
+    error = event(lines, 'error')
+    name = error.get('kept')
+    assert name and error['message'].startswith('Transcription failed: ') \
+        and error['message'].endswith('; kept the recording to send again'), error
+    assert not any(line.get('request', {}).get('kind') == 'deliver' for line in lines)
+    kept = owned.kept()
+    assert list(kept) == [name] and 'Transcription failed' in kept[name], kept
+    assert ' to ' in kept[name] and 'to the clipboard' not in kept[name], kept[name]
+    # Private: the store and the recording are the owner's alone, and the
+    # metadata holds neither audio nor text.
+    recording = owned.store / name
+    assert owned.store.stat().st_mode & 0o777 == 0o700 and recording.stat().st_mode & 0o777 == 0o700
+    files = sorted(path.name for path in recording.iterdir())
+    assert files == ['0.wav', 'recording.json'], files
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in recording.iterdir())
+    assert b'RIFF' not in (recording / 'recording.json').read_bytes()
+    wait_for(lambda: bound(RETRY), lambda: f'dictation:retry was not offered while kept: {owned.hyprland.last()}')
+    wait_for(lambda: any(state and state.get('kept') == name for state in display.states),
+             lambda: f'The display did not hear the recording was kept: {display.states[-3:]}')
+    assert (work.read_bytes(), master.read_bytes()) == before
+    print('PASS a dictation whose transcription fails is kept privately, said so, and dictation:retry offered')
+
+    # Retry with the service still down keeps it, as it was.
+    start = len(owned.lines())
+    owned.cli('retry')
+    wait_for(lambda: 'finished' in owned.phases(start), owned.report('The failing retry did not finish'))
+    assert event(owned.lines(start), 'error')['kept'] == name
+    assert list(owned.kept()) == [name]
+
+    owned.failing.unlink()
+    start = len(owned.lines())
+    owned.cli('retry', name)
+    wait_for(lambda: 'finished' in owned.phases(start), owned.report('The retry did not finish'))
+    lines = owned.lines(start)
+    assert [phase for phase in owned.phases(start)] == \
+        ['transcribing', 'sending', 'deliver', 'completed', 'finished'], owned.phases(start)
+    deliver = delivered(lines)
+    assert deliver['intent'] == 'clipboard_only', deliver
+    assert event(lines, 'completed')['title'] == 'Sent', owned.report('The retry was not sent')()
+    wait_for(lambda: deliver['transcript'].encode() in work.read_bytes()[len(before[0]):],
+             lambda: f'The agent the recording was meant for did not get it: {work.read_bytes()!r}')
+    assert master.read_bytes() == before[1], 'Master got a retry meant for another agent'
+    wait_for(lambda: json.loads(owned.cli('status').stdout)['status']['phase'] == 'idle',
+             'The plugin did not return to idle after the retry')
+    assert owned.kept() == {} and not recording.exists()
+    wait_for(lambda: not bound(RETRY), 'dictation:retry stayed offered with nothing kept')
+    refused = owned.cli('retry', check=False)
+    assert refused.returncode == 1 and 'No dictation is kept' in refused.stderr, refused.stderr
+    print('PASS retry transcribes the kept recording and sends it to the agent it was meant for, '
+          'then deletes it')
+
+
 def smoke(owned, binary, sink, work, master, focus):
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
         status = wait_for(lambda: (r := owned.cli('status', check=False)).returncode == 0 and r.stdout,
@@ -320,7 +394,8 @@ def smoke(owned, binary, sink, work, master, focus):
         bound = lambda key: f'hl.bind("{key}",' in hyprland.last()
         wait_for(lambda: bound('SUPER + SHIFT + CTRL + ALT + G') and bound('SHIFT + CTRL + ALT + G'),
                  lambda: f'The shortcuts plugin did not bind dictation\'s keys: {hyprland.last()}')
-        assert "'toggle' '--master'" in hyprland.last() and not bound('Escape'), hyprland.last()
+        assert "'toggle' '--master'" in hyprland.last() and not bound('Escape') and not bound(RETRY), \
+            hyprland.last()
 
         display = Display(owned.env)
         start = len(owned.lines())
@@ -412,7 +487,26 @@ def smoke(owned, binary, sink, work, master, focus):
         assert [p for p in owned.phases(start) if p != 'listening'] == ['canceled', 'finished']
         wait_for(lambda: display.phases[-1:] == ['canceled'],
                  lambda: f'The display did not see the cancel: {display.phases}')
+        assert owned.kept() == {} and not bound(RETRY)
         print('PASS cancel discards the recording without transcribing or delivering')
+
+        keep_and_replay(owned, sink, work, master, focus, display, bound)
+
+        # The worker stops mid-recording: what was said is kept, not lost.
+        start = len(owned.lines())
+        owned.cli('start')
+        wait_for(lambda: 'listening' in owned.phases(start), owned.report('The last session did not listen'))
+        subprocess.run(['pw-play', '--target', sink, str(owned.root / 'tone.wav')], check=True, timeout=20)
+    kept = owned.kept()
+    assert len(kept) == 1, kept
+    [(name, line)] = kept.items()
+    assert 'The dictation plugin stopped while it ran' in line and 'to the clipboard' in line, line
+    assert len(list((owned.store / name).glob('*.wav'))) == 1
+    owned.cli('discard', name)
+    assert owned.kept() == {} and not (owned.store / name).exists()
+    refused = owned.cli('discard', name, check=False)
+    assert refused.returncode == 1 and f'No recording {name} is kept' in refused.stderr, refused.stderr
+    print('PASS a recording running as the worker stops is kept whole, and discard deletes it')
 
     owned.configure('paste')
     before = (work.read_bytes(), master.read_bytes())
@@ -442,6 +536,10 @@ def main():
             master = owned.agent(MASTER)
             terminal = owned.terminal('work')
             smoke(owned, binary, sink, work, master, terminal.pid)
+            # Where each session's time went after the recording stopped.
+            for line in (owned.root / 'worker.log').read_text(errors='replace').splitlines():
+                if line.startswith('Dictation ') and ' s' in line:
+                    print(f'TIMING {line}')
         finally:
             # Before the directory, and the server's socket, are removed.
             subprocess.run(owned.tmux + ['kill-server'], capture_output=True)

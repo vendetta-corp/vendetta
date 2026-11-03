@@ -24,7 +24,9 @@ token = { command = ["omp", "token", "openai-codex"] }  # any command that print
 
 Each upload can be up to 20 MiB and five minutes; dictation splits longer recordings
 for you. Formats other than 16-bit mono WAV are converted with `ffmpeg` on Linux and
-refused elsewhere. Nothing is retried, and audio and transcripts are never stored.
+refused elsewhere. Nothing is retried, and the worker keeps neither audio nor
+transcripts; dictation keeps a recording only until its text is delivered
+([kept dictations](#kept-dictations)).
 
 ## Dictation
 
@@ -54,9 +56,9 @@ Master instead, whatever has focus.
 The frontend needs `hyprctl` and `wl-copy`, on a Hyprland with the Lua API (`hyprctl
 eval`). The recording shows in the [desktop HUD](hud.md#desktop-hud), so enable
 `[plugins.hud]` too; `install.sh` builds both when GTK layer shell is installed. Dictation
-offers `dictation:toggle`, `dictation:master`, and, while it records or transcribes,
-`dictation:cancel`; the [shortcuts plugin](terminals.md#anywhere-on-the-desktop) gives
-them keys. Enable both, then restart the worker:
+offers `dictation:toggle`, `dictation:master`, while it records or transcribes
+`dictation:cancel`, and while a failed dictation is kept `dictation:retry`; the
+[shortcuts plugin](terminals.md#anywhere-on-the-desktop) gives them keys. Enable both, then restart the worker:
 
 ```toml
 [plugins.dictation]
@@ -73,6 +75,7 @@ command = ["muxscope-dictation-hyprland"]
 "dictation:toggle" = "super+d"          # start, or stop and send
 "dictation:master" = "super+shift+d"    # the same, for Master
 "dictation:cancel" = "escape"           # only while recording or transcribing
+"dictation:retry" = "super+shift+r"     # only while a failed dictation is kept
 
 # [plugins.dictation.recording]
 # device = "pipewire:alsa_input.usb-Mic"   # from `muxscope-dictation devices`
@@ -86,14 +89,38 @@ in Hyprland yourself.
 The HUD's dictation card, first in its column unless placed, shows the recording and where the
 transcript will go; typing stays where it was. Press the shortcut again to finish,
 or Escape to discard the recording: the `dictation:cancel` key is bound only while it
-records or transcribes, and does nothing else meanwhile. The card stays until an agent has the transcript: **Sent**, or
-**Queued** when the agent is working and reads it once its current step ends.
-A failed session shows why, and the card leaves on its own. Each session's
-timings go to the worker's log. A paste
+records or transcribes, and does nothing else meanwhile. The card stays until the agent
+has the transcript and says **Sent**; when the agent is working, it adds that the agent
+reads it after its current step. A failed session shows why, and the card leaves on its
+own. Each session's timings go to the worker's log: transcription after the stop, then
+the handover, split into reading the agent's state and the worker's `send_message`. A paste
 goes only into the window that had focus when recording began, and not when focus
 changed, for multiline text, or into a blocked class. `muxscope-dictation status`
 shows the plugin's state; `muxscope-dictation-hyprland doctor` checks that `hyprctl`
 and `wl-copy` are there.
+
+### Kept dictations
+
+A recording stays on disk until its text is delivered, so a dictation that fails is
+not lost: when transcription fails or times out, the frontend goes away, the agent
+refuses it or is gone, the worker does not confirm the prompt, or the worker stops
+mid-recording, the card says **Kept to send again** and why. When transcription fails
+while you are still talking, recording goes on, and all of it is kept.
+
+`muxscope-dictation retry`, or the `dictation:retry` key, transcribes what was not
+transcribed yet and sends the newest kept dictation where it was meant to go: the same
+agent, found by its conversation, through the usual input checks; Master for `--master`;
+the clipboard for one that was to be pasted. An agent that cannot take it leaves the text
+on the clipboard, and the recording stays. Nothing is sent again on its own. When the
+worker did not confirm the last delivery, it may have arrived: `retry` says so, and sends
+only when you retry again within 10 seconds.
+
+`muxscope-dictation kept` lists them, newest first: name, time, length, where to, and
+why. `retry NAME` sends one, and `discard NAME` deletes it. They live in
+`$XDG_STATE_HOME/muxscope/dictation` (`~/.local/state/muxscope/dictation`), a private
+directory of the recording's WAV segments and the text of those already transcribed;
+the newest 20 stay, up to 1 GiB in all, for a week. The macOS app's sessions keep
+theirs there too, and `kept` lists them.
 
 ### Other desktops
 

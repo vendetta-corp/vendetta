@@ -1960,11 +1960,14 @@ name = "muxscope-dictation"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "cpal",
+ "libc",
  "muxscope-protocol",
  "muxscope-transcription",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1985,6 +1988,7 @@ name = "muxscope-dictation-plugin"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "muxscope-dictation",
  "muxscope-protocol",

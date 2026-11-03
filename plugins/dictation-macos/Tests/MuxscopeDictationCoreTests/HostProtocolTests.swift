@@ -77,6 +77,13 @@ final class HostProtocolTests: XCTestCase {
       ),
       .event(.error(message: "Unavailable"))
     )
+    // A failed session names the recording it kept to send again.
+    XCTAssertEqual(
+      try decode(
+        #"{"type":"event","event":{"phase":"error","message":"Unavailable; kept the recording to send again","kept":"20261103-212805"}}"#
+      ),
+      .event(.error(message: "Unavailable; kept the recording to send again"))
+    )
     XCTAssertEqual(
       try decode(#"{"type":"event","event":{"phase":"canceled"}}"#),
       .event(.canceled)

@@ -1,15 +1,17 @@
 //! Dictation without a desktop: the microphone, one recording session, and
 //! the line protocol a desktop frontend speaks to show it and deliver the
 //! text. Hyprland, macOS, and any other desktop live in their frontends;
-//! transcription is any [`muxscope_transcription::Transcriber`].
+//! transcription is any [`muxscope_transcription::Transcriber`]. A recording
+//! whose text was not delivered stays in the [`kept`] store to send again.
 pub mod frontend;
+pub mod kept;
 pub mod recorder;
 mod session;
 
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 
-pub use session::{Ended, Message, Paste, Phase, Recipient, Session, Status, Taken};
+pub use session::{Ended, Message, Paste, Phase, Recipient, Session, Source, Status, Taken};
 
 /// The longest recording: past what one transcription takes, it goes in
 /// segments, so this only stops one left running by mistake.

@@ -26,6 +26,9 @@ pub enum Dictation {
     },
     Error {
         message: String,
+        /// The recording, kept to send again: its name in the dictation store.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<String>,
     },
     Canceled,
 }
@@ -50,7 +53,9 @@ impl Dictation {
             } => *input_level <= 1000 && message.as_deref().is_none_or(short),
             Self::Sending { agent } => short(agent),
             Self::Completed { title, message } => short(title) && short(message),
-            Self::Error { message } => short(message),
+            Self::Error { message, kept } => {
+                short(message) && kept.as_deref().is_none_or(|kept| kept.len() <= 64)
+            }
             Self::Transcribing | Self::Canceled => true,
         }
     }
@@ -83,9 +88,26 @@ mod tests {
         assert!(sending.valid() && !sending.ended());
         assert!(
             !Dictation::Error {
-                message: "x".repeat(MAX_DICTATION_TEXT + 1)
+                message: "x".repeat(MAX_DICTATION_TEXT + 1),
+                kept: None,
             }
             .valid()
+        );
+        // A kept recording is named only when there is one.
+        let failed = |kept: Option<&str>| Dictation::Error {
+            message: "Transcription failed".into(),
+            kept: kept.map(str::to_owned),
+        };
+        assert_eq!(
+            serde_json::to_string(&failed(None)).unwrap(),
+            r#"{"phase":"error","message":"Transcription failed"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Dictation>(
+                r#"{"phase":"error","message":"Transcription failed","kept":"20261103-212805"}"#
+            )
+            .unwrap(),
+            failed(Some("20261103-212805"))
         );
         assert!(
             !Dictation::Listening {

@@ -51,7 +51,7 @@ messaging is explicitly configured.
 - `crates/credentials`: command/env token sources.
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
-- `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, and the JSON-line protocol to a desktop frontend.
+- `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, the JSON-line protocol to a desktop frontend, and `kept.rs`, recordings kept until their text is delivered.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
 - `crates/hyprland-ui`: what the Hyprland frontends share: Noctalia's theme and `panel`, cards on their own layer-shell surfaces that follow the focused monitor, one column in order in the top-right corner, dragged as one by any header; each card minimizes to its header.
 - `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs`, `todo.rs` (with `tasks.rs`), and `notifications.rs`, the worker's alerts, and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself.
@@ -398,7 +398,12 @@ messaging is explicitly configured.
   no such terminal focused, the one in the active pane of the worker's most recently
   used tmux client; or the unique Master with `--master`, through `send_message`
   and its input guards. Ambiguity or no agent pastes; a rejected or missing agent leaves the text on the clipboard.
-  Never retry an uncertain submission or paste after one.
+  Never retry an uncertain submission or paste after one on its own. Each segment's
+  audio is kept privately (0700/0600 under the state directory, bounded in count, size,
+  and age) until the text is delivered; any failure, a stopping worker included, keeps
+  the recording and says so. Only the owner's `retry` sends it again, to the same
+  agent through `send_message`'s guards, else the clipboard; one whose delivery may
+  have arrived only on a second retry. Never log audio or text or checkpoint them.
   `dictation:cancel` is offered only while the session records or transcribes. The plugin reports
   each change to the worker, which keeps the latest, ending included, until the
   plugin reports another or disconnects; the HUD shows it as its first card, only
@@ -462,7 +467,7 @@ starter page in headless Chrome against a stand-in page API.
 Dictation or transcription changes also run `python3 tests/dictation.py`, which has an
 owned worker supervise the real plugin, records an owned PipeWire loopback source,
 logs a scripted frontend, and prompts fixture agents on an owned tmux server through an
-owned terminal; it never uses the user's microphone, clipboard, windows, or agents.
+owned terminal, keeping and sending again a dictation whose transcription fails; it never uses the user's microphone, clipboard, windows, or agents.
 macOS dictation changes run `swift test --package-path plugins/dictation-macos`; its
 Core tests also run on Linux, while the AppKit app builds only on a Mac.
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
