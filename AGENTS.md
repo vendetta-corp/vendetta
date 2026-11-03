@@ -42,6 +42,7 @@ messaging is explicitly configured.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests.
 - `ios/`: the SwiftUI iOS app (`App/`) and `Packages/MuxscopeKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
+- `src/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped), in memory only.
 - `src/agent_cli.rs`: `muxscope agent` and `muxscope hub`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
@@ -235,6 +236,8 @@ messaging is explicitly configured.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
   tool result exactly once, and fall back to Claude's own queue at turn end or reload;
   until then a band above Claude's prompt shows them, marked sent from Muxscope.
+  The Mod reports each accepted prompt read once it joins or enters Claude's input, and
+  dropped when Claude refuses it (after Escape), by its command id; never sent again.
   Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work. Question cancellation requires confirmed native abort
   and tool settlement. Persist only lifetime/ownership metadata, never question,

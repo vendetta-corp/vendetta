@@ -1,5 +1,5 @@
 declare module 'claude-code' {
   interface PluginState {
-    muxscope: { held: string[]; titled: string }
+    muxscope: { held: { id: string; text: string }[]; titled: string }
   }
 }

@@ -110,7 +110,8 @@ impl Router {
                 | Event::Notifications
                 | Event::Canvas
                 | Event::Teams
-                | Event::Actions => {}
+                | Event::Actions
+                | Event::Prompts => {}
             }
         }
     }

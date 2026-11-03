@@ -1,13 +1,14 @@
 //! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
 use crate::{
     codex::State, hooks::HookState, interactive::TodoSnapshot, mcp_messages::ToolCall,
-    providers::commands::Reported,
+    prompts::Delivery, providers::commands::Reported,
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::{Answer, Provider, Question};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     fs,
     io::{Read, Write},
     os::{
@@ -28,6 +29,8 @@ const EXTERNAL_LIMIT: usize = 128 * 1024;
 /// A command list is larger than any other reply.
 const COMMANDS_LIMIT: usize = 512 * 1024;
 const IO_TIME: Duration = Duration::from_millis(250);
+/// Prompt fates the helper keeps for the worker.
+const MAX_FATES: usize = 64;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -206,6 +209,18 @@ struct Settle {
     id: String,
     session_id: String,
     status: Settlement,
+    /// An accepted submission: held for the turn, or already in Claude's input.
+    #[serde(default)]
+    delivery: Option<Delivery>,
+}
+/// What became of a prompt after its settlement, as the Mod saw it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fate {
+    v: u8,
+    session_id: String,
+    id: String,
+    state: Delivery,
 }
 #[derive(Deserialize)]
 struct External {
@@ -246,6 +261,8 @@ struct Pending {
     deadline: Instant,
     dispatched: bool,
     queued: Option<Queued>,
+    /// A text submission, whose acceptance names its fate by this command's id.
+    submit: bool,
 }
 /// A busy native session queues remote prompts; `$.prompt.submit` settles
 /// only at dequeue, and Claude hides a mod's own queue rows from its hooks.
@@ -301,6 +318,8 @@ struct Host {
     observed: Option<(State, bool, String, i64)>,
     /// The session's slash commands, as the Mod last sent them.
     commands: Option<Vec<Reported>>,
+    /// The newest fates the Mod reported of accepted prompts, by command id.
+    deliveries: VecDeque<(String, Delivery)>,
 }
 
 fn uid() -> u32 {
@@ -771,7 +790,10 @@ fn http(stream: &mut UnixStream) -> Result<(String, Vec<u8>)> {
         fields.len() == 3
             && fields[0] == "POST"
             && fields[2] == "HTTP/1.1"
-            && matches!(fields[1], "/state" | "/poll" | "/settle" | "/commands"),
+            && matches!(
+                fields[1],
+                "/state" | "/poll" | "/settle" | "/commands" | "/delivery"
+            ),
         "Invalid HTTP request"
     );
     let mut length = None;
@@ -854,11 +876,18 @@ impl Host {
     fn response(&self) -> Value {
         json!({"v":1,"identity":self.identity,"ok":true,"images_supported":false,"can_submit":self.ready()})
     }
-    fn finish(&mut self, status: Settlement) {
+    fn finish(&mut self, status: Settlement, delivery: Option<Delivery>) {
         if let Some(mut pending) = self.pending.take() {
             let mut response = json!({"v":1,"identity":{"provider":Provider::Claude,"pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
             if status == Settlement::Accepted {
                 response["submitted"] = json!(true);
+                // An accepted submission names its fate by its command id.
+                if pending.submit
+                    && let Some(delivery) = delivery.filter(|d| *d != Delivery::Dropped)
+                {
+                    response["prompt"] = json!(pending.id);
+                    response["delivery"] = json!(delivery);
+                }
             } else {
                 response["error"] = json!(if status == Settlement::Rejected {
                     "unavailable"
@@ -881,7 +910,16 @@ impl Host {
             Some(p) if p.dispatched => Settlement::Uncertain,
             _ => Settlement::Rejected,
         };
-        self.finish(status);
+        // Accepted by its row in Claude's own queue, it waits there.
+        self.finish(status, Some(Delivery::Waiting));
+    }
+    /// A fate the Mod reported, kept for the worker to read; the newest 64.
+    fn report(&mut self, id: String, state: Delivery) {
+        self.deliveries.retain(|(known, _)| *known != id);
+        if self.deliveries.len() >= MAX_FATES {
+            self.deliveries.pop_front();
+        }
+        self.deliveries.push_back((id, state));
     }
     fn invalidate(&mut self) {
         let status = if self.pending.as_ref().is_some_and(|p| p.dispatched) {
@@ -889,7 +927,7 @@ impl Host {
         } else {
             Settlement::Rejected
         };
-        self.finish(status);
+        self.finish(status, None);
         self.snapshot = None;
         self.healthy = None;
     }
@@ -1066,7 +1104,23 @@ impl Host {
                         && Instant::now() < p.deadline),
                     "Unknown settlement"
                 );
-                self.finish(settle.status);
+                self.finish(settle.status, settle.delivery);
+                Ok(json!({"v":1,"ok":true}))
+            }
+            "/delivery" => {
+                let fate: Fate = serde_json::from_slice(bytes)?;
+                ensure!(
+                    fate.v == 1
+                        && fate.session_id == self.identity.session_id
+                        && fate.id.len() == 32
+                        && fate
+                            .id
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        && fate.state != Delivery::Waiting,
+                    "Invalid prompt delivery"
+                );
+                self.report(fate.id, fate.state);
                 Ok(json!({"v":1,"ok":true}))
             }
             _ => bail!("Invalid control route"),
@@ -1097,7 +1151,8 @@ impl Host {
                     .snapshot
                     .as_ref()
                     .is_some_and(|s| s.state == State::Running);
-                let queued = (command["op"] == "submit" && running)
+                let submit = command["op"] == "submit";
+                let queued = (submit && running)
                     .then(|| Queued::new(&self.identity.session_id))
                     .flatten();
                 self.pending = Some(Pending {
@@ -1108,6 +1163,7 @@ impl Host {
                     deadline: Instant::now() + COMMAND_TIME,
                     dispatched: false,
                     queued,
+                    submit,
                 });
             }
             Ok(None) => respond_external(&mut stream, &response),
@@ -1127,6 +1183,12 @@ impl Host {
         );
         match request.op {
             Operation::Inspect => {
+                response["deliveries"] = json!(
+                    self.deliveries
+                        .iter()
+                        .map(|(id, state)| json!({"id": id, "state": state}))
+                        .collect::<Vec<_>>()
+                );
                 response["question"] = if self.fresh() {
                     json!(self.snapshot.as_ref().and_then(|s| s.question.as_ref()))
                 } else {
@@ -1396,6 +1458,7 @@ pub(crate) fn run() -> Result<()> {
         hook_inode: None,
         observed: None,
         commands: None,
+        deliveries: VecDeque::new(),
     };
     host.persist()?;
     // A session named at launch keeps its name; the mod never retitles it.
@@ -1575,6 +1638,7 @@ mod tests {
             hook_inode: None,
             observed: None,
             commands: None,
+            deliveries: VecDeque::new(),
         }
     }
     #[test]
@@ -1929,6 +1993,7 @@ mod tests {
             deadline: Instant::now() + COMMAND_TIME,
             dispatched: false,
             queued: None,
+            submit: false,
         });
         let accepted = br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#;
         assert!(host.control("/settle", accepted).is_err());
@@ -1947,6 +2012,89 @@ mod tests {
         );
     }
     #[test]
+    fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
+        use std::io::BufRead;
+        let id = "0123456789abcdef0123456789abcdef";
+        let mut host = host();
+        let receipt = |host: &mut Host, id: &str, submit: bool| {
+            let (stream, client) = UnixStream::pair().unwrap();
+            host.pending = Some(Pending {
+                id: id.into(),
+                session_id: "session".into(),
+                command: None,
+                stream,
+                deadline: Instant::now() + COMMAND_TIME,
+                dispatched: true,
+                queued: None,
+                submit,
+            });
+            let settle = format!(
+                r#"{{"v":1,"id":"{id}","session_id":"session","status":"accepted","delivery":"waiting"}}"#
+            );
+            host.control("/settle", settle.as_bytes()).unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(client)
+                .read_line(&mut line)
+                .unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        let sent = receipt(&mut host, id, true);
+        assert_eq!(
+            (&sent["submitted"], &sent["prompt"], &sent["delivery"]),
+            (&json!(true), &json!(id), &json!("waiting"))
+        );
+        // Only a text submission has a fate.
+        let answered = receipt(&mut host, &"f".repeat(32), false);
+        assert_eq!(
+            (&answered["prompt"], &answered["delivery"]),
+            (&Value::Null, &Value::Null)
+        );
+        let fates = |host: &Host| {
+            let request = External {
+                v: 1,
+                identity: host.identity.clone(),
+                op: Operation::Inspect,
+            };
+            let mut response = host.response();
+            host.operation(request, &mut response).unwrap();
+            response["deliveries"].clone()
+        };
+        assert_eq!(fates(&host), json!([]));
+        let fate = |state: &str| {
+            format!(r#"{{"v":1,"session_id":"session","id":"{id}","state":"{state}"}}"#)
+        };
+        host.control("/delivery", fate("read").as_bytes()).unwrap();
+        host.control("/delivery", fate("dropped").as_bytes())
+            .unwrap();
+        assert_eq!(fates(&host), json!([{"id": id, "state": "dropped"}]));
+        // Waiting is no fate; another session's or a malformed id is refused.
+        assert!(
+            host.control("/delivery", fate("waiting").as_bytes())
+                .is_err()
+        );
+        assert!(
+            host.control(
+                "/delivery",
+                fate("read").replace("\"session\"", "\"other\"").as_bytes()
+            )
+            .is_err()
+        );
+        assert!(
+            host.control("/delivery", fate("read").replace(id, "ABC").as_bytes())
+                .is_err()
+        );
+        for n in 0..MAX_FATES + 3 {
+            let other = format!("{n:032x}");
+            host.control("/delivery", fate("read").replace(id, &other).as_bytes())
+                .unwrap();
+        }
+        assert_eq!(fates(&host).as_array().unwrap().len(), MAX_FATES);
+        assert_eq!(
+            fates(&host)[MAX_FATES - 1]["id"],
+            format!("{:032x}", MAX_FATES + 2)
+        );
+    }
+    #[test]
     fn expired_dispatch_cannot_be_accepted() {
         let mut host = host();
         let (stream, _client) = UnixStream::pair().unwrap();
@@ -1958,9 +2106,10 @@ mod tests {
             deadline: Instant::now() - Duration::from_secs(1),
             dispatched: true,
             queued: None,
+            submit: false,
         });
         assert!(host.control("/settle", br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#).is_err());
-        host.finish(Settlement::Uncertain);
+        host.finish(Settlement::Uncertain, None);
         assert!(host.pending.is_none());
         assert!(matches!(host.settled, Some((_, _, Settlement::Uncertain))));
     }
@@ -2116,6 +2265,7 @@ mod tests {
             deadline: Instant::now() - Duration::from_millis(1),
             dispatched: false,
             queued: None,
+            submit: false,
         });
         let response = host
             .control("/poll", br#"{"v":1,"session_id":"session"}"#)
@@ -2174,6 +2324,7 @@ mod tests {
                 deadline: Instant::now() - Duration::from_millis(1),
                 dispatched: true,
                 queued: Some(queued),
+                submit: false,
             });
             host.expire();
             assert!(host.pending.is_none());
@@ -2269,6 +2420,7 @@ mod tests {
             deadline: expiry,
             dispatched: true,
             queued: None,
+            submit: false,
         });
         assert_eq!(wake_deadline(&host, health), expiry);
         let sooner = Instant::now();
@@ -2289,6 +2441,7 @@ mod tests {
                 deadline: Instant::now() + COMMAND_TIME,
                 dispatched,
                 queued: None,
+                submit: false,
             });
             host.invalidate();
             host.persist().unwrap();

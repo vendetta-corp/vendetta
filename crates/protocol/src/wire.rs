@@ -64,6 +64,8 @@ pub enum Event {
     Teams,
     /// The actions the worker and plugins offer for keys changed; read them through `actions`.
     Actions,
+    /// A submitted prompt was read or dropped; reread `prompts`.
+    Prompts,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -82,6 +84,7 @@ impl Event {
             Self::Canvas => Topic::Canvas,
             Self::Teams => Topic::Teams,
             Self::Actions => Topic::Actions,
+            Self::Prompts => Topic::Prompts,
             Self::Resync => Topic::Resync,
         }
     }
@@ -101,6 +104,7 @@ pub enum Topic {
     Canvas,
     Teams,
     Actions,
+    Prompts,
     Resync,
 }
 

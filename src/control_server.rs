@@ -129,6 +129,8 @@ struct Hub {
     actions: std::collections::BTreeMap<u64, (String, Vec<muxscope_protocol::Action>)>,
     /// What plugins that show agents' replies have shown, so alerts follow it.
     shown: Shown,
+    /// What became of the prompts each connection's `send_message` accepted.
+    prompts: Arc<Mutex<crate::prompts::Prompts>>,
 }
 
 /// The connections of plugins that show agents' replies, holding alerts until
@@ -463,7 +465,8 @@ fn serve(
             let tmux_socket = tmux_socket.to_path_buf();
             move || chooser_peer(peer_pid, &tmux_socket)
         })
-        .peer(peer_pid);
+        .peer(peer_pid)
+        .prompts(hub.lock().unwrap().prompts.clone());
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let result = (|| -> Result<()> {
@@ -505,6 +508,11 @@ fn serve(
                 "alert" => alert(hub, &mut control, peer_pid, params),
                 "cancel_alert" => cancel_alert(hub, params),
                 "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.list()})),
+                "prompts" => {
+                    let prompts = hub.lock().unwrap().prompts.clone();
+                    let list = prompts.lock().unwrap().list();
+                    Ok(json!({ "prompts": list }))
+                }
                 "canvas_move" | "canvas_tidy" | "canvas_color" => {
                     let result = control.call(&method, params);
                     if result.is_ok() {
@@ -947,6 +955,10 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
         heartbeat.beat();
         let started = Instant::now();
         fire_alerts(hub);
+        let prompts = hub.lock().unwrap().prompts.clone();
+        if crate::prompts::refresh(&prompts) {
+            hub.lock().unwrap().publish(&Event::Prompts);
+        }
         if hub.lock().unwrap().active() {
             if control.is_none() {
                 control = crate::host::open(Some(tmux_socket.to_path_buf()))
