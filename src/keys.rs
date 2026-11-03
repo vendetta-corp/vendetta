@@ -79,6 +79,7 @@ actions! {
     Rename: "Rename the selected agent, or a session, tab, or pane title" => ["R"],
     Absorb: "Make the selected agent the manager of the tagged agents" => ["m"],
     Release: "Release the selected or tagged agents from their manager; a manager's team dissolves" => ["M"],
+    Mute: "Mute or unmute the selected or tagged agents; muted, only their own alerts and timers reach you" => ["d"],
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
@@ -153,6 +154,7 @@ const SHARED: &[Action] = &[
     Close,
     Rename,
     Schedule,
+    Mute,
     Quit,
     Abort,
 ];
@@ -351,6 +353,16 @@ impl<'de> Deserialize<'de> for Keys {
                 .any(|value| parse(value).ok() == parse("Alt+A").ok())
         {
             keys.bindings.insert(Action::FocusMaster, Vec::new());
+        }
+        if !overrides.bindings.contains_key(&Action::Mute)
+            && overrides
+                .bindings
+                .iter()
+                .filter(|(bound, _)| !BOARD.contains(bound))
+                .flat_map(|(_, values)| values)
+                .any(|value| parse(value).ok() == parse("d").ok())
+        {
+            keys.bindings.insert(Action::Mute, Vec::new());
         }
         // The team keys yield to a tree action already bound to theirs; the
         // board's own keys share them.
@@ -590,6 +602,7 @@ impl Keys {
                     Rename,
                     Absorb,
                     Release,
+                    Mute,
                     Native,
                 ],
             ),
@@ -668,6 +681,27 @@ fn hint(digits: &str, prefixes: &str, alphabet: &str, index: usize, count: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mute_defaults_to_d_acts_on_the_board_and_yields_to_a_custom_d() {
+        let keys = Keys::default();
+        let d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::empty());
+        assert_eq!(keys.action(d), Some(Action::Mute));
+        assert_eq!(keys.board_action(d), Some(Action::Mute));
+        assert!(!keys.prefixes.contains('d'));
+        let keys: Keys = toml::from_str("down = ['d']").unwrap();
+        assert_eq!(keys.label(Action::Mute), "");
+        assert_eq!(keys.action(d), Some(Action::Down));
+        let keys: Keys = toml::from_str("mute = ['Ctrl+m']").unwrap();
+        assert_eq!(keys.label(Action::Mute), "Ctrl+m");
+        assert!(keys.prefixes.contains('d'));
+        assert!(
+            Keys::default()
+                .sections()
+                .iter()
+                .any(|(title, rows)| *title == "Manage" && rows.iter().any(|(key, _)| key == "d"))
+        );
+    }
+
     #[test]
     fn focus_master_normalizes_shift_and_remains_rebindable() {
         let keys = Keys::default();

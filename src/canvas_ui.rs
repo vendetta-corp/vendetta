@@ -110,6 +110,8 @@ pub(crate) struct Window {
     pub pid: u32,
     pub process_key: String,
     pub conversation_key: String,
+    /// Muted: its alerts reach no one but its manager.
+    pub muted: bool,
     pub peek: Vec<Message>,
     /// An ended conversation, with no terminal.
     pub exited: bool,
@@ -162,6 +164,7 @@ impl Window {
             pid: u32::try_from(number("pid", 0)).unwrap_or_default(),
             process_key: text("process_key"),
             conversation_key: text("conversation_key"),
+            muted: value["muted"] == true,
             exited: value["exited"] == true,
             note: None,
             peek: value["peek"]
@@ -1896,6 +1899,12 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
             if ended { MUTED } else { badge_color },
         ));
     }
+    if window.muted {
+        title.push(Span::styled(
+            format!("{} ", ctx.icons.get(Icon::Muted)),
+            Style::default().fg(MUTED),
+        ));
+    }
     let name = Style::default().fg(if ended { MUTED } else { FG });
     title.extend([Span::styled(
         dialog::one_line(window.name()).into_owned(),
@@ -2464,6 +2473,27 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_muted_agents_window_is_marked_beside_its_state() {
+        let mut fixture = fixture();
+        let windows = fixture["windows"].as_array_mut().unwrap();
+        windows[0]["muted"] = true.into();
+        let title = windows[0]["title"].as_str().unwrap().to_owned();
+        let mut canvas = Canvas::new();
+        canvas.update(Board::parse(&fixture).unwrap());
+        assert!(canvas.windows[0].muted && !canvas.windows[1].muted);
+        let (buffer, _) = render(&canvas, 220, 60, &HashMap::new());
+        let muted = IconSet::detect(crate::config::Icons::Text).get(Icon::Muted);
+        let text = lines(&buffer);
+        let line = text
+            .iter()
+            .find(|line| line.contains(&title))
+            .unwrap_or_else(|| panic!("{title}: {text:?}"));
+        let at = line.find(&title).unwrap();
+        assert!(line[..at].contains(muted), "{line}");
+        assert_eq!(text.iter().filter(|line| line.contains(muted)).count(), 1);
     }
 
     #[test]

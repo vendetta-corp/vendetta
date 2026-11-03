@@ -108,6 +108,8 @@ struct Teams {
     managed_by: HashMap<String, String>,
     /// Each listed conversation's name: its title, else its provider.
     names: HashMap<String, String>,
+    /// Conversations the owner or their manager muted.
+    muted: HashSet<String>,
 }
 
 impl Teams {
@@ -123,6 +125,9 @@ impl Teams {
             };
             if value["manager"] == true {
                 teams.managers.insert(key.to_owned());
+            }
+            if value["muted"] == true {
+                teams.muted.insert(key.to_owned());
             }
             if let Some(manager) = value["managed_by"].as_str() {
                 teams.managed_by.insert(key.to_owned(), manager.to_owned());
@@ -597,6 +602,8 @@ struct App {
     teams: Teams,
     /// A team change's outcome arrives here.
     team_change: Option<mpsc::Receiver<TeamOutcome>>,
+    /// A mute's outcome arrives here.
+    muting: Option<mpsc::Receiver<MuteOutcome>>,
     /// A completed action's outcome, shown in the footer until the next key.
     notice: String,
     /// A completed action's caveat, such as a manager that was not told.
@@ -830,6 +837,7 @@ impl App {
             stopping: None,
             teams: Teams::default(),
             team_change: None,
+            muting: None,
             notice: String::new(),
             warning: String::new(),
             worker_error: None,
@@ -1393,6 +1401,8 @@ impl App {
                 self.tags = tags;
             }
             Action::Schedule => self.open_schedules(socket),
+            // Only this agent, whatever rows are tagged.
+            Action::Mute => self.toggle_mute(socket, false),
             // The agent's own name, which every app shows.
             Action::Rename => match self.name_subject() {
                 Some((key, input)) => self.mode = Mode::Name { key, input },
@@ -1757,6 +1767,20 @@ impl App {
         self.config.layout.projects()
     }
 
+    /// What the mute key does to the selection, for the footer.
+    fn mute_hint(&self) -> &'static str {
+        let agents = self.selected_team_agents();
+        if !agents.is_empty()
+            && agents
+                .iter()
+                .all(|agent| self.teams.muted.contains(&agent.key))
+        {
+            "unmute"
+        } else {
+            "mute"
+        }
+    }
+
     /// What the history key switches between, for the footer.
     fn focus_hint(&self) -> &'static str {
         match self.list_panel() {
@@ -1972,6 +1996,16 @@ impl App {
                 spans.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Manager)),
                     MANAGER,
+                ));
+            }
+            if self
+                .teams
+                .muted
+                .contains(&crate::lifecycle::conversation(entry))
+            {
+                spans.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Muted)),
+                    MUTED,
                 ));
             }
             let mut label = self.history_label(entry, compact);
@@ -3271,6 +3305,60 @@ impl App {
 
     /// Asks to release the tagged agents, or else the selection's, from
     /// their teams; a manager among them stops managing.
+    /// Whether a row's agent, or any of a tab's, is muted.
+    fn row_muted(&self, row: &Row) -> bool {
+        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
+            return self
+                .teams
+                .muted
+                .contains(&crate::lifecycle::conversation(entry));
+        }
+        row.kind != Kind::Session
+            && row_agents(row, &self.panes, &self.unplaced).any(|agent| {
+                self.teams
+                    .key(agent)
+                    .is_some_and(|key| self.teams.muted.contains(key))
+            })
+    }
+
+    /// The conversations the mute key changes, the tagged agents' or else
+    /// the selection's, and whether it mutes them: not when every one is
+    /// muted already. `tagged` false takes the selection alone.
+    fn mute_targets(&self, tagged: bool) -> Result<(Vec<String>, bool), String> {
+        let tagged = tagged && !self.tags.is_empty();
+        let agents = if tagged {
+            self.tagged_team_agents()
+        } else {
+            self.selected_team_agents()
+        };
+        if agents.is_empty() {
+            return Err(if tagged {
+                "No tagged row has an agent the worker lists."
+            } else {
+                "Select an agent to mute."
+            }
+            .into());
+        }
+        let muted = !agents
+            .iter()
+            .all(|agent| self.teams.muted.contains(&agent.key));
+        Ok((agents.into_iter().map(|agent| agent.key).collect(), muted))
+    }
+
+    fn toggle_mute(&mut self, socket: &std::path::Path, tagged: bool) {
+        if self.muting.is_some() {
+            self.error = "A mute is still under way.".into();
+            return;
+        }
+        match self.mute_targets(tagged) {
+            Ok((keys, muted)) => {
+                self.notice = if muted { "Muting…" } else { "Unmuting…" }.into();
+                self.muting = Some(mute_agents(socket, keys, muted));
+            }
+            Err(error) => self.error = error,
+        }
+    }
+
     fn release_mode(&mut self) {
         if self.team_change.is_some() {
             self.error = "A team change is still under way.".into();
@@ -3956,6 +4044,7 @@ impl App {
                 (team(Action::Release), "release"),
                 (keys.label(Action::CloseTagged), "close tagged"),
                 (keys.label(Action::Stop), "stop tagged"),
+                (team(Action::Mute), "mute/unmute tagged"),
                 (keys.label(Action::ClearTags), "clear tags"),
                 (keys.label(Action::Help), "help"),
             ])
@@ -3990,6 +4079,7 @@ impl App {
                 (Action::Attention, "waiting"),
                 (Action::Tag, "select"),
                 (Action::Release, "release from team"),
+                (Action::Mute, self.mute_hint()),
                 (Action::Stop, "stop"),
                 (Action::Help, "help"),
                 (Action::Quit, "close"),
@@ -4002,6 +4092,7 @@ impl App {
                         || (self.focus == Focus::Tree && self.list_panel() == Panel::Projects))
                     && (*action != Action::Collapse
                         || (self.focus == Focus::Tree && self.list_panel() == Panel::Agents))
+                    && (*action != Action::Mute || !self.selected_team_agents().is_empty())
                     // Release only while the selection is in a team.
                     && (*action != Action::Release
                         || self
@@ -4030,8 +4121,8 @@ impl App {
         );
         match &self.mode {
             Mode::Help => {
-                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n{} manager: the agents it manages are listed beneath it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Manager), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n{} manager: the agents it manages are listed beneath it\n{} muted: only its own alerts and timers reach you\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Manager), self.icons.get(Icon::Muted), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
                 let help = self.help_text(frame.area(), &legend);
                 self.overlay(frame, "Keys", help, 140);
             }
@@ -4309,9 +4400,14 @@ impl App {
                 } else {
                     String::new()
                 };
+                let muted = if self.row_muted(row) {
+                    format!(" {}", self.icons.get(Icon::Muted))
+                } else {
+                    String::new()
+                };
                 frame.render_widget(
                     Paragraph::new(fit(
-                        &format!("{manager}{provider} {} (exited)", clean(label)),
+                        &format!("{manager}{provider}{muted} {} (exited)", clean(label)),
                         available,
                     ))
                     .style(style.fg(MUTED)),
@@ -4338,6 +4434,12 @@ impl App {
                         0,
                         Span::styled(format!("{} ", self.icons.get(Icon::Manager)), MANAGER),
                     );
+                }
+                if self.row_muted(row) {
+                    badges.spans.push(Span::styled(
+                        format!("{} ", self.icons.get(Icon::Muted)),
+                        MUTED,
+                    ));
                 }
                 if compact && row.kind == Kind::Session {
                     let badge_width = (badges.width() as u16).min(available / 2);
@@ -4957,6 +5059,40 @@ fn assign_team(
 
 /// Releases `agents` from their teams through the worker, which tells each
 /// manager that keeps its team. Never retried.
+/// What a mute did: the conversations it changed and whether they are
+/// muted now, or why it failed.
+type MuteOutcome = Result<(Vec<String>, bool), String>;
+
+fn mute_agents(
+    socket: &std::path::Path,
+    keys: Vec<String>,
+    muted: bool,
+) -> mpsc::Receiver<MuteOutcome> {
+    let (sender, receiver) = mpsc::channel();
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let result = crate::server::shared(&socket)
+            .and_then(|server| {
+                server.call(
+                    "mute_agents",
+                    serde_json::json!({"agents": keys, "muted": muted}),
+                )
+            })
+            .map(|value| {
+                let agents = value["agents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|key| key.as_str().map(str::to_owned))
+                    .collect();
+                (agents, value["muted"] == true)
+            })
+            .map_err(|error| format!("Mute failed: {error:#}"));
+        let _ = sender.send(result);
+    });
+    receiver
+}
+
 fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Receiver<TeamOutcome> {
     let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
@@ -5265,6 +5401,31 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     app.error = message;
                 }
                 app.stopping = None;
+            }
+            if let Some(outcome) = app.muting.as_ref().and_then(|r| r.try_recv().ok()) {
+                match outcome {
+                    Ok((agents, muted)) => {
+                        let count = agents.len();
+                        let plural = if count == 1 { "" } else { "s" };
+                        app.notice = if muted {
+                            format!(
+                                "Muted {count} agent{plural}: only their own alerts and timers reach you."
+                            )
+                        } else {
+                            format!("Unmuted {count} agent{plural}.")
+                        };
+                        // The worker's change event confirms it; show it now.
+                        for key in agents {
+                            if muted {
+                                app.teams.muted.insert(key);
+                            } else {
+                                app.teams.muted.remove(&key);
+                            }
+                        }
+                    }
+                    Err(error) => app.error = error,
+                }
+                app.muting = None;
             }
             if let Some(changing) = &app.team_change {
                 let outcome = match changing.try_recv() {
@@ -6233,6 +6394,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 Some(Action::CloseTagged) => app.kill_mode(true),
                 Some(Action::Stop) => app.stop_mode(),
                 Some(Action::Absorb) => app.absorb_mode(),
+                Some(Action::Mute) => app.toggle_mute(hosts.socket(), true),
                 Some(Action::Release) => app.release_mode(),
                 Some(Action::Rename) => {
                     if let Some((key, input)) = app.name_subject() {
@@ -6498,6 +6660,75 @@ mod tests {
             screen.contains("Its agents are listed beneath their manager's."),
             "{screen}"
         );
+    }
+
+    #[test]
+    fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
+        let mut app = team_fixture();
+        let glyph = app.icons.get(Icon::Muted);
+        // Nothing muted: the key mutes the selection; tagged, the tagged agents.
+        app.selected = row_of(&app, "Fix A");
+        assert_eq!(app.mute_targets(true), Ok((vec!["k-201".to_owned()], true)));
+        app.tags.insert(app.rows[row_of(&app, "Lead")].key.clone());
+        app.tags.insert(app.rows[row_of(&app, "Fix B")].key.clone());
+        assert_eq!(
+            app.mute_targets(true),
+            Ok((vec!["k-200".to_owned(), "k-202".to_owned()], true))
+        );
+        // The board's key takes its window's agent alone.
+        assert_eq!(
+            app.mute_targets(false),
+            Ok((vec!["k-201".to_owned()], true))
+        );
+        app.tags.clear();
+        // Muted, every view marks it beside its status, and the key unmutes.
+        app.teams.muted.insert("k-201".into());
+        assert_eq!(
+            app.mute_targets(true),
+            Ok((vec!["k-201".to_owned()], false))
+        );
+        // The list's column, left of the panels beside it.
+        let mark = |screen: &str, title: &str| {
+            screen
+                .lines()
+                .map(|line| line.split("││").next().unwrap_or_default())
+                .find(|line| line.contains(title))
+                .unwrap_or_else(|| panic!("{title} not drawn:\n{screen}"))
+                .contains(glyph)
+        };
+        let tree = rendered(&mut app, 160, 40);
+        assert!(mark(&tree, "Fix A") && !mark(&tree, "Lead"), "{tree}");
+        assert_eq!(app.mute_hint(), "unmute");
+        app.config.layout = crate::chooser_layout::Layout::default();
+        app.rebuild();
+        app.selected = row_of(&app, "Fix A");
+        let projects = rendered(&mut app, 200, 50);
+        assert!(
+            mark(&projects, "Fix A") && !mark(&projects, "Lead"),
+            "{projects}"
+        );
+        // History rows too.
+        let mut entry = activity(&app.panes[2], State::Idle, 1);
+        entry.title = "Fix A".into();
+        entry.session_id = "s-201".into();
+        app.update_history(vec![entry.clone()]);
+        app.teams.muted = HashSet::from([crate::lifecycle::conversation(&entry)]);
+        app.focus = Focus::History;
+        let history = rendered(&mut app, 200, 50);
+        let line = history
+            .lines()
+            .find(|line| line.contains("Activity history"))
+            .map(|_| history.split("Activity history").nth(1).unwrap().to_owned())
+            .unwrap();
+        assert!(
+            line.lines()
+                .any(|row| row.contains("Fix A") && row.contains(glyph)),
+            "{history}"
+        );
+        // Nothing to mute on a project's header.
+        app.focus = Focus::Tree;
+        app.selected = 0;
+        assert!(app.mute_targets(true).is_err());
     }
 
     #[test]
@@ -8464,12 +8695,12 @@ mod tests {
     fn jump_hints_skip_commands_and_stay_unique_on_tall_terminals() {
         assert_eq!(hint(10, 44), "aa");
         assert_eq!(hint(17, 44), "ah");
-        assert_eq!(hint(36, 44), "da");
+        assert_eq!(hint(36, 44), "ia");
         for height in [44, 400, 1000] {
             let labels: Vec<_> = (0..height).map(|i| hint(i, height)).collect();
             assert_eq!(labels.iter().collect::<HashSet<_>>().len(), height);
             for label in &labels[10..] {
-                assert!(!"bcfghjklqrtvx".contains(label.chars().next().unwrap()));
+                assert!(!"bcdfghjklqrtvx".contains(label.chars().next().unwrap()));
                 assert_eq!(label.len(), labels[10].len());
             }
         }
