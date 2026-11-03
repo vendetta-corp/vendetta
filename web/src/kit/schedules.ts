@@ -29,15 +29,34 @@ export interface ScheduleOutcome {
   occurrence: string;
 }
 
+/** The conversation a reusing schedule's runs go to, once a run started one. */
+export interface ScheduleConversation {
+  provider: string;
+  sessionId: string;
+  /** What history entries carry: the one whose `topic` opens its chat. */
+  conversationKey: string;
+  sessionFile?: string;
+  since: Date;
+}
+
+/** Whom each run prompts: a new agent, the same agent each time, or one exact conversation. */
+export type ScheduleTarget = "new" | "reuse" | "resume";
+
 export interface Schedule {
   id: string;
   cron?: string;
   /** A one-time run, as the scheduler stores it. */
   at?: string;
+  /** No time of its own: it runs only with Run now or a webhook. */
+  onDemand: boolean;
   timezone?: string;
   provider?: string;
   sessionId?: string;
   isNew: boolean;
+  /** Each run prompts the agent the first one started. */
+  reuse: boolean;
+  /** A reusing schedule's agent, once a run started one. */
+  conversation?: ScheduleConversation;
   sessionFile?: string;
   cwd: string;
   tmuxSession: string;
@@ -61,14 +80,24 @@ export function parseSchedule(record: unknown): Schedule | undefined {
   if (!scheduleId || (s.hub !== undefined && s.hub !== null)) return undefined;
   const outcome = obj(r.last_outcome);
   const status = str(outcome.status);
+  const reuse = bool(s.reuse) === true;
+  const remembered = obj(r.conversation);
+  const sessionId = str(remembered.session_id);
+  const key = str(remembered.conversation_key);
   return {
     id: scheduleId,
     cron: str(s.cron),
     at: str(s.at),
+    onDemand: !str(s.cron) && !str(s.at),
     timezone: str(s.timezone),
     provider: str(s.provider),
     sessionId: str(s.session_id),
-    isNew: bool(s.new) ?? !str(s.session_id),
+    isNew: !reuse && (bool(s.new) ?? !str(s.session_id)),
+    reuse,
+    conversation:
+      sessionId && key
+        ? { provider: str(remembered.provider) ?? str(s.provider) ?? "", sessionId, conversationKey: key, sessionFile: str(remembered.session_file), since: new Date(num(remembered.since_ms) ?? 0) }
+        : undefined,
     sessionFile: str(s.session_file),
     cwd: str(s.cwd) ?? "",
     tmuxSession: str(s.tmux_session) ?? "",
@@ -86,6 +115,10 @@ export function once(schedule: Schedule): Date | undefined {
   return parseInstant(schedule.at);
 }
 
+export function target(schedule: Schedule): ScheduleTarget {
+  return schedule.reuse ? "reuse" : schedule.isNew ? "new" : "resume";
+}
+
 /** The arguments for `create` and `update`, which replace every field. */
 export function scheduleConfig(schedule: Schedule): Record<string, unknown> {
   const value: Record<string, unknown> = { id: schedule.id, cwd: schedule.cwd, tmux_session: schedule.tmuxSession, prompt: schedule.prompt };
@@ -94,8 +127,13 @@ export function scheduleConfig(schedule: Schedule): Record<string, unknown> {
     if (schedule.timezone) value.timezone = schedule.timezone;
   } else if (schedule.at) {
     value.at = schedule.at;
+  } else {
+    value.on_demand = true;
   }
-  if (schedule.isNew) {
+  if (schedule.reuse) {
+    value.reuse = true;
+    if (schedule.provider) value.provider = schedule.provider;
+  } else if (schedule.isNew) {
     value.new = true;
     if (schedule.provider) value.provider = schedule.provider;
   } else {
@@ -134,6 +172,10 @@ export interface ScheduleRun {
   error?: string;
   tmuxSession?: string;
   manual: boolean;
+  /** The webhook that ran it, by its ID. */
+  webhook?: string;
+  /** The agent a reusing schedule's run found gone, and started a new one in place of. */
+  replaced?: { sessionId: string; reason: string };
   /** The app chat of the conversation this run started or resumed. */
   topic?: string;
 }
@@ -150,6 +192,10 @@ export function parseRuns(value: unknown): ScheduleRun[] {
       if (!schedule || !status || started === undefined) return [];
       const occurrence = str(r.occurrence) ?? "";
       const finished = num(r.finished_ms);
+      const receipt = obj(r.receipt);
+      const replaced = obj(receipt.replaced);
+      const replacedId = str(replaced.session_id);
+      const webhook = /^webhook:([^:]+):/.exec(occurrence)?.[1];
       return [
         {
           key: `${schedule}|${occurrence}|${started}`,
@@ -159,9 +205,11 @@ export function parseRuns(value: unknown): ScheduleRun[] {
           started: new Date(started),
           finished: finished !== undefined ? new Date(finished) : undefined,
           error: str(r.error),
-          tmuxSession: str(obj(r.receipt).tmux_session),
+          tmuxSession: str(receipt.tmux_session),
           topic: str(r.topic),
-          manual: !occurrence.startsWith("minute:") && !occurrence.startsWith("at:"),
+          manual: !webhook && !occurrence.startsWith("minute:") && !occurrence.startsWith("at:"),
+          ...(webhook ? { webhook } : {}),
+          ...(replacedId ? { replaced: { sessionId: replacedId, reason: str(replaced.reason) ?? "" } } : {}),
         },
       ];
     })
@@ -180,4 +228,6 @@ export function parsePreview(value: unknown): TimingPreview {
 }
 
 export const NEW_PROVIDERS = ["claude", "codex", "omp", "opencode"];
+/** The providers whose conversations a reusing schedule can prompt again and resume. */
+export const REUSE_PROVIDERS = ["claude", "codex", "omp"];
 export const RESUME_PROVIDERS = ["claude", "codex", "omp", "opencode", "gemini", "aider"];
