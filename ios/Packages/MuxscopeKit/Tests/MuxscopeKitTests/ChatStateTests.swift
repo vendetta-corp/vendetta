@@ -17,11 +17,11 @@ func messageEvent(_ seq: Int, _ fields: [String: JSON], type: String = "message"
 
 func topic(
     _ id: String, _ title: String, _ state: String, group: String? = nil, master: Bool = false, manager: Bool = false,
-    managedBy: String? = nil
+    managedBy: String? = nil, muted: Bool = false
 ) -> JSON {
     var object: [String: JSON] = [
         "id": .string(id), "title": .string(title), "state": .string(state), "master": .bool(master),
-        "manager": .bool(manager), "read": "0", "created_ms": 0, "muted": false,
+        "manager": .bool(manager), "read": "0", "created_ms": 0, "muted": .bool(muted),
     ]
     if let group { object["group"] = .string(group) }
     if let managedBy { object["managed_by"] = .string(managedBy) }

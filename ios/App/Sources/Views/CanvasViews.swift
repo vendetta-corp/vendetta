@@ -1398,7 +1398,7 @@ struct CanvasWindowView: View, Equatable {
     }
 
     private func titleBar(title: String, state: AgentState, bar: Double, topic: Topic?, menu: Bool) -> some View {
-        let busy = window.topic.map { model.stopping.contains($0) || model.interrupting.contains($0) } ?? false
+        let busy = window.topic.map { model.stopping.contains($0) || model.interrupting.contains($0) || model.muting.contains($0) } ?? false
         return HStack(spacing: bar * 0.28) {
             AgentAvatar(
                 name: title, state: state, symbol: topic?.master == true ? "crown.fill" : nil,
@@ -1409,6 +1409,7 @@ struct CanvasWindowView: View, Equatable {
                 .font(.system(size: bar * 0.44, weight: .semibold))
                 .lineLimit(1)
                 .foregroundStyle(.primary)
+            if let topic { MutedMark(topic: topic, size: bar * 0.34) }
             if ended {
                 Text("Ended")
                     .font(.system(size: bar * 0.32, weight: .semibold))
@@ -2013,7 +2014,10 @@ struct CanvasPrompt: View {
                     name: title, state: state, symbol: topic?.master == true ? "crown.fill" : nil,
                     colors: topic?.master == true ? Theme.master : nil, picture: topic?.picture, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        if let topic { MutedMark(topic: topic) }
+                    }
                     HStack(spacing: 4) {
                         Text([state.label, window.project].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1)
                         if let sent = lastSent(window.topic) {

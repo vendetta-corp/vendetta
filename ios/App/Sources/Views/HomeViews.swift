@@ -763,6 +763,7 @@ struct OverviewLists: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
+                        if let topic = agent.topic.flatMap({ model.state.topics[$0] }) { MutedMark(topic: topic) }
                         Spacer(minLength: 4)
                         Text(Overview.ago(agent.updated_ms)).font(.caption).foregroundStyle(.secondary)
                     }

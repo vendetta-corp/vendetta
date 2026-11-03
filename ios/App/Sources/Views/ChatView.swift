@@ -42,6 +42,8 @@ struct ChatView: View {
     @State private var openPage: PageRef?
     /// The list of the chat's pinned pages, opened from its bar.
     @State private var pinsOpen = false
+    /// The reply a reference link opened, highlighted for a moment.
+    @State private var highlighted: String?
     static let foldKey = "foldResponses"
     static let thinkingKey = "showThinking"
     static let toolsKey = "showTools"
@@ -159,6 +161,7 @@ struct ChatView: View {
                 settle(proxy)
                 grow()
             }
+            .onChange(of: model.referenceTarget?.id, initial: true) { _, _ in reveal(proxy) }
             .scrollDismissesKeyboard(.interactively)
             .modifier(PullUpToRefresh(trigger: refreshes, tracker: puller) { await model.refreshAll() })
             .onChange(of: found) { _, found in
@@ -285,6 +288,9 @@ struct ChatView: View {
         }
         .sheet(isPresented: $photos) { ChatPhotos(images: chatImages) }
         .environment(\.chatImages, chatImages)
+        .environment(\.openReference) { reference, refs in
+            Task { await model.openReference(reference, refs: refs, from: topic) }
+        }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -292,9 +298,11 @@ struct ChatView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 6) {
                         Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                        if let info { MutedMark(topic: info) }
                         if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
                             : model.interrupting.contains(topic) ? "Interrupting"
-                            : model.renaming.contains(topic) ? "Renaming" : nil
+                            : model.renaming.contains(topic) ? "Renaming"
+                            : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting") : nil
                         {
                             Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
                                 .accessibilityLabel(busy)
@@ -348,8 +356,14 @@ struct ChatView: View {
                     if topic == nil {
                         Button { model.send(text: "/agents", topic: nil) } label: { Label("Agents", systemImage: "person.3") }
                     }
-                    if topic != nil {
+                    if let topic {
                         Divider()
+                        let muted = info?.muted == true
+                        Button { Task { await model.setMuted(topic: topic, !muted) } } label: {
+                            Label(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash")
+                        }
+                        .disabled(model.muting.contains(topic))
+                        .accessibilityIdentifier(muted ? "chat-unmute" : "chat-mute")
                         if info?.master != true {
                             Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                         }
@@ -415,6 +429,18 @@ struct ChatView: View {
                     .allowsHitTesting(false)
             }
         }
+        .background {
+            // The reply a reference opened, lit up for a moment.
+            if highlighted == message.id {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.app.opacity(0.16))
+                    .padding(.top, first ? 8 : 0)
+                    .padding(-6)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("reference-highlight")
+            }
+        }
         .id(message.id)
     }
 }
@@ -427,6 +453,42 @@ extension ChatView {
             ($0.text + "\n" + ($0.transcript ?? "")).range(of: finding, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
         .map(\.id)
+    }
+
+    /// Shows the reply a reference link opened in this chat: laid out, even if
+    /// older than the page shown, scrolled to the middle and lit up for a
+    /// moment; with no reply to show, the chat's end.
+    func reveal(_ proxy: ScrollViewProxy) {
+        guard let target = model.referenceTarget, target.topic == topic else { return }
+        model.reachedReference(target.id)
+        guard let id = target.message, let index = messages.lastIndex(where: { $0.id == id }) else {
+            follow(proxy)
+            return
+        }
+        // Rows from it to the end and a few above it for context, at least the
+        // first page, laid out at once: rows laid out above it afterwards, as
+        // a chat just opened grows, would move it.
+        let needed = max(messages.count - index + 3, Self.page)
+        if needed > shown {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { shown = needed }
+        }
+        // Away from the end, rows that settle keep their place on screen.
+        puller.growingAbove = false
+        puller.release()
+        Task { @MainActor in
+            // Once the rows it needs are laid out, and again as the chat
+            // settles: a chat just opened moves itself to its end meanwhile.
+            for delay: UInt64 in [120, 330] {
+                try? await Task.sleep(nanoseconds: delay * 1_000_000)
+                puller.release()
+                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+                if highlighted != id { withAnimation(.easeIn(duration: 0.2)) { highlighted = id } }
+            }
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            withAnimation(.easeOut(duration: 0.6)) { if highlighted == id { highlighted = nil } }
+        }
     }
 
     /// Collapsing shrinks the content under the reader; keep the message in view.

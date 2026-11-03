@@ -307,7 +307,7 @@ final class ChatMenuTests: XCTestCase {
         let running = Topic(id: "t", title: "Fix", state: .running)
         XCTAssertEqual(
             ChatAction.menu(for: running, interrupt: true, pinned: false),
-            [[.interrupt], [.voiceNote, .pin, .status, .terminal, .rename, .picture, .stop, .delete]])
+            [[.interrupt], [.voiceNote, .pin, .mute, .status, .terminal, .rename, .picture, .stop, .delete]])
         XCTAssertTrue(ChatAction.enabled(.interrupt, topic: running, interrupting: false))
         // Only once until the server answers.
         XCTAssertFalse(ChatAction.enabled(.interrupt, topic: running, interrupting: true))
@@ -317,10 +317,10 @@ final class ChatMenuTests: XCTestCase {
         // the rest in their order, each once.
         XCTAssertEqual(
             ChatAction.menu(for: running, interrupt: true, pinned: false, open: true),
-            [[.open, .voiceNote], [.interrupt], [.pin, .status, .terminal, .rename, .picture, .stop, .delete]])
+            [[.open, .voiceNote], [.interrupt], [.pin, .mute, .status, .terminal, .rename, .picture, .stop, .delete]])
         XCTAssertEqual(
             ChatAction.menu(for: Topic(id: "m", title: "Master", state: .idle, master: true), interrupt: true, pinned: true, open: true),
-            [[.open, .voiceNote], [.interrupt], [.unpin, .status, .terminal, .picture, .stop]])
+            [[.open, .voiceNote], [.interrupt], [.unpin, .mute, .status, .terminal, .picture, .stop]])
         XCTAssertTrue(ChatAction.enabled(.open, topic: running, interrupting: true))
         XCTAssertTrue(ChatAction.enabled(.voiceNote, topic: running, interrupting: true))
     }
@@ -328,7 +328,7 @@ final class ChatMenuTests: XCTestCase {
     func testAnIdleWindowCannotBeInterruptedAndTheMasterIsNeverRenamedOrDeleted() {
         let idle = Topic(id: "m", title: "Master", state: .idle, master: true)
         let menu = ChatAction.menu(for: idle, interrupt: true, pinned: true)
-        XCTAssertEqual(menu, [[.interrupt], [.voiceNote, .unpin, .status, .terminal, .picture, .stop]])
+        XCTAssertEqual(menu, [[.interrupt], [.voiceNote, .unpin, .mute, .status, .terminal, .picture, .stop]])
         XCTAssertFalse(ChatAction.enabled(.interrupt, topic: idle, interrupting: false))
         XCTAssertTrue(menu.joined().filter { $0 != .interrupt }.allSatisfy { ChatAction.enabled($0, topic: idle, interrupting: false) })
         // An exited agent is not stopped.
