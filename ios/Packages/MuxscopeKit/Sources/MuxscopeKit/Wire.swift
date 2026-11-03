@@ -89,8 +89,11 @@ public struct WireQuestion: Codable, Equatable, Sendable {
 	public let extras: [String]
 	/// Picking an option answers at once.
 	public let submits_on_pick: Bool
+	/// The menu takes no more answers: answered, cancelled, or resolved in the
+	/// agent's terminal. Its buttons are gone.
+	public let resolved: Bool?
 
-	public init(step: UInt32?, steps: UInt32?, review: Bool, prompt: String, multi: Bool, freeform: Bool, options: [WireQuestionOption], actions: [WireButton], extras: [String], submits_on_pick: Bool) {
+	public init(step: UInt32?, steps: UInt32?, review: Bool, prompt: String, multi: Bool, freeform: Bool, options: [WireQuestionOption], actions: [WireButton], extras: [String], submits_on_pick: Bool, resolved: Bool?) {
 		self.step = step
 		self.steps = steps
 		self.review = review
@@ -101,6 +104,37 @@ public struct WireQuestion: Codable, Equatable, Sendable {
 		self.actions = actions
 		self.extras = extras
 		self.submits_on_pick = submits_on_pick
+		self.resolved = resolved
+	}
+}
+
+/// One question of an answer, as asked, with what was picked or typed.
+public struct WireAnsweredItem: Codable, Equatable, Sendable {
+	public let header: String?
+	public let question: String
+	/// The options picked, in their order.
+	public let choices: [String]?
+	public let custom: String?
+	public let note: String?
+
+	public init(header: String?, question: String, choices: [String]?, custom: String?, note: String?) {
+		self.header = header
+		self.question = question
+		self.choices = choices
+		self.custom = custom
+		self.note = note
+	}
+}
+
+/// What the owner answered to an agent's question, once the agent took it.
+public struct WireAnswered: Codable, Equatable, Sendable {
+	/// Cancelled instead of answered.
+	public let cancelled: Bool
+	public let items: [WireAnsweredItem]
+
+	public init(cancelled: Bool, items: [WireAnsweredItem]) {
+		self.cancelled = cancelled
+		self.items = items
 	}
 }
 
@@ -224,6 +258,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let footer: WireStyled?
 	public let buttons: [[WireButton]]?
 	public let question: WireQuestion?
+	/// The answer the agent took, on its receipt.
+	public let answered: WireAnswered?
 	/// The agent waits for a typed reply to this message.
 	public let reply_prompt: Bool?
 	public let reply_to: String?
@@ -249,7 +285,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// is cancelled.
 	public let timer: WireTimer?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -264,6 +300,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.footer = footer
 		self.buttons = buttons
 		self.question = question
+		self.answered = answered
 		self.reply_prompt = reply_prompt
 		self.reply_to = reply_to
 		self.blobs = blobs

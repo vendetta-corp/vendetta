@@ -2991,11 +2991,12 @@ impl Router {
                     self.sync_question(index, agent, true)?;
                     return Ok(true);
                 }
+                let draft = self.questions.get(key);
+                let answered = draft.map(|draft| draft.answered(cancel));
                 let summary = if cancel {
                     "Question cancelled.".to_owned()
                 } else {
-                    self.questions
-                        .get(key)
+                    draft
                         .context("Accepted question draft is unavailable")?
                         .submitted_summary()
                 };
@@ -3015,7 +3016,14 @@ impl Router {
                         "Answer submitted."
                     },
                 );
-                self.notice(&update.destination, &summary)?;
+                // Clients that draw question cards show the answer as one too.
+                let mut parts = self.transport.render(&summary, Format::Plain)?;
+                if self.transport.question_cards()
+                    && let (Some(answered), Some(last)) = (answered, parts.last_mut())
+                {
+                    last.payload["answered"] = serde_json::to_value(answered)?;
+                }
+                self.notice_parts(&update.destination, &parts)?;
             }
         }
         Ok(true)

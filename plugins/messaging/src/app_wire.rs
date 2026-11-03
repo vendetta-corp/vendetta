@@ -151,6 +151,37 @@ pub struct Question {
     pub extras: Vec<String>,
     /// Picking an option answers at once.
     pub submits_on_pick: bool,
+    /// The menu takes no more answers: answered, cancelled, or resolved in the
+    /// agent's terminal. Its buttons are gone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolved: bool,
+}
+
+/// What the owner answered to an agent's question, once the agent took it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answered {
+    /// Cancelled instead of answered.
+    pub cancelled: bool,
+    pub items: Vec<AnsweredItem>,
+}
+
+/// One question of an answer, as asked, with what was picked or typed.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnsweredItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    pub question: String,
+    /// The options picked, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[typeshare]
@@ -216,6 +247,9 @@ pub struct Message {
     pub buttons: Vec<Vec<Button>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
+    /// The answer the agent took, on its receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered: Option<Answered>,
     /// The agent waits for a typed reply to this message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply_prompt: bool,
@@ -894,6 +928,7 @@ impl Message {
             footer: None,
             buttons: Vec::new(),
             question: None,
+            answered: None,
             reply_prompt: false,
             reply_to: None,
             blobs: Vec::new(),

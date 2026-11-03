@@ -185,6 +185,27 @@ fn app_questions_use_native_buttons_and_answer_exactly() {
     // Stale buttons are gone and an answer receipt follows.
     router.tick().unwrap();
     assert!(!app_press(&hub, &topic, "1"));
+    let messages = app_messages(&hub);
+    // The menus stay cards, resolved, never a wall of their text.
+    let menus: Vec<&Value> = messages
+        .iter()
+        .filter(|message| message.get("question").is_some())
+        .collect();
+    assert!(!menus.is_empty());
+    assert!(menus
+        .iter()
+        .all(|menu| menu["question"]["resolved"] == true && menu.get("buttons").is_none()));
+    // The receipt carries the answer the agent took, as a card's data.
+    let receipt = messages
+        .iter()
+        .find(|message| message.get("answered").is_some())
+        .unwrap_or_else(|| panic!("{messages:?}"));
+    assert!(receipt["text"].as_str().unwrap().starts_with("Question answered."));
+    let answered = &receipt["answered"];
+    assert_eq!(answered["cancelled"], false);
+    let item = &answered["items"][0];
+    assert!(!item["question"].as_str().unwrap().is_empty());
+    assert_eq!(item["choices"].as_array().map(Vec::len), Some(1), "{answered}");
 }
 
 #[test]
