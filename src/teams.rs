@@ -307,6 +307,7 @@ pub struct Listed {
     pub project: String,
     pub provider: String,
     pub state: String,
+    pub muted: bool,
 }
 
 fn listing(members: &[Listed]) -> String {
@@ -314,7 +315,7 @@ fn listing(members: &[Listed]) -> String {
         .iter()
         .map(|member| {
             format!(
-                "- {} ({}, {} in {}): {}",
+                "- {} ({}, {} in {}{}): {}",
                 if member.title.is_empty() {
                     "Untitled"
                 } else {
@@ -323,12 +324,19 @@ fn listing(members: &[Listed]) -> String {
                 member.provider,
                 member.state,
                 member.project,
+                if member.muted { ", muted" } else { "" },
                 member.key
             )
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// What a manager's brief says of its muted members, whatever its instructions.
+const RELAY: &str = "\n\nAgents you create join your team muted: they never alert the owner. \
+Their finished turns, questions, approvals, errors, and exits reach you as \"Muxscope team \
+update\" prompts. Tell the owner what they must know, grouped and summarized in one reply, \
+leading with what needs them, with each agent's and reply's link.";
 
 /// The first prompt a new manager gets, or an agent that becomes one.
 pub fn brief(project: &str, members: &[Listed], task: Option<&str>) -> String {
@@ -341,6 +349,7 @@ pub fn brief(project: &str, members: &[Listed], task: Option<&str>) -> String {
     } else {
         text.push_str(&format!(" Your team:\n{}", listing(members)));
     }
+    text.push_str(RELAY);
     if let Some(task) = task.map(str::trim).filter(|task| !task.is_empty()) {
         text.push_str(&format!("\n\nThe owner's request:\n{task}"));
     } else {
@@ -483,6 +492,7 @@ mod tests {
             project: "web".into(),
             provider: "claude".into(),
             state: "idle".into(),
+            muted: true,
         };
         let text = brief(
             "web",
@@ -490,7 +500,8 @@ mod tests {
             Some("Ship the release"),
         );
         assert!(text.contains("manager for the web project"));
-        assert!(text.contains("- Fix the login (claude, idle in web): conv-a"));
+        assert!(text.contains("- Fix the login (claude, idle in web, muted): conv-a"));
+        assert!(text.contains("join your team muted") && text.contains("Muxscope team update"));
         assert!(text.ends_with("The owner's request:\nShip the release"));
         let empty = brief("web", &[], None);
         assert!(empty.contains("no agents yet"));

@@ -131,5 +131,18 @@ muxscope agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
 
 When the owner asks you to manage or absorb other agents, `muxscope agent adopt KEY...`
 makes you their manager: every client then shows them beneath you. `muxscope agent team`
-lists your team; agents you `create` join it; `muxscope agent release KEY` lets one go.
-Plan, delegate with `send`, and verify; leave agents outside your team alone.
+lists your team; agents you `create` join it, muted; `muxscope agent release KEY` lets one
+go. Plan, delegate with `send`, and verify; leave agents outside your team alone.
+
+A muted agent never alerts the owner. Your muted members' finished turns, questions,
+approvals, errors, and exits reach you instead, batched in a "Muxscope team update"
+prompt, so you are the owner's news of them:
+
+- Tell the owner what they must know: results, blockers, questions you cannot answer,
+  approvals they must give, and failures. Answer a member's question yourself when it
+  is within its task.
+- Group and summarize in one reply, leading with what needs the owner; never one
+  message per event. When nothing needs them, reply in one short line.
+- Link each agent and reply you mention, as Markdown:
+  `[Login fix is done](muxscope://conversation/…/reply/…)`. Team updates carry the links.
+- `muxscope agent unmute KEY` lets a member alert the owner itself; `mute` stops it.
