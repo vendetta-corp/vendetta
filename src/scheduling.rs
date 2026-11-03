@@ -28,7 +28,7 @@ pub enum Command {
     /// and /steps; names, macros, seconds, L, W, # and ? are unsupported.
     /// Restricted day-of-month/day-of-week fields use standard OR semantics.
     #[command(group(clap::ArgGroup::new("when").args(["cron", "at", "on_demand"]).required(true)))]
-    #[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "session_id"]).required(true)))]
+    #[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "reuse_from", "session_id"]).required(true)))]
     Add {
         /// The schedule's name, up to 256 bytes.
         #[arg(long)]
@@ -59,6 +59,10 @@ pub enum Command {
         /// one only after it was deleted.
         #[arg(long)]
         reuse: bool,
+        /// Reuse, starting from this conversation key (`muxscope agent list`
+        /// shows them) instead of a new agent.
+        #[arg(long, value_name = "KEY")]
+        reuse_from: Option<String>,
         /// The conversation's session file, for providers that resume by file.
         #[arg(long, requires = "session_id")]
         session_file: Option<String>,
@@ -75,7 +79,7 @@ pub enum Command {
     /// Replace configuration without changing enabled/recovery state or history.
     /// While recovery is needed, only timing/prompt may change until acknowledged.
     #[command(group(clap::ArgGroup::new("when").args(["cron", "at", "on_demand"]).required(true)))]
-    #[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "session_id"]).required(true)))]
+    #[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "reuse_from", "session_id"]).required(true)))]
     Update {
         /// The schedule's name, up to 256 bytes.
         #[arg(long)]
@@ -106,6 +110,10 @@ pub enum Command {
         /// one only after it was deleted.
         #[arg(long)]
         reuse: bool,
+        /// Reuse, starting from this conversation key (`muxscope agent list`
+        /// shows them) instead of a new agent.
+        #[arg(long, value_name = "KEY")]
+        reuse_from: Option<String>,
         /// The conversation's session file, for providers that resume by file.
         #[arg(long, requires = "session_id")]
         session_file: Option<String>,
@@ -215,6 +223,13 @@ impl Conversation {
             conversation_key: muxscope_protocol::conversation_key("", provider, 0, "", session_id),
             session_file: None,
             since_ms,
+        }
+    }
+
+    fn found(provider: &str, session_id: &str, file: PathBuf, since_ms: i64) -> Self {
+        Self {
+            session_file: file.to_str().map(str::to_owned),
+            ..Self::new(provider, session_id, since_ms)
         }
     }
 
@@ -540,6 +555,52 @@ fn ephemeral_handle(value: &str) -> bool {
         })
 }
 
+/// The provider and session a conversation key names; a process key names none.
+fn conversation_of(key: &str) -> Option<(&str, &str)> {
+    let mut rest = key.strip_prefix("muxscope:conversation:v1")?;
+    let mut parts = [""; 2];
+    for part in &mut parts {
+        let (length, value) = rest.strip_prefix('/')?.split_once(':')?;
+        let (value, remaining) = value.split_at_checked(length.parse().ok()?)?;
+        *part = value;
+        rest = remaining;
+    }
+    (rest.is_empty()
+        && Provider::parse(parts[0]).is_some()
+        && crate::providers::safe_session_id(parts[1]))
+    .then_some((parts[0], parts[1]))
+}
+
+/// How many of a schedule's own conversations seeding looks at, newest first.
+const SEED_CANDIDATES: usize = 16;
+
+/// The newest conversation a schedule's own earlier runs started that it can
+/// still reuse, for a schedule switched to reuse.
+fn seed(history: &[History], schedule: &Schedule) -> Option<Conversation> {
+    let mut seen = std::collections::HashSet::new();
+    history
+        .iter()
+        .rev()
+        .filter(|event| event.id == schedule.id)
+        .filter_map(|event| {
+            let receipt = event.receipt.as_ref()?;
+            let started = Conversation::started(receipt, &schedule.provider, event.started_ms)?;
+            seen.insert(started.session_id.clone()).then_some(started)
+        })
+        .take(SEED_CANDIDATES)
+        .find_map(|started| {
+            let hint = started.session_file.as_deref().map(Path::new);
+            let found =
+                crate::schedule_dispatch::reusable(schedule, &started.session_id, hint).ok()??;
+            Some(Conversation::found(
+                &schedule.provider,
+                &started.session_id,
+                found,
+                started.since_ms,
+            ))
+        })
+}
+
 fn validate_id(id: &str) -> Result<()> {
     ensure!(
         !id.trim().is_empty() && id.len() <= 256,
@@ -810,6 +871,7 @@ fn request_at(
                     session_id,
                     new,
                     reuse,
+                    reuse_from,
                     session_file,
                     cwd,
                     tmux_session,
@@ -825,11 +887,22 @@ fn request_at(
                     session_id,
                     new,
                     reuse,
+                    reuse_from,
                     session_file,
                     cwd,
                     tmux_session,
                     prompt,
                 } => {
+                    // A conversation to reuse from implies reusing.
+                    let from = reuse_from
+                        .as_deref()
+                        .map(|key| {
+                            conversation_of(key).context(
+                                "--reuse-from takes a conversation key, as muxscope agent list shows them",
+                            )
+                        })
+                        .transpose()?;
+                    let reuse = reuse || from.is_some();
                     ensure!(
                         u8::from(cron.is_some()) + u8::from(at.is_some()) + u8::from(on_demand)
                             == 1,
@@ -841,9 +914,17 @@ fn request_at(
                     );
                     // An existing conversation belongs to one provider; only a
                     // fresh conversation may take the configured default.
-                    let provider = match provider {
-                        Some(provider) => provider,
-                        None => {
+                    let provider = match (provider, from) {
+                        (Some(provider), Some((named, _))) => {
+                            ensure!(
+                                provider == named,
+                                "--reuse-from names a {named} conversation, not {provider}"
+                            );
+                            provider
+                        }
+                        (Some(provider), None) => provider,
+                        (None, Some((named, _))) => named.to_owned(),
+                        (None, None) => {
                             ensure!(
                                 session_id.is_none(),
                                 "Provider is required for an existing conversation"
@@ -912,6 +993,10 @@ fn request_at(
                                     && previous.schedule.tmux_session == schedule.tmux_session),
                             "Reconcile and enable --acknowledge-uncertain before changing an uncertain schedule target; only timing and prompt may be edited"
                         );
+                        ensure!(
+                            !previous.recovery_needed || from.is_none(),
+                            "Reconcile and enable --acknowledge-uncertain before choosing another conversation"
+                        );
                         // A remembered conversation stays while the schedule
                         // still reuses one with its provider and folder.
                         let keep = schedule.reuse
@@ -936,8 +1021,37 @@ fn request_at(
                             conversation: None,
                         });
                     }
+                    let index = state
+                        .records
+                        .iter()
+                        .position(|record| record.schedule.id == schedule.id)
+                        .context("Schedule ID not found")?;
+                    let now_ms = Utc::now().timestamp_millis();
+                    if let Some((_, session)) = from {
+                        let hint = crate::history::session_file_of(&schedule.provider, session);
+                        let found = crate::schedule_dispatch::reusable(
+                            &schedule,
+                            session,
+                            hint.as_deref().map(Path::new),
+                        )?
+                            .context(
+                                "That conversation cannot be reused: it was deleted, its transcript is gone, or it ran in another folder",
+                            )?;
+                        state.records[index].conversation = Some(Conversation::found(
+                            &schedule.provider,
+                            session,
+                            found,
+                            now_ms,
+                        ));
+                    } else if schedule.reuse && state.records[index].conversation.is_none() {
+                        state.records[index].conversation = seed(&state.history, &schedule);
+                    }
                     paths.save("state.json", &state)?;
-                    Ok(serde_json::to_value(schedule)?)
+                    let mut value = serde_json::to_value(&schedule)?;
+                    if let Some(conversation) = &state.records[index].conversation {
+                        value["conversation"] = serde_json::to_value(conversation)?;
+                    }
+                    Ok(value)
                 }
                 Command::List => Ok(serde_json::to_value(&state.records)?),
                 Command::History { id } => {
@@ -2564,6 +2678,7 @@ mod tests {
             session_id: session_id.map(str::to_owned),
             new: session_id.is_none(),
             reuse: false,
+            reuse_from: None,
             session_file: None,
             cwd: paths.dir.clone(),
             tmux_session: "placement".into(),
@@ -2596,6 +2711,7 @@ mod tests {
             session_id: None,
             new: false,
             reuse: true,
+            reuse_from: None,
             session_file: None,
             cwd: cwd.to_owned(),
             tmux_session: "placement".into(),
@@ -2614,6 +2730,7 @@ mod tests {
             session_id,
             new,
             reuse,
+            reuse_from,
             session_file,
             cwd,
             tmux_session,
@@ -2632,6 +2749,7 @@ mod tests {
             session_id,
             new,
             reuse,
+            reuse_from,
             session_file,
             cwd,
             tmux_session,
@@ -2798,6 +2916,140 @@ mod tests {
             run: "run-1".into(),
             data: data.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn conversation_keys_name_their_provider_and_session() {
+        let key = muxscope_protocol::conversation_key("", "claude", 0, "", "a-session");
+        assert_eq!(conversation_of(&key), Some(("claude", "a-session")));
+        let process = muxscope_protocol::process_key("boot", "omp", 7, "99");
+        assert_eq!(conversation_of(&process), None);
+        assert_eq!(conversation_of(&format!("{key}/1:x")), None);
+        assert_eq!(conversation_of("a-session"), None);
+    }
+
+    /// An OMP transcript of `session` that ran in `cwd`, as its receipt's file.
+    fn transcript(dir: &Path, session: &str, cwd: &Path) -> String {
+        let path = dir.join(format!("{session}.jsonl"));
+        fs::write(
+            &path,
+            format!(
+                "{}\n",
+                serde_json::json!({"type": "session", "id": session, "cwd": cwd})
+            ),
+        )
+        .unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn started(id: &str, at_ms: i64, action: &str, session: &str, file: &str) -> History {
+        History {
+            id: id.into(),
+            occurrence: format!("manual:{at_ms}"),
+            scheduled_minute: None,
+            scheduled_at: None,
+            started_ms: at_ms,
+            finished_ms: Some(at_ms + 1),
+            provider: "omp".into(),
+            session_id: None,
+            status: "succeeded".into(),
+            receipt: Some(serde_json::json!({
+                "action": action, "provider": "omp", "session_id": session,
+                "session_file": file,
+            })),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
+        let (root, paths) = setup();
+        let socket = paths.dir.join("absent.sock");
+        let cwd = fs::canonicalize(&paths.dir).unwrap();
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let id = |name: &str| format!("seed-{name}-{}", std::process::id());
+        let old = transcript(root.path(), &id("old"), &cwd);
+        let new = transcript(root.path(), &id("new"), &cwd);
+        let moved = transcript(root.path(), &id("moved"), &elsewhere);
+        let resumed = transcript(root.path(), &id("resumed"), &cwd);
+        let mut state = paths.state().unwrap();
+        state.history = vec![
+            started("daily", 1, "new", &id("old"), &old),
+            started("other", 2, "new", &id("other"), &new),
+            started("daily", 3, "new", &id("new"), &new),
+            started("daily", 4, "new", &id("moved"), &moved),
+            // Runs that resumed or prompted a conversation did not start it.
+            started("daily", 5, "resumed", &id("resumed"), &resumed),
+        ];
+        paths.save("state.json", &state).unwrap();
+        let saved = request_at(&paths, &socket, reusing("daily", "omp", &cwd), None).unwrap();
+        assert_eq!(saved["conversation"]["session_id"], id("new"));
+        assert_eq!(saved["conversation"]["since_ms"], 3);
+        let remembered = |paths: &Paths| {
+            paths
+                .state()
+                .unwrap()
+                .records
+                .into_iter()
+                .find(|r| r.schedule.id == "daily")
+                .unwrap()
+                .conversation
+                .map(|conversation| conversation.session_id)
+        };
+        assert_eq!(remembered(&paths), Some(id("new")));
+        // Gone, the next newest is taken; none left, the next run starts one.
+        fs::remove_file(&new).unwrap();
+        let mut fresh = reusing("daily", "omp", &cwd);
+        if let Command::Add { new, reuse, .. } = &mut fresh {
+            (*new, *reuse) = (true, false);
+        }
+        request_at(&paths, &socket, update(fresh), None).unwrap();
+        assert_eq!(remembered(&paths), None);
+        request_at(&paths, &socket, update(reusing("daily", "omp", &cwd)), None).unwrap();
+        assert_eq!(remembered(&paths), Some(id("old")));
+        fs::remove_file(&old).unwrap();
+        request_at(
+            &paths,
+            &socket,
+            update(reusing("daily", "claude", &cwd)),
+            None,
+        )
+        .unwrap();
+        assert_eq!(remembered(&paths), None);
+    }
+
+    #[test]
+    fn reuse_from_refuses_a_key_of_another_provider_or_none() {
+        let (_root, paths) = setup();
+        let socket = paths.dir.join("absent.sock");
+        let from = |provider: Option<&str>, key: String| {
+            let mut command = reusing("daily", "omp", &paths.dir);
+            if let Command::Add {
+                provider: chosen,
+                reuse,
+                reuse_from,
+                ..
+            } = &mut command
+            {
+                *chosen = provider.map(str::to_owned);
+                *reuse = false;
+                *reuse_from = Some(key);
+            }
+            command
+        };
+        let omp = muxscope_protocol::conversation_key("", "omp", 0, "", "a-session");
+        let before = fs::read(paths.dir.join("state.json")).unwrap();
+        // Finding a named conversation reads the owner's history, so the
+        // integration smoke takes one: tests/tmux_schedule.py.
+        for refused in [
+            from(Some("claude"), omp),
+            from(None, muxscope_protocol::process_key("boot", "omp", 7, "99")),
+            from(None, "not a key".into()),
+        ] {
+            assert!(request_at(&paths, &socket, refused, None).is_err());
+        }
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
     }
 
     #[test]
@@ -3010,6 +3262,7 @@ mod tests {
             session_id: None,
             new: true,
             reuse: false,
+            reuse_from: None,
             session_file: None,
             cwd: paths.dir.clone(),
             tmux_session: "placement".into(),
@@ -3831,6 +4084,7 @@ mod tests {
             session_id: schedule.session_id.clone(),
             new: schedule.session_id.is_none(),
             reuse: false,
+            reuse_from: None,
             session_file: schedule.session_file.clone(),
             cwd: schedule.cwd.clone().into(),
             tmux_session: schedule.tmux_session.clone(),

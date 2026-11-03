@@ -66,6 +66,12 @@ muxscope schedule disable --id review   # also: enable, remove
   remember) a new one only after it was deleted from the history, or its provider
   no longer has it; that run's receipt names the one it `replaced`. Changing the
   provider or folder, or choosing `--new` or `--session-id`, forgets it.
+- Switching a schedule to `--reuse` (in the editor too) takes the newest agent its own
+  earlier runs started, while that conversation is still there and ran in the
+  schedule's folder, instead of starting another. `--reuse-from KEY` reuses the
+  conversation of that key instead (`muxscope agent list` and `history` show keys),
+  from the same provider and folder; its provider is the schedule's when you give
+  none. Both answer with the `conversation` they took.
 - A resume that can't be verified, or a startup that hits a dialog or question,
   fails visibly. It never falls back to a new agent.
 
