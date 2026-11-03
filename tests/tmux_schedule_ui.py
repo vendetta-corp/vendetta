@@ -178,6 +178,8 @@ def main():
             key('e')
             fields_to('Conversation')
             key('Right')
+            wait(lambda: 'Same agent each time' in screen(), 'conversation choice did not change')
+            key('Right')
             wait(lambda: 'Resume one conversation' in screen(), 'conversation choice did not change')
             fields_to('Session ID')
             text('owned-exact-conversation')
