@@ -74,3 +74,38 @@ final class DeliveryTests: XCTestCase {
         XCTAssertEqual(refused.sent(clientId: "c3", in: "t1")?.delivery, .rejected)
     }
 }
+
+/// What became of an accepted prompt, as the server says in its edits.
+final class ReceiptTests: XCTestCase {
+    func owner(_ id: String, _ fields: [String: JSON] = [:]) -> [String: JSON] {
+        var value: [String: JSON] = ["id": .string(id), "topic": "t1", "from": "owner", "ts": 5, "text": "Ship it", "outcome": "accepted"]
+        for (key, item) in fields { value[key] = item }
+        return value
+    }
+
+    func testAnEditCarriesTheReceiptAndOneWithoutItForgetsIt() {
+        var state = ChatState()
+        _ = state.apply(messageEvent(1, owner("1", ["receipt": "waiting"])))
+        XCTAssertEqual(state.find("t1", id: "1")?.receipt, .waiting)
+        XCTAssertEqual(state.find("t1", id: "1")?.delivery, .accepted)
+        _ = state.apply(messageEvent(2, owner("1", ["receipt": "read"]), type: "edit"))
+        XCTAssertEqual(state.find("t1", id: "1")?.receipt, .read)
+        _ = state.apply(messageEvent(3, owner("1"), type: "edit"))
+        XCTAssertNil(state.find("t1", id: "1")?.receipt, "the server no longer knows: never guessed read")
+        // The server's copy of a local send brings its receipt.
+        state.addOutgoing(clientId: "c1", topic: "t1", text: "Then deploy")
+        XCTAssertNil(state.sent(clientId: "c1", in: "t1")?.receipt)
+        _ = state.apply(messageEvent(4, owner("2", ["client_id": "c1", "text": "Then deploy", "receipt": "waiting"])))
+        XCTAssertEqual(state.sent(clientId: "c1", in: "t1")?.receipt, .waiting)
+        _ = state.apply(messageEvent(5, owner("2", ["client_id": "c1", "text": "Then deploy", "receipt": "dropped"]), type: "edit"))
+        XCTAssertEqual(state.sent(clientId: "c1", in: "t1")?.receipt, .dropped)
+    }
+
+    func testADroppedPromptResendsItsTextOrItsVoiceNotesTranscript() {
+        XCTAssertEqual(Message(id: "1", topic: "t", from: .owner, ts: 1, text: "  Ship it \n").resendText, "Ship it")
+        var voice = Message(id: "2", topic: "t", from: .owner, ts: 1, kind: .voice, text: "")
+        XCTAssertNil(voice.resendText, "nothing to send before its transcription")
+        voice.transcript = "Check the logs"
+        XCTAssertEqual(voice.resendText, "Check the logs")
+    }
+}

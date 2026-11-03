@@ -238,6 +238,40 @@ final class AppModelTests: XCTestCase {
         _ = await model.changeSchedule("delete", ["id": "standup"])
     }
 
+    func testAPromptsReceiptGoesFromWaitingToReadAndADroppedOneResendsAsNew() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        // The mock's Cart totals: one read, one dropped, one waiting behind the running turn.
+        let cart = model.state.messages["t-thinking"]?.filter { $0.from == .owner } ?? []
+        XCTAssertEqual(cart.map(\.receipt), [.read, .dropped, .waiting])
+        model.send(text: "Rerun the totals", topic: "t-coach")
+        let waiting = await wait { model.state.messages["t-coach"]?.last { $0.from == .owner }?.receipt == .waiting }
+        XCTAssertTrue(waiting)
+        let read = await wait { model.state.messages["t-coach"]?.last { $0.from == .owner }?.receipt == .read }
+        XCTAssertTrue(read)
+        // Slash commands are untracked.
+        model.send(text: "/status", topic: "t-running")
+        _ = await wait { model.state.messages["t-running"]?.contains { $0.text == "/status" && $0.delivery == .accepted } == true }
+        XCTAssertNil(model.state.messages["t-running"]?.last { $0.text == "/status" }?.receipt)
+        // A dropped prompt resends its text as a new message; the dropped one stays.
+        model.send(text: "drop this one", topic: "t-running")
+        let dropped = await wait { model.state.messages["t-running"]?.last { $0.from == .owner }?.receipt == .dropped }
+        XCTAssertTrue(dropped)
+        let note = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.from == .owner })
+        XCTAssertTrue(model.canResend(note))
+        model.resendDropped(note)
+        let again = await wait {
+            model.state.messages["t-running"]?.filter { $0.from == .owner && $0.text == "drop this one" }.count == 2
+        }
+        XCTAssertTrue(again)
+        XCTAssertEqual(model.state.find("t-running", id: note.id)?.receipt, .dropped)
+        // Not while a question waits, where Muxscope would refuse it.
+        var asked = note
+        asked.topic = "t-approval"
+        XCTAssertFalse(model.canResend(asked))
+    }
+
     func testPressingAChoiceSendsThatExactButton() async throws {
         defer { MockSocket.asked = MockSocket.Asked() }
         let model = model()

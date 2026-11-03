@@ -160,9 +160,30 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             if let blob = frame["page"].string { message["page"] = Self.page(blob)["title"] }
             if let target = frame["reply_to"].string { message["reply_to"] = .string(target) }
+            // As the worker tracks a prompt: waiting, then read, or dropped when
+            // its text says so. Photos and slash commands are untracked.
+            let words = frame["text"].string ?? ""
+            let tracked = !words.hasPrefix("/") && (message["kind"] == "text" || message["kind"] == "voice")
+            if tracked { message["receipt"] = "waiting" }
             event(["type": "message", "message": .object(message)])
             event(["type": "delivered", "id": .string(id)])
             event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "accepted"])
+            if message["kind"] == "voice" {
+                // Like the server: the confirmed transcription lands on the voice note.
+                message["transcript"] = "Please check why the scheduler retries twice"
+                message["same"] = ["owner:Please check why the scheduler retries twice"]
+                message["outcome"] = "accepted"
+                event(["type": "edit", "message": .object(message)])
+            }
+            if tracked {
+                var settled = message
+                settled["outcome"] = "accepted"
+                settled["receipt"] = words.lowercased().contains("drop") ? "dropped" : "read"
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    self.event(["type": "edit", "message": .object(settled)])
+                }
+            }
             if topic == "t-question", let prompt = Self.asked.prompt, frame["reply_to"].string == prompt.id {
                 Self.asked.record(message: .object(message))
                 answerText(frame["text"].string ?? "", to: prompt)
@@ -184,13 +205,6 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     "text": .string(muted ? "Muted: this agent notifies no one but for its alerts." : "Unmuted."),
                 ]])
                 return
-            }
-            if message["kind"] == "voice" {
-                // Like the server: the confirmed transcription lands on the voice note.
-                message["transcript"] = "Please check why the scheduler retries twice"
-                message["same"] = ["owner:Please check why the scheduler retries twice"]
-                message["outcome"] = "accepted"
-                event(["type": "edit", "message": .object(message)])
             }
             let text = frame["text"].string ?? "voice"
             // Router commands answer with notices, like the real server.
@@ -847,6 +861,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let findings = "## Findings\nThe `retry` helper races.\n\n```rust\nfn retry() -> Result<()> {\n    Ok(())\n}\n```\n- one\n- two"
         var messages: [JSON] = []
         messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown"]))
+
         messages.append(message(2, "t-running", "owner", 2, "Run the suite and fix flakes"))
         messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown", "anchor": .string(Self.findingsAnchor)]))
         let responses: JSON = [
@@ -869,7 +884,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages += Self.asked.messages
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
         messages.append(message(7, "t-running", "agent", 3.5, "", ["kind": "image", "blobs": [chart]]))
-        messages.append(message(16, "t-thinking", "owner", 6, "Some cart totals are a cent off. Find out why."))
+        // Prompts as the worker tracked them: read, dropped (Escape in its
+        // terminal), and one still waiting behind the running turn.
+        messages.append(message(
+            16, "t-thinking", "owner", 6, "Some cart totals are a cent off. Find out why.",
+            ["outcome": "accepted", "receipt": "read"]))
+        messages.append(message(
+            22, "t-thinking", "owner", 6.2, "Check the tax rounding too",
+            ["outcome": "accepted", "receipt": "dropped"]))
+        messages.append(message(
+            23, "t-thinking", "owner", 6.3, "Then add a test for three items at 3.335",
+            ["outcome": "accepted", "receipt": "waiting"]))
         messages.append(message(
             17, "t-thinking", "agent", 6.5, "",
             ["format": "progress",

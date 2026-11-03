@@ -633,6 +633,7 @@ final class FixtureTests: XCTestCase {
                         "history": .bool(message.isHistory),
                     ]
                     if message.from == .owner, let delivery = message.delivery { object["delivery"] = .string(delivery.rawValue) }
+                    if let receipt = message.receipt { object["receipt"] = .string(receipt.rawValue) }
                     return .object(object)
                 })
         }

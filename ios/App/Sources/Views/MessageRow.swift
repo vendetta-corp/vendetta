@@ -74,7 +74,8 @@ struct MessageRow: View, Equatable {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("reply-prompt")
                 }
-                if lastInRun { footer }
+                // A prompt that needs the owner shows its mark wherever it is in a run.
+                if lastInRun || message.receipt == .dropped || message.delivery == .failed { footer }
             }
             if !owner {
                 // Beside the message being read aloud: a spinner while its
@@ -126,6 +127,9 @@ struct MessageRow: View, Equatable {
                     }
                 }
                 ShareLink(item: message.text) { Label("Share", systemImage: "square.and.arrow.up") }
+            }
+            if message.receipt == .dropped, model.canResend(message) {
+                Button { model.resendDropped(message) } label: { Label("Resend", systemImage: "arrow.clockwise") }
             }
             if message.delivery == .failed || message.delivery == .rejected {
                 Button { model.resend(message) } label: { Label("Send again", systemImage: "arrow.clockwise") }
@@ -210,6 +214,15 @@ struct DeliveryMark: View {
     @State private var confirming = false
 
     var body: some View {
+        // Once Muxscope took it, what the agent did with it says more.
+        if let receipt = message.receipt, [.queued, .delivered, .accepted].contains(message.delivery) {
+            ReceiptMark(message: message, receipt: receipt)
+        } else {
+            local
+        }
+    }
+
+    @ViewBuilder private var local: some View {
         switch message.delivery {
         case .sending:
             Image(systemName: "clock").accessibilityLabel("Sending")
@@ -241,6 +254,51 @@ struct DeliveryMark: View {
         case .none:
             EmptyView()
         }
+    }
+}
+
+/// What became of a prompt Muxscope took: waiting for the agent, read, or
+/// dropped, which the owner may send again as a new message.
+struct ReceiptMark: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+    let receipt: WireReceipt
+
+    var body: some View {
+        switch receipt {
+        case .waiting:
+            mark("Waiting", "clock").accessibilityIdentifier("receipt-waiting")
+        case .read:
+            mark("Read", "checkmark.circle.fill").accessibilityIdentifier("receipt-read")
+        case .dropped:
+            HStack(spacing: 6) {
+                mark("Not delivered", "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("receipt-dropped")
+                let enabled = model.canResend(message)
+                Button { model.resendDropped(message) } label: {
+                    Text("Resend")
+                        .fixedSize()
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                    .accessibilityHint("Sends its text again as a new message")
+                    .accessibilityIdentifier("receipt-resend")
+            }
+        }
+    }
+
+    private func mark(_ text: String, _ symbol: String) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+            // Whole words, however narrow the bubble.
+            Text(text).fixedSize()
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
