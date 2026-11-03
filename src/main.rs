@@ -2,6 +2,7 @@ mod agent_cli;
 mod alerts;
 mod canvas;
 mod canvas_ui;
+mod chooser_layout;
 mod claude_bridge;
 mod claude_install;
 mod codex;

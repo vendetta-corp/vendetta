@@ -17,6 +17,8 @@ pub struct Config {
     pub refresh_ms: u64,
     pub sort: Sort,
     pub preview: Preview,
+    /// Where the chooser's panels go, and how big they are.
+    pub layout: crate::chooser_layout::Layout,
     pub keys: crate::keys::Keys,
     pub history: History,
     pub compact: Compact,
@@ -128,7 +130,6 @@ pub use muxscope_ui_common::icons::Icons;
 pub struct Preview {
     pub enabled: bool,
     pub min_width: u16,
-    pub width_percent: u16,
     pub fps: u16,
 }
 
@@ -137,7 +138,6 @@ impl Default for Preview {
         Self {
             enabled: true,
             min_width: 120,
-            width_percent: 40,
             fps: 30,
         }
     }
@@ -160,7 +160,6 @@ impl Default for Schedules {
 #[serde(default, deny_unknown_fields)]
 pub struct History {
     pub enabled: bool,
-    pub height_percent: u16,
     pub max_entries: usize,
     pub events: Vec<crate::history::Activity>,
 }
@@ -170,7 +169,6 @@ impl Default for History {
         use crate::history::Activity::*;
         Self {
             enabled: true,
-            height_percent: 50,
             max_entries: 200,
             events: vec![
                 Started,
@@ -237,6 +235,7 @@ impl Default for Config {
             refresh_ms: 1000,
             sort: Sort::Activity,
             preview: Preview::default(),
+            layout: crate::chooser_layout::Layout::default(),
             keys: crate::keys::Keys::default(),
             history: History::default(),
             compact: Compact::default(),
@@ -309,20 +308,12 @@ impl Config {
             "refresh_ms must be 250..60000"
         );
         ensure!(
-            (20..=65).contains(&config.preview.width_percent),
-            "preview.width_percent must be 20..65"
-        );
-        ensure!(
             config.preview.min_width >= 60,
             "preview.min_width must be at least 60"
         );
         ensure!(
             (1..=60).contains(&config.preview.fps),
             "preview.fps must be 1..60"
-        );
-        ensure!(
-            (20..=80).contains(&config.history.height_percent),
-            "history.height_percent must be 20..80"
         );
         ensure!(
             (1..=2000).contains(&config.history.max_entries),
@@ -543,11 +534,12 @@ mod tests {
         std::fs::write(file.path(), include_str!("../config.example.toml")).unwrap();
         let config = Config::load(Some(file.path().into())).unwrap();
         assert!(config.history.enabled);
-        assert_eq!(config.history.height_percent, 50);
+        assert_eq!(config.layout, crate::chooser_layout::Layout::default());
         assert_eq!(config.keys.label(crate::keys::Action::FocusHistory), "g");
         assert_eq!(config.preview.fps, 30);
         for invalid in [
-            "[history]\nheight_percent = 0",
+            "[history]\nheight_percent = 50",
+            "[preview]\nwidth_percent = 40",
             "[history]\nmax_entries = 0",
             "[history]\nevents = ['typo']",
             "[preview]\nfps = 0",
