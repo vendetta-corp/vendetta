@@ -5,7 +5,7 @@ import { blocks } from "./markdown";
 import { type Message, currentTool, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, inFlight, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken, toolText } from "./models";
 import { questionCard } from "./question";
 import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
-import { parseRuns, parseStatus } from "./schedules";
+import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
 import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, deletionTargets, launchedChat, launchesSeeing, pairing, parseDeletionPlan, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention, typingMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
@@ -455,6 +455,48 @@ describe("tasks and schedules", () => {
     expect(runs.map((r) => r.status)).toEqual(["failed", "succeeded"]);
     expect(runs[0].manual).toBe(true);
     expect(runs[0].topic).toBe("t9");
+  });
+});
+
+describe("reusing and on-demand schedules", () => {
+  const listed = parseStatus({
+    schedules: [
+      // As the scheduler lists them: `reuse` only when true, the remembered agent on the record, no time for on demand.
+      {
+        schedule: { id: "standup", reuse: true, provider: "claude", session_id: null, cron: "0 9 * * 1-5", cwd: "/p", tmux_session: "p", prompt: "go", enabled: true },
+        conversation: { provider: "claude", session_id: "s-1", conversation_key: "k-1", since_ms: 5000 },
+      },
+      { schedule: { id: "deploy", provider: "omp", session_id: null, cwd: "/p", tmux_session: "p", prompt: "check", enabled: true } },
+      { schedule: { id: "exact", provider: "omp", session_id: "omp-1", cron: "0 3 * * *", cwd: "/p", tmux_session: "p", prompt: "x", enabled: true } },
+    ],
+  }).schedules;
+  const [deploy, exact, standup] = listed;
+
+  it("reads each target, the remembered agent, and a schedule with no time of its own", () => {
+    expect(listed.map(target)).toEqual(["new", "resume", "reuse"]);
+    expect(standup.conversation).toEqual({ provider: "claude", sessionId: "s-1", conversationKey: "k-1", sessionFile: undefined, since: new Date(5000) });
+    expect(deploy.conversation).toBeUndefined();
+    expect([deploy.onDemand, exact.onDemand, standup.onDemand]).toEqual([true, false, false]);
+  });
+
+  it("sends exactly one timing and one target", () => {
+    expect(scheduleConfig(standup)).toEqual({ id: "standup", cwd: "/p", tmux_session: "p", prompt: "go", cron: "0 9 * * 1-5", reuse: true, provider: "claude" });
+    expect(scheduleConfig(deploy)).toEqual({ id: "deploy", cwd: "/p", tmux_session: "p", prompt: "check", on_demand: true, new: true, provider: "omp" });
+    expect(scheduleConfig(exact)).toMatchObject({ cron: "0 3 * * *", provider: "omp", session_id: "omp-1" });
+    expect(scheduleConfig(exact)).not.toHaveProperty("on_demand");
+  });
+
+  it("names the webhook a run came from and the agent a reuse run replaced", () => {
+    const runs = parseRuns({
+      history: [
+        { id: "standup", status: "submitted", started_ms: 1, occurrence: "webhook:deploy:run-7" },
+        { id: "standup", status: "submitted", started_ms: 2, occurrence: "minute:9", receipt: { replaced: { session_id: "s-0", reason: "deleted" } } },
+      ],
+    });
+    expect(runs.map((r) => [r.webhook, r.manual, r.replaced])).toEqual([
+      [undefined, false, { sessionId: "s-0", reason: "deleted" }],
+      ["deploy", false, undefined],
+    ]);
   });
 });
 

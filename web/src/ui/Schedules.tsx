@@ -2,7 +2,7 @@
 // the owner checks the agent and acknowledges; nothing is retried.
 import { AlertTriangle, ArrowRight, CircleHelp, Clock, FastForward, Folder, OctagonX, Pencil, Play, Plus, RotateCw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { NEW_PROVIDERS, RESUME_PROVIDERS, type RunStatus, type Schedule, type ScheduleRun, type TimingPreview, once, parseRuns, runLabel, scheduleConfig } from "../kit/schedules";
+import { NEW_PROVIDERS, RESUME_PROVIDERS, REUSE_PROVIDERS, type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, once, parseRuns, runLabel, scheduleConfig, target } from "../kit/schedules";
 import { formatMoment, localZone, stamp } from "../kit/time";
 import { routePath, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, cx } from "./common";
@@ -11,7 +11,11 @@ function when(date: Date): string {
   return formatMoment(date);
 }
 
+/** What each target reads as, in the editor and the schedule's details. */
+const TARGETS: Record<ScheduleTarget, string> = { new: "New each time", reuse: "Same agent each time", resume: "Resumes one conversation" };
+
 function timing(schedule: Schedule): string {
+  if (schedule.onDemand) return "On demand";
   if (schedule.cron) return `${schedule.description ?? `Cron ${schedule.cron}`} (${schedule.timezone || "UTC"})`;
   const at = once(schedule);
   return at ? `Once, ${when(at)}` : schedule.at ?? "";
@@ -84,8 +88,14 @@ function RunRow({ run }: { run: ScheduleRun }) {
       </span>
       <span className="run__meta muted small">
         {run.manual && <span>Run by hand</span>}
+        {run.webhook && <span>Webhook {run.webhook}</span>}
         {run.tmuxSession && <span>{run.tmuxSession}</span>}
       </span>
+      {run.replaced && (
+        <span className="run__meta muted small">
+          Started a new agent: the last one {run.replaced.reason === "deleted" ? "was deleted" : run.replaced.reason === "missing" ? "was gone from its provider" : `was replaced (${run.replaced.reason})`}
+        </span>
+      )}
       {run.error && <span className="run__error">{run.error}</span>}
     </>
   );
@@ -96,6 +106,30 @@ function RunRow({ run }: { run: ScheduleRun }) {
     </a>
   ) : (
     <div className="run">{body}</div>
+  );
+}
+
+/** A reusing schedule's agent: its chat, when history gives it one, else its session. */
+function RememberedAgent({ conversation }: { conversation?: ScheduleConversation }) {
+  const key = conversation?.conversationKey;
+  const topic = useApp((s) => (key ? s.history?.find((e) => e.conversationKey === key)?.topic : undefined));
+  const title = useApp((s) => (topic && s.state.topics[topic] ? s.state.topics[topic].title : undefined));
+  const known = useApp((s) => !!s.history);
+  useEffect(() => {
+    if (key && !known && !store.historyLoading) void store.refreshHistory();
+  }, [key, known]);
+  if (!conversation) return <dd className="muted">The first run starts it</dd>;
+  return (
+    <dd>
+      {topic && title ? (
+        <a href={`#/topic/${encodeURIComponent(topic)}`} title="Open its chat">
+          {title}
+        </a>
+      ) : (
+        <span className="mono">{conversation.sessionId}</span>
+      )}
+      <span className="muted small"> since {when(conversation.since)}</span>
+    </dd>
   );
 }
 
@@ -206,8 +240,14 @@ function Detail({ id, project }: { id: string; project?: string }) {
         <dl className="facts">
           <div>
             <dt>Conversation</dt>
-            <dd>{schedule.isNew ? "New each time" : "Resumes one conversation"}</dd>
+            <dd>{TARGETS[target(schedule)]}</dd>
           </div>
+          {schedule.reuse && (
+            <div>
+              <dt>Current agent</dt>
+              <RememberedAgent conversation={schedule.conversation} />
+            </div>
+          )}
           <div>
             <dt>Provider</dt>
             <dd>{schedule.provider ?? "Default"}</dd>
@@ -307,7 +347,9 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     return { ...base, repeat: "custom" as Repeat, cron: text };
   })();
   const [id, setId] = useState(original?.id ?? "");
-  const [isOnce, setOnce] = useState(!!original?.at && !original.cron);
+  const [when_, setWhen] = useState<"repeat" | "once" | "demand">(original?.onDemand ? "demand" : original?.at && !original.cron ? "once" : "repeat");
+  const isOnce = when_ === "once";
+  const onDemand = when_ === "demand";
   const [repeat, setRepeat] = useState<Repeat>(initial.repeat);
   const [time, setTime] = useState(initial.time);
   const [weekday, setWeekday] = useState(initial.weekday);
@@ -318,7 +360,8 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     const local = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
     return local.toISOString().slice(0, 16);
   });
-  const [isNew, setNew] = useState(original?.isNew ?? true);
+  const [mode, setMode] = useState<ScheduleTarget>(original ? target(original) : "new");
+  const isNew = mode !== "resume";
   const [provider, setProvider] = useState(original?.provider ?? "");
   const [sessionId, setSessionId] = useState(original?.sessionId ?? "");
   const [cwd, setCwd] = useState(original?.cwd ?? "");
@@ -337,11 +380,13 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     ...(original ?? { id: id.trim(), isNew: true, cwd: "", tmuxSession: "", prompt: "", enabled: true, recoveryNeeded: false, consumed: false }),
     enabled: true,
     recoveryNeeded: false,
-    cron: isOnce ? undefined : built,
-    timezone: isOnce ? undefined : timezone.trim() || undefined,
+    cron: isOnce || onDemand ? undefined : built,
+    timezone: isOnce || onDemand ? undefined : timezone.trim() || undefined,
     // Keep an unchanged one-time value exactly, so a metadata edit does not rearm it.
     at: isOnce ? (original?.at && original && Math.abs((once(original)?.getTime() ?? 0) - new Date(at).getTime()) < 60_000 ? original.at : stamp(new Date(at))) : undefined,
-    isNew,
+    onDemand,
+    isNew: mode === "new",
+    reuse: mode === "reuse",
     provider: provider || undefined,
     sessionId: isNew ? undefined : sessionId.trim(),
     sessionFile: isNew ? undefined : original?.sessionFile,
@@ -349,10 +394,11 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     tmuxSession: tmuxSession.trim(),
     prompt,
   };
-  const { preview, checking } = useTimingPreview(isOnce ? undefined : built, timezone.trim() || undefined);
+  // On demand has no time to check: the scheduler's preview refuses it.
+  const { preview, checking } = useTimingPreview(isOnce || onDemand ? undefined : built, timezone.trim() || undefined);
   // The server takes a new or changed one-time run only in the future.
   const passed = isOnce && draft.at !== original?.at && new Date(at).getTime() <= Date.now();
-  const timingProblem = isOnce ? (passed ? `${when(new Date(at))} has passed` : undefined) : preview && "problem" in preview ? preview.problem : undefined;
+  const timingProblem = onDemand ? undefined : isOnce ? (passed ? `${when(new Date(at))} has passed` : undefined) : preview && "problem" in preview ? preview.problem : undefined;
   const problem =
     (!original && !id.trim() && "id") ||
     timingProblem ||
@@ -361,7 +407,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     (!isNew && (!provider || !sessionId.trim()) && "session") ||
     (original && JSON.stringify(scheduleConfig(draft)) === JSON.stringify(scheduleConfig(original)) && "unchanged") ||
     undefined;
-  const next = !isOnce && preview && "next" in preview ? preview.next : undefined;
+  const next = !isOnce && !onDemand && preview && "next" in preview ? preview.next : undefined;
   const save = async () => {
     if (problem || saving) return;
     setSaving(true);
@@ -369,7 +415,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     setSaving(false);
     if (outcome.kind === "done") onClose();
   };
-  const providers = isNew ? NEW_PROVIDERS : RESUME_PROVIDERS;
+  const providers = mode === "new" ? NEW_PROVIDERS : mode === "reuse" ? REUSE_PROVIDERS : RESUME_PROVIDERS;
   return (
     <Dialog
       title={original ? "Edit schedule" : "New schedule"}
@@ -406,14 +452,15 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
             <legend className="field__label">When</legend>
             <Segmented
               label="Runs"
-              value={isOnce ? "once" : "repeat"}
-              onChange={(v) => setOnce(v === "once")}
+              value={when_}
+              onChange={setWhen}
               options={[
                 { value: "repeat", label: "Repeatedly" },
                 { value: "once", label: "Once" },
+                { value: "demand", label: "On demand", title: "No time of its own: Run now or a webhook runs it" },
               ]}
             />
-            {isOnce ? (
+            {onDemand ? null : isOnce ? (
               <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} aria-label="At" />
             ) : (
               <>
@@ -452,7 +499,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
                   <Spinner size={12} label="Checking the timing" /> Checking the timing
                 </span>
               ) : (
-                (timingProblem ?? (isOnce ? "Runs once. If the scheduler is stopped then, it runs once when it starts." : next ? `Next run: ${when(next)}. Missed runs while the scheduler is stopped are skipped.` : ""))
+                (timingProblem ?? (onDemand ? "Runs only when you press Run now, or a webhook calls it." : isOnce ? "Runs once. If the scheduler is stopped then, it runs once when it starts." : next ? `Next run: ${when(next)}. Missed runs while the scheduler is stopped are skipped.` : ""))
               )}
             </span>
           </fieldset>
@@ -462,13 +509,15 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
             <legend className="field__label">Agent</legend>
             <Segmented
               label="Conversation"
-              value={isNew ? "new" : "resume"}
+              value={mode}
               onChange={(v) => {
-                setNew(v === "new");
+                setMode(v);
                 if (v === "new" && !NEW_PROVIDERS.includes(provider)) setProvider("");
+                if (v === "reuse" && !REUSE_PROVIDERS.includes(provider)) setProvider("");
               }}
               options={[
                 { value: "new", label: "New each time" },
+                { value: "reuse", label: "Same agent each time", title: "The first run starts an agent; later runs prompt that same one, resuming it if it exited" },
                 { value: "resume", label: "Resume one" },
               ]}
             />
@@ -499,7 +548,11 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
               spellCheck={false}
             />
             <span className="field__help">
-              {pinned ? "The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation." : "New and resumed agents open in the project’s Agents window. Approvals still need you at the terminal."}
+              {pinned
+                ? "The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation."
+                : mode === "reuse"
+                  ? `The first run starts an agent in the project’s Agents window; later runs prompt that same one, resuming it if it exited. ${original?.reuse && original.conversation ? "Changing the provider or folder starts a new one." : ""}`.trim()
+                  : "New and resumed agents open in the project’s Agents window. Approvals still need you at the terminal."}
             </span>
           </fieldset>
           <label className="field">
