@@ -86,14 +86,20 @@ final class AppModel {
     private(set) var server: URL?
     private(set) var hasCredentials = false
     /// The phone's navigation stack.
-    var path: [Route] = []
+    var path: [Route] = [] {
+        didSet { countOpen(path.last, over: oldValue.last) }
+    }
     /// The detail shown beside the list on wide screens.
-    var selection: Route?
+    var selection: Route? {
+        didSet { countOpen(selection, over: oldValue) }
+    }
     /// The list and detail sit side by side; the root view keeps this in step with the size class.
     var wide = false {
         didSet {
             guard wide != oldValue else { return }
             // Carry the open screen across the layout change.
+            relayout = true
+            defer { relayout = false }
             if wide {
                 selection = path.last
                 path = []
@@ -101,6 +107,15 @@ final class AppModel {
                 path = selection.map { [$0] } ?? []
             }
         }
+    }
+    /// How many times a chat was opened, so a launch knows whether the
+    /// owner went to another chat since it started.
+    @ObservationIgnored private(set) var chatsOpened = 0
+    @ObservationIgnored private var relayout = false
+
+    private func countOpen(_ route: Route?, over old: Route?) {
+        guard !relayout, case .topic = route, route != old else { return }
+        chatsOpened += 1
     }
     /// What the owner is looking at, in the active layout.
     var current: Route? { wide ? selection : path.last }
@@ -149,8 +164,10 @@ final class AppModel {
     private(set) var resumingTopics: Set<String> = []
     /// History entries being planned for deletion or deleted, by history ID.
     private(set) var deletingHistory: Set<String> = []
+    /// Agents started from this device, until their chats appear.
+    private(set) var launches = Launches()
     /// Agents started from this device whose chats have yet to appear.
-    private(set) var pendingAgents: [PendingAgent] = []
+    var pendingAgents: [PendingAgent] { launches.waiting }
     /// Chats being renamed, until the server answers.
     private(set) var renaming: Set<String> = []
     /// Chats whose agent is being stopped, until the server answers.
@@ -208,13 +225,7 @@ final class AppModel {
         var isWarning = false
     }
 
-    struct PendingAgent: Identifiable {
-        let id = UUID()
-        var project: String
-        var provider: String?
-        var since: Date
-        var manager = false
-    }
+    typealias PendingAgent = Launches.Launch
 
     init(
         factory: SocketFactory, keychain: CredentialStore, persistence: StatePersistence, blobs: BlobCache
@@ -366,6 +377,7 @@ final class AppModel {
         let effects = next.apply(frame)
         if next != before { state = next }
         applySuppression(events)
+        if !launches.isEmpty && (state.topics != before.topics || state.groups != before.groups) { arriveLaunches() }
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string, let uploads = localUploads[client]
@@ -1142,13 +1154,15 @@ final class AppModel {
             if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
             if !task.isEmpty { args["task"] = .string(task) }
         }
-        let pending = PendingAgent(project: project.name, provider: provider, since: Date(), manager: manager)
-        if manager { pendingAgents.append(pending) }
+        // Its chat opens once it appears; a manager shows as starting at once.
+        let pending = launches.start(
+            project: project.name, provider: provider, manager: manager, chats: state.topics.keys, opens: chatsOpened,
+            shown: manager)
         // Its chat appears once the agent names its conversation, if ever.
         func expire(after seconds: UInt64) {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
-                self?.pendingAgents.removeAll { $0.id == pending.id }
+                self?.launches.remove(pending)
             }
         }
         switch await request("agents", "create", .object(args), timeout: manager ? 210 : 90) {
@@ -1160,16 +1174,17 @@ final class AppModel {
             } else {
                 toast = Toast(text: manager ? "Started a manager in \(project.name)" : "Starting an agent in \(project.name)")
             }
-            if !manager { pendingAgents.append(pending) }
+            launches.show(pending)
             expire(after: 120)
             return true
         case .failed(let message):
             Haptics.error()
-            pendingAgents.removeAll { $0.id == pending.id }
+            launches.remove(pending)
             toast = Toast(text: message, isError: true)
         case .uncertain(let message):
             Haptics.error()
-            if manager { expire(after: 120) }
+            // Its chat still opens if it started after all.
+            expire(after: 120)
             toast = Toast(text: "\(message) It may have started; check the project before trying again.", isError: true)
         }
         return false
@@ -1426,23 +1441,20 @@ final class AppModel {
         entry.exited && resumingConversations.contains(entry.conversationKey) ? .starting : entry.state
     }
 
-    /// New agents still without a chat, by project: one counts as arrived
-    /// when a chat in its project appears after it started, a manager's
-    /// chat as a new manager's first.
+    /// New agents still without a chat in a project.
     func startingAgents(in project: String) -> [PendingAgent] {
-        let arrived = state.topics.values.filter { topic in
-            topic.group.flatMap { state.groups[$0]?.name } == project
-        }.map { (created: Date(timeIntervalSince1970: TimeInterval($0.createdMs) / 1000), manager: $0.manager) }
-        var pending = pendingAgents.filter { $0.project == project }
-        for chat in arrived.sorted(by: { $0.created < $1.created }) {
-            let after = { (agent: PendingAgent) in agent.since.addingTimeInterval(-5) <= chat.created }
-            if let index = pending.firstIndex(where: { after($0) && $0.manager == chat.manager })
-                ?? pending.firstIndex(where: after)
-            {
-                pending.remove(at: index)
-            }
-        }
-        return pending
+        launches.starting(in: project)
+    }
+
+    /// Gives new chats to the agents this device started, and opens the
+    /// first, unless the owner opened another chat since starting it.
+    private func arriveLaunches() {
+        var next = launches
+        let open = next.arrive(state.launchChats, opens: chatsOpened)
+        if next != launches { launches = next }
+        guard let open else { return }
+        // Over a project's screen, so going back returns to it.
+        if case .topic = current { show(.topic(open)) } else { push(.topic(open)) }
     }
 
     // MARK: Pages

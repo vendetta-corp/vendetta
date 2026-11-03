@@ -80,16 +80,118 @@ final class AppModelTests: XCTestCase {
     }
 
     func testPressingAChoiceSendsThatExactButton() async throws {
+        defer { MockSocket.asked = MockSocket.Asked() }
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
         let message = try XCTUnwrap(model.state.messages["t-question"]?.first { $0.format == .question })
         let card = try XCTUnwrap(QuestionCard(message: message))
         model.press(card.options[0].button, on: message)
-        let answered = await wait { model.state.find("t-question", id: message.id)?.text == "Question answered" }
-        XCTAssertTrue(answered)
-        XCTAssertEqual(model.toast?.text, "Answer sent")
+        // The router took SQLite: the second question's page follows.
+        let next = await wait { self.menus(model).count == 2 }
+        XCTAssertTrue(next)
+        XCTAssertEqual(model.toast?.text, "Question updated.")
+        XCTAssertEqual(menus(model).last.flatMap(QuestionCard.init(message:))?.step, 2)
+    }
+
+    /// The question's menus in Refactor's chat, oldest first.
+    func menus(_ model: AppModel) -> [Message] {
+        (model.state.messages["t-question"] ?? []).filter { $0.format == .question }
+    }
+
+    func testAnAnsweredQuestionIsResolvedMenusAndAnAnswerCard() async throws {
+        defer { MockSocket.asked = MockSocket.Asked() }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        func current() throws -> (Message, QuestionCard) {
+            let menu = try XCTUnwrap(menus(model).last)
+            return (menu, try XCTUnwrap(QuestionCard(message: menu)))
+        }
+        func press(_ text: String) throws {
+            let (menu, card) = try current()
+            model.press(try XCTUnwrap(card.actions.first { $0.text == text }), on: menu)
+        }
+        // A custom answer to the first question, typed in reply to the router's prompt.
+        try press("Other / custom")
+        let prompted = await wait { model.state.messages["t-question"]?.last?.replyPrompt == true }
+        XCTAssertTrue(prompted)
+        let prompt = try XCTUnwrap(model.state.messages["t-question"]?.last)
+        model.send(text: "Redis", topic: "t-question", replyTo: prompt.id)
+        _ = await wait { (try? current().1.step) == 2 }
+        // Two metrics on the second, then Done and Submit on the review.
+        let (second, metrics) = try current()
+        model.press(metrics.options[0].button, on: second)
+        model.press(metrics.options[2].button, on: second)
+        _ = await wait { MockSocket.asked.metrics.count == 2 }
+        try press("Done")
+        _ = await wait { (try? current().1.review) == true }
+        try press("Submit")
+        let receipt = await wait { model.state.messages["t-question"]?.last?.answered != nil }
+        XCTAssertTrue(receipt)
+        // Every menu stays, resolved, and folds into one thread before the answer.
+        let messages = model.state.messages["t-question"] ?? []
+        XCTAssertTrue(menus(model).allSatisfy { $0.isResolvedQuestion && $0.question?.resolved == true && $0.buttons.isEmpty })
+        let (shown, threads) = QuestionThread.fold(messages)
+        let thread = try XCTUnwrap(threads[try XCTUnwrap(messages.last).id])
+        XCTAssertEqual(thread.menus.map(\.id), menus(model).map(\.id))
+        XCTAssertEqual(thread.menus.count, 3, "both pages and the review")
+        XCTAssertEqual(thread.receipt?.id, messages.last?.id)
+        XCTAssertEqual(thread.replies.map(\.id), [prompt.id, try XCTUnwrap(messages.first { $0.text == "Redis" }).id])
+        XCTAssertEqual(thread.ending, .answered)
+        XCTAssertEqual(thread.titles, ["Backend", "Metrics"])
+        XCTAssertFalse(shown.contains { $0.text == "Redis" })
+        let answer = try XCTUnwrap(messages.last?.answered)
+        XCTAssertEqual(AnsweredQuestion.list(answer).map(\.custom), ["Redis", nil])
+        XCTAssertEqual(AnsweredQuestion.list(answer).map(\.choices), [[], ["Hit rate", "Size on disk"]])
         XCTAssertEqual(model.state.topics["t-question"]?.state, .running)
+    }
+
+    func testACancelledQuestionSaysSo() async throws {
+        defer { MockSocket.asked = MockSocket.Asked() }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let menu = try XCTUnwrap(menus(model).last)
+        let card = try XCTUnwrap(QuestionCard(message: menu))
+        model.press(try XCTUnwrap(card.actions.first { $0.text == "Cancel" }), on: menu)
+        let cancelled = await wait { model.state.messages["t-question"]?.last?.answered?.cancelled == true }
+        XCTAssertTrue(cancelled)
+        XCTAssertNil(QuestionCard(message: try XCTUnwrap(model.state.find("t-question", id: menu.id))))
+        let receipt = try XCTUnwrap(model.state.messages["t-question"]?.last)
+        XCTAssertEqual(QuestionThread.fold(model.state.messages["t-question"] ?? []).threads[receipt.id]?.ending, .cancelled)
+    }
+
+    func testAStartedAgentsChatOpensOnceItAppears() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
+        model.path = [.project("shop")]
+        let started = await model.startAgent(in: project, provider: nil)
+        XCTAssertTrue(started)
+        // Over the project it was started from, so going back returns there.
+        let opened = await wait {
+            if case .topic(let id?) = model.path.last { return id.hasPrefix("t-new-") }
+            return false
+        }
+        XCTAssertTrue(opened)
+        XCTAssertEqual(model.path.first, .project("shop"))
+        XCTAssertTrue(model.startingAgents(in: "shop").isEmpty)
+        // A chat opened meanwhile: the next new one only joins the list.
+        let next = Task { await model.startAgent(in: project, provider: "codex") }
+        _ = await wait { model.launches.all.count == 2 }
+        model.path = [.topic("t-master")]
+        _ = await next.value
+        let arrived = await wait { model.state.topics.keys.filter { $0.hasPrefix("t-new-") }.count == 2 }
+        XCTAssertTrue(arrived)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(model.path, [.topic("t-master")])
+        XCTAssertTrue(model.startingAgents(in: "shop").isEmpty)
     }
 
     func testPairingStoresTheIssuedToken() async throws {

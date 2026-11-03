@@ -14,6 +14,8 @@ struct MessageRow: View, Equatable {
     var reply: (Message) -> Void
     var open: (Message) -> Void
     var toggle: (() -> Void)? = nil
+    /// A resolved question menu's thread: the pages of its question, shown as one.
+    var thread: QuestionThread? = nil
 
     var owner: Bool { message.from == .owner }
 
@@ -22,11 +24,15 @@ struct MessageRow: View, Equatable {
     nonisolated static func == (lhs: MessageRow, rhs: MessageRow) -> Bool {
         lhs.message == rhs.message && lhs.target == rhs.target && lhs.latest == rhs.latest
             && lhs.running == rhs.running && lhs.lastInRun == rhs.lastInRun
-            && (lhs.toggle == nil) == (rhs.toggle == nil)
+            && (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.thread == rhs.thread
     }
 
     /// Question menus render as their own card, without a text bubble.
     private var cardOnly: Bool { message.format == .question && QuestionCard(message: message) != nil }
+
+    /// Shown as a card whose text says the same: an answer receipt, or a
+    /// question that takes no more answers.
+    private var answerCard: Bool { message.answered != nil || message.isResolvedQuestion }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
@@ -44,6 +50,10 @@ struct MessageRow: View, Equatable {
                     TimerCard(message: message, timer: timer)
                 } else if message.alert != nil && !owner {
                     AlertBubble(message: message)
+                } else if let answered = message.answered {
+                    AnsweredCard(answered: answered, thread: thread)
+                } else if message.isResolvedQuestion {
+                    ResolvedQuestionView(thread: thread ?? QuestionThread(menus: [message], ending: .resolved))
                 } else if !cardOnly {
                     bubble
                 }
@@ -98,7 +108,9 @@ struct MessageRow: View, Equatable {
                 }
             }
             if !message.text.isEmpty {
-                Button { open(message) } label: { Label("Open in Reader", systemImage: "doc.text.magnifyingglass") }
+                if !answerCard {
+                    Button { open(message) } label: { Label("Open in Reader", systemImage: "doc.text.magnifyingglass") }
+                }
                 Button { UIPasteboard.general.string = message.text } label: { Label("Copy", systemImage: "doc.on.doc") }
                 // Holding a link opens this menu, so its links can be copied here.
                 let links = message.webLinks

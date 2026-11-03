@@ -67,7 +67,8 @@ struct ChatView: View {
         // A finished turn's empty status says nothing; a running one shows it is working.
         // A turn's working state and plan live in a bar above the composer, not in the list.
         let status = running ? expanded.last(where: \.isStatus) : nil
-        let messages = Message.groupingImages(expanded.filter { !$0.isStatus })
+        // A question's resolved pages show as one card.
+        let (messages, threads) = QuestionThread.fold(Message.groupingImages(expanded.filter { !$0.isStatus }))
         let found = matches(in: messages)
         // Searching shows every message, so each match can be scrolled to.
         let rows = foldResponses && finding == nil
@@ -118,7 +119,7 @@ struct ChatView: View {
                             let last = index == rows.count - 1 || !Self.sameRun(row, rows[index + 1])
                             messageRow(
                                 message, first: first, last: last, latest: message.id == messages.last?.id,
-                                byId: byId, found: found, proxy: proxy)
+                                byId: byId, found: found, proxy: proxy, thread: threads[message.id])
                         case .responses(let run):
                             let active = index == working
                             if unfolded.contains(row.id) {
@@ -396,13 +397,13 @@ struct ChatView: View {
 
     func messageRow(
         _ message: Message, first: Bool, last: Bool, latest: Bool, byId: [String: Message], found: [String],
-        proxy: ScrollViewProxy
+        proxy: ScrollViewProxy, thread: QuestionThread? = nil
     ) -> some View {
         MessageRow(
             message: message, target: message.replyTo.flatMap { byId[$0] },
             latest: latest, running: info?.state == .running,
             lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
-            toggle: { toggleCollapsed(message.id, proxy) }
+            toggle: { toggleCollapsed(message.id, proxy) }, thread: thread
         )
         .equatable()
         .padding(.top, first ? 8 : 0)

@@ -80,9 +80,14 @@ public enum PageReply: Equatable, Sendable {
     case reply(Message)
 
     /// From the agent's messages after the sent one, oldest first; alerts and
-    /// timers are their own thing.
+    /// timers are their own thing, and a question that takes no more answers
+    /// is over.
     public init(_ replies: [Message]) {
-        guard let last = replies.last(where: { $0.alert == nil && $0.timer == nil && !$0.isBlank }) else {
+        guard
+            let last = replies.last(where: {
+                $0.alert == nil && $0.timer == nil && !$0.isBlank && !$0.isResolvedQuestion
+            })
+        else {
             self = .waiting
             return
         }

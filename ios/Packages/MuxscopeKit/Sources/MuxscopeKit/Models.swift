@@ -394,6 +394,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var plan: WirePlan?
     /// A question menu as a card.
     public var question: WireQuestion?
+    /// On the receipt of an answer the agent took: each question with what
+    /// was picked or typed, or that it was cancelled. Its text says the same.
+    public var answered: WireAnswered?
     /// Web links in the text.
     public var links: [String]?
     /// Content keys: a history message sharing one with a live message is the same message.
@@ -584,6 +587,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         thinking = wire.thinking?.map(Int.init)
         plan = wire.plan
         question = wire.question
+        answered = wire.answered
         links = wire.links
         same = wire.same
         alert = wire.alert.map(AlertSound.init)

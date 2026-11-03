@@ -252,6 +252,13 @@ struct PageSendPanel: View {
     @ViewBuilder
     private func answer(_ reply: PageReply, sent: Message?, running: Bool, tool: (call: ToolCall, others: Int)?) -> some View {
         switch reply {
+        case .reply(let message) where message.answered != nil:
+            if let answered = message.answered {
+                ScrollView { AnsweredCard(answered: answered) }
+                    .frame(maxHeight: 160)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.trailing, 32)
+            }
         case .reply(let message):
             ScrollView {
                 MarkdownView(text: message.text)
