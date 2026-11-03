@@ -4,6 +4,8 @@ import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 
 const MAX_HELD = 16;
+// Characters the band above the prompt shows of each held prompt.
+const SHOWN_HELD = 500;
 // Permission asks awaiting their dialog or their call's end.
 const MAX_ASKS = 64;
 // Subagents' calls in flight, of which the snapshot shows the newest few.
@@ -64,6 +66,16 @@ export function shownUsage(usage) {
       resets_at: typeof limit.resetsAt === 'string' && limit.resetsAt.length <= 64 ? limit.resetsAt : null }));
   const usd = usage?.cost?.usd;
   return { limits, cost_usd: Number.isFinite(usd) && usd >= 0 ? usd : null };
+}
+
+/** What the band above the prompt shows of the held prompts, from the moment
+ * Muxscope accepted each until it joins the turn or Claude's own queue: each
+ * one as a bounded paragraph, and what happens next; null with none. */
+export function heldBand(held) {
+  const prompts = (Array.isArray(held) ? held : [])
+    .filter(text => typeof text === 'string' && text.trim()).map(text => clip(text, SHOWN_HELD));
+  if (!prompts.length) return null;
+  return { prompts, hint: `Sent from Muxscope · Claude reads ${prompts.length === 1 ? 'it' : 'them'} after its current step` };
 }
 
 /** The native command list as the helper takes it: bounded, and only names a
@@ -591,7 +603,8 @@ export class NativeBridge {
   }
   // Claude runs a mod's prompt only once idle, but folds typed prompts into the
   // running turn at the next tool result. Held prompts live in native session
-  // state, so a mod reload keeps them; acceptance is that native write.
+  // state, so a mod reload keeps them; acceptance is that native write, and
+  // the band above the prompt shows them from then until they join.
   async hold(api, command, socket, flush = true) {
     this.pending = command;
     let status = 'rejected';

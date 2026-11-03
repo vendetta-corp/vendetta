@@ -78,8 +78,9 @@ Notes:
 - **Claude Code** gets a native Mod in `$CLAUDE_CONFIG_DIR/skills/muxscope`
   (default `~/.claude/skills/muxscope`). It keeps Claude's own UI, reports
   activity, submits prompts through Claude's prompt API, and bridges
-  `AskUserQuestion` menus. A prompt sent mid-turn joins the next tool result,
-  as a typed one does, or runs next if the turn ends first. Slash commands run
+  `AskUserQuestion` menus. A prompt sent mid-turn shows at once above Claude's
+  prompt, marked sent from Muxscope, until it joins the next tool result, as a
+  typed one does, or runs next if the turn ends first. Slash commands run
   through Claude's command API as if typed, after any running turn; a name
   Claude doesn't know is rejected. Claude titles a session only after a typed prompt, so
   a new session started by a Muxscope prompt is renamed with a short Haiku

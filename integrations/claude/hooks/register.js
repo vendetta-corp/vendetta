@@ -1,4 +1,4 @@
-import { NativeBridge, ComposerReadiness } from './bridge.js';
+import { NativeBridge, ComposerReadiness, heldBand } from './bridge.js';
 import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
@@ -31,6 +31,21 @@ function nativeApi($) {
       set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'titled' }, value, { ifVersion: version }),
     },
   };
+}
+
+// Held prompts show above the prompt, as Claude shows typed ones it queued,
+// over whatever the band holds beneath; a survey keeps the band. The read
+// subscribes the band, so each change of the held prompts redraws it.
+async function drawHeld($, e, api, beneath) {
+  if (e.props.hasSurvey) return beneath;
+  let band;
+  try { band = heldBand((await api.held.get()).value); } catch { return beneath; }
+  if (!band) return beneath;
+  const { Box, Text } = $.ui.resolve(e);
+  return h(Box, { flexDirection: 'column' },
+    ...band.prompts.map(text => h(Box, { flexDirection: 'row' }, h(Text, { dimColor: true }, '❯ '), h(Text, null, text))),
+    h(Box, { paddingLeft: 2 }, h(Text, { dimColor: true }, band.hint)),
+    ...(beneath ? [beneath] : []));
 }
 
 // The muxscope skill says what reaches the owner and how; this points every
@@ -247,16 +262,17 @@ export const register = on => {
     const generation = readiness.generation;
     const wasStarted = readiness.started;
     const result = await next(e);
-    if (!wasStarted || !readiness.eligible(e.props, generation)) return result;
-    await bind(api);
-    // Never let a stale nonworking frame downgrade a running/failed turn.
-    if (readiness.eligible(e.props, generation) && turn === null &&
-        bridge.tools.size === 0 && !bridge.pending && !bridge.suspended &&
-        bridge.state === 'unknown') {
-      bridge.state = 'idle';
-      void bridge.publish(api);
+    if (wasStarted && readiness.eligible(e.props, generation)) {
+      await bind(api);
+      // Never let a stale nonworking frame downgrade a running/failed turn.
+      if (readiness.eligible(e.props, generation) && turn === null &&
+          bridge.tools.size === 0 && !bridge.pending && !bridge.suspended &&
+          bridge.state === 'unknown') {
+        bridge.state = 'idle';
+        void bridge.publish(api);
+      }
     }
-    return result;
+    return drawHeld($, e, api, result);
   });
   on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => {
     const api = nativeApi($);

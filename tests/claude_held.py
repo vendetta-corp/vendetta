@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""A prompt Muxscope sends a Claude Code session shows in its terminal at once.
+
+Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
+the Mod installed, and a synthetic loopback model. Idle, the prompt runs at
+once. Mid-turn, while the model writes a long answer and while a tool runs, it
+shows above Claude's prompt, marked sent from Muxscope, within a second of its
+receipt; it joins the tool result, or runs once the turn ends, exactly once,
+and leaves the band. Nothing touches the terminal.
+"""
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+KEY = 'sk-ant-api03-' + 'x' * 80
+IDLE = 'SYNTHETIC IDLE PROMPT for the owned fixture'
+SLOW = 'SYNTHETIC SLOW PROMPT for a long answer'
+STREAMING = 'SYNTHETIC PROMPT SENT WHILE STREAMING'
+TOOL = 'SYNTHETIC TOOL PROMPT for a slow command'
+DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
+SLEEP = 'python3 -c "import time; time.sleep(8)"'
+TOOL_ID = 'toolu_owned_sleep'
+# The Mod's band above the prompt.
+SENT = 'Sent from Muxscope'
+MARKERS = (IDLE, SLOW, STREAMING, TOOL, DURING, TOOL_ID)
+# The markers each model request carried, with their counts, in order.
+requests = []
+lock = threading.Lock()
+
+
+def read(marker):
+    """The synthetic model's answer to the newest prompt, which never repeats it."""
+    return f'SYNTHETIC READ #{MARKERS.index(marker)}'
+
+
+def event(name, data):
+    return f'event: {name}\ndata: {json.dumps(data)}\n\n'.encode()
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, kind, body):
+        self.send_response(200)
+        self.send_header('content-type', kind)
+        self.send_header('content-length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.reply('application/json', b'{"data":[]}')
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers['content-length']))
+        if 'count_tokens' in self.path:
+            return self.reply('application/json', b'{"input_tokens":1}')
+        text = body.decode()
+        request = json.loads(text)
+        tool = None
+        delay = 0
+        if 'Write a title' in text or 'Write the title' in text:
+            answer = 'Synthetic held fixture'
+        else:
+            places = {marker: text.rfind(marker) for marker in MARKERS}
+            newest = max(places, key=places.get)
+            with lock:
+                requests.append({marker: text.count(marker) for marker in MARKERS if places[marker] >= 0})
+            if places[newest] < 0:
+                answer = 'ok'
+            elif newest == SLOW:
+                answer = 'SYNTHETIC LONG ANSWER ' + 'word ' * 40
+                delay = 8
+            elif newest == TOOL:
+                tool = (TOOL_ID, 'Bash', {'command': SLEEP, 'description': 'Owned fixture wait'})
+            else:
+                answer = read(newest)
+        message = {'id': 'msg_owned', 'type': 'message', 'role': 'assistant',
+                   'model': 'claude-sonnet-4-5', 'stop_sequence': None,
+                   'usage': {'input_tokens': 1, 'output_tokens': 1}}
+        if not request.get('stream'):
+            return self.reply('application/json', json.dumps({
+                **message, 'content': [{'type': 'text', 'text': answer}], 'stop_reason': 'end_turn'}).encode())
+        # Streamed as written, so a long answer takes its time.
+        self.send_response(200)
+        self.send_header('content-type', 'text/event-stream')
+        self.send_header('connection', 'close')
+        self.end_headers()
+        self.close_connection = True
+        out = self.wfile
+        out.write(event('message_start', {'type': 'message_start', 'message': {
+            **message, 'content': [], 'stop_reason': None}}))
+        if tool:
+            out.write(event('content_block_start', {'type': 'content_block_start', 'index': 0, 'content_block': {
+                'type': 'tool_use', 'id': tool[0], 'name': tool[1], 'input': {}}}))
+            out.write(event('content_block_delta', {'type': 'content_block_delta', 'index': 0, 'delta': {
+                'type': 'input_json_delta', 'partial_json': json.dumps(tool[2])}}))
+            stop = 'tool_use'
+        else:
+            out.write(event('content_block_start', {'type': 'content_block_start', 'index': 0,
+                                                    'content_block': {'type': 'text', 'text': ''}}))
+            words = answer.split(' ')
+            for word in words:
+                out.write(event('content_block_delta', {'type': 'content_block_delta', 'index': 0,
+                                                        'delta': {'type': 'text_delta', 'text': word + ' '}}))
+                out.flush()
+                time.sleep(delay / len(words))
+            stop = 'end_turn'
+        out.write(event('content_block_stop', {'type': 'content_block_stop', 'index': 0}))
+        out.write(event('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None},
+                                          'usage': {'output_tokens': 1}}))
+        out.write(event('message_stop', {'type': 'message_stop'}))
+        out.flush()
+
+
+def wait(predicate, message, timeout=30, step=.05):
+    """Waits for predicate; message is a callable, so it shows the state at the timeout."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(step)
+    raise AssertionError(message())
+
+
+def main():
+    if not shutil.which('claude'):
+        print('SKIP claude is not installed')
+        return
+    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-held-'))
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    socket = str(root / 'tmux.sock')
+    control = None
+    try:
+        config = root / 'claude-config'
+        config.mkdir()
+        (config / '.claude.json').write_text(json.dumps({
+            'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
+            'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
+        (config / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash(python3:*)']}}))
+        project = root / 'project'
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        (root / 'config.toml').write_text(owned_worker.tmux_table(socket))
+        state = root / 'state'
+        state.mkdir(mode=0o700)
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
+        # Never override HOME; Claude's sessions and the Mod stay in the owned config.
+        env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
+                   ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
+                   XDG_STATE_HOME=str(state), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+        subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
+        projects = json.loads((config / '.claude.json').read_text())
+        projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}
+        (config / '.claude.json').write_text(json.dumps(projects))
+
+        def tmux(*args):
+            return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],
+                                  capture_output=True, text=True, env=env).stdout
+
+        tmux('new-session', '-d', '-s', 'held', '-x', '160', '-y', '50', '-c', str(project),
+             'claude', '--permission-mode', 'default')
+        screen = lambda: tmux('capture-pane', '-p', '-t', 'held')
+        wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
+        with owned_worker.worker(BINARY, socket, root / 'config.toml', env, root / 'worker.log'):
+            control = owned_worker.Control(env, 'claude-held-test')
+
+            def claude():
+                return next((agent for agent in control.call('list_agents')['agents']
+                             if agent['provider'] == 'claude'), None)
+
+            def idle():
+                agent = claude()
+                return agent if agent and agent['state'] == 'idle' else None
+
+            def send(text):
+                start = time.monotonic()
+                receipt = control.call('send_message', {'id': claude()['id'], 'text': text})
+                assert receipt.get('submitted') is True, receipt
+                return start, time.monotonic()
+
+            def shown(text, received, banded):
+                wait(lambda: text in (now := screen()) and (SENT in now) == banded,
+                     lambda: f'{text} was not shown within a second of its receipt:\n{screen()}', timeout=1)
+                return time.monotonic() - received
+
+            def joined(text, answer):
+                wait(lambda: answer in screen(), lambda: f'{text} was never read:\n{screen()}', timeout=60)
+                wait(lambda: SENT not in screen(), lambda: f'{text} stayed above the prompt once read:\n{screen()}',
+                     timeout=5)
+                assert screen().count(text) == 1, f'{text} is shown more than once:\n{screen()}'
+
+            wait(idle, lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+            start, received = send(IDLE)
+            print(f'idle: accepted in {received - start:.2f}s, shown {shown(IDLE, received, False):.2f}s later')
+            wait(lambda: read(IDLE) in screen(), lambda: f'The idle prompt did not run:\n{screen()}')
+            wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
+
+            send(SLOW)
+            wait(lambda: 'SYNTHETIC LONG ANSWER' in screen(), lambda: f'The long answer did not start:\n{screen()}')
+            start, received = send(STREAMING)
+            print(f'while streaming: accepted in {received - start:.2f}s, '
+                  f'shown {shown(STREAMING, received, True):.2f}s later')
+            with lock:
+                assert not any(STREAMING in carried for carried in requests), 'Read before the turn ended'
+            joined(STREAMING, read(STREAMING))
+            wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
+
+            send(TOOL)
+            wait(lambda: 'sleep(8)' in screen(), lambda: f'The tool did not start:\n{screen()}')
+            start, received = send(DURING)
+            print(f'during a tool: accepted in {received - start:.2f}s, '
+                  f'shown {shown(DURING, received, True):.2f}s later')
+            joined(DURING, read(DURING))
+            with lock:
+                # Joined to the tool's result, the turn's next request, as a typed prompt is.
+                result = next(carried for carried in requests if TOOL_ID in carried)
+                assert DURING in result, f'The prompt sent during the tool did not join its result: {requests}'
+                for marker in (IDLE, STREAMING, DURING):
+                    assert max(carried.get(marker, 0) for carried in requests) == 1, \
+                        f'{marker} was read more than once: {requests}'
+        print('PASS a prompt Muxscope sends a Claude session shows in its terminal within a second and is read once')
+    finally:
+        if control is not None:
+            control.socket.close()
+        subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
+        server.shutdown()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except AssertionError as error:
+        print(f'FAIL {error}', file=sys.stderr)
+        sys.exit(1)
