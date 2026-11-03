@@ -149,9 +149,10 @@ Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 `expected` schedule: the configuration a person confirmed. The change applies
 only while it is still current.
 
-`create_schedule` and `update_schedule` take one of `new: true` (a new agent
-each run), `reuse: true` (the same agent each run), or `session_id` (one exact
-conversation). A reusing schedule's record carries `conversation:
+`create_schedule` and `update_schedule` take one of `cron`, `at`, or
+`on_demand: true` (no time of its own: it runs only through `run_schedule` or
+`trigger_schedule`), and one of `new: true` (a new agent each run), `reuse: true`
+(the same agent each run), or `session_id` (one exact conversation). A reusing schedule's record carries `conversation:
 {provider, session_id, conversation_key, since_ms}` once a run started one; a
 run that found it deleted or missing started another, and its receipt has
 `replaced: {session_id, reason}`, `reason` `deleted` or `missing`.
@@ -187,6 +188,7 @@ Supervised plugins only:
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `answer_agent_approval {id, approval_id, allow}` | The owner's answer, from an app device, to the dialog `read_agent_approval` named: the call ends, refused, or approved and unrun, for the agent to make again within two minutes, when it runs once. `{id, answered: true, allow}` once the call ended; `rejected: true` when that dialog is no longer open. Never for an agent, the Master, or a schedule. |
 | `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service. |
+| `trigger_schedule {id, hook, run, data?}` | A webhook's run of one schedule, as `run_schedule` does, but only while it is enabled: `{outcomes: [{id, status}]}`, `status` `disabled` when paused. `hook` and `run` (1–128 letters, digits, `-`, `_`, `.`) make its history occurrence `webhook:HOOK:RUN`. `data`, up to 64 KiB, follows the prompt for this run only, fenced as untrusted data and cut to keep the prompt within 64 KiB; it is never stored. Personal hub schedules refuse. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error` with `kept`, the name of a recording kept to send again, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
 | `set_actions {actions}` | What this plugin can do for desktop-wide keys, replacing what it offered before: up to 32 `{name, run, description}`, `name` as `namespace:action` (lowercase letters, digits, and hyphens), `run` the argv started, without a shell, when the action's key is pressed, with any word `{key}` replaced by that key, and `description` up to 80 characters for the desktop's list. `[]` offers none. They end with the connection. The plugin never names a key: the shortcuts plugin gives keys to the names its config lists. |
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |

@@ -59,6 +59,7 @@ messaging is explicitly configured.
 - `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs`, `todo.rs` (with `tasks.rs`), and `notifications.rs`, the worker's alerts, and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
 - `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `muxscope:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Muxscope app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. `src/shortcut.rs` is also `muxscope shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
+- `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
 - `src/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
@@ -415,6 +416,11 @@ messaging is explicitly configured.
   each change to the worker, which keeps the latest, ending included, until the
   plugin reports another or disconnects; the HUD shows it as its first card, only
   while a dictation runs and its ending briefly, and never controls it.
+- A reusing schedule (`reuse`) prompts the conversation its first run started: in place
+  while live, resumed once exited, and replaced only after the owner deleted it or its
+  provider no longer has it. Webhooks listen only on loopback, answer before the run,
+  run a schedule only while it is enabled, pass a body on only as fenced untrusted data
+  for that run, and never store or log it, or retry a run.
 - The worker, scheduler, and plugins exit on any panic, including in background
   threads, and when a main loop's heartbeat stays quiet past its limit, so their
   supervisor restarts them; never leave a half-dead or hung process running.
@@ -458,6 +464,12 @@ with the CLI, answering its native questions, using an isolated model configurat
 synthetic loopback model traffic.
 Host changes also run `python3 tests/no_tmux.py`, a worker on a machine with no tmux,
 whose folder for its socket has never existed.
+Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmux_schedule_control.py`,
+and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model
+traffic through new, reused, and exact-conversation runs.
+Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
+plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
+schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.
 Desktop shortcut changes also run `python3 tests/shortcuts.py`, which checks the plugin
 binds the keys of offered actions on a stand-in Hyprland, again after a change or a
 reload, and removes them as it ends, then serves them to a stand-in Mac app whose press

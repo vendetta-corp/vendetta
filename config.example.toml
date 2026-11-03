@@ -358,6 +358,16 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # device = "pipewire:input_default" # From `muxscope-dictation devices`; default input otherwise.
 # max_seconds = 1800 # Up to 7200; recording stops and is transcribed at this length.
 
+# Optional webhooks: each hook's URL, /hooks/NAME, runs one schedule (docs/webhooks.md).
+# [plugins.webhooks]
+# listen = "127.0.0.1:8787" # Loopback only; expose it with tailscale serve or funnel.
+# [plugins.webhooks.hooks.deploy]
+# schedule = "deploy-review" # Usually one added with --on-demand.
+# secret = { env = "DEPLOY_HOOK_SECRET" } # Or { command = [...] }; at least 16 bytes.
+# auth = "bearer" # Or "github" (X-Hub-Signature-256), or "hmac" with signature_header.
+# body = false # true passes the request body on, after the prompt, as untrusted data.
+# per_minute = 6 # Runs accepted a minute, 1–60.
+
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope hud-kitty start`. They read agents from the worker's control
 # socket, so each needs the [plugins.<name>] table; restart notify after enabling one.

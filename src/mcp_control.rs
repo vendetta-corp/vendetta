@@ -536,6 +536,8 @@ struct ScheduleConfig {
     id: String,
     cron: Option<String>,
     at: Option<String>,
+    #[serde(default)]
+    on_demand: bool,
     timezone: Option<String>,
     provider: Option<String>,
     session_id: Option<String>,
@@ -565,6 +567,15 @@ struct DeleteSelection {
 #[serde(deny_unknown_fields)]
 struct DeleteHistory {
     plan: crate::deletion::Deletion,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TriggerSchedule {
+    id: String,
+    hook: String,
+    run: String,
+    data: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2594,6 +2605,19 @@ impl Control {
             }
             // The owner's view: every schedule, including personal hub
             // reminders, whether the worker runs, and the newest runs.
+            // A webhook's run of one enabled schedule, with its request body
+            // passed on as untrusted data when the hook says so.
+            "trigger_schedule" => {
+                self.require_supervised(name)?;
+                let args: TriggerSchedule = serde_json::from_value(arguments)?;
+                let trigger = crate::scheduling::Trigger {
+                    hook: args.hook,
+                    run: args.run,
+                    data: args.data,
+                };
+                Ok(json!({"outcomes":
+                    crate::scheduling::trigger(self.host.socket(), &args.id, &trigger)?}))
+            }
             "schedule_snapshot" => {
                 self.require_owner(name)?;
                 empty(&arguments)?;
@@ -2647,6 +2671,7 @@ impl Control {
                                 id: args.id,
                                 cron: args.cron,
                                 at: args.at,
+                                on_demand: args.on_demand,
                                 timezone: args.timezone,
                                 provider: args.provider,
                                 session_id: args.session_id,
@@ -2662,6 +2687,7 @@ impl Control {
                                 id: args.id,
                                 cron: args.cron,
                                 at: args.at,
+                                on_demand: args.on_demand,
                                 timezone: args.timezone,
                                 provider: args.provider,
                                 session_id: args.session_id,

@@ -36,7 +36,8 @@ const DICTATION: &str = "dictation";
 const HUD: &str = "hud";
 const HOST_KITTY: &str = "host-kitty";
 const SHORTCUTS: &str = "shortcuts";
-const BUILTIN: [&str; 7] = [
+const WEBHOOKS: &str = "webhooks";
+const BUILTIN: [&str; 8] = [
     MESSAGING,
     HUD_KITTY,
     DICTATION,
@@ -44,6 +45,7 @@ const BUILTIN: [&str; 7] = [
     HOST_KITTY,
     muxscope_protocol::HOST_TMUX,
     SHORTCUTS,
+    WEBHOOKS,
 ];
 
 #[derive(Clone, Deserialize)]

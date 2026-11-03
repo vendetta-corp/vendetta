@@ -31,6 +31,9 @@ const FIELDS: [&str; 9] = [
     "Prompt",
 ];
 const NEW_MODE: &str = "New agent each time";
+/// What the When field takes for a schedule with no time of its own.
+const ON_DEMAND_TEXT: &str = "on demand";
+const ON_DEMAND: &str = "On demand: Run now, or a webhook";
 const REUSE_MODE: &str = "Same agent each time";
 const RESUME_MODE: &str = "Resume one conversation";
 /// The Conversation field's choices, in the order Right cycles them.
@@ -136,6 +139,7 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
             id,
             cron,
             at,
+            on_demand,
             timezone,
             provider,
             session_id,
@@ -150,6 +154,7 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
             id,
             cron,
             at,
+            on_demand,
             timezone,
             provider,
             session_id,
@@ -164,6 +169,9 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
                 "tmux_session": tmux_session, "prompt": prompt});
             if reuse {
                 params["reuse"] = json!(true);
+            }
+            if on_demand {
+                params["on_demand"] = json!(true);
             }
             for (key, value) in [
                 ("cron", cron),
@@ -301,6 +309,9 @@ pub(crate) fn describe_cron(cron: &str) -> Option<String> {
 
 /// The timing of a schedule in words.
 fn timing(schedule: &Schedule) -> String {
+    if schedule.at.is_none() && schedule.cron.is_none() {
+        return ON_DEMAND.into();
+    }
     if let Some(at) = &schedule.at {
         return match scheduling::parse_at(at) {
             Ok(at) => format!("Once, {}", when(at)),
@@ -315,10 +326,13 @@ fn timing(schedule: &Schedule) -> String {
     )
 }
 
-/// Splits the editor's timing text: `at <RFC 3339>`, or five cron fields and
-/// an optional sixth word naming the zone.
+/// Splits the editor's timing text: `at <RFC 3339>`, five cron fields and an
+/// optional sixth word naming the zone, or `on demand`, which is neither.
 fn split_timing(timing: &str) -> (Option<String>, Option<String>, Option<String>) {
     let timing = timing.trim();
+    if timing.eq_ignore_ascii_case(ON_DEMAND_TEXT) {
+        return (None, None, None);
+    }
     if let Some(at) = timing.strip_prefix("at ") {
         return (None, Some(at.trim().to_owned()), None);
     }
@@ -353,16 +367,14 @@ impl Manager {
     fn fields_of(seed: &Schedule) -> Vec<String> {
         vec![
             seed.id.clone(),
-            seed.at
-                .clone()
-                .map(|at| format!("at {at}"))
-                .unwrap_or_else(|| {
-                    let cron = seed.cron.clone().unwrap_or_default();
-                    match &seed.timezone {
-                        Some(zone) => format!("{cron} {zone}"),
-                        None => cron,
-                    }
-                }),
+            match (&seed.at, &seed.cron) {
+                (Some(at), _) => format!("at {at}"),
+                (None, None) => ON_DEMAND_TEXT.into(),
+                (None, Some(cron)) => match &seed.timezone {
+                    Some(zone) => format!("{cron} {zone}"),
+                    None => cron.clone(),
+                },
+            },
             seed.provider.clone(),
             if seed.session_id.is_some() {
                 "existing".into()
@@ -594,6 +606,7 @@ impl Manager {
         let f = &self.fields;
         let id = f[0].clone();
         let (cron, at, timezone) = split_timing(&f[1]);
+        let on_demand = cron.is_none() && at.is_none();
         let provider = f[2].clone();
         let new = f[3] == "new";
         let reuse = f[3] == "reuse";
@@ -607,6 +620,7 @@ impl Manager {
                 id,
                 cron,
                 at,
+                on_demand,
                 timezone,
                 provider: Some(provider),
                 new,
@@ -622,6 +636,7 @@ impl Manager {
                 id,
                 cron,
                 at,
+                on_demand,
                 timezone,
                 provider: Some(provider),
                 new,
@@ -1078,6 +1093,9 @@ impl Manager {
                 Some(at) if at <= now => "at the worker's next check".into(),
                 Some(at) => when(at),
                 None if completed(record) => "already ran".into(),
+                None if schedule.cron.is_none() && schedule.at.is_none() => {
+                    "when run now, or by a webhook".into()
+                }
                 None => "none while paused".into(),
             },
         ));
@@ -1315,7 +1333,9 @@ impl Manager {
         let guide = match self.selected {
             1 => {
                 let (cron, at, zone) = split_timing(&self.fields[1]);
-                let reading = if let Some(at) = at {
+                let reading = if cron.is_none() && at.is_none() {
+                    Ok(ON_DEMAND.to_owned())
+                } else if let Some(at) = at {
                     match scheduling::parse_at(&at) {
                         Ok(at) if at <= Utc::now() => Err(format!("{} has passed", when(at))),
                         Ok(at) => Ok(format!("Once, {}", when(at))),
@@ -1360,13 +1380,13 @@ impl Manager {
                         Err(text) => Line::styled(text, Style::default().fg(YELLOW)),
                     },
                     Line::styled(
-                        "Cron: minute hour day month weekday, then an optional IANA zone, as 30 9 * * 1-5 Europe/Athens. Once: at 2026-11-02T09:00:00+02:00.",
+                        "Cron: minute hour day month weekday, then an optional IANA zone, as 30 9 * * 1-5 Europe/Athens. Once: at 2026-11-02T09:00:00+02:00. Or: on demand.",
                         Style::default().fg(MUTED),
                     ),
                 ]
             }
             3 => vec![Line::styled(
-                "A new agent starts each time, or the prompt resumes one exact conversation.",
+                "A new agent starts each time, the same agent gets every run, or the prompt resumes one exact conversation.",
                 Style::default().fg(MUTED),
             )],
             4 => vec![Line::styled(
@@ -1617,25 +1637,17 @@ pub(crate) fn finished(record: &Record, now: chrono::DateTime<chrono::Utc>) -> b
 }
 
 pub(crate) fn row_label(record: &Record) -> String {
+    let when = match (&record.schedule.at, &record.schedule.cron) {
+        (Some(at), _) => format!("once {} · {at}", record.schedule.id),
+        (None, None) => format!("{ON_DEMAND_TEXT} {}", record.schedule.id),
+        (None, Some(cron)) => format!(
+            "cron {} · {cron} {}",
+            record.schedule.id,
+            record.schedule.timezone.as_deref().unwrap_or("UTC")
+        ),
+    };
     format!(
-        "{} {} · {}{} · {} · {}",
-        if record.schedule.at.is_some() {
-            "once"
-        } else {
-            "cron"
-        },
-        record.schedule.id,
-        record
-            .schedule
-            .at
-            .as_deref()
-            .or(record.schedule.cron.as_deref())
-            .unwrap_or("invalid timing"),
-        if record.schedule.at.is_some() {
-            String::new()
-        } else {
-            format!(" {}", record.schedule.timezone.as_deref().unwrap_or("UTC"))
-        },
+        "{when} · {} · {}",
         if record.recovery_needed {
             "RECOVERY"
         } else if completed(record) {
@@ -1903,6 +1915,7 @@ mod tests {
                 id: "daily".into(),
                 cron: Some("0 9 * * *".into()),
                 at: None,
+                on_demand: false,
                 timezone: None,
                 provider: Some("claude".into()),
                 session_id: None,
@@ -1922,6 +1935,23 @@ mod tests {
             (json!(true), json!(false))
         );
         assert!(params.get("session_id").is_none());
+    }
+
+    #[test]
+    fn on_demand_reads_and_saves_without_a_time_of_its_own() {
+        let mut demand = record("hook");
+        demand.schedule.cron = None;
+        demand.schedule.timezone = None;
+        assert_eq!(timing(&demand.schedule), ON_DEMAND);
+        assert!(row_label(&demand).starts_with("on demand hook · "));
+        let mut manager = Manager::new(demand.schedule, true, Path::new("/unused"));
+        assert_eq!(manager.fields[1], "on demand");
+        assert_eq!(split_timing(" On Demand "), (None, None, None));
+        let draft = manager.draft();
+        assert!(draft.cron.is_none() && draft.at.is_none());
+        manager.fields[1] = "on demand".into();
+        manager.save();
+        assert!(manager.pending.is_some(), "saved");
     }
 
     #[test]
