@@ -167,6 +167,11 @@ export interface Inspection {
 
 export const TERMINAL_PREFIX = "Terminal snapshot";
 
+/** A send whose connection dropped before Muxscope confirmed it: shown failed, to send again by hand. */
+export const UNCONFIRMED = "Not confirmed: the connection dropped";
+/** Seconds a dropped connection's sends wait for the next one to say whether Muxscope has them. */
+const UNCONFIRMED_WAIT = 10;
+
 type Listener = () => void;
 
 let toastSeq = 0;
@@ -273,6 +278,15 @@ export class AppStore {
   private pageSends = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
   private localUploads = new Map<string, Outgoing[]>();
+  /** Sends handed to the connection that Muxscope has not confirmed or refused yet, by client ID. */
+  private inFlight = new Set<string>();
+  /** Sends whose connection dropped before Muxscope answered: once the next one's missed events are in, those still unconfirmed read as failed. */
+  private unconfirmed = new Set<string>();
+  private unconfirmedTimer?: ReturnType<typeof setTimeout>;
+  /** The seq a resumed connection's missed events reach. */
+  private replayTo?: number;
+  /** Failed messages being sent again, so a second click does not send them twice. */
+  private retrying = new Set<string>();
   /** Callers waiting for the full state a refresh asked for. */
   private refreshing: ((ok: boolean) => void)[] = [];
   private refreshes = 0;
@@ -293,7 +307,11 @@ export class AppStore {
       this.hasCredentials = true;
     }
     persistence.load().then((saved) => {
-      if (saved && this.state.epoch === "") this.state = saved;
+      if (saved && this.state.epoch === "") {
+        this.state = saved;
+        // Sends this page never made: the first connection's missed events say whether Muxscope has them.
+        this.awaitConfirmation(chat.unconfirmed(saved));
+      }
       this.loaded = true;
       this.changed();
       this.start();
@@ -516,6 +534,9 @@ export class AppStore {
   private linkChanged(state: LinkState) {
     this.link = state;
     if (state.kind !== "online") {
+      this.awaitConfirmation([...this.inFlight]);
+      this.inFlight.clear();
+      this.replayTo = undefined;
       // Replies to fetches and requests on the old connection will not arrive.
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied." });
@@ -545,18 +566,28 @@ export class AppStore {
     // A batch's events are applied in one pass, so views redraw once.
     const events = frame.type === "events" && Array.isArray(frame.events) ? (frame.events as Record<string, unknown>[]) : [frame];
     for (const event of events) this.observeInspection(event);
+    if (frame.type === "welcome") this.replayTo = Number(frame.seq) || 0;
     const [next, effects] = chat.apply(this.state, frame);
     this.state = next;
     this.applySuppression();
     for (const event of events) {
+      if (event.type === "sent" || event.type === "send_failed") this.inFlight.delete(String(event.client_id));
       if (event.type !== "message") continue;
       const message = event.message as Record<string, unknown>;
       const client = typeof message?.client_id === "string" ? message.client_id : undefined;
+      if (message?.from === "owner" && client) {
+        this.inFlight.delete(client);
+        this.unconfirmed.delete(client);
+      }
       const uploads = client ? this.localUploads.get(client) : undefined;
       if (message?.from === "owner" && client && uploads) {
         // Our own uploads are cached under their server IDs without a download.
         const ids = ((message.blobs as { id: string }[] | undefined) ?? (message.blob ? [message.blob as { id: string }] : [])).map((b) => b.id);
-        ids.forEach((id, index) => uploads[index] && this.blobs.store(id, uploads[index].data));
+        ids.forEach((id, index) => {
+          if (!uploads[index]) return;
+          this.blobs.store(id, uploads[index].data);
+          this.blobs.remove(`local-${client}-${index}`);
+        });
         this.localUploads.delete(client);
       }
     }
@@ -578,6 +609,8 @@ export class AppStore {
           this.showToast(effect.text);
           break;
         case "sendFailed":
+          // Kept at once: a failed note must survive the page closing right after.
+          this.flush();
           this.showToast(effect.message, true);
           this.settlePageSend(effect.clientId, { kind: "failed", message: effect.message });
           break;
@@ -635,6 +668,11 @@ export class AppStore {
           break;
       }
     }
+    // Missed events are in: what Muxscope has not confirmed by now never reached it, as far as anyone knows.
+    if (frame.type === "snapshot" || (this.replayTo !== undefined && this.state.seq >= this.replayTo)) {
+      this.replayTo = undefined;
+      this.settleUnconfirmed();
+    }
     this.settleStarting();
     // A resumed conversation without a chat shows live only in history.
     if ([...this.resuming.values()].some((r) => !r.topic) && events.some((e) => e.type === "topic" || e.type === "snapshot")) {
@@ -675,18 +713,7 @@ export class AppStore {
   send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin): string | undefined {
     const trimmed = text.trim();
     if (!trimmed && !attachments.length) return undefined;
-    const clientId = crypto.randomUUID();
-    let kind: MessageKind = "text";
-    if (attachments.length === 1) kind = attachments[0].kind === "photo" ? "image" : attachments[0].kind;
-    else if (attachments.length > 1) kind = "album";
-    const local: WireBlob[] = attachments.map((a, index) => {
-      const id = `local-${clientId}-${index}`;
-      this.blobs.store(id, a.data);
-      return { id, mime: a.mime, size: a.data.size, fileName: a.fileName, duration: a.duration };
-    });
-    this.state = chat.addOutgoing(this.state, { clientId, topic, text: trimmed, kind, blobs: local, replyTo, page: page?.title });
-    if (attachments.length) this.localUploads.set(clientId, attachments);
-    this.changed();
+    const clientId = this.stage(trimmed, topic, replyTo, attachments, page);
     (async () => {
       const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
       if (trimmed) frame.text = trimmed;
@@ -704,9 +731,52 @@ export class AppStore {
         );
       }
       if (!this.sendFrame(frame)) this.failLocal(clientId, "Offline. Not sent.");
+      else this.inFlight.add(clientId);
     })();
     this.scheduleSave();
     return clientId;
+  }
+
+  /** Puts the owner's message in the chat, its attachments kept in this browser until it is sent or discarded. Returns its client ID. */
+  private stage(text: string, topic: string | undefined, replyTo: string | undefined, attachments: Outgoing[], page?: PageOrigin): string {
+    const clientId = crypto.randomUUID();
+    let kind: MessageKind = "text";
+    if (attachments.length === 1) kind = attachments[0].kind === "photo" ? "image" : attachments[0].kind;
+    else if (attachments.length > 1) kind = "album";
+    const local: WireBlob[] = attachments.map((a, index) => {
+      const id = `local-${clientId}-${index}`;
+      this.blobs.store(id, a.data);
+      return { id, mime: a.mime, size: a.data.size, fileName: a.fileName, duration: a.duration };
+    });
+    this.state = chat.addOutgoing(this.state, { clientId, topic, text, kind, blobs: local, replyTo, page: page?.title });
+    if (attachments.length) this.localUploads.set(clientId, attachments);
+    this.changed();
+    return clientId;
+  }
+
+  /**
+   * A voice note recorded but not sent, as when its chat closed while
+   * recording: it waits in its chat, failed, until the owner sends or discards it.
+   */
+  keepVoice(topic: string | undefined, note: VoiceNote, reason: string, replyTo?: string) {
+    const clientId = this.stage("", topic, replyTo, [{ kind: "voice", mime: note.mime, data: note.data, fileName: note.fileName, duration: note.duration }]);
+    this.failLocal(clientId, reason);
+  }
+
+  /** These sends wait for the next connection's missed events to say whether Muxscope has them, a while at most. */
+  private awaitConfirmation(clientIds: string[]) {
+    if (!clientIds.length) return;
+    for (const id of clientIds) this.unconfirmed.add(id);
+    clearTimeout(this.unconfirmedTimer);
+    this.unconfirmedTimer = setTimeout(() => this.settleUnconfirmed(), UNCONFIRMED_WAIT * 1000);
+  }
+
+  /** Sends still unconfirmed read as failed, kept with their attachments for the owner to send again. Never resent. */
+  private settleUnconfirmed() {
+    clearTimeout(this.unconfirmedTimer);
+    const ids = [...this.unconfirmed];
+    this.unconfirmed.clear();
+    for (const id of ids) if (chat.findLocal(this.state, id)?.delivery === "sending") this.failLocal(id, UNCONFIRMED);
   }
 
   /**
@@ -744,29 +814,48 @@ export class AppStore {
   private failLocal(clientId: string, message: string) {
     this.state = chat.apply(this.state, { type: "send_failed", client_id: clientId, message })[0];
     this.settlePageSend(clientId, { kind: "failed", message });
+    this.flush();
     this.changed();
   }
 
   /** Send a failed or refused message again as a new message. A failed one
    *  never reached the server and is replaced; a refused one stays as it was. */
   async resend(message: Message) {
-    if (message.delivery === "failed" && message.clientId) {
-      const attachments = this.localUploads.get(message.clientId) ?? [];
-      this.state = chat.discard(this.state, message.clientId);
-      this.localUploads.delete(message.clientId);
-      this.send(message.text, message.topic, message.replyTo, attachments);
-    } else if (message.delivery === "rejected") {
-      const attachments = await this.savedAttachments(message);
-      if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
-      this.send(message.text, message.topic, message.replyTo, attachments);
+    const retry = message.clientId ?? message.id;
+    if (this.retrying.has(retry)) return;
+    this.retrying.add(retry);
+    try {
+      if (message.delivery === "failed" && message.clientId) {
+        // After a reload its attachments are only in this browser's storage; it stays until they are found.
+        const attachments = this.localUploads.get(message.clientId) ?? (message.blobs.length ? await this.savedAttachments(message) : []);
+        if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
+        const current = chat.findLocal(this.state, message.clientId);
+        if (current?.delivery !== "failed") return;
+        this.state = chat.discard(this.state, message.clientId);
+        this.localUploads.delete(message.clientId);
+        for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
+        this.send(message.text, message.topic, message.replyTo, attachments);
+      } else if (message.delivery === "rejected") {
+        const attachments = await this.savedAttachments(message);
+        if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
+        this.send(message.text, message.topic, message.replyTo, attachments);
+      }
+    } finally {
+      this.retrying.delete(retry);
     }
   }
 
-  /** A sent message's attachments, as this browser cached them. */
+  /** A message's attachments, as this browser kept them, or else as Muxscope still holds them. */
   private async savedAttachments(message: Message): Promise<Outgoing[] | undefined> {
     const attachments: Outgoing[] = [];
     for (const blob of message.blobs) {
-      const data = await this.blobs.blob(blob.id);
+      let data = await this.blobs.blob(blob.id);
+      // Read whole, so the copy this browser kept can go once it is sent again.
+      if (data) data = new Blob([await data.arrayBuffer()], { type: data.type });
+      else if (!blob.id.startsWith("local-")) {
+        const url = await this.blobUrl(blob.id);
+        data = url ? await fetch(url).then((r) => r.blob()).catch(() => undefined) : undefined;
+      }
       if (!data) return undefined;
       const kind = message.kind === "voice" ? "voice" : blob.mime.startsWith("image/") ? "photo" : "document";
       attachments.push({ kind, mime: blob.mime, data, fileName: blob.fileName, duration: blob.duration });
@@ -776,8 +865,11 @@ export class AppStore {
 
   discard(message: Message) {
     if (!message.clientId) return;
+    const current = chat.findLocal(this.state, message.clientId);
+    if (current?.delivery !== "failed") return;
     this.state = chat.discard(this.state, message.clientId);
     this.localUploads.delete(message.clientId);
+    for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
     this.scheduleSave();
     this.changed();
   }

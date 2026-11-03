@@ -2,6 +2,7 @@
 import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
+import { displayName } from "../kit/chatState";
 import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
@@ -324,6 +325,9 @@ export function QuickVoiceNote({ topic, title, onClose }: { topic: string; title
     else store.showToast(`Offline: the voice note waits unsent in ${title}.`, true);
     store.sendVoice(topic, note);
   }, [recorder, onClose, title, topic]);
+  // Where a note closed unsent waits, as the chat is named when it closes.
+  const where = useRef({ topic, title });
+  where.current = { topic, title };
   useEffect(() => {
     let open = true;
     recorder.start().then((ok) => {
@@ -333,7 +337,11 @@ export function QuickVoiceNote({ topic, title, onClose }: { topic: string; title
     });
     return () => {
       open = false;
-      recorder.finish(true);
+      // Closed without Send or Delete, as by Escape: what was said waits unsent in the chat.
+      const note = recorder.finish();
+      if (!note) return;
+      store.keepVoice(where.current.topic, note, "Not sent: the voice note was closed");
+      store.showToast(`The voice note waits unsent in ${where.current.title}`);
     };
   }, [recorder, onClose]);
   useEffect(() => {
@@ -346,7 +354,15 @@ export function QuickVoiceNote({ topic, title, onClose }: { topic: string; title
       className="quick-voice"
       footer={
         <>
-          <Button variant="secondary" label="Delete" icon={<Trash2 size={15} />} onClick={onClose} />
+          <Button
+            variant="secondary"
+            label="Delete"
+            icon={<Trash2 size={15} />}
+            onClick={() => {
+              recorder.finish(true);
+              onClose();
+            }}
+          />
           <Button variant="primary" label="Send" icon={<ArrowUp size={15} />} onClick={send} disabled={!recording} />
         </>
       }
@@ -449,12 +465,19 @@ export function Composer({
     placeCaret.current = next.length;
   };
 
+  // The reply a recording answers, for a note kept when the chat closes.
+  const replying = useRef(replyTo);
+  replying.current = replyTo;
   useEffect(() => {
     setText(store.draft(topic));
     setAttachments([]);
     setMentioned([]);
     return () => {
-      recorder.finish(true);
+      // Leaving the chat while recording keeps what was said, unsent, in the chat.
+      const note = recorder.finish();
+      if (!note) return;
+      store.keepVoice(topic, note, "Not sent: the chat closed while recording", replying.current?.id);
+      store.showToast(`The voice note waits unsent in ${topic ? displayName(store.state, topic) : "Muxscope"}`);
     };
   }, [topic, recorder]);
   useEffect(() => store.setDraft(text, topic), [text, topic]);

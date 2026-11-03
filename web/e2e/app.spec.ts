@@ -495,6 +495,81 @@ test("a tap on the microphone explains how to record", async ({ page }) => {
   await expect(page.locator(".toast")).toHaveText("Hold to record. Slide up to lock.");
 });
 
+/** Holds the microphone long enough for a voice note, then lets go. */
+async function holdToRecord(page: Page, ms = 1200) {
+  const mic = page.getByRole("button", { name: "Record a voice message" });
+  const box = (await mic.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(page.getByRole("status", { name: "Recording" })).toBeVisible();
+  await page.waitForTimeout(ms);
+  await page.mouse.up();
+}
+
+test("a voice note Muxscope refuses waits in the chat, across a reload, until Retry sends it", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await fetch(`${MOCK}/fail?request=send&message=${encodeURIComponent("Voice notes must be at most 5 minutes")}`);
+  await holdToRecord(page);
+  const failed = page.locator(".message--owner").filter({ has: page.locator(".audio") });
+  await expect(failed.locator(".failed-mark")).toContainText("Voice notes must be at most 5 minutes");
+  await fetch(`${MOCK}/fail?request=send&clear`);
+  // The page closing loses nothing: the note and its audio are still here to send.
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(failed).toHaveCount(1);
+  await expect(failed.locator(".audio")).toBeVisible();
+  await failed.locator(".failed-mark").click();
+  await expect(failed.locator(".transcript")).toContainText("transcribed");
+  await expect(failed).toHaveCount(1);
+  await expect(page.locator(".failed-mark")).toHaveCount(0);
+});
+
+test("a voice note whose connection drops before Muxscope confirms it reads unconfirmed, and Retry sends it once", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await fetch(`${MOCK}/drop?request=send`);
+  await holdToRecord(page);
+  const note = page.locator(".message--owner").filter({ has: page.locator(".audio") });
+  // The next connection's missed events do not have it, so it never arrived.
+  await expect(note.locator(".failed-mark")).toContainText("Not confirmed: the connection dropped", { timeout: 15_000 });
+  await note.locator(".audio").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Discard" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await note.locator(".failed-mark").click();
+  await expect(note.locator(".transcript")).toContainText("transcribed");
+  await expect(note).toHaveCount(1);
+});
+
+test("leaving a chat while recording keeps the voice note there unsent", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  const mic = page.getByRole("button", { name: "Record a voice message" });
+  await mic.focus();
+  // From the keyboard it records hands-free.
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
+  await page.waitForTimeout(1000);
+  await row(page, "Checkout copy").click();
+  await expect(page.locator(".toast")).toHaveText("The voice note waits unsent in Product photos");
+  await row(page, "Product photos").click();
+  const kept = page.locator(".message--owner").filter({ has: page.locator(".audio") });
+  await expect(kept.locator(".failed-mark")).toContainText("Not sent: the chat closed while recording");
+  await kept.locator(".failed-mark").click();
+  await expect(kept.locator(".transcript")).toContainText("transcribed");
+});
+
+test("a voice note from the list closed without Send or Delete waits unsent in its chat", async ({ page }) => {
+  await open(page);
+  await row(page, "Checkout copy").hover();
+  await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
+  await page.waitForTimeout(1000);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveText("The voice note waits unsent in Checkout copy");
+  await row(page, "Checkout copy").click();
+  await expect(page.locator(".message--owner").last().locator(".failed-mark")).toContainText("Not sent: the voice note was closed");
+});
+
 test("queues messages for after the turn, edits and reorders them", async ({ page }) => {
   await open(page, "#/topic/t1");
   await expect(page.locator(".working")).toBeVisible();
