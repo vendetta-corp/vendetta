@@ -355,9 +355,14 @@ final class AppModel {
         if state != .online {
             // Sends the old connection carried will hear nothing more: each
             // waits as failed for the owner, cleared if Muxscope had it after all.
-            let unconfirmed = self.state.failUnconfirmed()
+            // Changed on a copy, so a link that changes and leaves nothing
+            // unconfirmed redraws no view.
+            var next = self.state
+            let unconfirmed = next.failUnconfirmed()
             if !unconfirmed.isEmpty {
+                self.state = next
                 unconfirmed.forEach(letSleep)
+                updateBadge()
                 scheduleSave()
             }
             // Replies to fetches on the old connection will not arrive.
