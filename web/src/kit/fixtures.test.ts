@@ -26,6 +26,7 @@ function projection(state: ChatState) {
           text: m.text,
           history: !!m.history,
           ...(m.from === "owner" && m.delivery ? { delivery: m.delivery } : {}),
+          ...(m.from === "owner" && m.receipt ? { receipt: m.receipt } : {}),
         })),
       ]),
     ),

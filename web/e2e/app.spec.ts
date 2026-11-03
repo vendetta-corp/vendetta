@@ -67,13 +67,77 @@ test("sends a message, follows the turn, and reads the reply", async ({ page }) 
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
   await expect(mine).toBeVisible();
-  await expect(mine.getByLabel("Delivered")).toBeVisible();
+  // Delivered, then the agent's receipt once Muxscope accepted it.
+  await expect(mine.locator(".receipt")).toHaveText("Read");
   await expect(page.locator(".working__label")).toHaveText("Working");
   await expect(page.locator(".working__step")).toBeVisible();
   await expect(page.locator(".message--agent", { hasText: "Looking at that now." })).toBeVisible();
   await expect(page.locator(".message--agent", { hasText: "Here is my answer" })).toBeVisible({ timeout: 8000 });
   await expect(page.locator(".working")).toHaveCount(0);
   await expect(row(page, "Checkout copy").locator(".badge")).toHaveCount(0);
+});
+
+test("a prompt reads Waiting, then Read; one the agent dropped reads Not delivered and resends its text while the chat takes input", async ({ page }) => {
+  const frames = sentFrames(page, ["send"]);
+  await open(page, "#/topic/t4");
+  await page.getByLabel("Message", { exact: true }).fill("Shorter please");
+  await page.keyboard.press("Enter");
+  const mine = page.locator(".message--owner", { hasText: "Shorter please" });
+  // Once Muxscope accepted it, the agent's receipt takes the place of the delivery checks.
+  await expect(mine.locator(".receipt")).toHaveText("Waiting");
+  await expect(mine.locator(".receipt svg")).toHaveCount(1);
+  await expect(mine.locator(".receipt")).toHaveText("Read");
+  await expect(mine.getByLabel("Delivered")).toHaveCount(0);
+  await fetch(`${MOCK}/receipt?topic=t4&receipt=dropped`);
+  const dropped = mine.locator(".receipt--dropped");
+  await expect(dropped).toContainText("Not delivered");
+  const error = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("span"));
+    probe.style.color = "var(--color-error)";
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(dropped).toHaveCSS("color", error);
+  // A question open takes no prompt: Resend waits for it.
+  await fetch(`${MOCK}/ask?topic=t4`);
+  await expect(dropped.getByRole("button", { name: "Resend" })).toBeDisabled();
+  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "Cancel" }).first().click();
+  await expect(dropped.getByRole("button", { name: "Resend" })).toBeEnabled();
+  await dropped.getByRole("button", { name: "Resend" }).click();
+  await expect(page.locator(".message--owner", { hasText: "Shorter please" })).toHaveCount(2);
+  await expect(page.locator(".message--owner", { hasText: "Shorter please" }).last().locator(".receipt")).toHaveText("Read");
+  expect(frames.filter((f) => f.text === "Shorter please")).toHaveLength(2);
+  // A dropped voice note resends what it said, as text.
+  await page.goto("/#/topic/t1");
+  await holdToRecord(page);
+  const note = page.locator(".message--owner").filter({ has: page.locator(".audio") });
+  await expect(note.locator(".receipt")).toHaveText("Read");
+  await fetch(`${MOCK}/receipt?topic=t1&receipt=dropped`);
+  await note.getByRole("button", { name: "Resend" }).click();
+  await expect(page.locator(".message--owner", { hasText: "This is what the voice note said, transcribed." }).filter({ hasNot: page.locator(".audio") })).toBeVisible();
+  expect(frames.at(-1)).toMatchObject({ text: "This is what the voice note said, transcribed.", topic: "t1" });
+  expect(frames.at(-1)).not.toHaveProperty("attachments");
+});
+
+test("an untracked prompt, or one the server stopped knowing, shows only how it arrived", async ({ page }) => {
+  // OpenCode reports no receipts.
+  await open(page, "#/topic/t5");
+  await page.getByLabel("Message", { exact: true }).fill("Crop them square");
+  await page.keyboard.press("Enter");
+  const mine = page.locator(".message--owner", { hasText: "Crop them square" });
+  await expect(mine.getByLabel("Delivered")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(mine.locator(".receipt")).toHaveCount(0);
+  // An edit without a receipt clears one: unknown is never shown as read.
+  await page.goto("/#/topic/t4");
+  await page.getByLabel("Message", { exact: true }).fill("Friendlier");
+  await page.keyboard.press("Enter");
+  const tracked = page.locator(".message--owner", { hasText: "Friendlier" });
+  await expect(tracked.locator(".receipt")).toHaveText("Read");
+  await fetch(`${MOCK}/receipt?topic=t4&receipt=`);
+  await expect(tracked.locator(".receipt")).toHaveCount(0);
+  await expect(tracked.locator(".message__meta").getByLabel("Accepted").first()).toBeVisible();
 });
 
 test("collapses in-between responses in every chat, still showing work, and outlines final replies", async ({ page }) => {
@@ -1201,7 +1265,7 @@ test("renders an interactive page offline, and its older reply handler sends fro
   await frame.getByRole("button", { name: "Top right" }).click();
   const sent = page.locator(".message--owner", { hasText: "Use the top right anchor" });
   await expect(sent.locator(".from-page")).toHaveText("from HUD anchor options");
-  await expect(sent.getByLabel("Delivered")).toBeVisible();
+  await expect(sent.locator(".receipt")).toHaveText("Read");
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue("");
   await expect(frame.locator("body")).toHaveAttribute("data-net", "blocked");
 });
@@ -1290,7 +1354,8 @@ test("the viewer shows what a page sent, then the agent's work and reply, and op
   await expect(panel.locator(".sent-panel__working")).toBeVisible();
   await expect(panel.getByLabel("Reply")).toContainText("Here is my answer to", { timeout: 8000 });
   await expect(panel.locator(".sent-panel__working")).toHaveCount(0);
-  await expect(panel.getByLabel("Delivered")).toBeVisible();
+  // The agent has it: its receipt follows the delivery checks.
+  await expect(panel.locator(".receipt")).toHaveText("Read");
   // The chat holds the same exchange, with the page named.
   await panel.getByRole("button", { name: "Open chat" }).click();
   await expect(viewer).toHaveCount(0);
@@ -3087,7 +3152,7 @@ test("the selected window's prompt box sends to its chat the usual way", async (
   await expect(prompt).toContainText("Ready");
   await prompt.getByLabel("Message", { exact: true }).fill("Shorter, please");
   await page.keyboard.press("Enter");
-  await expect(prompt.getByLabel("Delivered")).toBeVisible();
+  await expect(prompt.locator(".receipt")).toHaveText("Read");
   await expect(prompt.getByLabel("Message", { exact: true })).toHaveValue("");
   // The turn shows on the window, and the prompt is in the chat.
   await expect(canvasWindow(page, "Checkout copy").locator(".canvas-window__bar .state-dot.tone-live")).toBeVisible();

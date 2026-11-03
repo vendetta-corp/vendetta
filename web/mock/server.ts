@@ -1387,6 +1387,14 @@ function drainQueue(topic: string) {
   emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
 }
 
+/** What became of an accepted owner prompt, as the worker reports it: each change an `edit` with the whole message. */
+function receipt(owner: J, value: "waiting" | "read" | "dropped" | undefined) {
+  owner.outcome = "accepted";
+  if (value) owner.receipt = value;
+  else delete owner.receipt;
+  emit({ type: "edit", message: owner });
+}
+
 /** Mutes or unmutes a chat's agent; every device gets its topic event. */
 function mute(topic: string, muted: boolean) {
   topics[topic].muted = muted;
@@ -1610,13 +1618,22 @@ function handle(ws: any, frame: J) {
       emit({ type: "message", message: owner });
       later(() => emit({ type: "delivered", id: owner.id }), 300);
       if (kind === "voice") {
-        later(() => emit({ type: "edit", message: derive({ ...owner, transcript: "This is what the voice note said, transcribed." }) }), 900);
+        later(() => {
+          Object.assign(owner, derive({ ...owner, transcript: "This is what the voice note said, transcribed." }));
+          emit({ type: "edit", message: owner });
+        }, 900);
       }
       if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
       const draft = topic ? drafts[topic] : undefined;
       if (draft?.awaiting && kind === "text" && frame.text?.trim() && (frame.reply_to === draft.awaiting.prompt || frame.reply_to === draft.awaiting.menu)) {
         later(() => emit({ type: "outcome", topic, id: owner.id, outcome: "accepted" }), 400);
         return typedAnswer(draft, frame.text);
+      }
+      // A prompt to an agent whose provider reports reading it: accepted waiting, then read; a voice note once transcribed.
+      if (topic && (kind === "text" || kind === "voice") && ["claude", "codex", "omp"].includes(providers[topic] ?? "claude")) {
+        const after = kind === "voice" ? 1000 : 400;
+        later(() => receipt(owner, "waiting"), after);
+        later(() => owner.receipt === "waiting" && receipt(owner, "read"), after + 900);
       }
       if (topic) turn(topic, frame.text ?? "");
       else reply(null, "The root chat takes Muxscope commands.", 500, { format: "plain" });
@@ -2373,6 +2390,14 @@ Bun.serve({
       if (ms > 0) delays[key] = ms;
       else delete delays[key];
       return new Response("delayed");
+    }
+    if (url.pathname === "/receipt") {
+      // The newest owner prompt in a chat gets this receipt ("dropped", "waiting", "read", or none), as the worker learns it.
+      const topic = url.searchParams.get("topic") ?? "t4";
+      const owner = messages.findLast((m) => m.topic === topic && m.from === "owner" && !m.history);
+      if (!owner) return new Response("no owner message", { status: 404 });
+      receipt(owner, (url.searchParams.get("receipt") || undefined) as "dropped" | undefined);
+      return new Response(owner.id);
     }
     if (url.pathname === "/drop") {
       // The next frame of this type ("send") closes its connection unread.
