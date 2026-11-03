@@ -183,6 +183,27 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     wait_for(lambda: kitty.focused() in agents, 'agents-focus did not reach the Agents tab')
     print('PASS agent-focus and agents-focus move Kitty to the exact window')
 
+    # Alt+Z: the stacked Agents tab lays out with focus staying put, and stacks again
+    # on the window moved to. The tab started stacked, so it takes its other layout.
+    def layout():
+        return next(tab['layout'] for tab in kitty.tabs() if tab['id'] == agents_tabs[0]['id'])
+    shown = kitty.focused()
+    assert layout() == 'stack', layout()
+    muxscope(env, socket, config, '--client', f'kitty:{kitty.socket}:{shown}', 'agents-layout')
+    wait_for(lambda: layout() == 'tall' and kitty.focused() == shown, f'agents-layout did not lay out: {layout()}')
+    moved = next(item for item in agents if item != shown)
+    kitty.run('focus-window', '--match', f'id:{moved}')
+    # Pressed in Kitty: its mapping routes the key.
+    answer = json.loads(kitty.run('kitten', f'--match=id:{moved}', str(kitten), 'route', 'alt+z', 'layout',
+                                  'overlay', str(BINARY), '--socket', socket, '--config', str(config)))
+    assert answer == {'navigate': 'layout'}, answer
+    wait_for(lambda: layout() == 'stack' and kitty.focused() == moved, f'agents-layout did not stack: {layout()}')
+    # From another tab of the project, the Agents tab shows laid out.
+    kitty.run('focus-window', '--match', f'id:{plain}')
+    muxscope(env, socket, config, '--client', viewport, 'agents-layout')
+    wait_for(lambda: layout() == 'tall' and kitty.focused() == moved, f'agents-layout from a tab beside: {layout()}')
+    print('PASS agents-layout toggles the Kitty Agents tab between stack and its layout')
+
     # The chooser drawn in an ordinary Kitty tab, driven by its keys.
     chooser = kitty.tab(env, str(BINARY), '--socket', socket, '--config', str(config),
                         '--client', viewport, cwd=str(project), title='chooser')
@@ -435,6 +456,29 @@ def with_tmux(kitty, env, socket, config, temp):
     wait_for(lambda: active() == target, 'The tmux client did not switch from its own window')
     assert kitty.focused() == client_window
     print('PASS a Kitty viewport opens a tmux agent through its client, with no extra tab')
+
+    # Alt+Z in the window showing tmux acts on that tmux client.
+    refused = muxscope(env, socket, config, '--client', viewport, 'agents-layout', check=False)
+    assert refused.returncode == 1 and 'both has no Agents yet' in refused.stderr, refused
+    rpc = owned_worker.Control(env)
+    managed = [rpc.call('create_agent', {'provider': 'codex', 'project': 'both', 'cwd': '/tmp', 'host': 'tmux'},
+                        timeout=90)['pane'] for _ in range(2)]
+    rpc.close()
+    agents_window = subprocess.run([*tmux, 'display-message', '-p', '-t', managed[0], '#{window_id}'],
+                                   env=tmux_env, capture_output=True, text=True, check=True).stdout.strip()
+    def client():
+        return subprocess.run([*tmux, 'list-clients', '-F', '#{window_id} #{window_zoomed_flag} #{pane_id}'],
+                              env=tmux_env, capture_output=True, text=True).stdout.split()
+    assert client()[0] != agents_window, client()
+    layouts = {tab['id']: tab['layout'] for tab in kitty.tabs()}
+    muxscope(env, socket, config, '--client', viewport, 'agents-layout')
+    wait_for(lambda: client()[:2] == [agents_window, '0'], f'The tmux client did not show its Agents: {client()}')
+    focus = client()[2]
+    muxscope(env, socket, config, '--client', viewport, 'agents-layout')
+    wait_for(lambda: client() == [agents_window, '1', focus], f'The tmux client did not zoom: {client()}')
+    assert kitty.focused() == client_window, kitty.focused()
+    assert {tab['id']: tab['layout'] for tab in kitty.tabs()} == layouts, kitty.tabs()
+    print('PASS agents-layout in a Kitty window showing tmux acts on that tmux client')
 
     # Agents of both hosts together: each names its own, and a schedule still dispatches.
     rpc = owned_worker.Control(env)
