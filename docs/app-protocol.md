@@ -435,9 +435,10 @@ without one the chat of the `history` entry whose `conversation_key` hashes to
 the newest if several, among all the chat's messages it holds, rendering older
 ones as needed, and highlights it briefly. A reply it cannot find opens the
 chat at its end, and a chat it cannot find opens nothing; either way a toast
-says so. Telegram and Discord get the link to that message on their platform
-when the router knows it, else the web link when `public_url` is set, else
-the link's label as plain text.
+says so. Discord gets a link to the chat's channel, or to the reply's message
+when the router delivered it; otherwise Telegram and Discord get the web link
+when `public_url` is set, else Discord the chat's channel, else the link's
+label as plain text.
 
 ### Pages
 
