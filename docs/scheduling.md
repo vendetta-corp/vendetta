@@ -3,8 +3,8 @@
 ![The web client's schedules: a schedule's timing, agent, prompt, and run history](images/web-schedules.png)
 
 Muxscope can send a prompt on a cron schedule or once at a set time, without
-crontab or systemd timers. Each occurrence either targets **an existing
-conversation** or starts **a new agent**.
+crontab or systemd timers. Each occurrence starts **a new agent**, goes to **the
+same agent** each time, or targets **an existing conversation**.
 
 ```sh
 # Weekdays 09:30 Berlin time, new Claude agent each time.
@@ -12,6 +12,12 @@ muxscope schedule add --id review --cron '30 9 * * 1-5' \
   --timezone Europe/Berlin --new --provider claude \
   --cwd /abs/project --tmux-session project \
   --prompt 'Review this project without changing files.'
+
+# One agent for every run: started by the first, prompted again by each later one.
+muxscope schedule add --id standup --cron '0 9 * * 1-5' \
+  --timezone Europe/Berlin --reuse --provider claude \
+  --cwd /abs/project --tmux-session project \
+  --prompt 'Summarize what changed since your last summary.'
 
 # Resume this exact conversation (`muxscope snapshot` lists those in tmux) every day at 09:00 UTC.
 muxscope schedule add --id daily --cron '0 9 * * *' \
@@ -52,6 +58,12 @@ muxscope schedule disable --id review   # also: enable, remove
   Otherwise its exact conversation is resumed (omp, Codex, and Claude Code).
 - `--new` starts a fresh agent (Codex, omp, Claude Code, or OpenCode) in
   the Agents tab of `--tmux-session`.
+- `--reuse` (omp, Codex, or Claude Code) starts a new agent the first time and
+  remembers its conversation, which `schedule list` shows as `conversation`. Later
+  runs prompt it in place while it runs, resume it once it exited, and start (and
+  remember) a new one only after it was deleted from the history, or its provider
+  no longer has it; that run's receipt names the one it `replaced`. Changing the
+  provider or folder, or choosing `--new` or `--session-id`, forgets it.
 - A resume that can't be verified, or a startup that hits a dialog or question,
   fails visibly. It never falls back to a new agent.
 
@@ -96,5 +108,5 @@ submitted, not that the task is done.
   (default 20) and removes older ones; their history stays.
 - The editor's **When** field takes `0 9 * * * Europe/Berlin` or
   `at 2027-01-15T09:00:00+02:00` and shows how it reads and when it next runs.
-  **Left/Right** change the provider and whether each run starts a new agent or
-  resumes one exact conversation.
+  **Left/Right** change the provider and whether each run starts a new agent, goes
+  to the same agent each time, or resumes one exact conversation.

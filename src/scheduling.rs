@@ -28,7 +28,7 @@ pub enum Command {
     /// and /steps; names, macros, seconds, L, W, # and ? are unsupported.
     /// Restricted day-of-month/day-of-week fields use standard OR semantics.
     #[command(group(clap::ArgGroup::new("when").args(["cron", "at"]).required(true)))]
-    #[command(group(clap::ArgGroup::new("conversation").args(["new", "session_id"]).required(true)))]
+    #[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "session_id"]).required(true)))]
     Add {
         /// The schedule's name, up to 256 bytes.
         #[arg(long)]
@@ -42,7 +42,7 @@ pub enum Command {
         /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
-        /// Defaults to [harnesses].default for --new; required for --session-id.
+        /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
         #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
         provider: Option<String>,
         /// Resume this exact conversation each time.
@@ -51,6 +51,11 @@ pub enum Command {
         /// Start a new agent each time.
         #[arg(long)]
         new: bool,
+        /// Start a new agent the first time, then prompt that same conversation
+        /// each time: in place while it runs, resumed once it exited, and a new
+        /// one only after it was deleted.
+        #[arg(long)]
+        reuse: bool,
         /// The conversation's session file, for providers that resume by file.
         #[arg(long, requires = "session_id")]
         session_file: Option<String>,
@@ -67,7 +72,7 @@ pub enum Command {
     /// Replace configuration without changing enabled/recovery state or history.
     /// While recovery is needed, only timing/prompt may change until acknowledged.
     #[command(group(clap::ArgGroup::new("when").args(["cron", "at"]).required(true)))]
-    #[command(group(clap::ArgGroup::new("conversation").args(["new", "session_id"]).required(true)))]
+    #[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "session_id"]).required(true)))]
     Update {
         /// The schedule's name, up to 256 bytes.
         #[arg(long)]
@@ -81,7 +86,7 @@ pub enum Command {
         /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
-        /// Defaults to [harnesses].default for --new; required for --session-id.
+        /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
         #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
         provider: Option<String>,
         /// Resume this exact conversation each time.
@@ -90,6 +95,11 @@ pub enum Command {
         /// Start a new agent each time.
         #[arg(long)]
         new: bool,
+        /// Start a new agent the first time, then prompt that same conversation
+        /// each time: in place while it runs, resumed once it exited, and a new
+        /// one only after it was deleted.
+        #[arg(long)]
+        reuse: bool,
         /// The conversation's session file, for providers that resume by file.
         #[arg(long, requires = "session_id")]
         session_file: Option<String>,
@@ -167,11 +177,55 @@ pub struct Schedule {
     pub provider: String,
     pub session_id: Option<String>,
     pub session_file: Option<String>,
+    /// Each run prompts the conversation the first one started, which the
+    /// record remembers as `conversation`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reuse: bool,
     pub cwd: String,
     pub tmux_session: String,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubSchedule>,
+}
+
+/// The conversation a reusing schedule's runs go to.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Conversation {
+    pub provider: String,
+    pub session_id: String,
+    pub conversation_key: String,
+    /// Its transcript, where the agent that started it wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_file: Option<String>,
+    /// When a run started it.
+    pub since_ms: i64,
+}
+
+impl Conversation {
+    fn new(provider: &str, session_id: &str, since_ms: i64) -> Self {
+        Self {
+            provider: provider.into(),
+            session_id: session_id.into(),
+            conversation_key: muxscope_protocol::conversation_key("", provider, 0, "", session_id),
+            session_file: None,
+            since_ms,
+        }
+    }
+
+    /// The conversation a run's receipt says it started, if any.
+    fn started(receipt: &serde_json::Value, provider: &str, since_ms: i64) -> Option<Self> {
+        let session = receipt["session_id"].as_str()?;
+        (receipt["action"] == "new"
+            && receipt["provider"] == provider
+            && crate::providers::safe_session_id(session))
+        .then(|| Self {
+            session_file: receipt["session_file"]
+                .as_str()
+                .filter(|file| Path::new(file).is_absolute())
+                .map(str::to_owned),
+            ..Self::new(provider, session, since_ms)
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -203,6 +257,21 @@ pub(crate) struct Record {
     pub last_outcome: Option<Outcome>,
     #[serde(default)]
     pub recovery_needed: bool,
+    /// A reusing schedule's conversation, once a run started one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Conversation>,
+}
+
+impl Record {
+    /// The exact conversation a run targets: the configured one, or the one a
+    /// reusing schedule remembers.
+    fn target(&self) -> Option<&str> {
+        self.schedule.session_id.as_deref().or(self
+            .conversation
+            .as_ref()
+            .filter(|_| self.schedule.reuse)
+            .map(|conversation| conversation.session_id.as_str()))
+    }
 }
 
 #[derive(Clone)]
@@ -551,6 +620,12 @@ fn validate(schedule: &Schedule) -> Result<()> {
         "Session file requires existing-session mode"
     );
     ensure!(
+        !schedule.reuse
+            || (schedule.session_id.is_none()
+                && provider.is_some_and(crate::schedule_dispatch::resumable)),
+        "Reusing a conversation needs a provider Muxscope resumes (omp, Codex, or Claude Code) and no session ID"
+    );
+    ensure!(
         !schedule.prompt.trim().is_empty()
             && schedule.prompt.len() <= 65536
             && !schedule
@@ -720,6 +795,7 @@ fn request_at(
                     provider,
                     session_id,
                     new,
+                    reuse,
                     session_file,
                     cwd,
                     tmux_session,
@@ -733,21 +809,25 @@ fn request_at(
                     provider,
                     session_id,
                     new,
+                    reuse,
                     session_file,
                     cwd,
                     tmux_session,
                     prompt,
                 } => {
                     ensure!(
-                        new != session_id.is_some(),
-                        "Choose exactly one of --new and --session-id"
+                        u8::from(new) + u8::from(reuse) + u8::from(session_id.is_some()) == 1,
+                        "Choose exactly one of --new, --reuse, and --session-id"
                     );
                     // An existing conversation belongs to one provider; only a
                     // fresh conversation may take the configured default.
                     let provider = match provider {
                         Some(provider) => provider,
                         None => {
-                            ensure!(new, "Provider is required for an existing conversation");
+                            ensure!(
+                                session_id.is_none(),
+                                "Provider is required for an existing conversation"
+                            );
                             crate::harnesses::default_provider().to_string()
                         }
                     };
@@ -785,6 +865,7 @@ fn request_at(
                         provider,
                         session_id,
                         session_file,
+                        reuse,
                         cwd: cwd
                             .to_str()
                             .context("Working directory must be UTF-8")?
@@ -806,13 +887,24 @@ fn request_at(
                                 || (previous.schedule.provider == schedule.provider
                                     && previous.schedule.session_id == schedule.session_id
                                     && previous.schedule.session_file == schedule.session_file
+                                    && previous.schedule.reuse == schedule.reuse
                                     && previous.schedule.cwd == schedule.cwd
                                     && previous.schedule.tmux_session == schedule.tmux_session),
                             "Reconcile and enable --acknowledge-uncertain before changing an uncertain schedule target; only timing and prompt may be edited"
                         );
+                        // A remembered conversation stays while the schedule
+                        // still reuses one with its provider and folder.
+                        let keep = schedule.reuse
+                            && previous.schedule.reuse
+                            && previous.schedule.provider == schedule.provider
+                            && previous.schedule.cwd == schedule.cwd;
                         // Replace configuration only: never clear claims, history,
                         // disabled state or uncertainty as a side effect of editing.
-                        state.records[index].schedule = schedule.clone();
+                        let record = &mut state.records[index];
+                        record.schedule = schedule.clone();
+                        if !keep {
+                            record.conversation = None;
+                        }
                     } else {
                         state.records.push(Record {
                             schedule: schedule.clone(),
@@ -821,6 +913,7 @@ fn request_at(
                             last_claimed_at: None,
                             last_outcome: None,
                             recovery_needed: false,
+                            conversation: None,
                         });
                     }
                     paths.save("state.json", &state)?;
@@ -1118,6 +1211,7 @@ fn reconcile_hub(state: &mut State, desired: Vec<Schedule>, now: i64) -> Result<
             last_claimed_at: None,
             last_outcome: None,
             recovery_needed: false,
+            conversation: None,
         });
     }
     Ok(())
@@ -1169,7 +1263,21 @@ fn prune_finished(state: &mut State, keep: usize) -> bool {
 fn prune(paths: &Paths, keep: usize) -> Result<()> {
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
-    if prune_finished(&mut state, keep) {
+    let mut changed = prune_finished(&mut state, keep);
+    // The history keeps a deletion for a week; forgetting a deleted
+    // conversation here keeps it forgotten for good.
+    for record in &mut state.records {
+        if let Some(conversation) = &record.conversation
+            && crate::history::conversation_deleted(
+                &conversation.provider,
+                &conversation.session_id,
+            )?
+        {
+            record.conversation = None;
+            changed = true;
+        }
+    }
+    if changed {
         paths.save("state.json", &state)?;
     }
     Ok(())
@@ -1353,12 +1461,20 @@ fn execute_with(
             outcomes.push(serde_json::json!({"id": record.schedule.id, "status": status}));
             continue;
         }
-        let schedule = record.schedule.clone();
+        // A reusing schedule's run goes to the conversation it remembers.
+        let mut schedule = record.schedule.clone();
+        if schedule.reuse {
+            schedule.session_id = record.target().map(str::to_owned);
+            schedule.session_file = record
+                .conversation
+                .as_ref()
+                .and_then(|conversation| conversation.session_file.clone());
+        }
         let blocked = record.recovery_needed
             || (schedule.session_id.is_some()
                 && state.records.iter().any(|other| {
                     other.schedule.provider == schedule.provider
-                        && other.schedule.session_id == schedule.session_id
+                        && other.target() == schedule.session_id.as_deref()
                         && other.recovery_needed
                 }));
         if blocked {
@@ -1433,6 +1549,18 @@ fn execute_with(
         };
         let finished_ms = Utc::now().timestamp_millis();
         let record = &mut state.records[index];
+        if schedule.reuse
+            && let Some(receipt) = &receipt
+        {
+            // A conversation that is gone is forgotten; one a run started,
+            // even one whose prompt is uncertain, is what later runs reuse.
+            if receipt.get("replaced").is_some() {
+                record.conversation = None;
+            }
+            if let Some(started) = Conversation::started(receipt, &schedule.provider, started_ms) {
+                record.conversation = Some(started);
+            }
+        }
         record.recovery_needed = !matches!(status, "succeeded" | "submitted" | "suppressed");
         if let Some(hub) = &mut record.schedule.hub {
             hub.delivery = Some(
@@ -1975,6 +2103,7 @@ mod tests {
                 provider: "omp".into(),
                 session_id: None,
                 session_file: None,
+                reuse: false,
                 cwd: "/tmp".into(),
                 tmux_session: "project".into(),
                 prompt: "p".into(),
@@ -1985,6 +2114,7 @@ mod tests {
             last_claimed_at: None,
             last_outcome: None,
             recovery_needed: false,
+            conversation: None,
         };
         // Saturday evening in Athens; the next weekday run is Monday 09:30 EET.
         let saturday = at("2026-10-31T18:00:00Z");
@@ -2062,6 +2192,7 @@ mod tests {
                 last_claimed_at: Some(at.into()),
                 last_outcome: None,
                 recovery_needed: false,
+                conversation: None,
             });
         };
         done(&mut state, "old", "1970-01-01T01:00:00Z");
@@ -2226,6 +2357,7 @@ mod tests {
             provider: "omp".into(),
             session_id: Some("exact-id".into()),
             session_file: None,
+            reuse: false,
             // Canonical, as updates store it: macOS's /tmp is a symlink.
             cwd: fs::canonicalize("/tmp")
                 .unwrap()
@@ -2246,6 +2378,7 @@ mod tests {
                         last_claimed_at: None,
                         last_outcome: None,
                         recovery_needed: false,
+                        conversation: None,
                     }],
                     history: vec![],
                     retired: vec![],
@@ -2266,6 +2399,7 @@ mod tests {
             provider: None,
             session_id: session_id.map(str::to_owned),
             new: session_id.is_none(),
+            reuse: false,
             session_file: None,
             cwd: paths.dir.clone(),
             tmux_session: "placement".into(),
@@ -2287,6 +2421,262 @@ mod tests {
         assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
     }
 
+    fn reusing(id: &str, provider: &str, cwd: &Path) -> Command {
+        Command::Add {
+            id: id.into(),
+            cron: Some("0 9 * * *".into()),
+            at: None,
+            timezone: None,
+            provider: Some(provider.into()),
+            session_id: None,
+            new: false,
+            reuse: true,
+            session_file: None,
+            cwd: cwd.to_owned(),
+            tmux_session: "placement".into(),
+            prompt: "prompt".into(),
+        }
+    }
+
+    fn update(command: Command) -> Command {
+        let Command::Add {
+            id,
+            cron,
+            at,
+            timezone,
+            provider,
+            session_id,
+            new,
+            reuse,
+            session_file,
+            cwd,
+            tmux_session,
+            prompt,
+        } = command
+        else {
+            unreachable!()
+        };
+        Command::Update {
+            id,
+            cron,
+            at,
+            timezone,
+            provider,
+            session_id,
+            new,
+            reuse,
+            session_file,
+            cwd,
+            tmux_session,
+            prompt,
+        }
+    }
+
+    #[test]
+    fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
+        let (_root, paths) = setup();
+        let socket = paths.dir.join("absent.sock");
+        let saved = request_at(
+            &paths,
+            &socket,
+            reusing("daily", "claude", &paths.dir),
+            None,
+        )
+        .unwrap();
+        assert_eq!(saved["reuse"], true);
+        assert!(saved["session_id"].is_null());
+        let before = fs::read(paths.dir.join("state.json")).unwrap();
+        // OpenCode starts but cannot be resumed by its exact conversation.
+        assert!(
+            request_at(
+                &paths,
+                &socket,
+                reusing("open", "opencode", &paths.dir),
+                None
+            )
+            .is_err()
+        );
+        let mut both = reusing("both", "omp", &paths.dir);
+        if let Command::Add { new, .. } = &mut both {
+            *new = true;
+        }
+        assert!(request_at(&paths, &socket, both, None).is_err());
+        let mut exact = reusing("exact", "omp", &paths.dir);
+        if let Command::Add { session_id, .. } = &mut exact {
+            *session_id = Some("conversation".into());
+        }
+        assert!(request_at(&paths, &socket, exact, None).is_err());
+        assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn reusing_runs_remember_the_started_conversation_and_target_it() {
+        let (_root, paths) = setup();
+        let socket = paths.dir.join("absent.sock");
+        request_at(&paths, &socket, reusing("daily", "omp", &paths.dir), None).unwrap();
+        let receipt = |action: &str, session: &str| serde_json::json!({"action": action, "provider": "omp", "session_id": session});
+        let mut targets = Vec::new();
+        execute_with(&paths, Some("daily"), 101 * 60, None, |schedule| {
+            targets.push(schedule.session_id.clone());
+            Ok(receipt("new", "first-conversation"))
+        })
+        .unwrap();
+        let state = paths.state().unwrap();
+        let record = state
+            .records
+            .iter()
+            .find(|r| r.schedule.id == "daily")
+            .unwrap();
+        let remembered = record.conversation.clone().unwrap();
+        assert_eq!(remembered.session_id, "first-conversation");
+        assert_eq!(
+            remembered.conversation_key,
+            muxscope_protocol::conversation_key("", "omp", 0, "", "first-conversation")
+        );
+        // The configuration itself is unchanged, so a confirmation still matches.
+        assert!(record.schedule.session_id.is_none());
+        let history = state.history.last().unwrap();
+        assert_eq!(history.session_id, None);
+
+        // A live or resumed conversation stays remembered.
+        execute_with(&paths, Some("daily"), 102 * 60, None, |schedule| {
+            targets.push(schedule.session_id.clone());
+            Ok(receipt("resumed", "first-conversation"))
+        })
+        .unwrap();
+        let state = paths.state().unwrap();
+        let record = state
+            .records
+            .iter()
+            .find(|r| r.schedule.id == "daily")
+            .unwrap();
+        assert_eq!(record.conversation.as_ref(), Some(&remembered));
+        assert_eq!(
+            state.history.last().unwrap().session_id.as_deref(),
+            Some("first-conversation")
+        );
+
+        // A gone conversation is replaced by the one the run started.
+        execute_with(&paths, Some("daily"), 103 * 60, None, |schedule| {
+            targets.push(schedule.session_id.clone());
+            let mut started = receipt("new", "second-conversation");
+            started["replaced"] =
+                serde_json::json!({"session_id": "first-conversation", "reason": "deleted"});
+            Ok(started)
+        })
+        .unwrap();
+        assert_eq!(
+            targets,
+            [
+                None,
+                Some("first-conversation".into()),
+                Some("first-conversation".into())
+            ]
+        );
+        let state = paths.state().unwrap();
+        let record = state
+            .records
+            .iter()
+            .find(|r| r.schedule.id == "daily")
+            .unwrap();
+        assert_eq!(
+            record.conversation.as_ref().unwrap().session_id,
+            "second-conversation"
+        );
+
+        // An uncertain run that named its new conversation is remembered, and
+        // blocks every schedule that targets it until acknowledged.
+        let mut state = paths.state().unwrap();
+        let index = state
+            .records
+            .iter()
+            .position(|r| r.schedule.id == "daily")
+            .unwrap();
+        state.records[index].conversation = None;
+        let mut other = state.records[index].clone();
+        other.schedule.id = "other".into();
+        paths.save("state.json", &state).unwrap();
+        let outcome = execute_with(&paths, Some("daily"), 104 * 60, None, |_| {
+            Err(crate::schedule_dispatch::uncertain(
+                anyhow::anyhow!("no input"),
+                receipt("new", "third-conversation"),
+            ))
+        })
+        .unwrap();
+        assert_eq!(outcome[0]["status"], "uncertain");
+        let mut state = paths.state().unwrap();
+        let record = state
+            .records
+            .iter()
+            .find(|r| r.schedule.id == "daily")
+            .unwrap();
+        assert!(record.recovery_needed);
+        assert_eq!(
+            record.conversation.as_ref().unwrap().session_id,
+            "third-conversation"
+        );
+        other.conversation = record.conversation.clone();
+        state.records.push(other);
+        paths.save("state.json", &state).unwrap();
+        let outcome = execute_with(&paths, Some("other"), 105 * 60, None, |_| {
+            panic!("shared uncertain conversation")
+        })
+        .unwrap();
+        assert_eq!(outcome[0]["status"], "blocked_uncertain");
+    }
+
+    #[test]
+    fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
+        let (_root, paths) = setup();
+        let socket = paths.dir.join("absent.sock");
+        let other_cwd = paths.dir.join("other");
+        fs::create_dir(&other_cwd).unwrap();
+        request_at(&paths, &socket, reusing("daily", "omp", &paths.dir), None).unwrap();
+        let remember = || {
+            let mut state = paths.state().unwrap();
+            let record = state
+                .records
+                .iter_mut()
+                .find(|r| r.schedule.id == "daily")
+                .unwrap();
+            record.conversation = Some(Conversation::new("omp", "kept", 1));
+            paths.save("state.json", &state).unwrap();
+        };
+        let remembered = || {
+            paths
+                .state()
+                .unwrap()
+                .records
+                .into_iter()
+                .find(|r| r.schedule.id == "daily")
+                .unwrap()
+                .conversation
+        };
+        remember();
+        let mut retimed = reusing("daily", "omp", &paths.dir);
+        if let Command::Add { cron, prompt, .. } = &mut retimed {
+            *cron = Some("0 10 * * *".into());
+            *prompt = "another prompt".into();
+        }
+        request_at(&paths, &socket, update(retimed), None).unwrap();
+        assert_eq!(remembered().unwrap().session_id, "kept");
+        for changed in [
+            reusing("daily", "claude", &paths.dir),
+            reusing("daily", "omp", &other_cwd),
+        ] {
+            remember();
+            request_at(&paths, &socket, update(changed), None).unwrap();
+            assert_eq!(remembered(), None);
+        }
+        remember();
+        let mut fresh = reusing("daily", "omp", &paths.dir);
+        if let Command::Add { new, reuse, .. } = &mut fresh {
+            (*new, *reuse) = (true, false);
+        }
+        request_at(&paths, &socket, update(fresh), None).unwrap();
+        assert_eq!(remembered(), None);
+    }
+
     #[test]
     fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
         let (_root, paths) = setup();
@@ -2299,6 +2689,7 @@ mod tests {
             provider: Some("omp".into()),
             session_id: None,
             new: true,
+            reuse: false,
             session_file: None,
             cwd: paths.dir.clone(),
             tmux_session: "placement".into(),
@@ -2860,6 +3251,7 @@ mod tests {
             provider: "claude".into(),
             session_id: None,
             session_file: None,
+            reuse: false,
             cwd: "/".into(),
             tmux_session: "dot".into(),
             prompt: "check".into(),
@@ -3113,6 +3505,7 @@ mod tests {
             provider: Some(schedule.provider.clone()),
             session_id: schedule.session_id.clone(),
             new: schedule.session_id.is_none(),
+            reuse: false,
             session_file: schedule.session_file.clone(),
             cwd: schedule.cwd.clone().into(),
             tmux_session: schedule.tmux_session.clone(),

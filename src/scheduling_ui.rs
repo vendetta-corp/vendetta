@@ -31,7 +31,10 @@ const FIELDS: [&str; 9] = [
     "Prompt",
 ];
 const NEW_MODE: &str = "New agent each time";
+const REUSE_MODE: &str = "Same agent each time";
 const RESUME_MODE: &str = "Resume one conversation";
+/// The Conversation field's choices, in the order Right cycles them.
+const MODES: [&str; 3] = ["new", "reuse", "existing"];
 
 enum Confirmation {
     Recover(String),
@@ -137,6 +140,7 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
             provider,
             session_id,
             new,
+            reuse,
             session_file,
             cwd,
             tmux_session,
@@ -150,6 +154,7 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
             provider,
             session_id,
             new,
+            reuse,
             session_file,
             cwd,
             tmux_session,
@@ -157,6 +162,9 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
         } => {
             let mut params = json!({"id": id, "new": new, "cwd": cwd,
                 "tmux_session": tmux_session, "prompt": prompt});
+            if reuse {
+                params["reuse"] = json!(true);
+            }
             for (key, value) in [
                 ("cron", cron),
                 ("at", at),
@@ -358,6 +366,8 @@ impl Manager {
             seed.provider.clone(),
             if seed.session_id.is_some() {
                 "existing".into()
+            } else if seed.reuse {
+                "reuse".into()
             } else {
                 "new".into()
             },
@@ -535,15 +545,29 @@ impl Manager {
     /// What keeps the form from saving, and the field to fix it in.
     fn validate(&self) -> Result<(), (usize, String)> {
         let f = &self.fields;
-        if !matches!(f[3].as_str(), "existing" | "new") {
-            return Err((3, "Choose a new agent or one conversation to resume".into()));
+        if !MODES.contains(&f[3].as_str()) {
+            return Err((
+                3,
+                "Choose a new agent, the same agent, or one conversation to resume".into(),
+            ));
         }
         if f[3] == "existing" && f[4].trim().is_empty() {
             return Err((4, "Resuming needs the exact conversation ID".into()));
         }
-        // A new agent's form hides the session fields.
-        if f[3] == "new" && (!f[4].is_empty() || !f[5].is_empty()) {
-            return Err((3, "A new agent each time has no session ID or file".into()));
+        // A new or reused agent's form hides the session fields.
+        if f[3] != "existing" && (!f[4].is_empty() || !f[5].is_empty()) {
+            return Err((
+                3,
+                "Only resuming one conversation takes a session ID or file".into(),
+            ));
+        }
+        if f[3] == "reuse"
+            && !Provider::parse(&f[2]).is_some_and(crate::schedule_dispatch::resumable)
+        {
+            return Err((
+                2,
+                "The same agent each time needs omp, Codex, or Claude Code".into(),
+            ));
         }
         for (index, what) in [
             (0, "a name"),
@@ -572,7 +596,8 @@ impl Manager {
         let (cron, at, timezone) = split_timing(&f[1]);
         let provider = f[2].clone();
         let new = f[3] == "new";
-        let session_id = (!new).then(|| f[4].clone());
+        let reuse = f[3] == "reuse";
+        let session_id = (f[3] == "existing").then(|| f[4].clone());
         let session_file = (!f[5].is_empty()).then(|| f[5].clone());
         let cwd = f[6].clone().into();
         let tmux_session = f[7].clone();
@@ -585,6 +610,7 @@ impl Manager {
                 timezone,
                 provider: Some(provider),
                 new,
+                reuse,
                 session_id,
                 session_file,
                 cwd,
@@ -599,6 +625,7 @@ impl Manager {
                 timezone,
                 provider: Some(provider),
                 new,
+                reuse,
                 session_id,
                 session_file,
                 cwd,
@@ -610,10 +637,11 @@ impl Manager {
         self.send(command);
     }
 
-    /// The editor's fields in order, without session fields for new agents.
+    /// The editor's fields in order, with session fields only for resuming one
+    /// conversation.
     fn visible(&self) -> Vec<usize> {
         (0..FIELDS.len())
-            .filter(|i| !(self.fields[3] == "new" && matches!(i, 4 | 5)))
+            .filter(|i| self.fields[3] == "existing" || !matches!(i, 4 | 5))
             .collect()
     }
 
@@ -628,10 +656,14 @@ impl Manager {
     fn cycle(&mut self, backwards: bool) {
         match self.selected {
             2 => {
-                let choices: &[Provider] = if self.fields[3] == "new" {
-                    &crate::providers::LAUNCHABLE
-                } else {
-                    &Provider::ALL
+                let reusable: Vec<Provider> = crate::providers::LAUNCHABLE
+                    .into_iter()
+                    .filter(|provider| crate::schedule_dispatch::resumable(*provider))
+                    .collect();
+                let choices: &[Provider] = match self.fields[3].as_str() {
+                    "new" => &crate::providers::LAUNCHABLE,
+                    "reuse" => &reusable,
+                    _ => &Provider::ALL,
                 };
                 let count = choices.len();
                 let next = match choices.iter().position(|p| p.as_str() == self.fields[2]) {
@@ -642,17 +674,24 @@ impl Manager {
                 self.fields[2] = choices[next].to_string();
             }
             3 => {
-                if self.fields[3] == "new" {
-                    self.fields[3] = "existing".into();
-                    let [id, file] = std::mem::take(&mut self.stash);
-                    self.fields[4] = id;
-                    self.fields[5] = file;
-                } else {
-                    self.fields[3] = "new".into();
+                let count = MODES.len();
+                let next = match MODES.iter().position(|mode| *mode == self.fields[3]) {
+                    Some(i) if backwards => (i + count - 1) % count,
+                    Some(i) => (i + 1) % count,
+                    None => 0,
+                };
+                // Session fields wait aside while a mode without them is chosen.
+                if self.fields[3] == "existing" {
                     self.stash = [
                         std::mem::take(&mut self.fields[4]),
                         std::mem::take(&mut self.fields[5]),
                     ];
+                }
+                self.fields[3] = MODES[next].into();
+                if self.fields[3] == "existing" {
+                    let [id, file] = std::mem::take(&mut self.stash);
+                    self.fields[4] = id;
+                    self.fields[5] = file;
                 }
             }
             _ => {}
@@ -715,10 +754,10 @@ impl Manager {
 
     fn target_description(&self) -> String {
         let f = &self.fields;
-        let conversation = if f[3] == "new" {
-            "a new agent".to_owned()
-        } else {
-            format!("conversation {}", f[4])
+        let conversation = match f[3].as_str() {
+            "new" => "a new agent".to_owned(),
+            "reuse" => "the same agent each time".to_owned(),
+            _ => format!("conversation {}", f[4]),
         };
         format!(
             "{} · {conversation}\nProject {} · {}\nPrompt: {}",
@@ -1046,9 +1085,21 @@ impl Manager {
         lines.push(dialog::heading("Agent"));
         lines.push(fact(
             "Conversation",
-            match &schedule.session_id {
-                Some(id) => format!("resumes {id}"),
-                None => "a new agent each time".into(),
+            match (&schedule.session_id, &record.conversation) {
+                (Some(id), _) => format!("resumes {id}"),
+                (None, Some(conversation)) if schedule.reuse => {
+                    let since = DateTime::from_timestamp_millis(conversation.since_ms)
+                        .map(|at| format!(", started {}", when(at)))
+                        .unwrap_or_default();
+                    format!(
+                        "the same agent each time: {}{since}",
+                        conversation.session_id
+                    )
+                }
+                (None, None) if schedule.reuse => {
+                    "the same agent each time; the next run starts it".into()
+                }
+                (None, _) => "a new agent each time".into(),
             },
         ));
         lines.push(fact(
@@ -1228,10 +1279,10 @@ impl Manager {
             .map(|(index, value)| match index {
                 2 => Provider::parse(value)
                     .map_or(value.clone(), |p| dialog::provider_name(p).to_owned()),
-                3 => if value == "new" {
-                    NEW_MODE
-                } else {
-                    RESUME_MODE
+                3 => match value.as_str() {
+                    "new" => NEW_MODE,
+                    "reuse" => REUSE_MODE,
+                    _ => RESUME_MODE,
                 }
                 .to_owned(),
                 _ => value.clone(),
@@ -1285,6 +1336,7 @@ impl Manager {
                         last_claimed_at: None,
                         last_outcome: None,
                         recovery_needed: false,
+                        conversation: None,
                     };
                     match scheduling::next_run(&draft, Utc::now()) {
                         Some(next) => Ok(format!(
@@ -1468,8 +1520,9 @@ impl Manager {
             timezone,
             enabled: true,
             provider: self.fields[2].clone(),
-            session_id: (self.fields[3] != "new").then(|| self.fields[4].clone()),
+            session_id: (self.fields[3] == "existing").then(|| self.fields[4].clone()),
             session_file: None,
+            reuse: self.fields[3] == "reuse",
             cwd: self.fields[6].clone(),
             tmux_session: self.fields[7].clone(),
             prompt: self.fields[8].clone(),
@@ -1615,6 +1668,7 @@ mod tests {
                 provider: "codex".into(),
                 session_id: Some("exact-conversation".into()),
                 session_file: None,
+                reuse: false,
                 cwd: "/tmp".into(),
                 tmux_session: "project".into(),
                 prompt: "Original prompt".into(),
@@ -1625,6 +1679,7 @@ mod tests {
             last_claimed_at: None,
             last_outcome: None,
             recovery_needed: false,
+            conversation: None,
         };
         let mut manager = Manager::new(record.schedule.clone(), true, Path::new("/unused"));
         let before_save = Instant::now();
@@ -1671,6 +1726,7 @@ mod tests {
                 provider: "omp".into(),
                 session_id: None,
                 session_file: None,
+                reuse: false,
                 cwd: "/tmp".into(),
                 tmux_session: "project".into(),
                 prompt: "p".into(),
@@ -1681,6 +1737,7 @@ mod tests {
             last_claimed_at: None,
             last_outcome: None,
             recovery_needed: false,
+            conversation: None,
         }
     }
 
@@ -1811,10 +1868,60 @@ mod tests {
         );
         assert_eq!(manager.fields[3], "new");
         manager.key(right, &keys, &[], true);
+        assert_eq!(manager.fields[3], "reuse");
+        assert!(manager.fields[4].is_empty() && !manager.visible().contains(&4));
+        manager.key(right, &keys, &[], true);
         assert_eq!(
             (manager.fields[3].as_str(), manager.fields[4].as_str()),
             ("existing", "exact")
         );
+        let left = KeyEvent::new(KeyCode::Left, KeyModifiers::empty());
+        manager.key(left, &keys, &[], true);
+        assert_eq!(manager.fields[3], "reuse");
+    }
+
+    #[test]
+    fn the_same_agent_each_time_saves_as_reuse_for_resumable_providers() {
+        let mut seed = record("daily").schedule;
+        seed.reuse = true;
+        let mut manager = Manager::new(seed, true, Path::new("/unused"));
+        assert_eq!(manager.fields[3], "reuse");
+        assert!(!manager.visible().contains(&4));
+        assert!(manager.draft().reuse && manager.draft().session_id.is_none());
+        manager.fields[2] = "opencode".into();
+        assert_eq!(
+            manager.validate().unwrap_err(),
+            (
+                2,
+                "The same agent each time needs omp, Codex, or Claude Code".into()
+            )
+        );
+        manager.fields[2] = "claude".into();
+        assert!(manager.validate().is_ok());
+        let (method, params) = tool(
+            Command::Update {
+                id: "daily".into(),
+                cron: Some("0 9 * * *".into()),
+                at: None,
+                timezone: None,
+                provider: Some("claude".into()),
+                session_id: None,
+                new: false,
+                reuse: true,
+                session_file: None,
+                cwd: "/tmp".into(),
+                tmux_session: "project".into(),
+                prompt: "p".into(),
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(method, "update_schedule");
+        assert_eq!(
+            (params["reuse"].clone(), params["new"].clone()),
+            (json!(true), json!(false))
+        );
+        assert!(params.get("session_id").is_none());
     }
 
     #[test]

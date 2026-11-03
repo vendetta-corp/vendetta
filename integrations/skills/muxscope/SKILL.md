@@ -100,6 +100,9 @@ muxscope schedule add --id deploy-check-nov-1 \
 - If this conversation is still running then, the prompt arrives like one of
   the owner's messages. If it has ended, Muxscope resumes it in the project's
   Agents tab.
+- For a repeating job in an agent of its own, pass `--reuse` instead of
+  `--session-id`: the first run starts that agent and later runs prompt it
+  again. `--new` starts another agent every run.
 - `--id` is a unique name. `muxscope schedule list` shows the schedules, and
   `muxscope schedule remove --id ID` removes one.
 - Schedule only what the owner asked for or agreed to. To ping the owner rather

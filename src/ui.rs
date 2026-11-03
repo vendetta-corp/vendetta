@@ -1521,6 +1521,7 @@ impl App {
             provider: crate::harnesses::default_provider().to_string(),
             session_id: None,
             session_file: None,
+            reuse: false,
             cwd: String::new(),
             tmux_session: String::new(),
             prompt: String::new(),
@@ -8030,6 +8031,7 @@ mod tests {
                     provider: "claude".into(),
                     session_id: None,
                     session_file: None,
+                    reuse: false,
                     cwd: "/tmp".into(),
                     tmux_session: "master".into(),
                     prompt: "prompt".into(),
@@ -8040,6 +8042,7 @@ mod tests {
                 last_claimed_at: claimed.then(|| at.unwrap().into()),
                 last_outcome: None,
                 recovery_needed: false,
+                conversation: None,
             }
         };
         app.schedules = vec![
