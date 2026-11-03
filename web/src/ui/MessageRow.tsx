@@ -4,6 +4,7 @@ import { memo, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, images, isFinal, spoken } from "../kit/models";
 import { pageLinkTarget, pageName } from "../kit/pages";
+import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
@@ -235,6 +236,7 @@ export const MessageRow = memo(function MessageRow({
   firstInRun,
   gallery,
   highlighted,
+  referenced,
   onReply,
   onRead,
   onJump,
@@ -248,6 +250,8 @@ export const MessageRow = memo(function MessageRow({
   firstInRun: boolean;
   gallery: Blob[];
   highlighted?: boolean;
+  /** The reply a reference just opened, highlighted a moment. */
+  referenced?: boolean;
   onReply?: (m: Message) => void;
   onRead?: (m: Message) => void;
   onJump?: (id: string) => void;
@@ -264,6 +268,17 @@ export const MessageRow = memo(function MessageRow({
   const canListen = !owner && !!spoken(message);
   const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
   const onLink: LinkHandler = (href) => {
+    // A reference opens the chat or reply it names, here, as does this client's own link to one.
+    if (isReference(href)) {
+      store.openReference(href, message.refs);
+      return true;
+    }
+    const web = /^https?:/i.test(href) ? URL.parse(href) : null;
+    const linked = web && store.isOwnOrigin(web.origin) ? linkedReference(web.search) : undefined;
+    if (linked) {
+      void store.openReferenced(linked);
+      return true;
+    }
     // A page link, `file://` or `?page=`, opens the page the reply carries;
     // a web link to Muxscope opens the page it names. Other local paths go nowhere.
     const target = pageLinkTarget(href);
@@ -315,7 +330,7 @@ export const MessageRow = memo(function MessageRow({
 
   return (
     <div
-      className={cx("message", owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found")}
+      className={cx("message", owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced")}
       data-message={message.id}
       onContextMenu={(event) => {
         // A held or right-clicked link gets the browser's own menu for that link.

@@ -3,6 +3,7 @@ import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
 import { speakable } from "./speakable";
+import { type Ref, parseRefs } from "./references";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -263,6 +264,10 @@ export interface Message {
   page?: string;
   /** An agent's countdown to its alert, edited when it rings or is cancelled. */
   timer?: Timer;
+  /** On the first message of an agent's final reply: what a reference link names that reply by. */
+  anchor?: string;
+  /** The `muxscope://conversation/…` links in the text, with the chat each names. */
+  refs?: Ref[];
   /** What it reads aloud: the prose of its text, or of each response. */
   /** One response of a running turn, as `displayed` shows it. */
   step?: boolean;
@@ -334,6 +339,8 @@ export function fromWire(message: Wire.Message): Message {
     alert: message.from === "agent" ? alertSound(message.alert) : undefined,
     page: message.from === "owner" ? message.page || undefined : undefined,
     timer: message.from === "agent" ? parseTimer(message.timer) : undefined,
+    anchor: message.anchor || undefined,
+    refs: parseRefs(message.refs),
   };
 }
 

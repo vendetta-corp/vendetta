@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
 import type * as Wire from "../kit/wire";
-import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, obj, preview, str } from "../kit/models";
+import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, obj, preview, str } from "../kit/models";
 import { type SchedulerStatus, type TimingPreview, parsePreview, parseStatus } from "../kit/schedules";
 import {
   type DeletionPlan,
@@ -36,6 +36,7 @@ import { type AgentInfo, parseAgentInfo } from "../kit/usage";
 import { COMMANDS_TTL, type CommandList, parseCommands } from "../kit/commands";
 import { type AlertSound, soundFor } from "../kit/alerts";
 import { type OpenedPage, linkedPageName, parseOpened, withoutPageLink } from "../kit/pages";
+import { type Ref, type Reference, anchored, linkedReference, parseReference, refTopic, replyAnchor, withoutReferenceLink } from "../kit/references";
 import { AlertPlayer } from "./alerts";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
@@ -176,6 +177,14 @@ type Listener = () => void;
 
 let toastSeq = 0;
 let inspectionSeq = 0;
+let focusSeq = 0;
+
+/** What a reference asked a chat to show: one reply, by its anchor, or else the chat's end. */
+export interface Focus {
+  token: number;
+  topic: string;
+  anchor?: string;
+}
 
 /** The choices for how many chats a project lists before "See all"; 0 lists them all. */
 export const PROJECT_LIMITS = [1, 2, 3, 5, 8, 10, 15, 20, 0];
@@ -265,6 +274,10 @@ export class AppStore {
   linkedPage?: OpenedPage;
   /** A page the address names, opened once connected, even after pairing. */
   private pageLink = linkedPageName(location.search);
+  /** A chat or reply the address names with `?conversation=…&reply=…`, opened once paired. */
+  private referenceLink = linkedReference(location.search);
+  /** The reply a reference asked the open chat to show; the chat takes it once. */
+  focus?: Focus;
   private openingLink = false;
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
   /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
@@ -319,10 +332,13 @@ export class AppStore {
       this.start();
       this.voiceLink();
       this.conversationLink();
+      this.openLinkedReference();
     });
     window.addEventListener("hashchange", () => {
       if (this.voiceLink() || this.conversationLink()) return;
       this.route = parseRoute(location.hash);
+      // A reference's reply is shown only by the chat it opened.
+      if (this.focus && !(this.route.kind === "topic" && this.route.topic === this.focus.topic)) this.focus = undefined;
       // A started agent's chat no longer opens once the owner opens another.
       this.launches = launchesSeeing(this.launches, this.openChat);
       this.sendPresence();
@@ -358,22 +374,80 @@ export class AppStore {
 
   // MARK: Navigation
 
-  /** `#/conversation/<hash>`, as ntfy alerts name a conversation: opens its chat. */
+  /** `#/conversation/<hash>[/reply/<anchor>]`, as ntfy alerts name a conversation: opens its chat. */
   conversationLink(): boolean {
-    const match = /^#\/conversation\/([0-9a-fA-F]{32})$/.exec(location.hash);
+    const match = /^#\/conversation\/([0-9a-fA-F]{32})(?:\/reply\/([0-9a-fA-F]{16}))?$/.exec(location.hash);
     if (!match || !this.hasCredentials) return false;
     history.replaceState(null, "", "#/" + routePath(this.route));
-    this.openConversation(match[1].toLowerCase());
+    this.openConversation(match[1].toLowerCase(), match[2]?.toLowerCase());
     return true;
   }
 
-  async openConversation(hash: string) {
+  /** The `?conversation=…&reply=…` the page was opened with; the address loses it at once. */
+  private openLinkedReference() {
+    const reference = this.referenceLink;
+    if (!reference || !this.hasCredentials) return;
+    this.referenceLink = undefined;
+    history.replaceState(history.state, "", withoutReferenceLink(location.href));
+    void this.openReferenced(reference);
+  }
+
+  /** A `muxscope://conversation/…` link a message holds: the chat its `refs` give, else the one history names. */
+  openReference(link: string, refs?: Ref[]) {
+    const reference = parseReference(link);
+    if (reference) void this.openReferenced(reference, refTopic(refs, link));
+  }
+
+  /** Opens the chat a reference names, at its reply when it names one: `topic` when the server gave it, else one another reference gave, else the one history names. */
+  async openReferenced(reference: Reference, topic?: string) {
+    const known = topic && this.state.topics[topic] ? topic : this.referencedTopic(reference.hash);
+    if (known) return this.focusChat(known, reference.anchor);
+    await this.openConversation(reference.hash, reference.anchor);
+  }
+
+  /** The chat another message's reference already named for this conversation. */
+  private referencedTopic(hash: string): string | undefined {
+    for (const list of Object.values(this.state.messages)) {
+      for (const message of list) {
+        for (const ref of message.refs ?? []) if (ref.topic && this.state.topics[ref.topic] && parseReference(ref.link)?.hash === hash) return ref.topic;
+      }
+    }
+    return undefined;
+  }
+
+  /** Opens a chat at one of its replies, or at its end. */
+  focusChat(topic: string, anchor?: string) {
+    this.focus = { token: ++focusSeq, topic, anchor };
+    this.changed();
+    this.show({ kind: "topic", topic });
+  }
+
+  /** The chat took what a reference asked it to show. */
+  consumeFocus(token: number) {
+    if (this.focus?.token !== token) return;
+    this.focus = undefined;
+  }
+
+  /** The newest message of a chat a reply's anchor names; replies kept from before anchors came are found by their text. */
+  async findReply(topic: string, anchor: string): Promise<string | undefined> {
+    const list = this.state.messages[chat.key(topic)] ?? [];
+    const found = anchored(list, anchor);
+    if (found) return found.id;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const message = list[i];
+      if (message.anchor || !isFinal(message) || !message.text.trim()) continue;
+      if ((await replyAnchor(message.text)) === anchor) return message.id;
+    }
+    return undefined;
+  }
+
+  async openConversation(hash: string, anchor?: string) {
     const match = async (entries: HistoryEntry[]) => {
       for (const entry of entries) if (entry.conversationKey && (await conversationHash(entry.conversationKey)) === hash) return entry;
       return undefined;
     };
     const open = (entry: HistoryEntry) => {
-      if (entry.topic && this.state.topics[entry.topic]) this.show({ kind: "topic", topic: entry.topic });
+      if (entry.topic && this.state.topics[entry.topic]) this.focusChat(entry.topic, anchor);
       else this.showToast("That conversation has no chat in the app", true);
     };
     // The history already loaded may know it, even before the connection is back.
@@ -549,6 +623,7 @@ export class AppStore {
       this.dropCommands();
       this.sendPresence();
       if (this.pageLink) void this.openPageLink(this.pageLink);
+      this.openLinkedReference();
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
       this.refreshSchedules();
       if (this.state.personalHub || this.tasks) this.refreshTasks();
