@@ -10,6 +10,7 @@ messaging is explicitly configured.
 ## Source map
 
 - `src/ui.rs`: tree, selection, search, jump hints, commands, help, and rendering.
+- `src/chooser_layout.rs`: `[layout]`, where the chooser's panels go and how big they are.
 - `src/server.rs`: the chooser's connection to the worker's control socket.
 - `src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `src/tasks_ui.rs` and `src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
@@ -271,6 +272,14 @@ messaging is explicitly configured.
   finished turns, questions, approvals, errors, and exit reach its manager, one notice
   per 20 s, its text quoted as untrusted, through `send_message`'s guards. A notice
   not taken gives the owner those alerts; none is retried.
+- The default layout is the projects view: the projects on the left with the selected
+  project's agents beneath them, as the tree shows them, history top right, and the
+  preview below it. `[layout]` places and sizes every panel, and lists `tree` instead
+  for every project's agents in one list. A layout that makes no sense falls back to
+  the default, and the chooser says why. In the projects view Right moves into a
+  project's agents and Left from their first level back, returning to the agent last
+  selected there; Tab, hints, search, Esc, and `g` act as in the tree. Compact mode
+  shows one list at a time: the projects, or the selected project's agents.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
   Esc in the tree clears the search and filters and shows every project, the way
   to reach one with no agent, whatever the configured view.
@@ -278,7 +287,8 @@ messaging is explicitly configured.
   names, agent badges/statuses, history, hints, and selection across resizing;
   hide auxiliary chrome and preview. Keep search/errors and help accessible on
   phone-sized terminals. Respect compact mode/threshold and history settings.
-- History defaults to the lower half of the tree area. `g` changes focus; hints and
+- History defaults to the top of the right column, and in compact mode to the lower
+  half of the list's area. `g` changes focus; hints and
   preview follow configurable initial `focus` and the `--focus` override. If history
   is disabled, start on the tree. Popup launchers must pass the override through.
   Show the latest tracked event per live agent, matching the HUD's states, titles,

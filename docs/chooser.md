@@ -8,9 +8,15 @@ Press **Alt+s** ([set it up](terminals.md)), or run `muxscope` in any terminal. 
 outside every host are listed too (see [Without a host](#without-a-host)). tmux is the
 server in [`[plugins.host-tmux]`](terminals.md#tmux).
 
-The default view lists agents grouped by project, with projects expanded to tabs.
-The project you opened it from is selected, and it stays listed even when it has no
-agents. The configured Master project is always first.
+The projects are on the left, and the selected project's agents beneath them, by
+tab. Activity history is top right, and a live preview of the selected terminal
+below it. **→** moves into a project's agents and **←** back to the projects, where
+**→** returns to the agent you last selected there. The project you opened the
+chooser from is selected, and it stays listed even when it has no agents. The
+configured Master project is always first.
+
+[Arrange the panels](#layout) as you like, or list every project's agents in one
+tree.
 
 ### Status icons
 
@@ -57,7 +63,7 @@ not be told; the footer says why.
 | Key | Action |
 | --- | --- |
 | ↑/↓, j/k | Move |
-| ←/→, h/l | Fold/unfold, move to parent/child |
+| ←/→, h/l | Fold/unfold, move to parent/child; from the projects into a project's agents, and back |
 | PageUp/PageDown, Home, End/G | Move by a page, or to the first or last row |
 | Tab / Shift+Tab | Next / previous project |
 | Enter | Open the selection; restore an exited conversation |
@@ -68,7 +74,7 @@ not be told; the footer says why.
 | c | Cycle view: all → agents → each provider |
 | ! | Only agents that need you |
 | e | Hide or show exited conversations in the tree and history; remembered |
-| g | Switch focus between the tree and history |
+| g | Switch focus between the projects or tree and history |
 | n / N | New agent, or a manager for the tagged agents / new ordinary session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
@@ -95,9 +101,40 @@ press Enter to open (`confirm_jumps`). Hint letters skip command keys, so a hint
 never triggers a command. The mouse wheel scrolls the list or preview, and a click
 selects. All keys can be [remapped](configuration.md#custom-shortcuts).
 
+### Layout
+
+`[layout]` in the [configuration](configuration.md) places the panels and sizes
+them. Columns run left to right, each stacking its panels top to bottom; rows run
+top to bottom, each placing its panels side by side. Sizes are percents: a column's
+width or a row's height of the chooser, and `"name N%"` of its column or row. Panels
+without a size share the rest.
+
+```toml
+[layout]
+columns = [
+  { width = 45, panels = ["projects 40%", "agents"] },
+  { panels = ["history 40%", "preview"] },
+]
+```
+
+The panels are `projects` and `agents` together, or `tree`, every project's agents
+in one list; `history`; and `preview`. Leave one out to hide it. A hidden panel
+(`[history] enabled = false`, **v**, or a terminal too narrow for the preview) gives
+its room to the others.
+
+```toml
+# The tree with history beneath it, the preview on the right
+columns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]
+# The preview along the bottom
+rows = [{ panels = ["tree", "history 35%"] }, { height = 45, panels = ["preview"] }]
+```
+
+A layout that makes no sense is replaced by the default, and the chooser's header
+says why.
+
 ### Preview
 
-The right-hand preview mirrors the selected pane live, with colors, at 30 fps by
+The preview mirrors the selected pane live, with colors, at 30 fps by
 default. It never resizes the source pane, and it hides on narrow terminals.
 **Shift+Enter** sends your keys, Ctrl+C, and pastes to that exact pane; press
 Shift+Enter or **Alt+q** to return. Typing stops if the pane closes or restarts.
@@ -107,8 +144,9 @@ Shift+Enter or **Alt+q** to return. Typing stops if the pane closes or restarts.
 Below 100 columns or 24 rows, for example on a phone or in a small popup, Muxscope
 hides the preview and auxiliary chrome. It keeps titles, status icons, hints,
 history, search, and help, and Shift+Enter still types into a terminal, on the whole
-screen. It works down to 20×6. See `[compact]` in
-[configuration](configuration.md).
+screen. It works down to 20×6. Whatever the layout, it shows one list with history
+below: the tree, or in the projects view the projects, or after **→** the selected
+project's agents. See `[compact]` in [configuration](configuration.md).
 
 ## Without a host
 
@@ -141,7 +179,8 @@ names, tmux by default.
 
 ## Activity history
 
-History sits below the tree; press **g** to focus it. It lists every live agent
+History sits top right, or wherever [the layout](#layout) puts it; press **g** to
+focus it. It lists every live agent
 in the HUD's order (running first, then most recent), then exited conversations,
 newest first. The order stays fixed while the chooser is open, and new agents are
 appended at the end.
@@ -162,7 +201,6 @@ project and tab.
 ```toml
 [history]
 enabled = true
-height_percent = 50 # 20–80
 max_entries = 200   # 1–2000
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
 ```

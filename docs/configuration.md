@@ -25,11 +25,18 @@ width_threshold = 100
 height_threshold = 24
 
 [preview]
-enabled = true
+enabled = true         # v shows or hides it
 fps = 30               # 1–60
-min_width = 120
-width_percent = 40
+min_width = 120        # hidden on narrower terminals
+
+[layout]
+columns = [
+  { width = 45, panels = ["projects 40%", "agents"] },
+  { panels = ["history 40%", "preview"] },
+]
 ```
+
+`[layout]` places and sizes the chooser's panels; see [Layout](chooser.md#layout).
 
 `icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when
 your terminal runs on another machine.
