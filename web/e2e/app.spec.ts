@@ -287,9 +287,11 @@ test("shows tool calls in flight only in the open chat's working line and its ca
   await expect(chat.locator(".chat__scroll")).not.toContainText(needle);
   await expect(page.locator(".inspector")).toBeVisible();
   await expect(page.locator(".inspector")).not.toContainText(needle);
-  // Searching never finds one.
-  const search = page.getByLabel("Search chats and messages");
+  // Searching never finds one, in titles or messages.
+  const search = page.getByLabel("Search chats");
   await search.fill(needle);
+  await page.getByRole("radio", { name: "All" }).click();
+  await expect(page.locator(".sidebar .list")).toHaveAttribute("aria-busy", "false");
   await expect(row(page, "Web client parity")).toHaveCount(0);
   await expect(page.locator(".hit")).toHaveCount(0);
   await search.fill("");
@@ -446,14 +448,30 @@ test("queues messages for after the turn, edits and reorders them", async ({ pag
 
 test("searches titles, messages, and exited conversations", async ({ page }) => {
   await open(page);
-  const search = page.getByLabel("Search chats and messages");
+  const search = page.getByLabel("Search chats");
+  const list = page.locator(".sidebar .list");
+  await expect(search).toHaveAttribute("placeholder", "Chats and projects");
+  // Titles first: messages are searched only once picked.
   await search.fill("anchor");
+  await expect(page.getByRole("radio", { name: "Titles" })).toHaveAttribute("aria-checked", "true");
+  await expect(list).toHaveAttribute("aria-busy", "false");
+  await expect(page.locator(".hit")).toHaveCount(0);
+  await page.getByRole("radio", { name: "Messages" }).click();
+  await expect(search).toHaveAttribute("placeholder", "Messages");
   await expect(page.locator(".hit", { hasText: "Where should the HUD anchor" })).toBeVisible();
   // A match shows as plain text, as the chat list previews it.
   const master = page.locator(".hit", { hasText: "Release notes needs an approval" });
   await expect(master).toBeVisible();
   await expect(master).not.toContainText("**");
   await page.getByRole("radio", { name: "Titles" }).click();
+  await expect(page.locator(".hit")).toHaveCount(0);
+  // Clearing the search forgets the scope: the next one starts on titles.
+  await page.getByRole("radio", { name: "All" }).click();
+  await expect(page.locator(".hit").first()).toBeVisible();
+  await search.fill("");
+  await search.fill("anchor");
+  await expect(page.getByRole("radio", { name: "Titles" })).toHaveAttribute("aria-checked", "true");
+  await expect(list).toHaveAttribute("aria-busy", "false");
   await expect(page.locator(".hit")).toHaveCount(0);
   await search.fill("coach");
   await expect(page.locator(".row--history", { hasText: "Personal coach" })).toBeVisible();
@@ -1842,7 +1860,7 @@ test("hides exited agents until asked, and search still finds them", async ({ pa
   await page.getByRole("menuitem", { name: "Show exited agents" }).click();
   await expect(row(page, "Product photos")).toHaveCount(1);
   await page.getByRole("button", { name: "Hide exited agents" }).click();
-  await page.getByPlaceholder(/Search|Chats and messages/).fill("product");
+  await page.getByLabel("Search chats").fill("product");
   await expect(row(page, "Product photos")).toHaveCount(1);
 });
 

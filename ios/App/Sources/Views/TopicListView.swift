@@ -6,7 +6,11 @@ import UIKit
 struct TopicListView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    @State private var scope = SearchScope.all
+    /// Each search starts on titles; leaving it forgets a picked scope.
+    @State private var scope = SearchScope.initial
+    @State private var searchActive = false
+    /// The messages the search found, once typing paused.
+    @State private var found = MessageResults()
     @AppStorage("homeTab") private var tab = HomeTab.chats
     @State private var newAgent: NewAgentTarget?
     @State private var editingPins = false
@@ -66,8 +70,18 @@ struct TopicListView: View {
         }
         .modifier(
             TopicListChrome(
-                query: $query, scope: $scope, tab: $tab, selecting: $selecting, newAgent: { newAgent = .init() },
-                editPins: { editingPins = true }))
+                query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting,
+                newAgent: { newAgent = .init() }, editPins: { editingPins = true }))
+        .onChange(of: !searchActive && query.isEmpty) { _, left in
+            // Cancelled: the next search starts on titles. Opening a chat keeps it.
+            if left { scope = .initial }
+        }
+        .task(id: messageSearch) {
+            // Titles filter as the owner types; messages wait for a pause and
+            // scan away from the main actor, and a newer query cancels them.
+            let search = messageSearch
+            if let results = await model.state.messageResults(search.query, scope: search.scope) { found = results }
+        }
         .onChange(of: selecting) { _, on in
             if !on { selected = [] }
         }
@@ -130,18 +144,15 @@ struct TopicListView: View {
     @ViewBuilder
     private var rows: some View {
         let state = model.state
-        let searching = query.trimmingCharacters(in: .whitespaces).count >= 2
-        let titles = !searching || scope != .messages
+        let searching = ChatState.searchable(query)
+        let titles = !searching || scope.findsTitles
         let tree = model.pins.arrange(
             state.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
-        if searching && scope != .titles {
-            let hits = state.search(query)
-            if !hits.isEmpty {
-                Section("Messages") {
-                    ForEach(hits) { hit in
-                        RouteLink(route: .topic(hit.topic)) {
-                            SearchHitRow(hit: hit, query: query)
-                        }
+        if searching && scope.findsMessages && !found.hits.isEmpty {
+            Section("Messages") {
+                ForEach(found.hits) { hit in
+                    RouteLink(route: .topic(hit.topic)) {
+                        SearchHitRow(hit: hit, query: found.query)
                     }
                 }
             }
@@ -382,6 +393,11 @@ struct TopicListView: View {
         }
     }
 
+    /// Messages are searched on the chat list only.
+    private var messageSearch: MessageSearch {
+        MessageSearch(query: query, scope: tab == .chats ? scope : .titles)
+    }
+
     private var collapsed: Set<String> {
         Set(collapsedRaw.split(separator: "\n").map(String.init))
     }
@@ -399,6 +415,7 @@ struct TopicListChrome: ViewModifier {
     @AppStorage(TopicListView.showExitedKey) private var showExited = false
     @Binding var query: String
     @Binding var scope: SearchScope
+    @Binding var searchActive: Bool
     @Binding var tab: HomeTab
     @Binding var selecting: Bool
     var newAgent: () -> Void
@@ -407,7 +424,7 @@ struct TopicListChrome: ViewModifier {
     func body(content: Content) -> some View {
         let state = model.state
         content
-        .searchable(text: $query, prompt: tab == .chats ? "Chats and messages" : "History")
+        .searchable(text: $query, isPresented: $searchActive, prompt: tab == .chats ? scope.prompt : "History")
         .searchScopes($scope) {
             if tab == .chats {
                 ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -430,7 +447,8 @@ struct TopicListChrome: ViewModifier {
         }
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .refreshable { model.reconnectNow() }
-        .animation(.snappy, value: state.tree(filter: query))
+        // Agents moving animate; typing filters at once.
+        .animation(.snappy, value: state.tree())
         .animation(.snappy, value: model.pins)
     }
 
@@ -1359,6 +1377,23 @@ extension AgentState {
         case .starting: return "hourglass"
         case .unknown: return "circle.dotted"
         case .exited: return "stop.fill"
+        }
+    }
+}
+
+/// What the home screen's message search runs for.
+struct MessageSearch: Equatable {
+    var query: String
+    var scope: SearchScope
+}
+
+extension SearchScope {
+    /// The search field's placeholder.
+    var prompt: String {
+        switch self {
+        case .titles: "Chats and projects"
+        case .messages: "Messages"
+        case .all: "Chats and messages"
         }
     }
 }

@@ -95,11 +95,6 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     }
 }
 
-/// What a search looks through.
-public enum SearchScope: String, CaseIterable, Sendable {
-    case all = "All", titles = "Titles", messages = "Messages"
-}
-
 /// Pinned projects and chats, in the owner's order.
 public struct Pins: Codable, Equatable, Sendable {
     public var projects: [String] = []

@@ -224,9 +224,6 @@ export function historyMatches(entry: HistoryEntry, query: string): boolean {
   return !q || entry.title.toLowerCase().includes(q) || entry.project.toLowerCase().includes(q);
 }
 
-/** What a search looks through. */
-export type SearchScope = "all" | "titles" | "messages";
-
 /** Pinned projects and chats, in the owner's order. */
 export interface Pins {
   projects: string[];
