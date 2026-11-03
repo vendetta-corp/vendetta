@@ -1203,24 +1203,8 @@ impl Control {
             info.plan = info.plan.take().or(plan);
             crate::providers::claude::merge_limits(&mut info.limits, cached);
         }
-        if let Some(config) = config
-            && let Ok((_, panes)) = self.snapshot()
-        {
-            let others = panes
-                .iter()
-                .filter(|pane| !pane.dead)
-                .flat_map(|pane| pane.agents.iter().map(move |other| (Some(pane), other)))
-                .chain(self.unplaced.iter().map(|found| (None, &found.agent)))
-                .filter(|(_, other)| other.provider == Provider::Claude && other.pid != agent.pid);
-            for (pane, other) in others {
-                let start = Self::identity(pane, other).start;
-                if let Ok(Some((usage, Some(theirs)))) =
-                    crate::interactive::read_usage(other, &start)
-                    && theirs == config
-                {
-                    readings.push(usage);
-                }
-            }
+        if let Some(config) = config {
+            readings.extend(self.account_readings(&config, Some(agent.pid)));
         }
         for reading in &readings {
             crate::providers::claude::merge_limits(
@@ -1228,6 +1212,51 @@ impl Control {
                 crate::providers::claude::live_limits(reading),
             );
         }
+    }
+
+    /// What every live Claude session of the account `config` names, but
+    /// `except`, read of its limits as of its last response.
+    fn account_readings(
+        &mut self,
+        config: &Path,
+        except: Option<u32>,
+    ) -> Vec<crate::claude_bridge::Usage> {
+        let Ok((_, panes)) = self.snapshot() else {
+            return Vec::new();
+        };
+        let same = |theirs: &Path| {
+            theirs == config
+                || fs::canonicalize(theirs).ok().is_some_and(|theirs| {
+                    fs::canonicalize(config).is_ok_and(|config| config == theirs)
+                })
+        };
+        let mut readings = Vec::new();
+        let others = panes
+            .iter()
+            .filter(|pane| !pane.dead)
+            .flat_map(|pane| pane.agents.iter().map(move |other| (Some(pane), other)))
+            .chain(self.unplaced.iter().map(|found| (None, &found.agent)))
+            .filter(|(_, other)| other.provider == Provider::Claude && Some(other.pid) != except);
+        for (pane, other) in others {
+            let start = Self::identity(pane, other).start;
+            if let Ok(Some((usage, Some(theirs)))) = crate::interactive::read_usage(other, &start)
+                && same(&theirs)
+            {
+                readings.push(usage);
+            }
+        }
+        readings
+    }
+
+    /// This connection's handle for the live agent of a conversation, if one runs.
+    fn live_handle(&mut self, conversation: &str) -> Option<String> {
+        let listing = self.call("list_agents", json!({})).ok()?;
+        listing["agents"]
+            .as_array()?
+            .iter()
+            .find(|agent| agent["conversation_key"] == conversation)
+            .and_then(|agent| agent["id"].as_str())
+            .map(str::to_owned)
     }
 
     fn resolve(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
@@ -2965,13 +2994,28 @@ impl Control {
                     };
                 let (mut info, path) =
                     crate::providers::info::read(&provider, &session_id, hint.as_deref())?;
+                // A Claude account's limits are as current as its live sessions'
+                // newest reading, however the conversation is named.
+                if Provider::parse(&provider) == Some(Provider::Claude) {
+                    match args.id.clone().or_else(|| self.live_handle(&conversation)) {
+                        Some(id) => self.live_usage(&id, &mut info),
+                        None => {
+                            if let Some(config) = path
+                                .as_deref()
+                                .and_then(crate::providers::claude::config_root)
+                            {
+                                for reading in self.account_readings(&config, None) {
+                                    crate::providers::claude::merge_limits(
+                                        &mut info.limits,
+                                        crate::providers::claude::live_limits(&reading),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 if let (Some(id), Some(path)) = (&args.id, path) {
                     self.transcript_paths.insert(id.clone(), path);
-                }
-                if Provider::parse(&provider) == Some(Provider::Claude)
-                    && let Some(id) = &args.id
-                {
-                    self.live_usage(id, &mut info);
                 }
                 let mut value = serde_json::to_value(info)?;
                 value["id"] = json!(args.id);

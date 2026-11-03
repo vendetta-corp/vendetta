@@ -230,8 +230,13 @@ def main():
             assert shown(read) == {'5-hour': 50, 'weekly': 17}, read['limits']
             assert limits['5-hour']['resets_at_ms'] == RESET * 1000, read['limits']
             assert all(limit['as_of_ms'] >= sent for limit in read['limits']), (sent, read['limits'])
+            # Named by its conversation, as the apps name a chat's, it reads the same
+            # live limits, never the older cache alone.
+            keyed = control.call('agent_info', {'conversation_key': claude()['conversation_key']})
+            assert shown(keyed) == shown(read), (keyed['limits'], read['limits'])
+            assert all(limit['as_of_ms'] >= sent for limit in keyed['limits']), keyed['limits']
             wait(lambda: DONE in screen(), lambda: f'The turn did not end:\n{screen()}', timeout=40)
-        print('PASS a live Claude session\'s usage reads the cache before a response, then its cost mid-turn and each window\'s highest reading')
+        print('PASS a live Claude session\'s usage reads the cache before a response, then its cost mid-turn and each window\'s highest reading, by handle or conversation')
     finally:
         if control is not None:
             control.close()
