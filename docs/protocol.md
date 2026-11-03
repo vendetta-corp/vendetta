@@ -149,6 +149,13 @@ Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 `expected` schedule: the configuration a person confirmed. The change applies
 only while it is still current.
 
+`create_schedule` and `update_schedule` take one of `new: true` (a new agent
+each run), `reuse: true` (the same agent each run), or `session_id` (one exact
+conversation). A reusing schedule's record carries `conversation:
+{provider, session_id, conversation_key, since_ms}` once a run started one; a
+run that found it deleted or missing started another, and its receipt has
+`replaced: {session_id, reason}`, `reason` `deleted` or `missing`.
+
 Additional methods, for any client:
 
 | Method | Notes |

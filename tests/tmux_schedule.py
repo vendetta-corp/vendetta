@@ -37,6 +37,75 @@ def user_texts(request):
         block['text'] for block in content if block.get('type') == 'text']
 
 
+def reuse_schedule(schedule, call, agents, ready, received, transcript, assert_native_arguments,
+                   assert_managed, pane_set, project, earlier):
+    """One `--reuse` schedule's four runs: a new agent, the same one live, the
+    same one resumed after it exited, and a new one once its transcript is gone.
+    Returns how many runs it recorded."""
+    prompt = 'Owned same-agent occurrence.'
+    schedule('add', '--id', 'reuse', '--provider', 'omp', '--cwd', str(project),
+             '--tmux-session', 'owned-reuse', '--prompt', prompt, '--cron', '* * * * *', '--reuse')
+
+    def run(count):
+        assert schedule('run-now', '--id', 'reuse') == [{'id': 'reuse', 'status': 'succeeded'}]
+        received(prompt, count)
+
+    def row():
+        return next(row for row in schedule('list') if row['schedule']['id'] == 'reuse')
+
+    def started(excluded):
+        return wait_for(lambda: next((item for item in agents()
+                                      if item['provider'] == 'omp' and item['session_id']
+                                      and item['session_id'] not in excluded
+                                      and item['project'] == 'owned-reuse'
+                                      and item['state'] in ('idle', 'input')), None),
+                        'Reuse did not start a ready agent')
+
+    def stop(agent):
+        assert call('close_agent', {'id': agent['id']})['terminated']
+        wait_for(lambda: not Path(f'/proc/{agent["pid"]}').exists(), 'Reused OMP did not exit')
+
+    assert row()['schedule']['reuse'] is True and 'conversation' not in row()
+    run(1)
+    first = started(earlier)
+    assert_native_arguments(first, [])
+    assert_managed(first, 'owned-reuse')
+    remembered = row()['conversation']
+    assert remembered['provider'] == 'omp' and remembered['session_id'] == first['session_id']
+    assert remembered['conversation_key'] == first['conversation_key'], (remembered, first)
+    assert 'session_id' not in row()['schedule'] or row()['schedule']['session_id'] is None
+
+    panes = pane_set()
+    run(2)
+    live = wait_for(lambda: ready(first['session_id']), 'Reused live OMP did not finish')
+    assert (live['pid'], live['pane']) == (first['pid'], first['pane']), 'Live reuse moved the agent'
+    assert pane_set() == panes, 'Live reuse started another agent'
+
+    session_file = wait_for(lambda: transcript(first['session_id']), 'Reused session not persisted')
+    stop(live)
+    run(3)
+    resumed = wait_for(lambda: ready(first['session_id']), 'Reused conversation did not resume')
+    assert resumed['pid'] != first['pid'] and resumed['project'] == 'owned-reuse', resumed
+    assert_native_arguments(resumed, ['--resume', str(session_file)])
+    assert row()['conversation'] == remembered
+
+    stop(resumed)
+    session_file.unlink()
+    run(4)
+    replacement = started(earlier | {first['session_id']})
+    assert row()['conversation']['session_id'] == replacement['session_id']
+    history = schedule('history', '--id', 'reuse')
+    assert [record['receipt']['action'] for record in history] == ['new', 'live', 'resumed', 'new']
+    assert [record['session_id'] for record in history] == [
+        None, first['session_id'], first['session_id'], first['session_id']]
+    assert history[-1]['receipt']['replaced'] == {
+        'session_id': first['session_id'], 'reason': 'missing'}, history[-1]
+    assert history[-1]['receipt']['session_id'] == replacement['session_id']
+    stop(replacement)
+    schedule('remove', '--id', 'reuse')
+    return len(history)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
@@ -363,6 +432,11 @@ def main():
             remove('fresh')
             print('PASS new mode creates distinct durable sessions each occurrence in native Agents tab')
 
+            reuse_runs = reuse_schedule(schedule, call, agents, ready, received, transcript,
+                                        assert_native_arguments, assert_managed, pane_set,
+                                        directory / 'project', set(fresh_ids) | {session_id})
+            print('PASS reuse mode starts one agent, prompts it live, resumes it, replaces it once gone')
+
             # Removing a stopped project must recreate that real project
             # and its owned Agents tab on the next exact resume.
             assert call('close_agent', {'id': resumed['id']})['terminated']
@@ -554,7 +628,7 @@ def main():
             assert histories['live'][0]['receipt']['tmux_session'] == 'owned-live'
             assert histories['resume'][0]['receipt']['tmux_session'] == 'owned-placement'
             assert histories['clock'][0]['scheduled_minute'] == created_minute + 1
-            assert len(schedule('history')) == sum(map(len, histories.values()))
+            assert len(schedule('history')) == sum(map(len, histories.values())) + reuse_runs
             print('PASS durable history preserves success, failure and fresh identities after removal/restart')
             print('SKIP native trust/question gating: loopback OMP fixture has no safe native trigger')
             with lock:

@@ -336,7 +336,26 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
 #[derive(Serialize, Deserialize)]
 struct Deleted {
     agent: (String, String, u32, String),
+    /// The provider conversation it ran, when it named one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    session_id: String,
     deleted_ms: i64,
+}
+
+/// Whether the owner deleted this conversation from the history in the last
+/// week, as a reusing schedule must know before resuming it.
+pub(crate) fn conversation_deleted(provider: &str, session_id: &str) -> Result<bool> {
+    conversation_deleted_in(&directory(), provider, session_id)
+}
+
+fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Result<bool> {
+    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
+    Ok(!session_id.is_empty()
+        && deleted(dir)?.iter().any(|removed| {
+            removed.deleted_ms >= cutoff
+                && removed.agent.1 == provider
+                && removed.session_id == session_id
+        }))
 }
 
 fn deleted(dir: &Path) -> Result<Vec<Deleted>> {
@@ -389,6 +408,7 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     if identities.insert(entry.agent_key()) {
         removed.push(Deleted {
             agent: entry.agent_key(),
+            session_id: entry.session_id.clone(),
             deleted_ms: now,
         });
     }
@@ -414,6 +434,7 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
                 if identities.insert(saved.agent_key()) {
                     removed.push(Deleted {
                         agent: saved.agent_key(),
+                        session_id: saved.session_id.clone(),
                         deleted_ms: now,
                     });
                 }
@@ -1739,5 +1760,23 @@ mod tests {
             chrono::Utc::now().timestamp_millis().max(latest.updated_ms) + MAX_AGE_MS + 1;
         assert!(load(dir.path(), next_week).is_empty());
         assert!(deleted(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleted_conversations_are_known_by_provider_and_session() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let exited = entry();
+        assert!(!exited.session_id.is_empty());
+        append(dir.path(), "hook", &exited).unwrap();
+        let deleted = |provider: &str, session: &str| {
+            conversation_deleted_in(dir.path(), provider, session).unwrap()
+        };
+        assert!(!deleted(&exited.provider, &exited.session_id));
+        let archived = refresh_from(dir.path(), &[], &[], 10, exited.updated_ms);
+        delete_from(dir.path(), &archived[0]).unwrap();
+        assert!(deleted(&exited.provider, &exited.session_id));
+        assert!(!deleted("other-provider", &exited.session_id));
+        assert!(!deleted(&exited.provider, "another-session"));
+        assert!(!deleted(&exited.provider, ""));
     }
 }

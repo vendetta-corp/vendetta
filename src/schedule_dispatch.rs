@@ -57,6 +57,7 @@ fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
         "provider": field(agent, "provider")?, "session_id": field(agent, "session_id")?,
         "server_key": field(agent, "server_key")?,
         "conversation_key": agent["conversation_key"], "pane": field(agent, "pane")?,
+        "session_file": agent["session_file"],
         "window": field(agent, "window")?, "tmux_session": field(agent, "project")?,
         "target": format!("{}:{}.{}", field(agent, "tmux_session_id")?,
             field(agent, "window")?, field(agent, "pane")?),
@@ -152,6 +153,7 @@ fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
         provider: provider.into(),
         session_id: Some(session_id.into()),
         session_file,
+        reuse: false,
         cwd,
         tmux_session: project.into(),
         prompt: String::new(),
@@ -299,7 +301,79 @@ fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
         })
 }
 
+/// Providers whose conversations a schedule can resume by their exact ID.
+pub(crate) fn resumable(provider: Provider) -> bool {
+    matches!(provider, Provider::Omp | Provider::Claude | Provider::Codex)
+}
+
+/// Why a reusing schedule's conversation is no longer there to resume: the
+/// owner deleted it from the history, or its provider no longer has it, where
+/// it was (`hint`) or anywhere the provider keeps conversations.
+fn gone(provider: Provider, session_id: &str, hint: Option<&Path>) -> Result<Option<&'static str>> {
+    if crate::history::conversation_deleted(provider.as_str(), session_id)? {
+        return Ok(Some("deleted"));
+    }
+    Ok(
+        crate::providers::resolve_session_file(provider, session_id, hint)?
+            .is_none()
+            .then_some("missing"),
+    )
+}
+
+/// A reusing schedule names the conversation it remembers as `session_id`, or
+/// none before its first run. One that is live gets the prompt in place, one
+/// that exited is resumed, and one that is gone is replaced by a new agent; the
+/// receipt says which it replaced as `replaced: {session_id, reason}`.
 pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
+    let (Some(id), true) = (&schedule.session_id, schedule.reuse) else {
+        return dispatch_target(host, schedule);
+    };
+    let provider = Provider::parse(&schedule.provider)
+        .filter(|provider| resumable(*provider))
+        .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
+    // A transcript that moved is looked for where the provider keeps them.
+    let mut target = schedule.clone();
+    if target
+        .session_file
+        .as_deref()
+        .is_some_and(|file| !Path::new(file).is_file())
+    {
+        target.session_file = None;
+    }
+    let live = exact_match(
+        &agents(&mut Control::new(host.clone()))?,
+        &schedule.provider,
+        id,
+    )?
+    .is_some();
+    let reason = if live {
+        None
+    } else {
+        gone(provider, id, target.session_file.as_deref().map(Path::new))?
+    };
+    let Some(reason) = reason else {
+        return dispatch_target(host, &target);
+    };
+    let replaced = json!({"session_id": id, "reason": reason});
+    let mut fresh = target;
+    fresh.session_id = None;
+    fresh.session_file = None;
+    match dispatch_target(host, &fresh) {
+        Ok(mut receipt) => {
+            receipt["replaced"] = replaced;
+            Ok(receipt)
+        }
+        Err(error) => match error.downcast::<DispatchUncertain>() {
+            Ok(mut uncertain) => {
+                uncertain.receipt["replaced"] = replaced;
+                Err(uncertain.into())
+            }
+            Err(error) => Err(error),
+        },
+    }
+}
+
+fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
     if !hub_guard(host, schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
@@ -570,6 +644,7 @@ mod tests {
             provider: "claude".into(),
             session_id: None,
             session_file: None,
+            reuse: false,
             cwd: "/".into(),
             tmux_session: "dot".into(),
             prompt: "check".into(),

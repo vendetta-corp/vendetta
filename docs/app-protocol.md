@@ -218,7 +218,9 @@ Reusing a `mutation_id` with the same change returns the first result.
 (`scheduler_status`, each schedule with `next_run` and its cron in words as
 `description`), `history`, `create`, `update`, `enable`, `disable`, `run`,
 `delete`, `start` (the worker), and `preview` (a draft's `cron`, `at`, and
-`timezone` checked, with its `next_run` and `description`, for editors). `args` are those tools' arguments. Personal
+`timezone` checked, with its `next_run` and `description`, for editors). `args` are those tools' arguments:
+`create` and `update` take one of `new: true`, `reuse: true` (the same agent each run), or
+`session_id`, and `list` shows a reusing schedule's agent as its record's `conversation`. Personal
 hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
 that chat as `topic`.
 
