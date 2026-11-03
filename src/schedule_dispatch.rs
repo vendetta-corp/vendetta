@@ -248,7 +248,7 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     Ok(result)
 }
 
-fn validate_prompt(prompt: &str) -> Result<()> {
+pub(crate) fn validate_prompt(prompt: &str) -> Result<()> {
     ensure!(
         !prompt.trim().is_empty()
             && prompt.len() <= 64 * 1024

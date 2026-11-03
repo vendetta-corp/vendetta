@@ -128,8 +128,9 @@ draws it there. Tab labels put each agent's status in the tmux status bar, over 
 
 ### Schedules and tasks
 
-Send a prompt on a cron schedule or once at a set time, to an existing conversation or a
-new agent, with no crontab involved. Personal tasks live in the same screens when you use
+Send a prompt on a cron schedule, once at a set time, or when a [webhook](docs/webhooks.md)
+calls, to a new agent, the same agent each time, or an existing conversation, with no
+crontab involved. Personal tasks live in the same screens when you use
 the optional Personal Hub. [Scheduling](docs/scheduling.md) · [Tasks](docs/tasks.md)
 
 ![The web client's schedules: a schedule's timing, agent, prompt, and run history](docs/images/web-schedules.png)
@@ -271,6 +272,7 @@ There is no App Store build of the iPhone app yet;
 | [Panels and tabs](docs/hud.md) | Desktop HUD, Kitty HUD, tmux tab labels, [custom sections](docs/hud-sections.md) |
 | [Notifications](docs/notifications.md) | HUD, desktop, and ntfy alerts, running the worker |
 | [Scheduling](docs/scheduling.md) | Cron and one-time prompts, targets, failures |
+| [Webhooks](docs/webhooks.md) | URLs that run a schedule, their secrets, exposing them |
 | [Master and agent control](docs/master.md) | `muxscope agent` and running a Master |
 | [Transcription and dictation](docs/voice.md) | Speech providers and desktop dictation |
 | [Tasks](docs/tasks.md) | Personal Hub and the task screens |

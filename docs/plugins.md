@@ -17,6 +17,7 @@ plugin can ask but never decide.
 | `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
 | `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Muxscope and its plugins offer by name | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
+| `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.
@@ -77,6 +78,7 @@ Often something smaller will do:
 | Support dictation on another desktop | A [dictation frontend](voice.md#other-desktops) |
 | Let an agent see and drive other agents | [`muxscope agent`](master.md) |
 | Run a prompt later or on a schedule | [`muxscope schedule`](scheduling.md) |
+| Run an agent when a service calls a URL | [Webhooks](webhooks.md), which ship with Muxscope |
 | Sound an alert on your apps from a script | [`muxscope alert`](apps.md) |
 
 Write a plugin for something that should keep running with the worker and react to
@@ -212,7 +214,7 @@ runs this example, and is a starting point for a test of your own.
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
 | Supervised plugins and your chooser | The overview, the board, live terminal screens, schedule snapshots, confirmed deletions, Personal Hub tasks |
-| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, hub reminders |
+| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, hub reminders, webhook runs |
 
 Being supervised keeps other clients from these methods by accident. It is not a
 security boundary, since anything running as you can do what you can.

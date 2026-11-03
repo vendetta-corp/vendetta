@@ -2,8 +2,8 @@
 
 ![The web client's schedules: a schedule's timing, agent, prompt, and run history](images/web-schedules.png)
 
-Muxscope can send a prompt on a cron schedule or once at a set time, without
-crontab or systemd timers. Each occurrence starts **a new agent**, goes to **the
+Muxscope can send a prompt on a cron schedule, once at a set time, or on demand, when
+you run it or a [webhook](webhooks.md) does, without crontab or systemd timers. Each occurrence starts **a new agent**, goes to **the
 same agent** each time, or targets **an existing conversation**.
 
 ```sh
@@ -51,6 +51,8 @@ muxscope schedule disable --id review   # also: enable, remove
 - `--at` takes an RFC 3339 time with whole seconds and an explicit offset. A
   one-time job missed while the worker was down runs once when it returns. Missed
   cron minutes are not caught up.
+- `--on-demand` gives a schedule no time of its own: it runs with `run-now`, or when
+  a [webhook](webhooks.md) calls it.
 
 **Targets**
 
@@ -106,7 +108,8 @@ submitted, not that the task is done.
   folds it again (Left works from any schedule inside), and search opens it.
   The scheduler keeps the newest `[schedules] keep_finished` completed ones
   (default 20) and removes older ones; their history stays.
-- The editor's **When** field takes `0 9 * * * Europe/Berlin` or
-  `at 2027-01-15T09:00:00+02:00` and shows how it reads and when it next runs.
+- The editor's **When** field takes `0 9 * * * Europe/Berlin`,
+  `at 2027-01-15T09:00:00+02:00`, or `on demand`, and shows how it reads and when it
+  next runs.
   **Left/Right** change the provider and whether each run starts a new agent, goes
   to the same agent each time, or resumes one exact conversation.
