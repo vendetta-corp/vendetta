@@ -1,0 +1,174 @@
+import Foundation
+import XCTest
+
+@testable import MuxscopeKit
+
+/// A large state: `chats` chats in 20 projects, each with `messages` messages
+/// of owner prompts, Markdown replies, and running turns' responses, in
+/// English with typographic punctuation; one message in `accented` also has
+/// accented words.
+func largeState(chats: Int = 200, messages: Int = 500, accented: Int = 50) -> ChatState {
+    let words = [
+        "deploy", "cache", "tests", "release", "notes", "checkout", "anchor", "build", "pipeline", "schema",
+        "migration", "the", "and", "with", "fixes", "panel", "server", "client", "socket", "worker", "queue",
+        "review", "branch", "merge", "commit", "Swift", "Rust", "React", "layout", "—", "→", "it’s", "“done”", "🚀",
+    ]
+    var seed: UInt64 = 42
+    func next() -> Int {
+        seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Int(seed >> 33)
+    }
+    func sentence(_ count: Int, accents: Bool = false) -> String {
+        let text = (0..<count).map { _ in words[next() % words.count] }.joined(separator: " ")
+        return accents ? text + " café résumé naïve" : text
+    }
+    var state = ChatState()
+    for g in 0..<20 { state.groups["g\(g)"] = ProjectGroup(id: "g\(g)", name: "project-\(g)") }
+    var ts: Int64 = 1
+    for c in 0..<chats {
+        let id = "t\(c)"
+        state.topics[id] = Topic(id: id, title: "Agent \(c) \(sentence(3))", state: .idle, group: "g\(c % 20)")
+        var list: [Message] = []
+        list.reserveCapacity(messages)
+        for m in 0..<messages {
+            ts += 1
+            let accents = next() % accented == 0
+            switch m % 3 {
+            case 0:
+                list.append(Message(id: "\(id)-\(m)", topic: id, from: .owner, ts: ts, text: sentence(14, accents: accents)))
+            case 1:
+                list.append(
+                    Message(
+                        id: "\(id)-\(m)", topic: id, from: .agent, ts: ts,
+                        text: "## Done\n\n**\(sentence(4))** \(sentence(120, accents: accents))", format: .markdown))
+            default:
+                var message = Message(id: "\(id)-\(m)", topic: id, from: .agent, ts: ts, text: sentence(10), format: .progress)
+                message.responses = [sentence(60), sentence(60, accents: accents), sentence(60)]
+                list.append(message)
+            }
+        }
+        state.messages[id] = list
+    }
+    return state
+}
+
+/// The search before the byte matcher, as the reference it must agree with.
+func referenceSearch(_ state: ChatState, _ query: String, limit: Int = 50) -> [SearchHit] {
+    let query = query.trimmingCharacters(in: .whitespaces)
+    guard query.count >= 2 else { return [] }
+    var hits: [SearchHit] = []
+    for (key, list) in state.messages {
+        if key != ChatState.rootKey && state.topics[key] == nil { continue }
+        for message in list
+        where ([message.text, message.transcript ?? ""] + (message.responses ?? [])).joined(separator: "\n").range(
+            of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        {
+            hits.append(SearchHit(topic: key.isEmpty ? nil : key, message: message))
+        }
+    }
+    hits.sort { $0.message.ts > $1.message.ts }
+    return Array(hits.prefix(limit))
+}
+
+final class SearchTests: XCTestCase {
+    func testASearchStartsOnTitles() {
+        XCTAssertEqual(SearchScope.initial, .titles)
+        XCTAssertEqual(SearchScope.allCases.first, .titles)
+        XCTAssertTrue(SearchScope.titles.findsTitles)
+        XCTAssertFalse(SearchScope.titles.findsMessages)
+        XCTAssertFalse(SearchScope.messages.findsTitles)
+        XCTAssertTrue(SearchScope.messages.findsMessages)
+        XCTAssertTrue(SearchScope.all.findsTitles && SearchScope.all.findsMessages)
+    }
+
+    func testMessagesAreSearchedOnlyWhenPicked() async {
+        let state = largeState(chats: 4, messages: 30)
+        XCTAssertFalse(state.search("deploy").isEmpty)
+        // Titles alone never wait or scan, however long the pause would be.
+        let clock = ContinuousClock()
+        let start = clock.now
+        let titles = await state.messageResults("deploy", scope: .titles, delay: .seconds(60))
+        XCTAssertEqual(titles, MessageResults())
+        XCTAssertLessThan(clock.now - start, .seconds(1))
+        for scope in [SearchScope.messages, .all] {
+            let found = await state.messageResults("deploy", scope: scope, delay: .zero)
+            XCTAssertEqual(found?.query, "deploy")
+            XCTAssertEqual(found?.hits, state.search("deploy"))
+        }
+        // Too short to search: nothing, at once.
+        let short = await state.messageResults("d", scope: .messages, delay: .seconds(60))
+        XCTAssertEqual(short, MessageResults())
+    }
+
+    func testANewerQueryCancelsTheWaitingScan() async {
+        let state = largeState(chats: 4, messages: 30)
+        let scan = Task { await state.messageResults("deploy", scope: .messages, delay: .seconds(60)) }
+        scan.cancel()
+        let result = await scan.value
+        XCTAssertNil(result)
+    }
+
+    func testTheByteMatcherAgreesWithFoundation() {
+        let texts = [
+            "Fix the CHECKOUT flow", "checkout", "check out", "Café au lait", "cafe\u{301} au lait", "CAFE\u{301}S",
+            "naïve résumé", "Straße", "STRASSE", "ﬁle ﬂow", "file flow", "Kelvin \u{212A}elvin", "İstanbul",
+            "fix—now", "“fix” it…", "fix\u{301}", "fix\u{20E3}", "1\u{FE0F}\u{20E3} one", "soft\u{AD}ware", "software",
+            "zero\u{200B}width", "a`b", "a^b", "emoji 🚀 fix", "日本語 fix", "", "f", "FIX", "xfixx",
+        ]
+        let queries = ["fix", "FiX", "checkout", "cafe", "café", "cafes", "strasse", "ss", "file", "fi", "kelvin",
+            "istanbul", "software", "zerowidth", "ab", "a`b", "a^b", "1 one", "日本", "résumé", "resume", "naive"]
+        for query in queries {
+            let matcher = TextMatcher(query)
+            for text in texts {
+                let expected = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                XCTAssertEqual(matcher.matches(text), expected, "\(query) in \(text)")
+            }
+        }
+    }
+
+    func testSearchFindsWhatTheReferenceFinds() {
+        let state = largeState(chats: 30, messages: 60, accented: 3)
+        for query in ["checkout", "CAFE", "café", "resume", "schema migration", "zebra-unfound", "the", "ux"] {
+            XCTAssertEqual(state.search(query), referenceSearch(state, query), query)
+        }
+    }
+
+    /// Times title filtering and the message scan on a large state, as the
+    /// owner types. Set MUXSCOPE_BENCHMARK=1 and build with
+    /// `-c release -Xswiftc -enable-testing` for numbers that mean something.
+    func testBenchmarkHomeSearch() throws {
+        guard ProcessInfo.processInfo.environment["MUXSCOPE_BENCHMARK"] != nil else {
+            throw XCTSkip("set MUXSCOPE_BENCHMARK=1 to time search")
+        }
+        let state = largeState()
+        let accented = largeState(accented: 1)
+        let count = state.messages.values.reduce(0) { $0 + $1.count }
+        func time(_ label: String, runs: Int = 5, _ body: () -> Void) {
+            body()
+            let clock = ContinuousClock()
+            var best = Duration.seconds(1000)
+            for _ in 0..<runs {
+                let start = clock.now
+                body()
+                best = min(best, clock.now - start)
+            }
+            let ms = Double(best.components.attoseconds) / 1e15 + Double(best.components.seconds) * 1000
+            print(String(format: "benchmark %@: %.2f ms", label, ms))
+        }
+        print("benchmark state: \(state.topics.count) chats, \(count) messages")
+        let typed = ["ch", "che", "chec", "check", "checko", "checkou", "checkout"]
+        time("titles, each keystroke of 'checkout'") {
+            for prefix in typed { _ = state.tree(filter: prefix, exited: true) }
+        }
+        time("titles, one keystroke") { _ = state.tree(filter: "checkout", exited: true) }
+        for (label, query) in [("'checkout'", "checkout"), ("no match", "zebra-unfound"), ("'café'", "café")] {
+            time("messages before, \(label)", runs: 3) { _ = referenceSearch(state, query) }
+            time("messages after, \(label)") { _ = state.search(query) }
+        }
+        print("benchmark: every message accented")
+        for (label, query) in [("'checkout'", "checkout"), ("no match", "zebra-unfound")] {
+            time("messages before, \(label)", runs: 3) { _ = referenceSearch(accented, query) }
+            time("messages after, \(label)") { _ = accented.search(query) }
+        }
+    }
+}

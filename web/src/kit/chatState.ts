@@ -693,21 +693,47 @@ export interface SearchHit {
   message: Message;
 }
 
-function fold(text: string): string {
+export function fold(text: string): string {
   return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 }
 
-/** Messages whose text or transcript contains the query, newest first. */
+/**
+ * A character `fold` may change by more than lowercasing: anything but ASCII,
+ * dashes and quotes, arrows, box drawing and symbols, and emoji.
+ */
+const FOLDS = /[^\x00-\x7f\u00a0\u00d7\u2010-\u2027\u2030-\u205e\u2190-\u2199\u2500-\u27bf\ufe0f\u{1f300}-\u{1faff}]/u;
+
+/** Whether each message has a character that folds further, as searches learn it. */
+const folding = new WeakMap<Message, boolean>();
+
+function folds(message: Message): boolean {
+  let known = folding.get(message);
+  if (known === undefined) {
+    known = FOLDS.test(message.text) || !!message.responses?.some((r) => FOLDS.test(r)) || FOLDS.test(message.transcript ?? "");
+    folding.set(message, known);
+  }
+  return known;
+}
+
+/**
+ * Messages whose text, responses, or transcript contain the query, ignoring case
+ * and diacritics, newest first. An ASCII query is found in place, case-insensitively;
+ * text is folded only for other queries, or when it has characters that may fold into one.
+ */
 export function search(state: ChatState, query: string, options: { topic?: string | null; limit?: number } = {}): SearchHit[] {
   const q = fold(query.trim());
   if (q.length < 2) return [];
+  const inPlace = /^[\x00-\x7f]*$/.test(q) ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : undefined;
   const hits: SearchHit[] = [];
   for (const [k, list] of Object.entries(state.messages)) {
     if (k !== ROOT_KEY && !state.topics[k]) continue;
     if (options.topic !== undefined && k !== key(options.topic)) continue;
     for (const message of list) {
-      const text = [message.text, ...(message.responses ?? []), message.transcript ?? ""].join("\n");
-      if (fold(text).includes(q)) hits.push({ topic: k || undefined, message });
+      const folded = !inPlace || folds(message);
+      const has = (text: string) => !!inPlace?.test(text) || (folded && fold(text).includes(q));
+      if (has(message.text) || message.responses?.some(has) || (message.transcript ? has(message.transcript) : false)) {
+        hits.push({ topic: k || undefined, message });
+      }
     }
   }
   hits.sort((a, b) => b.message.ts - a.message.ts);

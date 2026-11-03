@@ -748,23 +748,6 @@ public struct ChatState: Codable, Equatable, Sendable {
         return managers
     }
 
-    public func search(_ query: String, limit: Int = 50) -> [SearchHit] {
-        let query = query.trimmingCharacters(in: .whitespaces)
-        guard query.count >= 2 else { return [] }
-        var hits: [SearchHit] = []
-        for (key, list) in messages {
-            if key != Self.rootKey && topics[key] == nil { continue }
-            for message in list
-            where ([message.text, message.transcript ?? ""] + (message.responses ?? [])).joined(separator: "\n").range(
-                of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            {
-                hits.append(SearchHit(topic: key.isEmpty ? nil : key, message: message))
-            }
-        }
-        hits.sort { $0.message.ts > $1.message.ts }
-        return Array(hits.prefix(limit))
-    }
-
     public func displayName(_ topic: String?) -> String {
         topic.flatMap { topics[$0]?.title } ?? "Muxscope"
     }

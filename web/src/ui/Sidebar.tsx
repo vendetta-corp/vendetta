@@ -5,7 +5,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
-import { type DeletionPlan, type HistoryEntry, type Launch, type SearchScope, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
+import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
+import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { between, count, inTeams, managerChoices, teamSize } from "../kit/teams";
 import { relative } from "../kit/time";
@@ -499,15 +500,19 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const state = s.view;
   const route = s.route;
   const selected = route.kind === "topic" ? route.topic : undefined;
-  const searching = query.trim().length >= 2;
-  const titles = !searching || scope !== "messages";
+  const searching = searchable(query);
+  const titles = !searching || findsTitles(scope);
   const launches = searching ? [] : s.launches;
   const tree = useMemo(
     () => arrange(withLaunches(chat.tree(state, titles ? query : "", s.showExited || searching), launches), s.pins),
     [state, titles, query, s.pins, s.showExited, searching, launches],
   );
   const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master).length;
-  const hits = useMemo(() => (searching && scope !== "titles" ? chat.search(state, query) : []), [searching, scope, state, query]);
+  // Titles filter as the owner types; messages wait for a pause, and a newer query cancels them.
+  const [found, setFound] = useState<MessageResults>(NO_MESSAGES);
+  useEffect(() => searchMessages(() => store.view, query, scope, setFound), [query, scope]);
+  const scanning = searching && findsMessages(scope);
+  const hits = scanning ? found.hits : [];
   const exited = searching ? (s.history ?? []).filter((e) => e.exited && historyMatches(e, query)).slice(0, 20).map((e) => shownEntry(e, s.resuming, s.state.topics)) : [];
   // Exited conversations come from history; until it has loaded, the search is not done.
   const searchingHistory = searching && !s.history && !s.historyError && s.isOnline;
@@ -528,7 +533,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
     anchor.current = topic;
   }, []);
   return (
-    <div className="list">
+    <div className="list" aria-busy={scanning && found.query !== query}>
       {hits.length > 0 && (
         <>
           <div className="list__label">Messages</div>
@@ -538,7 +543,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                 <span className="hit__chat">{hit.topic && state.topics[hit.topic]?.master ? "Master" : chat.displayName(state, hit.topic)}</span>
                 <span className="num muted">{relative(hit.message.ts)}</span>
               </span>
-              <span className="hit__text">{highlight(snippet(hit.message.text || hit.message.transcript || "", query), query)}</span>
+              <span className="hit__text">{highlight(snippet(hit.message.text || hit.message.transcript || "", found.query), found.query)}</span>
             </a>
           ))}
         </>
@@ -947,8 +952,13 @@ export function Sidebar() {
   const openTasks = useApp((s) => s.tasks?.tasks.filter((t) => t.status !== "done" && t.status !== "canceled").length ?? 0);
   const schedules = useApp((s) => s.schedules?.schedules.length ?? 0);
   const narrow = useApp(() => window.innerWidth < 900);
-  const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<SearchScope>("all");
+  const [query, setQueryText] = useState("");
+  // Each search starts on titles; clearing it forgets a picked scope.
+  const [scope, setScope] = useState<SearchScope>(INITIAL_SCOPE);
+  const setQuery = (value: string) => {
+    setQueryText(value);
+    if (!value) setScope(INITIAL_SCOPE);
+  };
   const [tab, setTabState] = useState<Tab>(() => readLocal("homeTab", "chats"));
   const [newAgent, setNewAgent] = useState<{ project?: string; members?: string[]; manager?: boolean } | null>(null);
   const [addingTo, setAddingTo] = useState<string[] | null>(null);
@@ -1080,8 +1090,8 @@ export function Sidebar() {
                 else first.focus();
               }
             }}
-            placeholder={tab === "chats" ? "Chats and messages" : "History"}
-            aria-label={tab === "chats" ? "Search chats and messages" : "Search history"}
+            placeholder={tab === "chats" ? searchPrompt(scope) : "History"}
+            aria-label={tab === "chats" ? "Search chats" : "Search history"}
           />
           {query ? (
             <button type="button" className="search__clear" onClick={() => setQuery("")} aria-label="Clear search">
@@ -1097,11 +1107,7 @@ export function Sidebar() {
             label="Search in"
             value={scope}
             onChange={setScope}
-            options={[
-              { value: "all", label: "All" },
-              { value: "titles", label: "Titles" },
-              { value: "messages", label: "Messages" },
-            ]}
+            options={SCOPES}
           />
         )}
         <Segmented
