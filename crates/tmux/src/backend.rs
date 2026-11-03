@@ -9,7 +9,7 @@ use muxscope_host::{
 /// Pane IDs, newest first, recorded by the focus hooks `muxscope-host-tmux` sets.
 const FOCUS_OPTION: &str = "@muxscope-focus";
 
-const VIEWPORTS: &str = "#{client_name}\t#{client_pid}\t#{pane_id}\t#{session_id}\t#{session_name}\t#{window_id}\t#{client_activity}\t#{client_width}\t#{client_height}\t#{client_termname}\t#{pane_tty}";
+const VIEWPORTS: &str = "#{client_name}\t#{client_pid}\t#{pane_id}\t#{session_id}\t#{session_name}\t#{window_id}\t#{client_activity}\t#{client_width}\t#{client_height}\t#{client_termname}\t#{pane_tty}\t#{window_zoomed_flag}";
 
 fn viewport(line: &str) -> Option<Viewport> {
     let fields: Vec<_> = line.split('\t').collect();
@@ -25,6 +25,7 @@ fn viewport(line: &str) -> Option<Viewport> {
         height,
         terminal,
         tty,
+        zoomed,
     ] = fields[..]
     else {
         return None;
@@ -41,6 +42,7 @@ fn viewport(line: &str) -> Option<Viewport> {
         height: height.parse().ok()?,
         terminal: terminal.to_owned(),
         pane_tty: tty.to_owned(),
+        zoomed: zoomed == "1",
     })
 }
 
@@ -155,6 +157,10 @@ impl Backend for Tmux {
         Tmux::open(self, viewport, location)
     }
 
+    fn zoom(&self, viewport: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()> {
+        Tmux::zoom(self, viewport, location, zoomed)
+    }
+
     fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
         Tmux::create_session(self, name, cwd)
     }
@@ -251,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_client_record_becomes_a_viewport() {
-        let line = "/dev/pts/1\t42\t%3\t$1\tproject\t@2\t99\t120\t40\txterm-kitty\t/dev/pts/9";
+        let line = "/dev/pts/1\t42\t%3\t$1\tproject\t@2\t99\t120\t40\txterm-kitty\t/dev/pts/9\t1";
         let viewport = viewport(line).unwrap();
         assert_eq!(viewport.id, "/dev/pts/1");
         assert_eq!(viewport.pid, 42);
@@ -259,6 +265,7 @@ mod tests {
         assert_eq!(viewport.session_name, "project");
         assert_eq!(viewport.activity, 99);
         assert_eq!(viewport.terminal, "xterm-kitty");
+        assert!(viewport.zoomed);
         assert!(super::viewport("short").is_none());
     }
 }

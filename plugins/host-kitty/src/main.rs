@@ -88,6 +88,10 @@ fn actions(explicit: Option<PathBuf>) -> Result<Vec<muxscope_protocol::Action>> 
         ("master", "Open the Master in Kitty"),
         ("previous", "Previous agent, in Kitty"),
         ("agents", "This project's Agents, in Kitty"),
+        (
+            "layout",
+            "This project's Agents side by side, or the one in view, in Kitty",
+        ),
     ]
     .into_iter()
     .map(|(action, description)| muxscope_protocol::Action {

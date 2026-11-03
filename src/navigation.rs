@@ -71,6 +71,53 @@ fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Option<Termina
         .map(Pane::location)
 }
 
+/// Toggle the Agents of the project a viewport shows between the pane in view
+/// alone and every pane of their tab laid out. In the Agents tab, zoomed, the
+/// tab lays out with focus staying put; laid out, the pane in focus zooms, the
+/// one last shown or the one the owner moved to. From another tab of the
+/// project, its Agents tab shows laid out.
+pub(crate) fn toggle_agents_layout(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
+    let viewport = hosts
+        .current_viewport(viewport)?
+        .context("This project's Agents need a terminal that shows them")?;
+    let shown = hosts
+        .innermost(&viewport)
+        .context("Originating terminal disappeared")?;
+    let backend = hosts.host_of(&shown.id)?;
+    let (target, zoomed) = agents_layout(&backend.panes()?, &shown)?;
+    backend.zoom(Some(&shown.id), &target, zoomed)
+}
+
+/// The pane [`toggle_agents_layout`] shows, and whether zoomed.
+fn agents_layout<A>(
+    panes: &[muxscope_host::Pane<A>],
+    shown: &muxscope_host::Viewport,
+) -> Result<(TerminalRef, bool)> {
+    let here = panes
+        .iter()
+        .filter(|pane| pane.id == shown.pane)
+        .max_by_key(|pane| pane.session == shown.session)
+        .context("This terminal shows no project")?;
+    if panes
+        .iter()
+        .any(|pane| pane.window == shown.window && pane.managed_project.is_some())
+    {
+        return Ok((here.location(), !shown.zoomed));
+    }
+    let project = here.project();
+    // The Agents tab in this session first, as linked into others.
+    let agents = panes
+        .iter()
+        .filter(|pane| pane.project() == project && pane.managed_project.is_some())
+        .max_by_key(|pane| (pane.session == here.session, pane.active, pane.activity))
+        .with_context(|| format!("{project} has no Agents yet"))?;
+    let focused = panes
+        .iter()
+        .find(|pane| pane.session == agents.session && pane.window == agents.window && pane.active)
+        .unwrap_or(agents);
+    Ok((focused.location(), false))
+}
+
 /// A linked pane prefers its membership in the project session.
 fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
     let candidates: Vec<_> = panes
@@ -228,6 +275,47 @@ mod tests {
         assert!(master_target(&[master.clone(), second], "configured-master").is_err());
         master.dead = true;
         assert!(master_target(&[shell, master], "configured-master").is_err());
+    }
+
+    #[test]
+    fn the_agents_layout_toggles_in_their_tab_and_opens_it_from_another() {
+        let pane = |window: &str, id: &str, managed: bool, active: bool| muxscope_host::Pane::<()> {
+            window: window.into(),
+            id: id.into(),
+            managed_project: managed.then(|| "site".into()),
+            active,
+            session_name: "site".into(),
+            ..master_pane().empty()
+        };
+        let panes = [
+            pane("@1", "%1", true, false),
+            pane("@1", "%2", true, true),
+            pane("@2", "%3", false, true),
+        ];
+        let shown = |window: &str, pane: &str, zoomed| muxscope_host::Viewport {
+            pane: pane.into(),
+            session: panes[0].session.clone(),
+            window: window.into(),
+            zoomed,
+            ..Default::default()
+        };
+        // In the Agents tab: zoomed lays out, laid out zooms, both on the pane in view.
+        assert_eq!(
+            agents_layout(&panes, &shown("@1", "%2", true)).unwrap(),
+            (panes[1].location(), false)
+        );
+        assert_eq!(
+            agents_layout(&panes, &shown("@1", "%1", false)).unwrap(),
+            (panes[0].location(), true)
+        );
+        // From another tab, the Agents laid out with their focused pane.
+        assert_eq!(
+            agents_layout(&panes, &shown("@2", "%3", true)).unwrap(),
+            (panes[1].location(), false)
+        );
+        // A project without Agents is refused.
+        let error = agents_layout(&panes[2..], &shown("@2", "%3", false)).unwrap_err();
+        assert_eq!(error.to_string(), "site has no Agents yet");
     }
 
     #[test]

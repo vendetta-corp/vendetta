@@ -262,6 +262,10 @@ pub struct Viewport {
     pub terminal: String,
     /// The device of the pane it shows, when known.
     pub pane_tty: String,
+    /// Whether its tab shows that pane alone, as tmux's zoom and Kitty's stack
+    /// layout do, rather than every pane of the tab.
+    #[serde(default)]
+    pub zoomed: bool,
 }
 
 /// A pane to type into, pinned to the process it started with.
@@ -362,6 +366,10 @@ pub trait Backend: Send + Sync {
     /// Show `location` in a viewport. With none, make it what this host would
     /// show next; [`Backend::attach_command`] then shows it in a plain terminal.
     fn open(&self, viewport: Option<&str>, location: &TerminalRef) -> Result<()>;
+
+    /// Show the pane at `location` in a viewport, as [`Backend::open`] does: its
+    /// tab zoomed on it, or with every pane of the tab laid out and it in focus.
+    fn zoom(&self, viewport: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()>;
 
     /// A new ordinary project session with a shell in `cwd`.
     fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef>;

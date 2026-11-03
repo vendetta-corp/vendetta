@@ -556,6 +556,7 @@ impl Backend for Kitty {
                             height: window.lines,
                             terminal: "xterm-kitty".into(),
                             pane_tty: String::new(),
+                            zoomed: tab.zoomed(),
                         });
                     }
                 }
@@ -612,6 +613,59 @@ impl Backend for Kitty {
                 "goto-layout",
                 json!({"layout": "stack", "match": format!("id:{tab}")}),
             );
+        }
+        rc::call(
+            &instance.socket,
+            "focus-window",
+            json!({"match": format!("id:{window}")}),
+        )?;
+        self.listing_changed();
+        Ok(())
+    }
+
+    /// Zoomed is the stack layout; otherwise the tab goes back to the layout it
+    /// had before, else the first other one it may use.
+    fn zoom(&self, _viewport: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()> {
+        let instance = self.instance_of(&location.server)?;
+        let (_, tab, pane) = split_target(&location.target)?;
+        let (tab, pane) = tab.zip(pane).context("Name a pane to zoom")?;
+        let (tab, window) = (
+            tree::kitty_id(tab, instance.pid)?,
+            tree::kitty_id(pane, instance.pid)?,
+        );
+        let tab_of = |listing: &[OsWindow]| {
+            listing
+                .iter()
+                .flat_map(|os| &os.tabs)
+                .find(|found| found.id == tab && found.windows.iter().any(|w| w.id == window))
+                .map(|found| (found.zoomed(), found.other_layout().map(str::to_owned)))
+        };
+        let (stacked, other) =
+            tab_of(self.listing(&instance)?.as_slice()).context("That terminal has closed")?;
+        let matched = format!("id:{tab}");
+        if zoomed && !stacked {
+            rc::call(
+                &instance.socket,
+                "goto-layout",
+                json!({"layout": tree::STACK, "match": matched}),
+            )
+            .context("This tab cannot use Kitty's stack layout")?;
+        } else if !zoomed && stacked {
+            rc::call(
+                &instance.socket,
+                "last-used-layout",
+                json!({"match": matched}),
+            )?;
+            self.listing_changed();
+            // A tab that never had another layout takes its first other one.
+            if tab_of(self.listing(&instance)?.as_slice()).is_some_and(|(stacked, _)| stacked) {
+                let other = other.context("This tab's only layout is stack")?;
+                rc::call(
+                    &instance.socket,
+                    "goto-layout",
+                    json!({"layout": other, "match": matched}),
+                )?;
+            }
         }
         rc::call(
             &instance.socket,

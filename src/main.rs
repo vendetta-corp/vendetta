@@ -127,6 +127,9 @@ enum Action {
     LastAgent,
     /// Open this project's Agents on this exact client.
     AgentsFocus,
+    /// Toggle this project's Agents on this exact client between the one in
+    /// view and all of them side by side.
+    AgentsLayout,
     /// A desktop-wide shortcut, run where the owner is; the shortcuts plugin binds these.
     Shortcut {
         action: shortcut::Action,
@@ -383,6 +386,9 @@ fn main() -> Result<()> {
                 .context("agents-focus needs a terminal to show them in")?;
             let target = hosts.agents_pane(&client)?;
             hosts.show(Some(&client), &target)
+        }
+        Some(Action::AgentsLayout) => {
+            navigation::toggle_agents_layout(&hosts, cli.client.as_deref())
         }
         Some(Action::HudKitty { command }) => {
             hud_kitty::command(host::Host::socket(hosts.as_ref()), cli.config, command)

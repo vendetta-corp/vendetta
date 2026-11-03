@@ -57,6 +57,7 @@ keep_finished = 20
 # master = "alt+shift+a"
 # previous = "alt+shift+d"
 # agents = "alt+a"
+# layout = "alt+z"     # this project's Agents side by side, or the one in focus alone
 
 # [plugins.host-kitty]
 # Kitty as a terminal host. See docs/terminals.md.
@@ -80,6 +81,7 @@ keep_finished = 20
 # "muxscope:master" = "alt+shift+a"
 # "muxscope:previous" = "alt+shift+d"
 # "muxscope:agents" = "alt+a"
+# "muxscope:layout" = "alt+z"
 # "dictation:toggle" = "super+d"
 # "dictation:master" = "super+shift+d"
 # "dictation:cancel" = "escape" # bound only while recording or transcribing

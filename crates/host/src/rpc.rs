@@ -79,6 +79,11 @@ pub enum Request {
         viewport: Option<String>,
         location: TerminalRef,
     },
+    Zoom {
+        viewport: Option<String>,
+        location: TerminalRef,
+        zoomed: bool,
+    },
     CreateSession {
         name: String,
         cwd: String,
@@ -245,6 +250,11 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
         Request::CurrentPane { pid } => json(backend.current_pane(pid)?),
         Request::GraphicsPass => json(backend.graphics_pass()?),
         Request::Open { viewport, location } => json(backend.open(viewport.as_deref(), &location)?),
+        Request::Zoom {
+            viewport,
+            location,
+            zoomed,
+        } => json(backend.zoom(viewport.as_deref(), &location, zoomed)?),
         Request::CreateSession { name, cwd } => json(backend.create_session(&name, &cwd)?),
         Request::Rename {
             scope,
@@ -460,6 +470,14 @@ impl Backend for Remote {
         self.call(&Request::Open {
             viewport: viewport.map(str::to_owned),
             location: location.clone(),
+        })
+    }
+
+    fn zoom(&self, viewport: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()> {
+        self.call(&Request::Zoom {
+            viewport: viewport.map(str::to_owned),
+            location: location.clone(),
+            zoomed,
         })
     }
 

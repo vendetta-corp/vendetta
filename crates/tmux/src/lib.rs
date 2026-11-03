@@ -336,6 +336,57 @@ impl Tmux {
         Ok(())
     }
 
+    /// Make the pane at `location` what `client` shows, with its window zoomed
+    /// on it or unzoomed, every pane laid out and it active.
+    pub fn zoom(&self, client: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()> {
+        let physical = Self::at(location)?;
+        let (_, window, pane) = muxscope_host::split_target(&location.target)?;
+        let pane = window.and(pane).context("Name a pane to zoom")?;
+        ensure!(exact_id(pane, '%'), "Name a pane by its ID, such as %12");
+        ensure!(
+            physical
+                .raw_panes::<()>()?
+                .iter()
+                .any(|found| found.location() == *location),
+            "That pane has closed"
+        );
+        ensure!(
+            self.server_key()? == location.server,
+            "Foreign terminal server"
+        );
+        if let Some(client) = client {
+            let clients = self.call(&["list-clients", "-F", "#{client_name}"])?;
+            ensure!(
+                clients.lines().any(|name| name == client),
+                "Originating client disappeared"
+            );
+        }
+        // select-pane -Z keeps a zoomed window zoomed; the flag then decides.
+        let (flag, toggle) = if zoomed {
+            ("#{!=:#{window_zoomed_flag},1}", "zoom")
+        } else {
+            ("#{window_zoomed_flag}", "unzoom")
+        };
+        self.call(&[
+            "select-pane",
+            "-Z",
+            "-t",
+            pane,
+            ";",
+            "if-shell",
+            "-F",
+            "-t",
+            pane,
+            flag,
+            &queue(&["resize-pane", "-Z", "-t", pane]),
+        ])
+        .with_context(|| format!("Could not {toggle} {pane}"))?;
+        if client.is_some() {
+            self.jump(client, &location.target)?;
+        }
+        Ok(())
+    }
+
     pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
         validate_session(name, cwd)?;
         // Creation rejects duplicate names atomically; never attach to or reuse

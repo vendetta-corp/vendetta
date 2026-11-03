@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The tmux host keeps [plugins.host-tmux.keys] bound in its server: from the start,
-after the table changes, and after the server restarts, on an owned server."""
+after the table changes, and after the server restarts, on an owned server. Alt+Z
+toggles a project's Agents window between one agent and all of them, there with
+fixture agents."""
 import fcntl
 import os
 from pathlib import Path
@@ -8,6 +10,7 @@ import pty
 import select
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -24,7 +27,7 @@ def wait_for(predicate, description, timeout=15):
         if value := predicate():
             return value
         time.sleep(0.1)
-    raise AssertionError(description)
+    raise AssertionError(description() if callable(description) else description)
 
 
 def desktop_key(tmux, env, config):
@@ -71,12 +74,130 @@ def desktop_key(tmux, env, config):
         os.close(slave)
 
 
+# A harmless stand-in for Codex: it notes its pane and waits to be ended.
+FAKE = """#!{python}
+import ctypes, os, pathlib, signal
+ctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)
+pathlib.Path({marks!r}, 'pid-' + os.environ['TMUX_PANE']).write_text(str(os.getpid()))
+while True:
+    signal.pause()
+"""
+
+
+def layout_key(tmux, env, temp):
+    """Alt+Z in a client: in the Agents window, zoomed lays every agent out with
+    focus staying put, and laid out zooms the pane in focus, the one moved to. From
+    another window it shows the Agents laid out; with no Agents, nothing moves."""
+    work = temp / 'work'
+    work.mkdir()
+    rpc = owned_worker.Control(env, 'tmux-keys-layout')
+    try:
+        agents = [rpc.call('create_agent', {'provider': 'codex', 'cwd': str(work), 'project': 'keys'},
+                           timeout=90)['pane'] for _ in range(3)]
+    finally:
+        rpc.close()
+    for pane in agents:
+        wait_for(lambda: (temp / 'marks' / f'pid-{pane}').exists(), f'The fixture in {pane} did not start')
+    window = subprocess.check_output([*tmux, 'display-message', '-p', '-t', agents[0], '#{window_id}'],
+                                     env=env, text=True).strip()
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 140, 0, 0))
+
+    def terminal():
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    client = subprocess.Popen([*tmux, 'attach-session', '-t', 'keys'], stdin=slave, stdout=slave,
+                              stderr=slave, env=env, preexec_fn=terminal)
+    name = os.ttyname(slave)
+    wire = bytearray()
+
+    def drain():
+        while select.select([master], [], [], 0)[0]:
+            try:
+                wire.extend(os.read(master, 65536))
+            except OSError:
+                break
+
+    def shown():
+        drain()
+        return subprocess.run([*tmux, 'display-message', '-p', '-c', name,
+                               '#{session_name} #{window_id} #{window_zoomed_flag} #{pane_id}'],
+                              env=env, capture_output=True, text=True).stdout.split()
+
+    def press(expected, description):
+        os.write(master, b'\x1bz')
+        wait_for(lambda: shown() == expected, lambda: f'{description}: {shown()}')
+
+    try:
+        wait_for(lambda: name in subprocess.run([*tmux, 'list-clients', '-F', '#{client_name}'], env=env,
+                                                capture_output=True, text=True).stdout.split(),
+                 'The client did not attach')
+        # The owner opened the first agent, zoomed, as the chooser does.
+        subprocess.check_call([*tmux, 'select-pane', '-Z', '-t', agents[0], ';', 'if-shell', '-F', '-t',
+                               agents[0], '#{!=:#{window_zoomed_flag},1}', f'resize-pane -Z -t {agents[0]}',
+                               ';', 'switch-client', '-c', name, '-t', agents[0]], env=env)
+        wait_for(lambda: shown() == ['keys', window, '1', agents[0]], 'The first agent was not zoomed')
+        press(['keys', window, '0', agents[0]], 'Alt+Z did not lay the agents out on the same agent')
+        # The owner moves to another agent in tmux; Alt+Z zooms that one.
+        subprocess.check_call([*tmux, 'select-pane', '-t', agents[1]], env=env)
+        press(['keys', window, '1', agents[1]], 'Alt+Z did not zoom the agent moved to')
+        press(['keys', window, '0', agents[1]], 'Alt+Z did not lay the agents out again')
+        press(['keys', window, '1', agents[1]], 'Alt+Z did not zoom the same agent again')
+        print('PASS Alt+Z toggles the Agents window between the agent in focus and all of them')
+        # The zoomed agent exits: tmux lays out the rest itself, and Alt+Z zooms the one in focus.
+        os.kill(int((temp / 'marks' / f'pid-{agents[1]}').read_text()), 15)
+        wait_for(lambda: shown()[:3] == ['keys', window, '0'] and shown()[3] in (agents[0], agents[2]),
+                 lambda: f'tmux did not lay out the rest when the zoomed agent exited: {shown()}')
+        moved = shown()[3]
+        press(['keys', window, '1', moved], 'Alt+Z did not zoom the agent tmux moved to')
+        print('PASS when the zoomed agent exits, tmux lays out the rest, and Alt+Z zooms the one in focus')
+        # From another window of the project, the Agents window shows laid out.
+        other = subprocess.check_output([*tmux, 'new-window', '-t', 'keys:', '-P', '-F', '#{window_id}',
+                                         'sleep', '600'], env=env, text=True).strip()
+        subprocess.check_call([*tmux, 'switch-client', '-c', name, '-t', other], env=env)
+        wait_for(lambda: shown()[1] == other, 'The client did not switch to the other window')
+        press(['keys', window, '0', moved], 'Alt+Z did not show the Agents laid out from another window')
+        # A project without Agents keeps its window and says so.
+        subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'plain', 'sleep', '600'], env=env)
+        subprocess.check_call([*tmux, 'switch-client', '-c', name, '-t', '=plain'], env=env)
+        wait_for(lambda: shown()[0] == 'plain', 'The client did not switch to the plain project')
+        before = shown()
+        wire.clear()
+        os.write(master, b'\x1bz')
+        wait_for(lambda: drain() or b'has no Agents yet' in wire,
+                 lambda: 'No message said the project has no Agents: ' + subprocess.run(
+                     [*tmux, 'display-message', '-p', '-t', '=plain:', '#{pane_mode}'], env=env,
+                     capture_output=True, text=True).stdout + repr(bytes(wire[-3000:])))
+        assert shown() == before, shown()
+        assert b'returned 1' not in wire, bytes(wire)
+        os.write(master, b'q')
+        wait_for(lambda: subprocess.run([*tmux, 'display-message', '-p', '-t', '=plain:', '#{pane_in_mode}'],
+                                        env=env, capture_output=True, text=True).stdout.strip() == '0',
+                 'The message did not close')
+        print('PASS Alt+Z shows the Agents laid out from another window, and moves nothing without them')
+    finally:
+        subprocess.run([*tmux, 'detach-client', '-t', name], env=env, capture_output=True)
+        client.wait(timeout=10)
+        os.close(master)
+        os.close(slave)
+        subprocess.run([*tmux, 'kill-session', '-t', '=plain'], env=env, capture_output=True)
+
+
 def main():
     assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='muxscope-tmux-keys-') as temporary:
         temp = Path(temporary)
         env = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
         env['XDG_STATE_HOME'] = str(temp / 'state')
+        # Agents launched here run the stand-in, never a real provider.
+        fake_bin = temp / 'bin'
+        fake_bin.mkdir()
+        (temp / 'marks').mkdir()
+        fake = fake_bin / 'codex'
+        fake.write_text(FAKE.format(python=sys.executable, marks=str(temp / 'marks')))
+        fake.chmod(0o755)
+        env['PATH'] = f'{fake_bin}{os.pathsep}{env["PATH"]}'
         socket = str(temp / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
 
@@ -108,6 +229,8 @@ def main():
                 assert 'bind-key -n M-x ' in generated.read_text()
                 print('PASS the tmux host binds its keys table in its server')
                 desktop_key(tmux, env, config)
+                assert 'agents-layout' in bound('M-z'), bound('M-z')
+                layout_key(tmux, env, temp)
                 config.write_text(owned_worker.tmux_table(socket)
                                   + '[plugins.host-tmux.keys]\nchooser = "alt+y"\nagents = ""\n')
                 wait_for(lambda: 'display-popup' in bound('M-y'), 'The changed key was not bound')
