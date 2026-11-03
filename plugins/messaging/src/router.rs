@@ -72,7 +72,7 @@ enum AgentState {
     Unknown,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 struct Agent {
     id: String,
     provider: String,
@@ -19885,6 +19885,41 @@ mod tests {
                 .any(|(name, args)| name == "read_agent_messages" && args["id"] == id),
             "the chat whose agent wrote was not read this tick"
         );
+    }
+
+    #[test]
+    fn an_agents_event_rereads_only_the_agents_whose_listing_changed() {
+        let (_directory, harness, mut router) = fixture("idle");
+        {
+            let mut harness = harness.lock();
+            let mut other = agent("idle");
+            other["id"] = json!("live-b");
+            other["conversation_key"] = json!("conversation-b");
+            other["process_key"] = json!("process-b");
+            other["session_id"] = json!("session-b");
+            other["pane"] = json!("%2");
+            harness.agents.push(other);
+        }
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        for _ in 0..4 {
+            router.tick().unwrap();
+        }
+        harness.lock().calls.clear();
+        harness.lock().agents[1]["title"] = json!("Renamed");
+        inbox.push(muxscope_protocol::Event::Agents);
+        for _ in 0..4 {
+            router.tick().unwrap();
+        }
+        let read: Vec<Value> = harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "read_agent_messages")
+            .map(|(_, args)| args["id"].clone())
+            .collect();
+        assert!(read.contains(&json!("live-b")), "{read:?}");
+        assert!(!read.contains(&json!("live-a")), "{read:?}");
     }
 
     #[test]
