@@ -321,3 +321,98 @@ fn app_messages_list_references_with_their_chats() {
     );
     assert_eq!(message["links"], Value::Null, "not web links");
 }
+
+fn sent_with_quiet(harness: &Arc<Mutex<Harness>>) -> Vec<(String, bool)> {
+    let harness = harness.lock();
+    harness
+        .sent
+        .iter()
+        .zip(&harness.sent_quiet)
+        .map(|(message, quiet)| (message["text"].as_str().unwrap_or_default().to_owned(), *quiet))
+        .collect()
+}
+
+#[test]
+fn a_quiet_turns_reply_and_progress_go_quietly_and_its_question_does_not() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.agents[0]["state"] = json!("running");
+        h.agents[0]["quiet"] = json!(true);
+    }
+    commentary(&harness, "turn-1", "Working on the team update");
+    router.tick().unwrap();
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("first", &[("reply-1", "Relayed quietly.")], false),
+    );
+    router.tick().unwrap();
+    let sent = sent_with_quiet(&harness);
+    let progress = sent
+        .iter()
+        .find(|(text, _)| text.contains("Working on the team update"))
+        .unwrap_or_else(|| panic!("{sent:?}"));
+    assert!(progress.1, "a quiet turn's progress is quiet");
+    assert!(
+        sent.contains(&("Relayed quietly.".to_owned(), true)),
+        "{sent:?}"
+    );
+    assert!(!harness.lock().quiet, "the switch is off again");
+    // The same quiet turn's question still notifies.
+    harness.lock().agents[0]["state"] = json!("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let sent = sent_with_quiet(&harness);
+    let question = sent
+        .iter()
+        .find(|(text, _)| text.contains("Confidential question sentinel"))
+        .unwrap_or_else(|| panic!("{sent:?}"));
+    assert!(!question.1, "a question notifies");
+    // A turn that is not quiet sends as usual.
+    {
+        let mut h = harness.lock();
+        h.agents[0]["state"] = json!("idle");
+        h.agents[0]["question_pending"] = json!(false);
+        h.questions.clear();
+        h.agents[0]["quiet"] = json!(false);
+        h.batches.insert(
+            Some("first".into()),
+            batch("second", &[("reply-2", "Loud reply.")], false),
+        );
+    }
+    router.tick().unwrap();
+    assert!(
+        sent_with_quiet(&harness).contains(&("Loud reply.".to_owned(), false)),
+        "{:?}",
+        sent_with_quiet(&harness)
+    );
+}
+
+#[test]
+fn app_quiet_turns_push_nothing_for_their_reply_but_do_for_their_question() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = Some(sender);
+    router.tick().unwrap();
+    harness.lock().agents[0]["quiet"] = json!(true);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", "Quiet relay reply.")], false),
+    );
+    router.tick().unwrap();
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .any(|message| message["text"] == "Quiet relay reply."),
+        "the reply shows"
+    );
+    assert!(receiver.try_recv().is_err(), "no push for a quiet reply");
+    assert!(hub.lock().unread() > 0, "it still counts unread");
+    harness.lock().agents[0]["state"] = json!("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let push = receiver.try_recv().expect("a quiet turn's question pushes");
+    assert!(push.question, "{push:?}");
+}

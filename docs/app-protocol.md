@@ -83,7 +83,9 @@ Events (`type`):
   and counts unread as any other, but nothing about it notifies the owner (no
   push, client notification, or sound) except its alerts, and the app icon's
   badge leaves it out. Agents a manager creates start muted, and the manager
-  relays what the owner needs. Clients show a muted glyph on the chat's rows
+  relays what the owner needs. A manager's quiet turn (see
+  [the protocol](protocol.md#teams)) pushes nothing for its reply and progress
+  either, in any chat; its questions and approvals push as usual. Clients show a muted glyph on the chat's rows
   and header.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.

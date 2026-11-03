@@ -67,6 +67,8 @@ pub(crate) struct Telegram {
     inflight: Option<(Option<i64>, mpsc::Receiver<Result<Value>>)>,
     /// The topics of muted agents, whose messages arrive without a sound.
     muted: HashSet<String>,
+    /// What is sent now belongs to a quiet turn.
+    quiet: bool,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -113,6 +115,7 @@ impl Telegram {
             inbox: None,
             inflight: None,
             muted: HashSet::new(),
+            quiet: false,
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]
@@ -361,12 +364,13 @@ impl Telegram {
         Ok(payload)
     }
 
-    /// Whether messages into this destination go without a sound.
+    /// Whether messages into this destination go without a sound now.
     fn silent(&self, destination: &Destination) -> bool {
-        destination
-            .thread
-            .as_ref()
-            .is_some_and(|thread| self.muted.contains(thread))
+        self.quiet
+            || destination
+                .thread
+                .as_ref()
+                .is_some_and(|thread| self.muted.contains(thread))
     }
 
     /// A new message's destination fields, silent in a muted agent's topic.
@@ -503,6 +507,10 @@ impl Transport for Telegram {
 
     fn audio_sender(&self) -> Result<Box<dyn super::AudioSender>> {
         Ok(Box::new(self.clone_client()?))
+    }
+
+    fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
     }
 
     fn set_chats(&mut self, chats: &[super::Chat]) {
@@ -2261,7 +2269,15 @@ mod tests {
 
     #[test]
     fn messages_into_a_muted_agents_topic_arrive_without_a_sound() {
-        let server = Server::new(vec![identity(), sent(), sent(), sent(), sent()]);
+        let server = Server::new(vec![
+            identity(),
+            sent(),
+            sent(),
+            sent(),
+            sent(),
+            sent(),
+            sent(),
+        ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let text = bot.render("Done.", Format::Markdown).unwrap().remove(0);
         bot.send(&destination(), &text).unwrap();
@@ -2274,10 +2290,18 @@ mod tests {
         bot.request_reply(&destination(), "Which one?").unwrap();
         let image = Image::from_bytes(png()).unwrap();
         bot.send_image(&destination(), &image, None).unwrap();
+        // So does a quiet turn's message anywhere, while the router says so.
+        bot.set_chats(&[]);
+        bot.set_quiet(true);
+        bot.send(&destination(), &text).unwrap();
+        bot.set_quiet(false);
+        bot.send(&destination(), &text).unwrap();
         let requests = server.requests();
         assert!(requests[1].1.get("disable_notification").is_none());
         assert_eq!(requests[2].1["disable_notification"], true);
         assert_eq!(requests[3].1["disable_notification"], true);
+        assert_eq!(requests[5].1["disable_notification"], true);
+        assert!(requests[6].1.get("disable_notification").is_none());
         let raw: Vec<_> = server.raw_requests.try_iter().collect();
         let body = String::from_utf8_lossy(&raw[4].2);
         assert!(

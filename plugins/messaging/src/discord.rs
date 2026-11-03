@@ -133,6 +133,8 @@ pub(crate) struct Discord {
     status_suspended: Cell<bool>,
     /// The channels of muted agents, whose messages arrive without a sound.
     muted: HashSet<String>,
+    /// What is sent now belongs to a quiet turn.
+    quiet: bool,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -215,6 +217,7 @@ impl Discord {
             status_after: Cell::new(None),
             status_suspended: Cell::new(false),
             muted: HashSet::new(),
+            quiet: false,
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]
@@ -760,9 +763,10 @@ impl Discord {
         Ok(id.to_owned())
     }
 
-    /// A new message into a muted agent's channel arrives without a sound.
+    /// A new message into a muted agent's channel, or of a quiet turn,
+    /// arrives without a sound.
     fn quiet(&self, payload: &mut Value, channel: &str) {
-        if self.muted.contains(channel) {
+        if self.quiet || self.muted.contains(channel) {
             payload["flags"] =
                 json!(payload["flags"].as_u64().unwrap_or(0) | SUPPRESS_NOTIFICATIONS);
         }
@@ -1530,6 +1534,10 @@ impl Transport for Discord {
             thread: None,
             group: None,
         })
+    }
+
+    fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
     }
 
     fn set_chats(&mut self, chats: &[super::Chat]) {
@@ -3560,12 +3568,25 @@ mod tests {
         client.send(&destination(), &text).unwrap();
         let image = Image::from_bytes(png()).unwrap();
         client.send_image(&destination(), &image, None).unwrap();
+        client.set_chats(&[]);
+        client.set_quiet(true);
+        client.send(&destination(), &text).unwrap();
+        client.set_quiet(false);
+        client.send(&destination(), &text).unwrap();
         let posts: Vec<_> = server
             .requests()
             .into_iter()
             .filter(|request| request.method == "POST" && request.path == "/channels/300/messages")
             .collect();
-        assert_eq!(posts.len(), 3);
+        assert_eq!(posts.len(), 5);
+        assert_ne!(
+            posts[3].json()["flags"].as_u64().unwrap() & SUPPRESS_NOTIFICATIONS,
+            0
+        );
+        assert_eq!(
+            posts[4].json()["flags"].as_u64().unwrap() & SUPPRESS_NOTIFICATIONS,
+            0
+        );
         assert_eq!(
             posts[0].json()["flags"].as_u64().unwrap() & SUPPRESS_NOTIFICATIONS,
             0
