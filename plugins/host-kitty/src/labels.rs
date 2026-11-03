@@ -119,6 +119,7 @@ mod tests {
             window_index: 0,
             window_name: String::new(),
             sessions: Vec::new(),
+            muted: false,
         }
     }
 
