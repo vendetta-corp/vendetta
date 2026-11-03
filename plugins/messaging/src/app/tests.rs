@@ -1595,7 +1595,7 @@ fn a_message_shows_until_the_hub_restarts() {
 }
 
 #[test]
-fn a_mute_made_here_stands_until_the_routers_report_changes() {
+fn a_chat_is_muted_as_its_router_reports_and_devices_hear_each_change() {
     let (_directory, hub, mut app) = hub();
     let chat = topic(&mut app).thread.unwrap();
     let mut state = hub.lock();
@@ -1613,14 +1613,10 @@ fn a_mute_made_here_stands_until_the_routers_report_changes() {
     let start = state.seq;
     state.set_chats(report(false));
     assert!(muted_events(&state, start).is_empty(), "nothing changed");
-    state.set_muted(&chat, true);
-    assert_eq!(muted_events(&state, start), [true]);
-    // The router has yet to see it: the same report changes nothing.
-    state.set_chats(report(false));
+    state.set_chats(report(true));
     state.set_chats(report(true));
     assert_eq!(muted_events(&state, start), [true]);
     assert!(state.wire_topic(state.topic(&chat).unwrap()).muted);
-    // A later change elsewhere comes through.
     state.set_chats(report(false));
     assert_eq!(muted_events(&state, start), [true, false]);
     // A chat the router no longer reports is not muted.
