@@ -134,22 +134,34 @@ impl Tmux {
     /// A client sees all panes of an unzoomed window, or only its zoomed pane.
     /// Window IDs also cover a window linked into a different project session.
     pub fn pane_viewers(&self, location: &TerminalRef) -> Result<String> {
-        ensure!(
-            self.server_key()? == location.server,
-            "Terminal server changed"
-        );
         let (_, window, pane) = muxscope_host::split_target(&location.target)?;
         let (window, pane) = window.zip(pane).context("Invalid pane target")?;
-        let clients = self.call(&[
-            "list-clients",
-            "-F",
-            "#{client_name}\t#{client_activity}\t#{window_id}\t#{window_zoomed_flag}\t#{pane_id}",
-        ])?;
+        let clients = self.on_server(
+            &location.server,
+            &[
+                "list-clients",
+                "-F",
+                "#{client_name}\t#{client_activity}\t#{window_id}\t#{window_zoomed_flag}\t#{pane_id}",
+            ],
+        )?;
+        viewers_in_clients(&clients, window, pane)
+    }
+
+    /// `args` run on exactly the server `server` names. One command queue
+    /// runs on one server: the identity it prints first is the server that
+    /// ran the rest, with no launch before or after to check it.
+    fn on_server(&self, server: &str, args: &[&str]) -> Result<String> {
+        let mut queue = vec!["display-message", "-p", "#{socket_path},#{pid}", ";"];
+        queue.extend_from_slice(args);
+        let raw = self.call(&queue)?;
+        let (identity, rest) = raw
+            .split_once('\n')
+            .context("Missing tmux server identity")?;
         ensure!(
-            self.server_key()? == location.server,
+            server_identity(identity.trim()) == server,
             "Terminal server changed"
         );
-        viewers_in_clients(&clients, window, pane)
+        Ok(rest.to_owned())
     }
 
     pub fn panes<A>(&self) -> Result<Vec<Pane<A>>> {
@@ -563,13 +575,25 @@ impl Tmux {
 
     /// An opaque revision that changes whenever someone types into the pane.
     pub fn input_revision(&self, server: &str, pane: &str) -> Result<String> {
-        let revision = Self::at(&TerminalRef::new(server.to_owned(), pane.to_owned()))?.call(&[
-            "display-message",
-            "-p",
-            "-t",
-            pane,
-            "#{@muxscope_input_revision}",
-        ])?;
+        let (socket, _, start, boot) =
+            server_parts(server).context("Missing exact physical server identity")?;
+        ensure!(
+            !start.is_empty() && boot.is_some(),
+            "Incomplete physical server lifetime"
+        );
+        let tmux = Tmux {
+            socket: PathBuf::from(socket),
+        };
+        let revision = tmux.on_server(
+            server,
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                pane,
+                "#{@muxscope_input_revision}",
+            ],
+        )?;
         Ok(revision.trim().to_owned())
     }
 
