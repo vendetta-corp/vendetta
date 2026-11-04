@@ -2561,11 +2561,20 @@ impl App {
                     windows.entry((*index, String::new())).or_default();
                 }
             }
+            // The projects view lists a project's exited conversations
+            // after its live tabs; the tree, at their recorded tabs.
+            let mut exited = Vec::new();
+            let projects_view = self.projects_view();
             for ((index, window_id), window) in windows {
                 if let Some(entries) = archives.get(&session).filter(|_| window_id.is_empty()) {
                     for (_, archive) in entries.iter().filter(|(location, _)| *location == index) {
                         let entry = &self.history[*archive];
-                        rows.push(Row {
+                        (if projects_view {
+                            &mut exited
+                        } else {
+                            &mut rows
+                        })
+                        .push(Row {
                             key: format!("archive:{:?}", entry.agent_key()),
                             parent: Some(session.clone()),
                             kind: Kind::Window,
@@ -2693,6 +2702,7 @@ impl App {
                     }
                 }
             }
+            rows.extend(exited);
         }
         self.hidden_matches = hidden_match;
         self.rows = rows;
@@ -4459,7 +4469,7 @@ impl App {
                     .values()
                     .map(|counts| counts[column])
                     .filter(|count| *count > 0)
-                    .map(|count| Span::raw(format!("{} {count}", count_icons[column].0)).width())
+                    .map(|count| Span::raw(format!("{count} {}", count_icons[column].0)).width())
                     .max()
                     .unwrap_or(0)
             })
@@ -4586,14 +4596,21 @@ impl App {
                     if *width == 0 {
                         continue;
                     }
+                    // The count, then its state's icon, as the HUD colors it;
+                    // counts right-aligned so the icons line up.
                     let (icon, color) = count_icons[column];
-                    let cell = match counts[column] {
-                        0 => String::new(),
-                        count => format!("{icon} {count}"),
-                    };
-                    let pad = width.saturating_sub(Span::raw(&cell).width());
                     cells.push(Span::raw("  "));
-                    cells.push(Span::styled(format!("{cell}{}", " ".repeat(pad)), color));
+                    match counts[column] {
+                        0 => cells.push(Span::raw(" ".repeat(*width))),
+                        count => {
+                            let count = format!("{count} ");
+                            let pad = width.saturating_sub(
+                                Span::raw(&count).width() + Span::raw(icon).width(),
+                            );
+                            cells.push(Span::styled(format!("{}{count}", " ".repeat(pad)), FG));
+                            cells.push(Span::styled(icon, color));
+                        }
+                    }
                 }
                 let cells = Line::from(cells);
                 let label = clean(label);
@@ -7881,18 +7898,47 @@ mod tests {
         let text = rendered(&mut app, 200, 50);
         let line = |name: &str| {
             text.lines()
-                .find(|line| line.contains(&format!(" {name} ")) && line.contains("? "))
+                .find(|line| line.contains(&format!(" {name} ")) && line.contains(" ?"))
                 .unwrap_or_else(|| panic!("{name}: {text}"))
                 .to_owned()
         };
         let (alpha_line, beta_line) = (line("alpha"), line("beta"));
-        assert!(alpha_line.contains("▶ 1"), "{alpha_line}");
+        // The count, then its state's icon.
+        assert!(alpha_line.contains("1 ▶"), "{alpha_line}");
         // Each state keeps its column: beta's waiting count under alpha's.
-        assert!(alpha_line.contains("? 2") && beta_line.contains("? 1"));
-        let column = |line: &str| line[..line.find("? ").unwrap()].chars().count();
+        assert!(alpha_line.contains("2 ?") && beta_line.contains("1 ?"));
+        let column = |line: &str| line[..line.find(" ?").unwrap()].chars().count();
         assert_eq!(column(&alpha_line), column(&beta_line));
         assert!(!beta_line.contains('▶'), "{beta_line}");
-        assert!(alpha_line.contains("× 1"), "{alpha_line}");
+        assert!(alpha_line.contains("1 ×"), "{alpha_line}");
+    }
+
+    #[test]
+    fn a_projects_exited_conversations_follow_its_live_agents() {
+        let mut app = projects_fixture();
+        // Live tabs 3 and 4, and a conversation that exited in tab 1.
+        for pane in &mut app.panes[..3] {
+            pane.window_index += 3;
+        }
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        let mut entry = gone(&app.panes[0]);
+        entry.tab = "1: gone".into();
+        entry.title = "Gone".into();
+        app.update_history(vec![entry]);
+        app.selected = 0;
+        let agents = labels(&app, app.agent_rows());
+        assert_eq!(agents.len(), 3, "{agents:?}");
+        assert!(agents[0].starts_with("3: Alpha one") && agents[1].starts_with("4: Alpha two"));
+        assert_eq!(agents[2], "1: Gone");
+        // The tree keeps it at its recorded tab.
+        app.config.layout = crate::chooser_layout::Layout::tree();
+        app.rebuild();
+        let alpha = app
+            .rows
+            .iter()
+            .position(|row| row.label == "alpha")
+            .unwrap();
+        assert_eq!(app.rows[alpha + 1].label, "1: Gone");
     }
 
     #[test]
