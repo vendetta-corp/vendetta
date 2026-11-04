@@ -1679,6 +1679,41 @@ test("a stopped conversation says when auto-delete removes it, a kept one never 
   await expect(coach.locator(".chat__head .deletes-in")).toHaveText("Deletes in 2d");
 });
 
+test("a prompt the owner did not send shows as a card from its sender: Markdown with working references, a few lines until Show more, and none of the owner's marks", async ({ page }) => {
+  await open(page, "#/topic/t2");
+  const manager = page.getByRole("main", { name: "Fix the HUD resize" });
+  // Muxscope's update to the manager is not the owner's band.
+  const update = manager.getByRole("group", { name: "Team update", exact: true });
+  await expect(update).toBeVisible();
+  const message = manager.locator(".message").filter({ has: page.getByRole("group", { name: "Team update", exact: true }) });
+  await expect(message).not.toHaveClass(/message--owner/);
+  await expect(message.locator(".bubble--owner")).toHaveCount(0);
+  for (const mark of ["Sending", "Sent", "Delivered", "Accepted", "Rejected", "Waiting", "Read", "Not delivered"]) await expect(message.getByLabel(mark, { exact: true })).toHaveCount(0);
+  await expect(message.getByRole("button", { name: /Resend|Retry/ })).toHaveCount(0);
+  // Its Markdown renders; it is a few lines tall until opened.
+  await expect(update.locator(".md li")).toHaveCount(4);
+  const body = update.locator(".origin__body");
+  const closed = (await body.boundingBox())!.height;
+  await update.getByRole("button", { name: "Show more" }).click();
+  await expect(update.getByRole("button", { name: "Show less" })).toBeVisible();
+  await expect.poll(async () => (await body.boundingBox())!.height).toBeGreaterThan(closed + 20);
+  await update.getByRole("button", { name: "Show less" }).click();
+  await expect.poll(async () => (await body.boundingBox())!.height).toBe(closed);
+  // Its reference opens the reply it names.
+  await update.getByRole("link", { name: "Web client parity finished its plan" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t1$/);
+  const member = page.getByRole("main", { name: "Web client parity" });
+  await expect(member.locator(".message.is-referenced")).toContainText("I read the protocol and the iOS sources.");
+  // The manager's brief, from its transcript, names it; its name opens the manager's chat.
+  const brief = member.getByRole("group", { name: "From Fix the HUD resize", exact: true });
+  await expect(brief).toContainText("You're on my team.");
+  await expect(brief.locator("strong")).toHaveText("web client");
+  // Short, so nothing to open.
+  await expect(brief.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  await brief.getByRole("link", { name: "Fix the HUD resize" }).click();
+  await expect(page).toHaveURL(/#\/topic\/t2$/);
+});
+
 test("a reference in a manager's message opens the reply it names, scrolled to and highlighted a moment", async ({ page }) => {
   // Short enough that the chat's end hides the reply.
   await page.setViewportSize({ width: 1280, height: 600 });

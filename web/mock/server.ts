@@ -176,6 +176,15 @@ add({
   text: "Three things:\n\n1. **HUD resize** has a question waiting about the panel anchor.\n2. **Release notes** needs an approval in its terminal.\n3. Your *coach* check-in is due at 18:00.\n\nEverything else is idle.",
   history: true,
 });
+// Its manager's brief, sent in the owner's place: a card from its sender, never the owner's band.
+add({
+  topic: "t1",
+  from: "owner",
+  ts: now - 82 * minute,
+  text: "You're on my team. Build the **web client** against `docs/app-protocol.md`; report each finished area to me, and ask me before changing the wire.",
+  origin: { kind: "agent", name: "Fix the HUD resize", topic: "t2" },
+  history: true,
+});
 add({ topic: "t1", from: "owner", ts: now - 80 * minute, text: "Build a web client with exactly the iOS app's features.", format: "plain", history: true });
 const t1Plan =
   "## Plan\n\nI read the protocol and the iOS sources. The client needs:\n\n- [x] Pairing and resume\n- [x] The chat list, grouped by project\n- [ ] Voice mode and listening\n- [ ] Tasks and schedules\n\n| Area | Status |\n|---|---|\n| Protocol | done |\n| Chat | in progress |\n| Voice | next |\n\n```ts\nexport function apply(state: ChatState, frame: unknown) {\n  // merge snapshots and events by message ID\n  return [state, []];\n}\n```\n\n> Reasoning: the server keeps messages in memory only, so the client merges by ID.\n\nSee [the protocol](https://example.com/docs/app-protocol.md) for details.";
@@ -201,6 +210,14 @@ add({
   ]),
 });
 const photos = [blob("image/svg+xml", svg(260, "HUD before"), { width: 1200, height: 800 }), blob("image/svg+xml", svg(20, "HUD after"), { width: 1200, height: 800 })];
+// Muxscope's update to the manager on its team, in the owner's place, with links to the replies it mentions.
+add({
+  topic: "t2",
+  from: "owner",
+  ts: now - 42 * minute,
+  text: `Your team's news since your last turn:\n\n- [Web client parity finished its plan](${referenceLink("t1", t1Plan)}): pairing and the chat list are done.\n- [The audit agent](${referenceLink("t6")}) started and is loading its conversation.\n- Release notes asked for an approval in its terminal.\n- Product photos exported five photos at 1800 px.\n\nReply to the owner only with what they need to decide.`,
+  origin: { kind: "worker", name: "Team update" },
+});
 // The manager relays its team's news with links to each agent and reply it mentions.
 add({
   topic: "t2",
