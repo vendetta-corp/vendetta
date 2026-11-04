@@ -117,15 +117,31 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         snapshot = json.loads(subprocess.check_output([str(BINARY), "--socket", SOCKET, "snapshot"], text=True))
         agents = [agent for pane in snapshot for agent in pane["agents"]]
         if agents:
+            def shown_rows():
+                # Folded tab rows, left of the panels beside them. Project rows have no
+                # fold in the projects view, and pane rows none in either.
+                return [line.split("││")[0] for line in screen().splitlines() if "▸" in line or "\ueab6" in line]
+
+            def titled(rows):
+                return any(agent["title"] and any(agent["title"] in row for row in rows) for agent in agents)
+
             def ready():
                 # The Master's project is first; a live list can fill the screen around
                 # the owned session the chooser opens on with exited rows.
                 key("Home")
-                rows = [line.split("││")[0] for line in screen().splitlines() if "▸" in line or "\ueab6" in line]
+                rows = shown_rows()
+                # The installed default, the projects view, shows one project's agents
+                # at a time, beneath the projects: walk them.
+                projects = re.search(r"Projects\s+\d+/(\d+)", screen())
+                for _ in range(int(projects[1]) - 1 if projects else 0):
+                    if titled(rows):
+                        break
+                    key("Down")
+                    rows += shown_rows()
                 return rows if any(any(badge in row for badge in BADGES) for row in rows) else None
-            rows = wait_for(ready, "live agent rows missing")
+            rows = wait_for(ready, "live agent rows missing", timeout=40)
             assert all("└" not in row and "\uea85" not in row for row in rows)
-            assert any(agent["title"] and any(agent["title"] in row for row in rows) for agent in agents)
+            assert titled(rows), rows
             assert any(any(badge in row[:24] for badge in BADGES) for row in rows)
             assert all("WAITING" not in row and "RUNNING" not in row for row in rows)
         print(f"PASS live server: {len(agents)} agents, default tab depth, provider/status badges beside titles")
@@ -133,7 +149,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         if len({pane["session"] for pane in snapshot if pane["agents"]}) > 1:
             def selected_project():
                 for line in screen().splitlines():
-                    match = re.match(r"^│[›\uf0da]\s+[0-9a-z]+ {3}[▾▸\ueab4\ueab6] (.*?) {2,}", line)
+                    # A project header: folded or open in the tree, with no fold in the projects view.
+                    match = re.match(r"^│[›\uf0da]\s+[0-9a-z]+ {3}(?:[▾▸\ueab4\ueab6] )?(.*?) {2,}", line)
                     if match:
                         return match[1]
                 return None
@@ -210,7 +227,9 @@ for count in range(900):
 ''')
         fixture = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "fixture",
                        "python3", str(fixture_script))
-        tmux("resize-window", "-t", fixture, "-x", "200", "-y", "80")
+        # Wider than any preview the client can show, so there is room to scroll.
+        columns = max(200, width)
+        tmux("resize-window", "-t", fixture, "-x", str(columns), "-y", "80")
         wait_for(lambda: tmux("display-message", "-p", "-t", fixture, "#{pane_title}") == "Muxscope live OSC title",
                  "OSC title did not reach tmux")
         key("Escape")  # Clear filters; Esc returns to the configured view.
@@ -225,20 +244,24 @@ for count in range(900):
         key("Enter")
         wait_for(lambda: any(fixture in line and any(icon in line for icon in ("└", "\uea85"))
                              for line in screen().splitlines()), "fixture pane row missing")
+        # The only project left; in the projects view, into its agents. Its last row
+        # is the fixture's pane in either view.
+        key("Tab")
+        key("Right")
         key("End")
         wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "terminal mirror missing live alternate-screen content")
         ansi = screen(True)
         assert "38;2;10;200;30" in ansi and "48;2;17;34;51" in ansi, "preview lost terminal colors"
         # Pane metadata refreshes separately from the faster terminal capture.
-        wait_for(lambda: "200×80" in screen() and "Muxscope live OSC title" in screen(),
+        wait_for(lambda: f"{columns}×80" in screen() and "Muxscope live OSC title" in screen(),
                  "preview dimensions or title did not refresh")
         before = screen()
         wait_for(lambda: screen() != before, "terminal mirror did not refresh")
         key("M-Right")
-        assert "200×80 · 6," in screen(), "horizontal preview scrolling failed"
+        assert f"{columns}×80 · 6," in screen(), "horizontal preview scrolling failed"
         key("V")
-        assert "200×80 · 1," in screen() and any(icon in screen() for icon in ("↳", "\U000f01a4"))
-        assert tmux("display-message", "-p", "-t", fixture, "#{pane_width}x#{pane_height}") == "200x80"
+        assert f"{columns}×80 · 1," in screen() and any(icon in screen() for icon in ("↳", "\U000f01a4"))
+        assert tmux("display-message", "-p", "-t", fixture, "#{pane_width}x#{pane_height}") == f"{columns}x80"
         tmux("resize-window", "-t", chooser, "-x", "100", "-y", str(height))
         wait_for(lambda: "Preview" not in screen(), "preview did not hide on a narrow terminal")
         tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
@@ -292,7 +315,10 @@ for count in range(900):
             assert current() == chooser, "history hint opened before confirmation"
             wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "live history preview did not follow selection")
             tmux("resize-window", "-t", chooser, "-x", "40", "-y", "24")
-            wait_for(lambda: "Sessions" in screen() and "History" in screen() and "MUXSCOPE" not in screen(), "live compact layout missing")
+            # Compact, one list over history: the tree's, or the projects view's projects
+            # or one project's agents.
+            wait_for(lambda: any(title in screen() for title in ("Sessions", "Projects", SESSION))
+                     and "History" in screen() and "MUXSCOPE" not in screen(), "live compact layout missing")
             assert "Preview" not in screen() and "/History live fixture" in screen()
             key("g")
             key("g")
@@ -369,8 +395,12 @@ for count in range(900):
         time.sleep(0.5)
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
-        wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
+        # Tab to the only project, Right into its agents in the projects view, End
+        # to its last row: the fixture's pane, in either view.
+        raw(b"\t")
+        raw(b"\x1b[C")
         raw(b"\x1b[F")
+        wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
         raw(b"\r")
         try:
             wait_for(lambda: current() == fixture, "Alt+s popup did not navigate its originating client")
@@ -395,8 +425,10 @@ for count in range(900):
         time.sleep(0.5)  # Escape alone, not Alt+/ with the search that follows.
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
-        wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not start with history focus")
+        raw(b"\t")
+        raw(b"\x1b[C")
         raw(b"\x1b[F")
+        wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not return to the list from history focus")
         raw(b"\r")
         wait_for(lambda: current() == fixture, "Alt+d popup did not navigate its originating client")
         print("PASS installed Alt+d binding, initial history focus, and return to tree navigation")
