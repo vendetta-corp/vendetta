@@ -88,6 +88,9 @@ const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The Master's name wherever Muxscope shows it, whatever its conversation's.
 const MASTER: &str = "Master";
+
+/// How old a scan [`Control::resolve_recent`] reuses may be.
+const RECENT_SCAN: std::time::Duration = std::time::Duration::from_millis(250);
 /// How much history the canvas looks through for ended agents, how many
 /// ended ones it adds when asked, and the most windows it shows.
 const CANVAS_HISTORY: usize = 500;
@@ -107,6 +110,8 @@ pub struct Control {
     monitor: Monitor,
     /// Agents of the last snapshot that no pane holds.
     unplaced: Vec<Discovered>,
+    /// The last snapshot, for [`Self::resolve_recent`].
+    recent: Option<(std::time::Instant, Vec<Pane>, Vec<Discovered>)>,
     agents: HashMap<String, Identity>,
     tmux_sessions: HashMap<String, SessionIdentity>,
     archives: HashMap<String, history::Entry>,
@@ -663,6 +668,7 @@ impl Control {
             host,
             monitor: Monitor::default(),
             unplaced: Vec::new(),
+            recent: None,
             agents: HashMap::new(),
             tmux_sessions: HashMap::new(),
             archives: HashMap::new(),
@@ -874,6 +880,11 @@ impl Control {
                 }
             }
         }
+        self.recent = Some((
+            std::time::Instant::now(),
+            panes.clone(),
+            self.unplaced.clone(),
+        ));
         Ok((server, panes))
     }
 
@@ -1661,45 +1672,81 @@ impl Control {
     }
 
     fn resolve(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
+        self.resolve_scan(id).map(|(pane, agent, _)| (pane, agent))
+    }
+
+    /// [`Self::resolve`] for a read that resolves the agent again, freshly,
+    /// once it has read: the scan before it only picks the exact process to
+    /// read, so one this connection took in the last [`RECENT_SCAN`] serves.
+    fn resolve_recent(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
+        let expected = self
+            .agents
+            .get(id)
+            .context("Unknown agent handle; call list_agents first")?
+            .clone();
+        if let Some((at, panes, unplaced)) = &self.recent
+            && at.elapsed() < RECENT_SCAN
+            && let Some((pane, agent)) = Self::find(&expected, panes, unplaced)?
+        {
+            return Ok((pane, agent));
+        }
+        self.resolve(id)
+    }
+
+    /// The live agent of `expected` in a scan, if it shows it.
+    fn find(
+        expected: &Identity,
+        panes: &[Pane],
+        unplaced: &[Discovered],
+    ) -> Result<Option<(Option<Pane>, Agent)>> {
+        let found = panes.iter().filter(|pane| !pane.dead).find_map(|pane| {
+            pane.agents
+                .iter()
+                .find(|agent| Self::identity(Some(pane), agent) == *expected)
+                .map(|agent| (pane.clone(), agent.clone()))
+        });
+        if let Some((pane, agent)) = found {
+            ensure!(
+                !expected.start.is_empty() && !expected.pane_start.is_empty(),
+                "Agent process identity unavailable"
+            );
+            return Ok(Some((Some(pane), agent)));
+        }
+        if let Some(found) = unplaced
+            .iter()
+            .find(|found| Self::identity(None, &found.agent) == *expected)
+        {
+            ensure!(
+                !expected.start.is_empty(),
+                "Agent process identity unavailable"
+            );
+            return Ok(Some((None, found.agent.clone())));
+        }
+        Ok(None)
+    }
+
+    /// [`Self::resolve`], with the panes of the scan that found the agent.
+    fn resolve_scan(&mut self, id: &str) -> Result<(Option<Pane>, Agent, Vec<Pane>)> {
         let expected = self
             .agents
             .get(id)
             .context("Unknown agent handle; call list_agents first")?
             .clone();
         let (_, panes) = self.snapshot()?;
-        for pane in panes {
-            if pane.dead {
-                continue;
-            }
-            if let Some(agent) = pane
-                .agents
-                .iter()
-                .find(|agent| Self::identity(Some(&pane), agent) == expected)
-                .cloned()
-            {
-                ensure!(
-                    !expected.start.is_empty() && !expected.pane_start.is_empty(),
-                    "Agent process identity unavailable"
-                );
-                return Ok((Some(pane), agent));
-            }
+        match Self::find(&expected, &panes, &self.unplaced)? {
+            Some((pane, agent)) => Ok((pane, agent, panes)),
+            None => bail!("Agent closed or restarted; refresh list_agents"),
         }
-        if let Some(found) = self
-            .unplaced
-            .iter()
-            .find(|found| Self::identity(None, &found.agent) == expected)
-        {
-            ensure!(
-                !expected.start.is_empty(),
-                "Agent process identity unavailable"
-            );
-            return Ok((None, found.agent.clone()));
-        }
-        bail!("Agent closed or restarted; refresh list_agents")
     }
 
     fn controllable(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
-        let (pane, agent) = self.resolve(id)?;
+        self.controllable_scan(id)
+            .map(|(pane, agent, _)| (pane, agent))
+    }
+
+    /// [`Self::controllable`], with the panes of the scan that found the agent.
+    fn controllable_scan(&mut self, id: &str) -> Result<(Option<Pane>, Agent, Vec<Pane>)> {
+        let (pane, agent, panes) = self.resolve_scan(id)?;
         ensure!(
             pane.as_ref().is_none_or(|pane| pane.agents.len() == 1),
             InputBlockReason::AmbiguousPane
@@ -1736,7 +1783,7 @@ impl Control {
                 .context("The agent's process is gone")?,
             InputBlockReason::NotForeground
         );
-        Ok((pane, agent))
+        Ok((pane, agent, panes))
     }
 
     fn writable(&mut self, id: &str, allow_running: bool) -> Result<(Option<Pane>, Agent)> {
@@ -1860,7 +1907,7 @@ impl Control {
     }
 
     fn idle_target(&mut self, id: &str) -> Result<(history::Entry, String)> {
-        let (pane, agent) = self.controllable(id)?;
+        let (pane, agent, panes) = self.controllable_scan(id)?;
         let pane = pane.context(InputBlockReason::NoTerminal)?;
         ensure!(pane.managed_project.is_some(), "unmanaged agent");
         ensure!(
@@ -1888,7 +1935,8 @@ impl Control {
             !identity.executable.as_os_str().is_empty(),
             "missing executable identity"
         );
-        let (_, panes) = self.snapshot()?;
+        // The scan that found the agent also shows any other live process
+        // of its conversation.
         ensure!(
             !panes
                 .iter()
@@ -2901,7 +2949,7 @@ impl Control {
             "screen" => {
                 self.require_owner(name)?;
                 let args: Id = serde_json::from_value(arguments)?;
-                let (pane, _) = self.resolve(&args.id)?;
+                let (pane, _) = self.resolve_recent(&args.id)?;
                 let pane = pane.context(InputBlockReason::NoTerminal)?;
                 let screen = self.host.screen(&pane)?;
                 self.resolve(&args.id)?;
@@ -3145,7 +3193,7 @@ impl Control {
                     (1..=2000).contains(&lines),
                     "lines must be between 1 and 2000"
                 );
-                let (pane, _) = self.resolve(&args.id)?;
+                let (pane, _) = self.resolve_recent(&args.id)?;
                 // An agent outside tmux has no terminal to read, but its
                 // readiness is still known from its native state.
                 let text = match pane {
@@ -3275,7 +3323,7 @@ impl Control {
             }
             "read_agent_todos" => {
                 let args: Id = serde_json::from_value(arguments)?;
-                let (_, agent) = self.resolve(&args.id)?;
+                let (_, agent) = self.resolve_recent(&args.id)?;
                 let start = &self
                     .agents
                     .get(&args.id)
@@ -3287,14 +3335,14 @@ impl Control {
             }
             "read_agent_question" => {
                 let args: Id = serde_json::from_value(arguments)?;
-                let (_, agent) = self.resolve(&args.id)?;
+                let (_, agent) = self.resolve_recent(&args.id)?;
                 let start = &self
                     .agents
                     .get(&args.id)
                     .context("Agent identity unavailable")?
                     .start;
                 let inspection = crate::interactive::inspect(&agent, start)?;
-                self.resolve(&args.id)?;
+                let (_, agent) = self.resolve(&args.id)?;
                 Ok(json!({
                     "id":args.id,
                     "question_pending":agent.question_pending,
