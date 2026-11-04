@@ -301,11 +301,15 @@ struct ChatView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 6) {
                         Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                        if let info { MutedMark(topic: info) }
+                        if let info {
+                            MutedMark(topic: info)
+                            KeptMark(kept: info.kept)
+                        }
                         if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
                             : model.interrupting.contains(topic) ? "Interrupting"
                             : model.renaming.contains(topic) ? "Renaming"
-                            : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting") : nil
+                            : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting")
+                            : model.keeping.contains(topic) ? (info?.kept == true ? "No longer keeping" : "Keeping") : nil
                         {
                             Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
                                 .accessibilityLabel(busy)
@@ -320,6 +324,11 @@ struct ChatView: View {
                                 Circle().fill(state.color).frame(width: 7, height: 7)
                             }
                             Text(state.label)
+                            // A stopped chat auto-delete will remove says when.
+                            if state == .exited, info.deletesMs != nil {
+                                Text("·")
+                                DeletesIn(deletesMs: info.deletesMs)
+                            }
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -367,6 +376,14 @@ struct ChatView: View {
                         }
                         .disabled(model.muting.contains(topic))
                         .accessibilityIdentifier(muted ? "chat-unmute" : "chat-mute")
+                        // Auto-delete never removes the Master, so it is never kept.
+                        if let info, !info.master {
+                            Button { Task { await model.setKept(topic: topic, !info.kept) } } label: {
+                                Label(info.kept ? "Don’t Keep" : "Keep", systemImage: info.kept ? "bookmark.slash" : "bookmark")
+                            }
+                            .disabled(model.keeping.contains(topic))
+                            .accessibilityIdentifier(info.kept ? "chat-unkeep" : "chat-keep")
+                        }
                         if info?.master != true {
                             Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                         }

@@ -15,6 +15,10 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     public var topic: String?
     /// Muxscope's identity for the conversation, which notification links hash.
     public var conversationKey: String
+    /// The owner keeps the conversation: auto-delete never removes it.
+    public var kept: Bool
+    /// When auto-delete will remove this stopped conversation; only while it would.
+    public var deletesMs: Int64?
 
     public init(wire: WireHistoryEntry) {
         id = wire.id
@@ -26,6 +30,22 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         updated = Date(timeIntervalSince1970: TimeInterval(wire.updated_ms) / 1000)
         topic = wire.topic
         conversationKey = wire.conversation_key
+        kept = wire.kept
+        deletesMs = exited && !wire.kept ? wire.deletes_ms : nil
+    }
+
+    /// The entry as shown beside its chat: the chat's topic events are newer
+    /// than the history read, so keeping follows them, and a chat live again,
+    /// or one this device is resuming, is no longer deleted.
+    public func following(_ chat: Topic?, resuming: Bool = false) -> HistoryEntry {
+        var entry = self
+        if let chat {
+            entry.kept = chat.kept
+            entry.deletesMs = chat.deletesMs
+            if chat.state != .exited { entry.deletesMs = nil }
+        }
+        if !exited || resuming { entry.deletesMs = nil }
+        return entry
     }
 
     /// History in the server's order: live first, running leading, then by activity.
@@ -263,4 +283,16 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
     public static func planName(_ plan: String) -> String {
         plan.split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
+}
+
+/// When auto-delete removes a stopped conversation, as its row says it: in
+/// days, in hours under a day, in minutes under an hour, each rounded down,
+/// and "Deletes soon" once due; nil without a time.
+public func deletesIn(_ deletesMs: Int64?, now: Date = Date()) -> String? {
+    guard let deletesMs else { return nil }
+    let whole = Int(((Double(deletesMs) - now.timeIntervalSince1970 * 1000) / 60_000).rounded(.down))
+    if whole < 1 { return "Deletes soon" }
+    if whole < 60 { return "Deletes in \(whole)m" }
+    if whole < 1440 { return "Deletes in \(whole / 60)h" }
+    return "Deletes in \(whole / 1440)d"
 }

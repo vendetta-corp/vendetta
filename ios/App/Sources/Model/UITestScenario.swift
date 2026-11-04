@@ -58,6 +58,33 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var names: [String: String] = [:]
     /// Chats whose agent the stop action ended.
     nonisolated(unsafe) static var stopped: Set<String> = []
+    /// Conversations the owner keeps from auto-delete, by conversation key: the coach is.
+    nonisolated(unsafe) static var kept: Set<String> = ["conv-coach"]
+    /// How long ago each stopped conversation stopped; auto-delete removes one 72 hours after.
+    /// (Off whole days, so countdowns read the same a moment later.)
+    static let stoppedAgo: [String: Double] = ["conv-coach": 20 * 3_600_000, "conv-tesla": 72.1 * 3_600_000, "conv-docs": 46 * 3_600_000]
+    static let autoDeleteAfter = 72 * 3_600_000.0
+
+    /// A chat's conversation key, as history lists it.
+    static func conversationKey(_ topic: String) -> String { topic == "t-docs" ? "conv-docs" : "conv-\(topic)" }
+
+    /// A chat, history entry, overview agent, or board window, kept or not as
+    /// the owner chose, and when stopped and not kept, when auto-delete removes
+    /// it; never the Master.
+    static func withKeep(_ value: JSON) -> JSON {
+        guard case .object(var fields) = value else { return value }
+        let key = fields["conversation_key"]?.string ?? fields["id"]?.string.map(conversationKey) ?? ""
+        let isKept = kept.contains(key)
+        fields["kept"] = .bool(isKept)
+        let exited = fields["state"] == "exited" || fields["exited"] == true
+        if exited, !isKept, fields["master"] != true, !key.isEmpty {
+            let now = (Date().timeIntervalSince1970 * 1000).rounded()
+            fields["deletes_ms"] = .number(now - (stoppedAgo[key] ?? 3_600_000) + autoDeleteAfter)
+        } else {
+            fields["deletes_ms"] = nil
+        }
+        return .object(fields)
+    }
     /// Chats whose running turn the interrupt action ended, shown ready.
     nonisolated(unsafe) static var interrupted: Set<String> = []
     /// Chat pictures as the avatar action set them, and uploaded images by blob ID.
@@ -474,6 +501,19 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 if muted { Self.muted.insert(topic) } else { Self.muted.remove(topic) }
                 value = ["conversation_key": .string("conv-\(topic)"), "muted": .bool(muted)]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
+            case "keep":
+                // As the server: by chat or by conversation key; a chat's topic event follows the answer.
+                let topic = frame["args"]["topic"].string
+                let key = topic.map(Self.conversationKey) ?? frame["args"]["conversation_key"].string ?? ""
+                let kept = frame["args"]["kept"].bool == true
+                if topic == "t-master" {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "The Master is never deleted automatically"])
+                    return
+                }
+                if kept { Self.kept.insert(key) } else { Self.kept.remove(key) }
+                value = ["conversation_key": .string(key), "kept": .bool(kept)]
+                if let topic { renamed = snapshot()["topics"].array?.first { $0["id"].string == topic } }
             case "rename":
                 // As the server: the chat's new title follows the answer as its topic event.
                 let topic = frame["args"]["topic"].string ?? ""
@@ -833,7 +873,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
-        return .object(topic)
+        return withKeep(.object(topic))
     }
 
     /// The anchor of Fix flaky tests' findings, the reply Release lead links.
@@ -1266,7 +1306,7 @@ extension MockSocket {
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
              "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
         ]
-        return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }
+        return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep)
     }
 
     /// Ended conversations on the board: every one that started a window on
@@ -1369,7 +1409,7 @@ extension MockSocket {
             "detail": "", "updated_ms": .number(now - 240_000), "conversation_key": "", "kept": false, "terminal": true,
             "parent": .string(Self.parents["proc-b1-48211-7731"] ?? ""),
         ])
-        return windows + Self.endedWindows(windows, all: exited, now: now)
+        return (windows + Self.endedWindows(windows, all: exited, now: now)).map(Self.withKeep)
     }
 
     /// A note for each schedule that started a window on the board, in that
@@ -1754,7 +1794,7 @@ extension MockSocket {
             ]
             let peek = Self.peek(id, now: now)
             if !peek.isEmpty { value["peek"] = .array(peek) }
-            return .object(value)
+            return Self.withKeep(.object(value))
         }
         let attention = topics.filter { ["question", "approval"].contains($0["state"].string ?? "") }.map(agent)
         let running = topics.filter { ["running", "starting"].contains($0["state"].string ?? "") }.map(agent)
@@ -1764,7 +1804,7 @@ extension MockSocket {
              "detail": "", "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-coach", "kept": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited", "detail": "",
              "updated_ms": .number(now - 5 * 3_600_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
-        ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }
+        ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(Self.withKeep)
         var projects: [JSON] = []
         for name in Set(topics.compactMap { Self.projects[$0["group"].string ?? ""] }).sorted() {
             let members = topics.filter { Self.projects[$0["group"].string ?? ""] == name }.map { $0["state"].string ?? "" }

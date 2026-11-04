@@ -3,7 +3,10 @@ import Foundation
 /// What can be done to a chat wherever it is listed or shown, in the order
 /// every one of its menus lists it.
 public enum ChatAction: String, CaseIterable, Sendable {
-    case open, interrupt, voiceNote, pin, unpin, mute, unmute, status, terminal, rename, picture
+    case open, interrupt, voiceNote, pin, unpin, mute, unmute
+    /// Keeps the conversation from auto-delete, or no longer.
+    case keep, unkeep
+    case status, terminal, rename, picture
     /// Takes a member out of its manager's team.
     case removeFromManager
     /// Ends a manager's team; its members stay, free.
@@ -14,9 +17,12 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// then voice note, pin or unpin, mute or unmute, its status and terminal, rename and
     /// picture, its team, and stop and delete. Where nothing else opens the chat, as on
     /// the board, Open Chat and the voice note come first, before Interrupt.
-    /// The Master is never renamed or deleted, and an exited agent is not stopped.
+    /// The Master is never renamed, kept, or deleted (auto-delete never removes
+    /// it), and an exited agent is not stopped.
     public static func menu(for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false) -> [[ChatAction]] {
-        var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute, .status, .terminal]
+        var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute]
+        if !topic.master { rest.append(topic.kept ? .unkeep : .keep) }
+        rest += [.status, .terminal]
         if !topic.master { rest.append(.rename) }
         rest.append(.picture)
         if !topic.master && topic.managedBy != nil { rest.append(.removeFromManager) }
