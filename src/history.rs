@@ -717,16 +717,44 @@ fn session_file_from(
         return None;
     }
     // Read the exact journal observation before refresh merges resumed
-    // conversations or replaces an older session in the same process.
-    load(directory, now).into_iter().find_map(|entry| {
-        (entry.boot == boot
-            && entry.provider == provider
-            && entry.pid == pid
-            && entry.process_start == process_start
-            && entry.session_id == session_id
-            && !entry.session_file.is_empty())
-        .then(|| PathBuf::from(entry.session_file))
-    })
+    // conversations or replaces an older session in the same process. Every
+    // journal is named for the one process it records, so only this
+    // process's journals are read, not the whole history.
+    let suffix = format!("-{provider}-{pid}-{process_start}.json");
+    let removed: std::collections::HashSet<_> = deleted(directory)
+        .ok()?
+        .into_iter()
+        .filter(|removed| removed.deleted_ms >= now - MAX_AGE_MS)
+        .map(|removed| removed.agent)
+        .collect();
+    fs::read_dir(directory)
+        .ok()?
+        .flatten()
+        .filter(|file| {
+            file.file_name()
+                .to_str()
+                .is_some_and(|name| name.ends_with(&suffix))
+                && file
+                    .metadata()
+                    .ok()
+                    .and_then(|metadata| metadata.modified().ok())
+                    .is_some_and(|modified| !expired(modified))
+        })
+        .filter_map(|file| fs::read(file.path()).ok())
+        .filter_map(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
+        .flatten()
+        .filter(|entry| {
+            entry.updated_ms >= now - MAX_AGE_MS
+                && !removed.contains(&entry.agent_key())
+                && entry.boot == boot
+                && entry.provider == provider
+                && entry.pid == pid
+                && entry.process_start == process_start
+                && entry.session_id == session_id
+                && !entry.session_file.is_empty()
+        })
+        .max_by_key(|entry| entry.updated_ms)
+        .map(|entry| PathBuf::from(entry.session_file))
 }
 
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
@@ -1399,8 +1427,13 @@ mod tests {
             }
             events.push(wrong);
         }
+        // A journal is named for its process; one holding others' entries too
+        // still yields only the exact observation.
         fs::write(
-            dir.path().join("custom.json"),
+            dir.path().join(format!(
+                "custom-omp-{}-{}.json",
+                exact.pid, exact.process_start
+            )),
             serde_json::to_vec(&events).unwrap(),
         )
         .unwrap();
