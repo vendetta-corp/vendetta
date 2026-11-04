@@ -104,6 +104,67 @@ final class DecodingTests: XCTestCase {
         for scalar in scalars { check(scalar) }
     }
 
+    /// Reads `text` with the byte parser and the value decoder, checks it
+    /// matches JSONDecoder reading the text itself, and returns it.
+    func decoded<T: Decodable & Equatable>(_ type: T.Type, _ text: String, file: StaticString = #filePath, line: UInt = #line) -> T? {
+        let fromText = try? JSONDecoder().decode(type, from: Data(text.utf8))
+        let parsed = try? JSON.parse(text)
+        XCTAssertNotNil(parsed, text, file: file, line: line)
+        let value = parsed.flatMap { try? $0.decode(type) }
+        XCTAssertEqual(value, fromText, text, file: file, line: line)
+        return value
+    }
+
+    /// The auto-delete fields on chats, history entries, overview agents, and
+    /// board windows, and a message's origin, read as JSONDecoder reads them.
+    func testKeptDeletesAndOriginDecode() throws {
+        let topic = #"{"id":"t1","title":"A","state":"exited","group":"g","master":false,"manager":false,"read":"0","created_ms":5,"muted":false"#
+        let kept = decoded(WireTopic.self, topic + #","kept":true}"#)
+        XCTAssertEqual(kept?.kept, true)
+        XCTAssertNil(kept?.deletes_ms)
+        let deleting = decoded(WireTopic.self, topic + #","kept":false,"deletes_ms":1793000000123}"#)
+        XCTAssertEqual(deleting?.kept, false)
+        XCTAssertEqual(deleting?.deletes_ms, 1_793_000_000_123)
+        XCTAssertNil(decoded(WireTopic.self, topic + #","kept":false,"deletes_ms":null}"#)?.deletes_ms)
+        // `kept` is always sent; without it a topic is unreadable, as before.
+        XCTAssertNil(decoded(WireTopic.self, topic + "}"))
+        XCTAssertNil(decoded(WireTopic.self, topic + #","kept":"yes"}"#))
+        XCTAssertNil(decoded(WireTopic.self, topic + #","kept":true,"deletes_ms":1.5}"#))
+
+        let entry = #"{"id":"h1","title":"A","provider":"claude","project":"p","state":"exited","updated_ms":7,"topic":"t1","conversation_key":"c1""#
+        XCTAssertEqual(decoded(WireHistoryEntry.self, entry + #","kept":true}"#)?.kept, true)
+        XCTAssertEqual(decoded(WireHistoryEntry.self, entry + #","kept":false,"deletes_ms":99}"#)?.deletes_ms, 99)
+
+        let agent = #"{"id":"h1","title":"A","provider":"omp","project":"p","state":"idle","detail":"","updated_ms":7,"topic":null,"conversation_key":"c1""#
+        XCTAssertEqual(decoded(WireOverviewAgent.self, agent + #","kept":true,"peek":[]}"#)?.kept, true)
+        XCTAssertEqual(decoded(WireOverviewAgent.self, agent + #","kept":false,"deletes_ms":12}"#)?.deletes_ms, 12)
+
+        let window = #"{"key":"k","title":"A","provider":"omp","project":"p","state":"exited","detail":"","updated_ms":7,"topic":"t1","conversation_key":"c1","parent":null,"x":-3,"y":4,"w":80,"h":20,"terminal":false,"exited":true"#
+        let board = decoded(WireCanvasWindow.self, window + #","kept":false,"deletes_ms":1793000000999}"#)
+        XCTAssertEqual(board?.deletes_ms, 1_793_000_000_999)
+        XCTAssertEqual(board?.x, -3)
+        XCTAssertEqual(decoded(WireCanvasWindow.self, window + #","kept":true}"#)?.kept, true)
+
+        let message = #"{"id":"9","topic":"t1","from":"owner","ts":1793000000000,"kind":"text","text":"**Done**: see [it](muxscope://conversation/abc)","format":"plain""#
+        XCTAssertNil(decoded(WireMessage.self, message + "}")?.origin)
+        for (json, expected) in [
+            (#"{"kind":"worker","name":"Team update"}"#, WireOrigin(kind: .worker, name: "Team update", topic: nil)),
+            (#"{"kind":"agent","name":"Release lead","topic":"t-lead"}"#, WireOrigin(kind: .agent, name: "Release lead", topic: "t-lead")),
+            (#"{"kind":"agent","name":"Gone"}"#, WireOrigin(kind: .agent, name: "Gone", topic: nil)),
+            (#"{"kind":"schedule","name":"weekly-report"}"#, WireOrigin(kind: .schedule, name: "weekly-report", topic: nil)),
+            (#"{"kind":"dictation"}"#, WireOrigin(kind: .dictation, name: nil, topic: nil)),
+            (#"{"kind":"dictation","name":null,"topic":null}"#, WireOrigin(kind: .dictation, name: nil, topic: nil)),
+        ] {
+            let read = decoded(WireMessage.self, message + #","origin":"# + json + "}")
+            XCTAssertEqual(read?.origin, expected, json)
+            // The app's message keeps the text whole for the card to render.
+            let frame = try JSON.parse(message + #","origin":"# + json + "}")
+            XCTAssertEqual(Message(json: frame)?.text, "**Done**: see [it](muxscope://conversation/abc)")
+        }
+        // An origin of a kind this app does not know leaves the message unreadable, as JSONDecoder does.
+        XCTAssertNil(decoded(WireMessage.self, message + #","origin":{"kind":"robot"}}"#))
+    }
+
     /// JSONDecoder's reading of text as `JSON`, as `parse` once was.
     func referenceParse(_ text: String) -> JSON? {
         try? JSONDecoder().decode(JSON.self, from: Data(text.utf8))
