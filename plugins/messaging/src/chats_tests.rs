@@ -84,7 +84,9 @@ fn a_mute_made_here_stands_until_the_listing_shows_it() {
     router.tick().unwrap();
     harness.lock().mute_lags = true;
     let destination = router.state.topics[0].destination.clone().unwrap();
-    router.mute_command(&destination, true).unwrap();
+    router
+        .flag_command(&destination, chats::Flag::Mute, true)
+        .unwrap();
     assert_eq!(told(&harness), [("conversation-a".to_owned(), true)]);
     // A listing read before the worker's change still shows it unmuted.
     router.tick().unwrap();
@@ -415,4 +417,229 @@ fn app_quiet_turns_push_nothing_for_their_reply_but_do_for_their_question() {
     router.tick().unwrap();
     let push = receiver.try_recv().expect("a quiet turn's question pushes");
     assert!(push.question, "{push:?}");
+}
+
+fn told_kept(harness: &Arc<Mutex<Harness>>) -> Vec<(String, bool, Option<i64>)> {
+    harness
+        .lock()
+        .chats
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|chat| (chat.conversation_key, chat.kept, chat.deletes_ms))
+        .collect()
+}
+
+#[test]
+fn kept_flags_and_deletion_times_reach_the_transport_from_agents_and_history() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    assert_eq!(
+        told_kept(&harness),
+        [("conversation-a".to_owned(), false, None)]
+    );
+    harness.lock().agents[0]["kept"] = json!(true);
+    router.tick().unwrap();
+    assert_eq!(
+        told_kept(&harness),
+        [("conversation-a".to_owned(), true, None)]
+    );
+    // Exited, its chat shows what history says, and when auto-delete removes it.
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.history = vec![json!({"conversation_key":"conversation-a","title":"Worker",
+            "exited":true,"kept":false,"deletes_ms":1_700_000_000_000_i64})];
+    }
+    router.tick().unwrap();
+    assert_eq!(
+        told_kept(&harness),
+        [("conversation-a".to_owned(), false, Some(1_700_000_000_000))]
+    );
+    harness.lock().history[0]["deletes_ms"] = json!(1_700_000_100_000_i64);
+    router.tick().unwrap();
+    assert_eq!(
+        told_kept(&harness),
+        [("conversation-a".to_owned(), false, Some(1_700_000_100_000))]
+    );
+    harness.lock().history[0]["kept"] = json!(true);
+    router.tick().unwrap();
+    assert_eq!(
+        told_kept(&harness),
+        [("conversation-a".to_owned(), true, None)],
+        "a kept conversation is never deleted"
+    );
+}
+
+#[test]
+fn keep_and_unkeep_work_in_a_stopped_agents_topic_and_say_what_they_did() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.history = vec![json!({"conversation_key":"conversation-a","title":"Worker",
+            "exited":true,"kept":false,"deletes_ms":1_700_000_000_000_i64})];
+    }
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "/keep", false);
+    router.tick().unwrap();
+    let keeps = |harness: &Arc<Mutex<Harness>>| -> Vec<Value> {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "keep_agents")
+            .map(|(_, args)| args.clone())
+            .collect()
+    };
+    assert_eq!(
+        keeps(&harness),
+        [json!({"agents":["conversation-a"],"kept":true})]
+    );
+    assert_eq!(
+        told_kept(&harness),
+        [("conversation-a".to_owned(), true, None)]
+    );
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text.starts_with("Kept:")),
+        "{:?}",
+        sent_texts(&harness)
+    );
+    assert!(mutations(&harness).is_empty(), "nothing reaches the agent");
+    update(&mut router, &harness, 2, "/unkeep", false);
+    router.tick().unwrap();
+    assert_eq!(
+        keeps(&harness)[1],
+        json!({"agents":["conversation-a"],"kept":false})
+    );
+    assert!(!told_kept(&harness)[0].1);
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text.starts_with("No longer kept:"))
+    );
+    // The root chat has no conversation of its own to keep.
+    update(&mut router, &harness, 3, "/keep", true);
+    router.tick().unwrap();
+    assert_eq!(keeps(&harness).len(), 2);
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text.starts_with("Use /keep inside an agent's topic"))
+    );
+}
+
+#[test]
+fn a_keep_made_here_stands_until_the_listing_shows_it() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    harness.lock().mute_lags = true;
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    router
+        .flag_command(&destination, chats::Flag::Keep, true)
+        .unwrap();
+    assert!(told_kept(&harness)[0].1);
+    router.tick().unwrap();
+    assert!(told_kept(&harness)[0].1);
+    harness.lock().agents[0]["kept"] = json!(true);
+    router.tick().unwrap();
+    harness.lock().agents[0]["kept"] = json!(false);
+    router.tick().unwrap();
+    assert!(!told_kept(&harness)[0].1, "settled, the listing decides");
+}
+
+/// The core's auto-delete pass deletes a stopped conversation as a confirmed
+/// manual deletion does: the history entry goes, and one request per bound
+/// topic reaches the router of its platform, ready, its process proven gone.
+fn auto_delete(router: &mut Router, harness: &Arc<Mutex<Harness>>) -> Destination {
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    // The agent stops, and auto-delete will remove it once it has been
+    // stopped long enough.
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.history = vec![json!({"conversation_key":"conversation-a","title":"Worker",
+            "exited":true,"kept":false,"deletes_ms":1_700_000_000_000_i64})];
+    }
+    router.tick().unwrap();
+    assert!(!router.state.topics[0].deleted);
+    harness.lock().history.clear();
+    local_request(router, harness, DeletionState::Ready);
+    router.tick().unwrap();
+    destination
+}
+
+#[test]
+fn auto_delete_removes_a_telegram_topic_or_discord_channel_as_a_manual_delete_does() {
+    for platform in ["telegram", "discord"] {
+        let (_directory, harness, mut router) = platform_fixture("idle", platform == "telegram");
+        harness.lock().discord = platform == "discord";
+        let destination = auto_delete(&mut router, &harness);
+        let h = harness.lock();
+        assert_eq!(h.deleted_topics, [destination], "{platform}");
+        assert!(router.state.topics[0].deleted, "{platform}");
+        assert_eq!(h.deletions[0].state, DeletionState::Deleted, "{platform}");
+        assert!(
+            h.calls
+                .iter()
+                .all(|(name, _)| !matches!(name.as_str(), "close_agent" | "close_idle_agent")),
+            "{platform}: a stopped agent is never closed"
+        );
+        drop(h);
+        // Never recreated or deleted again.
+        router.tick().unwrap();
+        assert_eq!(harness.lock().deleted_topics.len(), 1, "{platform}");
+        assert_eq!(harness.lock().creates, 1, "{platform}");
+    }
+}
+
+#[test]
+fn auto_delete_removes_the_app_chat_as_a_manual_delete_does() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.history = vec![json!({"conversation_key":"conversation-a","title":"Worker",
+            "exited":true,"kept":false,"deletes_ms":1_700_000_000_000_i64})];
+    }
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["deletes_ms"], 1_700_000_000_000_i64);
+    assert_eq!(app_topic(&hub)["kept"], false);
+    let cursor = hub.lock().seq;
+    harness.lock().history.clear();
+    local_request(&mut router, &harness, DeletionState::Ready);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].deleted);
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Deleted);
+    let state = hub.lock();
+    assert!(state.topic(&topic).is_none());
+    assert!(state.events.iter().any(|(seq, event)| {
+        let event: Value = serde_json::from_str(event).unwrap();
+        *seq > cursor && event["type"] == "topic_deleted" && event["topic"] == topic
+    }));
+}
+
+#[test]
+fn app_chats_show_kept_and_when_auto_delete_removes_them() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["kept"], false);
+    assert!(app_topic(&hub).get("deletes_ms").is_none());
+    let cursor = hub.lock().seq;
+    harness.lock().agents[0]["kept"] = json!(true);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["kept"], true);
+    assert!(
+        hub.lock().events.iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["kept"] == true
+        }),
+        "every device hears of it"
+    );
 }

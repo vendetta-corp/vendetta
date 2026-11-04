@@ -196,6 +196,22 @@ pub(crate) struct State {
     chats: HashMap<String, String>,
     /// The chats whose agent is muted, as the router last reported them.
     muted: HashSet<String>,
+    /// The chats whose conversation is kept from auto-delete, as the router
+    /// last reported them.
+    kept: HashSet<String>,
+    /// When auto-delete will remove each chat's stopped conversation, as the
+    /// router last reported it.
+    deletes: HashMap<String, i64>,
+}
+
+/// One of the router's bound chats, as it reports them to the hub.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BoundChat {
+    pub topic: String,
+    pub conversation_key: String,
+    pub muted: bool,
+    pub kept: bool,
+    pub deletes_ms: Option<i64>,
 }
 
 /// A chat's place in a team.
@@ -268,6 +284,8 @@ impl Hub {
                 teams: HashMap::new(),
                 chats: HashMap::new(),
                 muted: HashSet::new(),
+                kept: HashSet::new(),
+                deletes: HashMap::new(),
             }),
             changed: Condvar::new(),
         })
@@ -586,28 +604,52 @@ impl State {
             },
             pins: self.pins(topic),
             muted: self.muted.contains(&topic.id),
-            kept: false,
-            deletes_ms: None,
+            kept: self.kept.contains(&topic.id),
+            deletes_ms: self.deletes.get(&topic.id).copied(),
         }
     }
 
-    /// The router's bound chats, each `(topic, conversation_key, muted)`:
-    /// references resolve to them, and every device gets the `topic` event
-    /// of each chat whose muted flag changed.
-    pub(crate) fn set_chats(&mut self, chats: Vec<(String, String, bool)>) {
+    /// The router's bound chats: references resolve to them, and every
+    /// device gets the `topic` event of each chat whose muted or kept flag,
+    /// or auto-delete time, changed.
+    pub(crate) fn set_chats(&mut self, chats: Vec<BoundChat>) {
         self.chats.clear();
         let mut muted = HashSet::new();
-        for (topic, key, flag) in chats {
+        let mut kept = HashSet::new();
+        let mut deletes = HashMap::new();
+        for chat in chats {
             self.chats.insert(
-                muxscope_protocol::reference::conversation_hash(&key),
-                topic.clone(),
+                muxscope_protocol::reference::conversation_hash(&chat.conversation_key),
+                chat.topic.clone(),
             );
-            if flag {
-                muted.insert(topic);
+            if chat.muted {
+                muted.insert(chat.topic.clone());
+            }
+            if chat.kept {
+                kept.insert(chat.topic.clone());
+            }
+            if let Some(at) = chat.deletes_ms {
+                deletes.insert(chat.topic, at);
             }
         }
-        let changed: Vec<String> = self.muted.symmetric_difference(&muted).cloned().collect();
+        let mut changed: HashSet<String> = self
+            .muted
+            .symmetric_difference(&muted)
+            .chain(self.kept.symmetric_difference(&kept))
+            .cloned()
+            .collect();
+        changed.extend(
+            self.deletes
+                .keys()
+                .chain(deletes.keys())
+                .filter(|topic| self.deletes.get(*topic) != deletes.get(*topic))
+                .cloned(),
+        );
         self.muted = muted;
+        self.kept = kept;
+        self.deletes = deletes;
+        let mut changed: Vec<String> = changed.into_iter().collect();
+        changed.sort();
         for topic in changed {
             if let Some(meta) = self.persisted.topics.get(&topic).cloned()
                 && !meta.deleted
@@ -2471,7 +2513,13 @@ impl Transport for App {
             .iter()
             .filter_map(|chat| {
                 let topic = Self::check(&state, &chat.destination).ok()??;
-                Some((topic, chat.conversation_key.clone(), chat.muted))
+                Some(BoundChat {
+                    topic,
+                    conversation_key: chat.conversation_key.clone(),
+                    muted: chat.muted,
+                    kept: chat.kept,
+                    deletes_ms: chat.deletes_ms,
+                })
             })
             .collect();
         state.set_chats(chats);

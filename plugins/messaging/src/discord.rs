@@ -3564,6 +3564,8 @@ mod tests {
             destination: destination(),
             conversation_key: "conversation-a".into(),
             muted: true,
+            kept: false,
+            deletes_ms: None,
         }]);
         client.send(&destination(), &text).unwrap();
         let image = Image::from_bytes(png()).unwrap();

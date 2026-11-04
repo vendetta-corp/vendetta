@@ -2,7 +2,7 @@
 //! change that could alter its answer; without an inbox (scripted control)
 //! every read happens on every tick, as before.
 
-use super::{Agent, Router};
+use super::{Agent, Router, chats::Flags};
 use crate::inbox::Inbox;
 use anyhow::Result;
 use muxscope_protocol::Event;
@@ -45,6 +45,10 @@ pub(super) struct History {
     names: HashMap<String, String>,
     /// The conversations whose agent is muted.
     muted: HashSet<String>,
+    /// The conversations the owner keeps from auto-delete.
+    kept: HashSet<String>,
+    /// When auto-delete will remove each stopped conversation it would.
+    deletes: HashMap<String, i64>,
 }
 
 impl Observed {
@@ -137,9 +141,26 @@ impl Router {
         self.history()?.names.get(conversation_key).cloned()
     }
 
-    /// The conversations history lists as muted; `None` when it cannot be read.
-    pub(super) fn history_muted(&mut self) -> Option<HashSet<String>> {
-        Some(self.history()?.muted.clone())
+    /// What history lists for each conversation's chat (muted, kept, and
+    /// when auto-delete removes it); `None` when it cannot be read.
+    pub(super) fn history_flags(&mut self) -> Option<HashMap<String, Flags>> {
+        let history = self.history()?;
+        let keys = history
+            .muted
+            .iter()
+            .chain(&history.kept)
+            .chain(history.deletes.keys());
+        Some(
+            keys.map(|key| {
+                let flags = Flags {
+                    muted: history.muted.contains(key),
+                    kept: history.kept.contains(key),
+                    deletes_ms: history.deletes.get(key).copied(),
+                };
+                (key.clone(), flags)
+            })
+            .collect(),
+        )
     }
 
     /// History read once per history change (on every call without events).
@@ -160,6 +181,15 @@ impl Router {
                     .iter()
                     .filter(|entry| entry["muted"] == true)
                     .filter_map(key)
+                    .collect(),
+                kept: entries
+                    .iter()
+                    .filter(|entry| entry["kept"] == true)
+                    .filter_map(key)
+                    .collect(),
+                deletes: entries
+                    .iter()
+                    .filter_map(|entry| Some((key(entry)?, entry["deletes_ms"].as_i64()?)))
                     .collect(),
             });
         }

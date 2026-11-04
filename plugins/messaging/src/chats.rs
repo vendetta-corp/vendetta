@@ -1,7 +1,8 @@
 //! What the router tells its transport about its bound chats (the
-//! conversation each shows, and whether its agent is muted), `/mute` and
-//! `/unmute`, and references rewritten for transports whose clients cannot
-//! open `muxscope://` links.
+//! conversation each shows, whether its agent is muted, and whether it is
+//! kept from auto-delete or when that deletes it), `/mute`, `/unmute`,
+//! `/keep`, and `/unkeep`, and references rewritten for transports whose
+//! clients cannot open `muxscope://` links.
 
 use super::{Agent, Router, Topic, bounded};
 use crate::{Chat, Destination};
@@ -11,11 +12,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     time::{Duration, Instant},
 };
 
-/// How long a mute made here stands against listings that do not show it yet.
+/// How long a mute or keep made here stands against listings that do not
+/// show it yet.
 const MUTE_SETTLE: Duration = Duration::from_secs(15);
 /// The newest final replies remembered per chat, for links to them.
 const MAX_REPLY_RECEIPTS: usize = 64;
@@ -26,6 +28,74 @@ pub(super) struct Chats {
     told: Option<Vec<Chat>>,
     /// Mutes made here, by conversation, until listings agree.
     made: HashMap<String, (bool, Instant)>,
+    /// Keeps made here, by conversation, until listings agree.
+    kept: HashMap<String, (bool, Instant)>,
+}
+
+/// What a listing says of a conversation's chat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Flags {
+    pub muted: bool,
+    pub kept: bool,
+    /// When auto-delete will remove the stopped conversation.
+    pub deletes_ms: Option<i64>,
+}
+
+/// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
+/// `/keep` and `/unkeep`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flag {
+    Mute,
+    Keep,
+}
+
+impl Flag {
+    fn word(self, on: bool) -> &'static str {
+        match (self, on) {
+            (Flag::Mute, true) => "mute",
+            (Flag::Mute, false) => "unmute",
+            (Flag::Keep, true) => "keep",
+            (Flag::Keep, false) => "unkeep",
+        }
+    }
+
+    fn method(self) -> &'static str {
+        match self {
+            Flag::Mute => "mute_agents",
+            Flag::Keep => "keep_agents",
+        }
+    }
+
+    fn field(self) -> &'static str {
+        match self {
+            Flag::Mute => "muted",
+            Flag::Keep => "kept",
+        }
+    }
+
+    fn refused(self, on: bool) -> &'static str {
+        match (self, on) {
+            (Flag::Mute, true) => "This agent could not be muted",
+            (Flag::Mute, false) => "This agent could not be unmuted",
+            (Flag::Keep, true) => "This conversation could not be kept",
+            (Flag::Keep, false) => "This conversation could not stop being kept",
+        }
+    }
+
+    fn done(self, on: bool) -> &'static str {
+        match (self, on) {
+            (Flag::Mute, true) => {
+                "Muted: this agent's messages no longer notify you, except its alerts. /unmute undoes it."
+            }
+            (Flag::Mute, false) => "Unmuted: this agent's messages notify you again.",
+            (Flag::Keep, true) => {
+                "Kept: auto-delete never removes this conversation. /unkeep undoes it."
+            }
+            (Flag::Keep, false) => {
+                "No longer kept: with auto-delete on, this conversation goes once it has been stopped long enough."
+            }
+        }
+    }
 }
 
 /// Where a final reply's first message went, by its reference anchor.
@@ -61,10 +131,29 @@ fn listing<'a>(agents: &'a [Agent], topic: &Topic) -> Option<&'a Agent> {
     })
 }
 
+/// A flag made here while listings still disagree, else what they list.
+/// A made flag the listing shows, or one past settling, is settled.
+fn standing(
+    made: &HashMap<String, (bool, Instant)>,
+    key: &str,
+    listed: bool,
+    now: Instant,
+    settled: &mut Vec<String>,
+) -> bool {
+    match made.get(key) {
+        Some((made, at)) if *made != listed && now.duration_since(*at) < MUTE_SETTLE => *made,
+        Some(_) => {
+            settled.push(key.to_owned());
+            listed
+        }
+        None => listed,
+    }
+}
+
 impl Router {
     /// Tells the transport its bound chats after any change: live agents'
-    /// muted flags from `agents`, exited ones' from history. A failed history
-    /// read changes nothing this time.
+    /// flags from `agents`, exited ones' from history. A failed history read
+    /// changes nothing this time.
     pub(super) fn sync_chats(&mut self, agents: &[Agent]) {
         let exited = if self
             .state
@@ -72,53 +161,62 @@ impl Router {
             .iter()
             .any(|topic| bound(topic) && listing(agents, topic).is_none())
         {
-            match self.history_muted() {
-                Some(muted) => muted,
+            match self.history_flags() {
+                Some(flags) => flags,
                 None => return,
             }
         } else {
-            HashSet::new()
+            HashMap::new()
         };
         let now = Instant::now();
-        let mut settled = Vec::new();
+        let (mut settled_mutes, mut settled_keeps) = (Vec::new(), Vec::new());
         let mut chats = Vec::new();
         for topic in self.state.topics.iter().filter(|topic| bound(topic)) {
+            let key = &topic.conversation_key;
             let listed = listing(agents, topic).map_or_else(
-                || exited.contains(&topic.conversation_key),
-                |agent| agent.muted,
+                || exited.get(key).copied().unwrap_or_default(),
+                |agent| Flags {
+                    muted: agent.muted,
+                    kept: agent.kept,
+                    deletes_ms: agent.deletes_ms,
+                },
             );
-            let muted = match self.chats.made.get(&topic.conversation_key) {
-                Some((made, at)) if *made != listed && now.duration_since(*at) < MUTE_SETTLE => {
-                    *made
-                }
-                Some(_) => {
-                    settled.push(topic.conversation_key.clone());
-                    listed
-                }
-                None => listed,
-            };
+            let muted = standing(&self.chats.made, key, listed.muted, now, &mut settled_mutes);
+            let kept = standing(&self.chats.kept, key, listed.kept, now, &mut settled_keeps);
             chats.push(Chat {
                 destination: topic.destination.clone().expect("bound"),
-                conversation_key: topic.conversation_key.clone(),
+                conversation_key: key.clone(),
                 muted,
+                kept,
+                // A kept conversation is never auto-deleted.
+                deletes_ms: listed.deletes_ms.filter(|_| !kept),
             });
         }
-        for key in settled {
+        for key in settled_mutes {
             self.chats.made.remove(&key);
         }
-        self.chats
-            .made
-            .retain(|_, (_, at)| now.duration_since(*at) < MUTE_SETTLE);
+        for key in settled_keeps {
+            self.chats.kept.remove(&key);
+        }
+        for made in [&mut self.chats.made, &mut self.chats.kept] {
+            made.retain(|_, (_, at)| now.duration_since(*at) < MUTE_SETTLE);
+        }
         if self.chats.told.as_ref() != Some(&chats) {
             self.transport.set_chats(&chats);
             self.chats.told = Some(chats);
         }
     }
 
-    /// `/mute` and `/unmute` in an agent's chat: the worker's `mute_agents`
-    /// for its conversation, at once in this transport.
-    pub(super) fn mute_command(&mut self, destination: &Destination, muted: bool) -> Result<()> {
-        let word = if muted { "mute" } else { "unmute" };
+    /// `/mute`, `/unmute`, `/keep`, and `/unkeep` in an agent's chat: the
+    /// worker's `mute_agents` or `keep_agents` for its conversation, at once
+    /// in this transport.
+    pub(super) fn flag_command(
+        &mut self,
+        destination: &Destination,
+        flag: Flag,
+        on: bool,
+    ) -> Result<()> {
+        let word = flag.word(on);
         let key = self
             .state
             .topics
@@ -135,27 +233,21 @@ impl Router {
                 &format!("Use /{word} inside an agent's topic. Nothing was changed."),
             );
         };
-        if let Err(error) = self.call("mute_agents", json!({"agents": [key], "muted": muted})) {
+        if let Err(error) = self.call(flag.method(), json!({"agents": [key], flag.field(): on})) {
             return self.notice(
                 destination,
-                &format!(
-                    "This agent could not be {word}d ({}).",
-                    crate::diagnostic(&error)
-                ),
+                &format!("{} ({}).", flag.refused(on), crate::diagnostic(&error)),
             );
         }
-        self.chats.made.insert(key, (muted, Instant::now()));
+        let made = match flag {
+            Flag::Mute => &mut self.chats.made,
+            Flag::Keep => &mut self.chats.kept,
+        };
+        made.insert(key, (on, Instant::now()));
         if let Ok(agents) = self.discover_observed() {
             self.sync_chats(&agents);
         }
-        self.notice(
-            destination,
-            if muted {
-                "Muted: this agent's messages no longer notify you, except its alerts. /unmute undoes it."
-            } else {
-                "Unmuted: this agent's messages notify you again."
-            },
-        )
+        self.notice(destination, flag.done(on))
     }
 
     /// Records where a final reply's first message went, so references to it

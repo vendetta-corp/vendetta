@@ -1609,7 +1609,14 @@ fn a_chat_is_muted_as_its_router_reports_and_devices_hear_each_change() {
             .map(|event| event["topic"]["muted"].as_bool().unwrap())
             .collect()
     };
-    let report = |muted| vec![(chat.clone(), "conversation-a".to_owned(), muted)];
+    let report = |muted| {
+        vec![crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "conversation-a".to_owned(),
+            muted,
+            ..Default::default()
+        }]
+    };
     let start = state.seq;
     state.set_chats(report(false));
     assert!(muted_events(&state, start).is_empty(), "nothing changed");

@@ -108,6 +108,12 @@ struct Agent {
     /// Its messages notify the owner nowhere, but for its alerts.
     #[serde(default)]
     muted: bool,
+    /// The owner keeps its conversation from auto-delete.
+    #[serde(default)]
+    kept: bool,
+    /// When auto-delete will remove its stopped conversation.
+    #[serde(default)]
+    deletes_ms: Option<i64>,
     /// Its turn, running or the one that ended last, is quiet: its final
     /// reply and progress notify no one.
     #[serde(default)]
@@ -3975,6 +3981,8 @@ impl Router {
             "transcribe" => "/transcribe",
             "mute" => "/mute",
             "unmute" => "/unmute",
+            "keep" => "/keep",
+            "unkeep" => "/unkeep",
             _ => unreachable!(),
         });
         let queue = local == Some("queue");
@@ -4038,7 +4046,11 @@ impl Router {
         }
         if let Some(word @ ("/mute" | "/unmute")) = command {
             ensure!(update.authorized, "Unauthorized mute");
-            return self.mute_command(&update.destination, word == "/mute");
+            return self.flag_command(&update.destination, chats::Flag::Mute, word == "/mute");
+        }
+        if let Some(word @ ("/keep" | "/unkeep")) = command {
+            ensure!(update.authorized, "Unauthorized keep");
+            return self.flag_command(&update.destination, chats::Flag::Keep, word == "/keep");
         }
         if command == Some("/agents") {
             let agents = self.discover()?;
@@ -8283,6 +8295,8 @@ mod tests {
         fail_audio: bool,
         audio_state_path: Option<PathBuf>,
         telegram: bool,
+        /// The transport says it is Discord.
+        discord: bool,
         acknowledgments: Vec<(Destination, String, InputOutcome)>,
         acknowledgment_state_path: Option<PathBuf>,
         fail_acknowledgment: bool,
@@ -8556,8 +8570,11 @@ mod tests {
             Ok(!std::mem::take(&mut harness.missing_status))
         }
         fn platform(&self) -> &str {
-            if self.0.lock().telegram {
+            let harness = self.0.lock();
+            if harness.telegram {
                 "telegram"
+            } else if harness.discord {
+                "discord"
             } else {
                 "fake"
             }
@@ -11062,6 +11079,30 @@ mod tests {
                         }
                     }
                     Ok(json!({"agents":keys,"muted":muted}))
+                }
+                "keep_agents" => {
+                    let kept = args["kept"].as_bool().context("Missing kept")?;
+                    let keys: Vec<String> = args["agents"]
+                        .as_array()
+                        .context("Missing agents")?
+                        .iter()
+                        .filter_map(|key| key.as_str().map(str::to_owned))
+                        .collect();
+                    let harness = &mut *harness;
+                    for entry in harness
+                        .agents
+                        .iter_mut()
+                        .chain(harness.history.iter_mut())
+                        .filter(|_| !harness.mute_lags)
+                    {
+                        if keys.iter().any(|key| entry["conversation_key"] == **key) {
+                            entry["kept"] = json!(kept);
+                            if kept && let Some(entry) = entry.as_object_mut() {
+                                entry.remove("deletes_ms");
+                            }
+                        }
+                    }
+                    Ok(json!({"agents":keys,"kept":kept}))
                 }
                 "close_agent" | "close_idle_agent" => {
                     if name == "close_idle_agent"

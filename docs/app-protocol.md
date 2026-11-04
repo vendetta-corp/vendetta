@@ -89,7 +89,7 @@ Events (`type`):
   and header. `kept`, always present, marks a conversation the owner keeps:
   auto-delete never removes it. `deletes_ms`, on a stopped conversation only
   while auto-delete is on and would remove it, is when it will; clients show
-  "Deletes in …" from it, and a pin glyph on kept chats' rows and header.
+  "Deletes in …" from it, and a bookmark glyph on kept chats' rows and header.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `messages` `{messages}`: a conversation's transcript history, added at once.

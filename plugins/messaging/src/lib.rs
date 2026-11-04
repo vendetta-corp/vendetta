@@ -486,6 +486,10 @@ pub(crate) struct Chat {
     /// The worker's muted flag for its agent: messages into the chat notify
     /// no one, but for the agent's alerts.
     pub muted: bool,
+    /// The owner keeps the conversation: auto-delete never removes it.
+    pub kept: bool,
+    /// When auto-delete will remove the stopped conversation.
+    pub deletes_ms: Option<i64>,
 }
 
 pub(crate) trait Transport: Send {
@@ -586,7 +590,8 @@ pub(crate) trait Transport: Send {
     }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
     /// The router's bound agent chats, after each change: the conversation
-    /// each shows, and whether its agent is muted.
+    /// each shows, whether its agent is muted, and whether it is kept from
+    /// auto-delete or when that deletes it.
     fn set_chats(&mut self, _chats: &[Chat]) {}
     /// While set, what is sent goes without a sound, as into a muted chat:
     /// the router sets it around a quiet turn's final reply and progress.
