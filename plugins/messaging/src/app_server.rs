@@ -1926,6 +1926,8 @@ fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                 updated_ms: entry["updated_ms"].as_i64().unwrap_or_default(),
                 topic: entry["topic"].as_str().map(str::to_owned),
                 conversation_key: text(&entry["conversation_key"]),
+                kept: entry["kept"].as_bool().unwrap_or(false),
+                deletes_ms: entry["deletes_ms"].as_i64(),
             })
         })
         .collect();

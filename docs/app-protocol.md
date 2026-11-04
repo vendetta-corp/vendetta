@@ -56,8 +56,8 @@ and `seq` with the content of its last, so a new message is still a `message`.
 Events (`type`):
 
 - `group` `{group:{id,name}}`: a project.
-- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted}}`:
-  created, renamed, given a picture, muted, or unmuted. `title` is the agent's
+- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,deletes_ms?}}`:
+  created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
   agent whose provider has reported nothing since its process started, a few
@@ -86,7 +86,10 @@ Events (`type`):
   relays what the owner needs. A manager's quiet turn (see
   [the protocol](protocol.md#teams)) pushes nothing for its reply and progress
   either, in any chat; its questions and approvals push as usual. Clients show a muted glyph on the chat's rows
-  and header.
+  and header. `kept`, always present, marks a conversation the owner keeps:
+  auto-delete never removes it. `deletes_ms`, on a stopped conversation only
+  while auto-delete is on and would remove it, is when it will; clients show
+  "Deletes in …" from it, and a pin glyph on kept chats' rows and header.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `messages` `{messages}`: a conversation's transcript history, added at once.
@@ -278,7 +281,7 @@ reply whole, Markdown included.
 
 `agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
 replied as `sessions:[{name,cwd}]` once each by name), `history` (`list_history`,
-replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key}]`,
+replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`), `create` (`create_agent`), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
@@ -289,6 +292,12 @@ The chat's `topic` event brings the new title; its reply is `{conversation_key, 
 `mute {topic, muted}` (`mute_agents`) mutes or unmutes the agent behind a chat
 and replies `{conversation_key, muted}`; every device gets the chat's `topic`
 event. Typing `/mute` or `/unmute` in the chat does the same.
+
+`keep {topic, kept}` or `{conversation_key, kept}` (`keep_agents`) keeps a
+conversation from auto-delete, or no longer, by its chat or, for a `history`
+entry without one, its key; it replies `{conversation_key, kept}`, and every
+device gets the chat's `topic` event. Typing `/keep` or `/unkeep` in the chat
+does the same. A conversation deleted by hand loses its keep.
 
 Teams (see [the protocol](protocol.md#teams)): `create` with `manager: true`, an
 optional `task` (the owner's request), and `members` (chat IDs) starts a manager with
@@ -315,7 +324,7 @@ first-hand (`live: true`) or from its provider's vendored list, with `source`
 `prompt`; names this router handles itself are replaced by its own that work
 from the app, `source: "muxscope"`: `/help`, `/agents`, `/status`, `/todo`,
 `/read`, `/photo <path>`, `/transcribe`, `/stop`, `/delete`, `/mute`,
-`/unmute`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
+`/unmute`, `/keep`, `/unkeep`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
 fetch it again after reconnecting.
 
 `stop {topic}` ends the live agent behind a chat with the core's guarded
@@ -354,7 +363,8 @@ unchanged; it replies `{}`. The conversation's files stay. The entry leaves
 Discord follow once their routers run. A live agent's `delete_plan` fails (stop
 it, or delete its chat), and so does a `delete` whose conversation or chats
 changed or that already ran; show the `message`, and plan again for a fresh
-confirmation.
+confirmation. Auto-delete removes a conversation the same way, with the same
+`topic_deleted` event.
 
 `overview` (the core's `overview`) replies with the dashboard every client
 shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents

@@ -107,6 +107,7 @@ Discord layout and behavior:
 | `/transcribe` | Read the latest final answer aloud, on Telegram and in the app (see below) |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. For Claude, use `/clear` locally. |
 | `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |
+| `/keep`, `/unkeep` | Keep the topic's conversation from auto-delete, or stop keeping it |
 
 Other slash commands go to the provider literally. Optional: register `queue` and
 `transcribe` with BotFather's `/setcommands` so they appear in the menu.
@@ -205,6 +206,9 @@ timeout_seconds = 120
 - `/delete` (after **Yes, delete** on Telegram and in the app) or `x`/`X` in the
   chooser (after you confirm) SIGTERMs the exact agent once. After it has exited, its topic is deleted. The
   chooser's confirmation lists every affected conversation and topic.
+- With `[auto_delete]` on, a conversation stopped longer than its `after` is
+  deleted the same way, topic and app chat included, unless it is kept (`/keep`,
+  `muxscope agent keep`, the chooser, or the apps' Keep). Its files stay.
 - Deleting a topic in Telegram itself does not stop the agent, because the Bot API
   reports no such event.
 

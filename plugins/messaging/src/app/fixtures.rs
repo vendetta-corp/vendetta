@@ -27,6 +27,8 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         tools: Vec::new(),
         pins: Vec::new(),
         muted: false,
+        kept: false,
+        deletes_ms: None,
     }
 }
 

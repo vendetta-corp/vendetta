@@ -795,7 +795,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
             "group": .string(group),
             "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
-            "muted": .bool(muted.contains(id)),
+            "muted": .bool(muted.contains(id)), "kept": false,
         ]
         if let manager = teams.first(where: { $0.value.contains(id) })?.key { topic["managed_by"] = .string(manager) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
@@ -1223,18 +1223,18 @@ extension MockSocket {
     static func history(now: Double) -> [JSON] {
         let entries: [JSON] = [
             ["id": "h-1", "title": "Fix flaky tests", "provider": "claude", "project": "muxscope",
-             "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running"],
+             "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running", "kept": false],
             ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope",
-             "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor"],
+             "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor", "kept": false],
             // An agent still starting: no activity yet.
             ["id": "h-5", "title": "Index rebuild", "provider": "claude", "project": "muxscope",
-             "state": "starting", "updated_ms": 0, "topic": "t-starting", "conversation_key": "conv-starting"],
+             "state": "starting", "updated_ms": 0, "topic": "t-starting", "conversation_key": "conv-starting", "kept": false],
             ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
-             "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach"],
+             "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach", "kept": false],
             ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",
-             "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla"],
+             "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla", "kept": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
-             "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs"],
+             "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
         ]
         return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }
     }
@@ -1731,9 +1731,9 @@ extension MockSocket {
         let ready = topics.filter { $0["state"] == "idle" }.map(agent)
         let ended: [JSON] = [
             ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
-             "detail": "", "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-coach"],
+             "detail": "", "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-coach", "kept": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited", "detail": "",
-             "updated_ms": .number(now - 5 * 3_600_000), "topic": "t-docs", "conversation_key": "conv-docs"],
+             "updated_ms": .number(now - 5 * 3_600_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
         ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }
         var projects: [JSON] = []
         for name in Set(topics.compactMap { Self.projects[$0["group"].string ?? ""] }).sorted() {

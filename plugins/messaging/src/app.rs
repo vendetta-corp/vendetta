@@ -586,6 +586,8 @@ impl State {
             },
             pins: self.pins(topic),
             muted: self.muted.contains(&topic.id),
+            kept: false,
+            deletes_ms: None,
         }
     }
 
