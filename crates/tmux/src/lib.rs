@@ -161,7 +161,6 @@ impl Tmux {
     }
 
     pub fn raw_panes<A>(&self) -> Result<Vec<Pane<A>>> {
-        let server = self.server_key()?;
         // Fields are tab-separated (see `command`); the path, last, may hold tabs.
         let format = [
             "session_id",
@@ -187,12 +186,23 @@ impl Tmux {
         .join("\t");
         // A user server may intentionally survive its last session.
         // Guard enumeration in the same queue without suppressing other errors.
+        // One queue runs on one server: the identity it prints first is the
+        // server that listed the panes, with no second launch to check it.
         let raw = self.call(&[
+            "display-message",
+            "-p",
+            "#{socket_path},#{pid}",
+            ";",
             "if-shell",
             "-F",
             "#{session_id}",
             &queue(&["list-panes", "-a", "-F", &format]),
         ])?;
+        let (identity, raw) = raw
+            .split_once('\n')
+            .context("Missing tmux server identity")?;
+        let server = server_identity(identity.trim());
+        ensure!(server_parts(&server).is_some(), "Missing server lifetime");
         let mut panes = Vec::new();
         for line in raw.lines() {
             let fields: Vec<_> = line.splitn(18, '\t').collect();
@@ -201,10 +211,6 @@ impl Tmux {
             pane.server = server.clone();
             panes.push(pane);
         }
-        ensure!(
-            self.server_key()? == server,
-            "Physical server changed during discovery"
-        );
         Ok(panes)
     }
 
