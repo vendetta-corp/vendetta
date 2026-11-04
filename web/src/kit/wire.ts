@@ -98,39 +98,25 @@ export interface Plan {
 	phases: PlanPhase[];
 }
 
-export type Sender = "agent" | "owner";
-
-export type Kind = "text" | "image" | "audio" | "voice" | "document" | "album";
-
-/** How a message's text is shown. */
-export type TextFormat = "plain" | "markdown" | "question" | "progress" | "styled";
-
-export type Outcome = "accepted" | "rejected";
-
-/** What became of an owner prompt the agent accepted. */
-export type Receipt = "waiting" | "read" | "dropped";
-
-/** The sounds an agent's alert can make. */
-export type AlertSound = "ping" | "chime" | "bell" | "alarm";
-
-export type TimerState = "running" | "done" | "cancelled";
-
-/** A countdown an agent set: the alert it ends with sounds at `ends_ms`. */
-export interface Timer {
-	/** The alert's ID, which `timer` requests name. */
+/**
+ * A client's request for a message's current copy, when a `progress` event
+ * does not apply to the copy it holds.
+ */
+export interface GetMessage {
+	/** Absent for the root chat. */
+	topic?: string;
 	id: string;
-	ends_ms: number;
-	state: TimerState;
 }
 
-/** A link to another agent's chat, or to one final reply in it. */
-export interface Ref {
-	/** The link as the text has it. */
-	link: string;
-	/** The app chat of that conversation, when there is one. */
+/**
+ * The reply to `get_message`, to that connection alone and without `seq`:
+ * the message as it is now, absent when the server no longer holds it.
+ */
+export interface MessageCopy {
+	/** Absent for the root chat. */
 	topic?: string;
-	/** The reply's anchor, for a link to one reply. */
-	anchor?: string;
+	id: string;
+	message?: Message;
 }
 
 export type OriginKind = "agent" | "worker" | "schedule" | "dictation";
@@ -147,76 +133,24 @@ export interface Origin {
 	topic?: string;
 }
 
-export interface Message {
-	id: string;
-	/** Absent for the root chat. */
+/** A link to another agent's chat, or to one final reply in it. */
+export interface Ref {
+	/** The link as the text has it. */
+	link: string;
+	/** The app chat of that conversation, when there is one. */
 	topic?: string;
-	from: Sender;
-	ts: number;
-	kind: Kind;
-	text: string;
-	format: TextFormat;
-	bold?: [number, number][];
-	/** Each separate agent response of a running turn, in order. */
-	responses?: string[];
-	/** Which `responses` are the agent's thinking, by index, ascending. */
-	thinking?: number[];
-	plan?: Plan;
-	footer?: Styled;
-	buttons?: Button[][];
-	question?: Question;
-	/** The answer the agent took, on its receipt. */
-	answered?: Answered;
-	/** The agent waits for a typed reply to this message. */
-	reply_prompt?: boolean;
-	reply_to?: string;
-	blobs?: BlobRef[];
-	client_id?: string;
-	outcome?: Outcome;
-	/**
-	 * Whether the agent has read an accepted owner prompt; absent when
-	 * untracked or unknown.
-	 */
-	receipt?: Receipt;
-	edited?: number;
-	/** What an owner voice note said, once transcribed and submitted. */
-	transcript?: string;
-	/** Read back from the agent's transcript: never unread, and a live copy wins. */
-	history?: boolean;
-	/** Web links in the text, in order and without repeats. */
-	links?: string[];
-	/**
-	 * Content keys: a history message sharing one with a live message is
-	 * the same message.
-	 */
-	same?: string[];
-	/**
-	 * An agent's alert: clients play this sound when the message arrives
-	 * live, even with notifications muted.
-	 */
-	alert?: AlertSound;
-	/** The title of the page an owner message was sent from. */
-	page?: string;
-	/**
-	 * An agent's timer: a countdown to an alert, edited when it rings or
-	 * is cancelled.
-	 */
-	timer?: Timer;
-	/**
-	 * The reply's reference anchor, on the first message of each agent final
-	 * reply: what `muxscope://conversation/HASH/reply/ANCHOR` names.
-	 */
+	/** The reply's anchor, for a link to one reply. */
 	anchor?: string;
-	/**
-	 * The `muxscope://conversation/…` links in the text, in order and
-	 * without repeats.
-	 */
-	refs?: Ref[];
-	/**
-	 * Who sent an owner-side message the owner did not; absent when the
-	 * owner sent it, or it is unknown.
-	 */
-	origin?: Origin;
+}
+
+export type TimerState = "running" | "done" | "cancelled";
+
+/** A countdown an agent set: the alert it ends with sounds at `ends_ms`. */
+export interface Timer {
+	/** The alert's ID, which `timer` requests name. */
+	id: string;
+	ends_ms: number;
+	state: TimerState;
 }
 
 export interface Group {
@@ -605,4 +539,19 @@ export interface Screen {
 	/** `no_terminal`, `not_live`, or `error`, when there is no screen. */
 	unavailable?: string;
 }
+
+export type Sender = "agent" | "owner";
+
+export type Kind = "text" | "image" | "audio" | "voice" | "document" | "album";
+
+/** How a message's text is shown. */
+export type TextFormat = "plain" | "markdown" | "question" | "progress" | "styled";
+
+export type Outcome = "accepted" | "rejected";
+
+/** What became of an owner prompt the agent accepted. */
+export type Receipt = "waiting" | "read" | "dropped";
+
+/** The sounds an agent's alert can make. */
+export type AlertSound = "ping" | "chime" | "bell" | "alarm";
 

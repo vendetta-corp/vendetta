@@ -181,88 +181,31 @@ public struct WirePlan: Codable, Equatable, Sendable {
 	}
 }
 
-public enum WireSender: String, Codable, Equatable, Sendable {
-	case agent
-	case owner
-}
-
-public enum WireKind: String, Codable, Equatable, Sendable {
-	case text
-	case image
-	case audio
-	case voice
-	case document
-	case album
-}
-
-/// How a message's text is shown.
-public enum WireTextFormat: String, Codable, Equatable, Sendable {
-	case plain
-	case markdown
-	/// A question menu; `question` carries it as a card.
-	case question
-	/// A running turn: `responses`, then `plan` or `footer`.
-	case progress
-	/// Literal text with `bold` ranges.
-	case styled
-}
-
-public enum WireOutcome: String, Codable, Equatable, Sendable {
-	case accepted
-	case rejected
-}
-
-/// What became of an owner prompt the agent accepted.
-public enum WireReceipt: String, Codable, Equatable, Sendable {
-	/// Not yet in the agent's input.
-	case waiting
-	/// The agent has it: it started a turn or joined the running one.
-	case read
-	/// The agent will never read it; the owner may send it again.
-	case dropped
-}
-
-/// The sounds an agent's alert can make.
-public enum WireAlertSound: String, Codable, Equatable, Sendable {
-	case ping
-	case chime
-	case bell
-	case alarm
-}
-
-public enum WireTimerState: String, Codable, Equatable, Sendable {
-	case running
-	case done
-	case cancelled
-}
-
-/// A countdown an agent set: the alert it ends with sounds at `ends_ms`.
-public struct WireTimer: Codable, Equatable, Sendable {
-	/// The alert's ID, which `timer` requests name.
+/// A client's request for a message's current copy, when a `progress` event
+/// does not apply to the copy it holds.
+public struct WireGetMessage: Codable, Equatable, Sendable {
+	/// Absent for the root chat.
+	public let topic: String?
 	public let id: String
-	public let ends_ms: Int64
-	public let state: WireTimerState
 
-	public init(id: String, ends_ms: Int64, state: WireTimerState) {
+	public init(topic: String?, id: String) {
+		self.topic = topic
 		self.id = id
-		self.ends_ms = ends_ms
-		self.state = state
 	}
 }
 
-/// A link to another agent's chat, or to one final reply in it.
-public struct WireRef: Codable, Equatable, Sendable {
-	/// The link as the text has it.
-	public let link: String
-	/// The app chat of that conversation, when there is one.
+/// The reply to `get_message`, to that connection alone and without `seq`:
+/// the message as it is now, absent when the server no longer holds it.
+public struct WireMessageCopy: Codable, Equatable, Sendable {
+	/// Absent for the root chat.
 	public let topic: String?
-	/// The reply's anchor, for a link to one reply.
-	public let anchor: String?
+	public let id: String
+	public let message: WireMessage?
 
-	public init(link: String, topic: String?, anchor: String?) {
-		self.link = link
+	public init(topic: String?, id: String, message: WireMessage?) {
 		self.topic = topic
-		self.anchor = anchor
+		self.id = id
+		self.message = message
 	}
 }
 
@@ -293,96 +236,39 @@ public struct WireOrigin: Codable, Equatable, Sendable {
 	}
 }
 
-public struct WireMessage: Codable, Equatable, Sendable {
-	public let id: String
-	/// Absent for the root chat.
+/// A link to another agent's chat, or to one final reply in it.
+public struct WireRef: Codable, Equatable, Sendable {
+	/// The link as the text has it.
+	public let link: String
+	/// The app chat of that conversation, when there is one.
 	public let topic: String?
-	public let from: WireSender
-	public let ts: Int64
-	public let kind: WireKind
-	public let text: String
-	public let format: WireTextFormat
-	public let bold: [[UInt32]]?
-	/// Each separate agent response of a running turn, in order.
-	public let responses: [String]?
-	/// Which `responses` are the agent's thinking, by index, ascending.
-	public let thinking: [UInt32]?
-	public let plan: WirePlan?
-	public let footer: WireStyled?
-	public let buttons: [[WireButton]]?
-	public let question: WireQuestion?
-	/// The answer the agent took, on its receipt.
-	public let answered: WireAnswered?
-	/// The agent waits for a typed reply to this message.
-	public let reply_prompt: Bool?
-	public let reply_to: String?
-	public let blobs: [WireBlobRef]?
-	public let client_id: String?
-	public let outcome: WireOutcome?
-	/// Whether the agent has read an accepted owner prompt; absent when
-	/// untracked or unknown.
-	public let receipt: WireReceipt?
-	public let edited: Int64?
-	/// What an owner voice note said, once transcribed and submitted.
-	public let transcript: String?
-	/// Read back from the agent's transcript: never unread, and a live copy wins.
-	public let history: Bool?
-	/// Web links in the text, in order and without repeats.
-	public let links: [String]?
-	/// Content keys: a history message sharing one with a live message is
-	/// the same message.
-	public let same: [String]?
-	/// An agent's alert: clients play this sound when the message arrives
-	/// live, even with notifications muted.
-	public let alert: WireAlertSound?
-	/// The title of the page an owner message was sent from.
-	public let page: String?
-	/// An agent's timer: a countdown to an alert, edited when it rings or
-	/// is cancelled.
-	public let timer: WireTimer?
-	/// The reply's reference anchor, on the first message of each agent final
-	/// reply: what `muxscope://conversation/HASH/reply/ANCHOR` names.
+	/// The reply's anchor, for a link to one reply.
 	public let anchor: String?
-	/// The `muxscope://conversation/…` links in the text, in order and
-	/// without repeats.
-	public let refs: [WireRef]?
-	/// Who sent an owner-side message the owner did not; absent when the
-	/// owner sent it, or it is unknown.
-	public let origin: WireOrigin?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?) {
-		self.id = id
+	public init(link: String, topic: String?, anchor: String?) {
+		self.link = link
 		self.topic = topic
-		self.from = from
-		self.ts = ts
-		self.kind = kind
-		self.text = text
-		self.format = format
-		self.bold = bold
-		self.responses = responses
-		self.thinking = thinking
-		self.plan = plan
-		self.footer = footer
-		self.buttons = buttons
-		self.question = question
-		self.answered = answered
-		self.reply_prompt = reply_prompt
-		self.reply_to = reply_to
-		self.blobs = blobs
-		self.client_id = client_id
-		self.outcome = outcome
-		self.receipt = receipt
-		self.edited = edited
-		self.transcript = transcript
-		self.history = history
-		self.links = links
-		self.same = same
-		self.alert = alert
-		self.page = page
-		self.timer = timer
 		self.anchor = anchor
-		self.refs = refs
-		self.origin = origin
+	}
+}
+
+public enum WireTimerState: String, Codable, Equatable, Sendable {
+	case running
+	case done
+	case cancelled
+}
+
+/// A countdown an agent set: the alert it ends with sounds at `ends_ms`.
+public struct WireTimer: Codable, Equatable, Sendable {
+	/// The alert's ID, which `timer` requests name.
+	public let id: String
+	public let ends_ms: Int64
+	public let state: WireTimerState
+
+	public init(id: String, ends_ms: Int64, state: WireTimerState) {
+		self.id = id
+		self.ends_ms = ends_ms
+		self.state = state
 	}
 }
 
@@ -1021,4 +907,53 @@ public struct WireScreen: Codable, Equatable, Sendable {
 		self.lines = lines
 		self.unavailable = unavailable
 	}
+}
+
+public enum WireSender: String, Codable, Equatable, Sendable {
+	case agent
+	case owner
+}
+
+public enum WireKind: String, Codable, Equatable, Sendable {
+	case text
+	case image
+	case audio
+	case voice
+	case document
+	case album
+}
+
+/// How a message's text is shown.
+public enum WireTextFormat: String, Codable, Equatable, Sendable {
+	case plain
+	case markdown
+	/// A question menu; `question` carries it as a card.
+	case question
+	/// A running turn: `responses`, then `plan` or `footer`.
+	case progress
+	/// Literal text with `bold` ranges.
+	case styled
+}
+
+public enum WireOutcome: String, Codable, Equatable, Sendable {
+	case accepted
+	case rejected
+}
+
+/// What became of an owner prompt the agent accepted.
+public enum WireReceipt: String, Codable, Equatable, Sendable {
+	/// Not yet in the agent's input.
+	case waiting
+	/// The agent has it: it started a turn or joined the running one.
+	case read
+	/// The agent will never read it; the owner may send it again.
+	case dropped
+}
+
+/// The sounds an agent's alert can make.
+public enum WireAlertSound: String, Codable, Equatable, Sendable {
+	case ping
+	case chime
+	case bell
+	case alarm
 }

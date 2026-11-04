@@ -92,6 +92,8 @@ Events (`type`):
   "Deletes in …" from it, and a bookmark glyph on kept chats' rows and header.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
+- `progress` `{topic?, id, base, rev, from, responses, same, thinking?, plan_unchanged?,
+  plan?, footer?, links?, refs?, edited}`: a running turn's change at its end (see below).
 - `messages` `{messages}`: a conversation's transcript history, added at once.
 - `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome}` (`accepted`/`rejected`),
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
@@ -105,7 +107,7 @@ where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
-`timer`, `anchor`, `refs`, and `origin`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`timer`, `anchor`, `refs`, `origin`, and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -149,6 +151,19 @@ The server prepares what clients show:
   message's 8,000 UTF-16 units continues in a new `progress` message below; the
   full one keeps every response it showed and gives its plan to the new one.
   Final replies are `markdown`; nothing else is.
+- `rev` is a message's revision: 0 (absent) when sent, one more with each change.
+  A change that keeps a running turn's responses up to some index comes as a
+  `progress` event instead of an `edit`: on a held copy whose `rev` is `base`,
+  keep `responses` and `same` up to `from`, append the event's (one key per
+  response), take its `thinking` (all indices), its `links` and `refs` (all, absent
+  meaning none), and its `plan` and `footer` (absent meaning none) unless
+  `plan_unchanged`, then set `rev` and `edited`. A client that does not hold the
+  message at `base` changes nothing, sends `get_message {topic?, id}`, and holds
+  later `progress` events for that message until `message_copy {topic?, id,
+  message?}` answers: the message as it is now, with no `seq`, or no `message`
+  when the server no longer has it. It replaces the copy and the held events whose
+  `base` follows on apply in order; the rest are dropped. Missed events never come
+  as `progress`: a reconnect's batch carries each such message as a full `edit`.
 - A question menu carries `question`: `step`/`steps` (absent on the review
   page), `review`, `prompt`, `multi`, `freeform`, `options`
   `[{number,label,detail?,recommended,selected,data}]`, `actions` (custom, note,
@@ -173,7 +188,9 @@ carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live
 message is that message, so clients drop it, and a live message replaces history
 copies it shares a key with. `fixtures/app/` holds generated frame sequences
-with the state clients must reach.
+with the state clients must reach, and for some, `progress` (the `rev` and
+`responses` chosen messages end with) and `requests` (the `get_message` requests
+the client sends).
 
 ## Requests
 
@@ -193,6 +210,7 @@ with the state clients must reach.
 | `agents {request, action, args?}` | later `agents_result` |
 | `page {request, action, args}` | `page_result {request, ok, data?, message?}` |
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
+| `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `ping` | `pong` |
 
 `mentions` lists the agent chats (`{kind:"agent", id}`) and hub tasks
