@@ -24,6 +24,22 @@ use std::{
 
 /// Bring the desktop window of a pane forward where its host cannot; on
 /// Wayland a terminal may not raise itself. Best effort: focus moved inside it.
+/// A process and its ancestors, as far as `descendant` would look.
+fn ancestry(mut pid: u32) -> std::collections::HashSet<u32> {
+    let mut chain = std::collections::HashSet::new();
+    for _ in 0..64 {
+        chain.insert(pid);
+        let Some(parent) = muxscope_protocol::process::info(pid)
+            .map(|(parent, _)| parent)
+            .filter(|parent| *parent > 0 && *parent != pid)
+        else {
+            break;
+        };
+        pid = parent;
+    }
+    chain
+}
+
 fn raise(backend: &dyn Backend, location: &TerminalRef) {
     if backend.persistent() || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return;
@@ -686,12 +702,18 @@ impl Host for Hosts {
         }
         // A window whose foreground is another host's client is that client,
         // already listed through that host; its shell is nothing to choose.
+        // Each viewport's ancestry is read once, not once per pane.
+        let ancestries: Vec<(String, std::collections::HashSet<u32>)> = viewports
+            .into_iter()
+            .map(|(viewer, pid)| (viewer, ancestry(pid)))
+            .collect();
         Ok(panes
             .into_iter()
             .filter(|(kind, pane)| {
-                !viewports.iter().any(|(viewer, pid)| {
-                    viewer != kind && muxscope_ui_common::desktop::descendant(*pid, pane.pid)
-                })
+                pane.pid == 0
+                    || !ancestries
+                        .iter()
+                        .any(|(viewer, chain)| viewer != kind && chain.contains(&pane.pid))
             })
             .map(|(_, pane)| pane.empty())
             .collect())
@@ -850,6 +872,24 @@ impl Input for PinnedPane {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn an_ancestry_holds_what_descendant_finds() {
+        let me = std::process::id();
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let chain = ancestry(child.id());
+        for pid in [child.id(), me, std::os::unix::process::parent_id()] {
+            assert!(chain.contains(&pid), "{pid} missing from {chain:?}");
+            assert!(muxscope_ui_common::desktop::descendant(child.id(), pid));
+        }
+        assert!(!ancestry(me).contains(&child.id()));
+        assert!(!muxscope_ui_common::desktop::descendant(me, child.id()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
 
     pub(crate) fn panes() -> Vec<Pane> {
         (0..3)
