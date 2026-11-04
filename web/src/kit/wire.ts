@@ -98,6 +98,165 @@ export interface Plan {
 	phases: PlanPhase[];
 }
 
+export type Sender = "agent" | "owner";
+
+export type Kind = "text" | "image" | "audio" | "voice" | "document" | "album";
+
+/** How a message's text is shown. */
+export type TextFormat = "plain" | "markdown" | "question" | "progress" | "styled";
+
+export type Outcome = "accepted" | "rejected";
+
+/** What became of an owner prompt the agent accepted. */
+export type Receipt = "waiting" | "read" | "dropped";
+
+/** The sounds an agent's alert can make. */
+export type AlertSound = "ping" | "chime" | "bell" | "alarm";
+
+export type TimerState = "running" | "done" | "cancelled";
+
+/** A countdown an agent set: the alert it ends with sounds at `ends_ms`. */
+export interface Timer {
+	/** The alert's ID, which `timer` requests name. */
+	id: string;
+	ends_ms: number;
+	state: TimerState;
+}
+
+/** A link to another agent's chat, or to one final reply in it. */
+export interface Ref {
+	/** The link as the text has it. */
+	link: string;
+	/** The app chat of that conversation, when there is one. */
+	topic?: string;
+	/** The reply's anchor, for a link to one reply. */
+	anchor?: string;
+}
+
+export type OriginKind = "agent" | "worker" | "schedule" | "dictation";
+
+/** Who sent an owner-side message in the owner's place. */
+export interface Origin {
+	kind: OriginKind;
+	/**
+	 * What to call the sender: "Team update", the sending agent's title,
+	 * or the schedule's ID.
+	 */
+	name?: string;
+	/** The sending agent's chat, when it has one. */
+	topic?: string;
+}
+
+export interface Message {
+	id: string;
+	/** Absent for the root chat. */
+	topic?: string;
+	from: Sender;
+	ts: number;
+	kind: Kind;
+	text: string;
+	format: TextFormat;
+	bold?: [number, number][];
+	/** Each separate agent response of a running turn, in order. */
+	responses?: string[];
+	/** Which `responses` are the agent's thinking, by index, ascending. */
+	thinking?: number[];
+	plan?: Plan;
+	footer?: Styled;
+	buttons?: Button[][];
+	question?: Question;
+	/** The answer the agent took, on its receipt. */
+	answered?: Answered;
+	/** The agent waits for a typed reply to this message. */
+	reply_prompt?: boolean;
+	reply_to?: string;
+	blobs?: BlobRef[];
+	client_id?: string;
+	outcome?: Outcome;
+	/**
+	 * Whether the agent has read an accepted owner prompt; absent when
+	 * untracked or unknown.
+	 */
+	receipt?: Receipt;
+	edited?: number;
+	/** What an owner voice note said, once transcribed and submitted. */
+	transcript?: string;
+	/** Read back from the agent's transcript: never unread, and a live copy wins. */
+	history?: boolean;
+	/** Web links in the text, in order and without repeats. */
+	links?: string[];
+	/**
+	 * Content keys: a history message sharing one with a live message is
+	 * the same message.
+	 */
+	same?: string[];
+	/**
+	 * An agent's alert: clients play this sound when the message arrives
+	 * live, even with notifications muted.
+	 */
+	alert?: AlertSound;
+	/** The title of the page an owner message was sent from. */
+	page?: string;
+	/**
+	 * An agent's timer: a countdown to an alert, edited when it rings or
+	 * is cancelled.
+	 */
+	timer?: Timer;
+	/**
+	 * The reply's reference anchor, on the first message of each agent final
+	 * reply: what `muxscope://conversation/HASH/reply/ANCHOR` names.
+	 */
+	anchor?: string;
+	/**
+	 * The `muxscope://conversation/…` links in the text, in order and
+	 * without repeats.
+	 */
+	refs?: Ref[];
+	/**
+	 * Who sent an owner-side message the owner did not; absent when the
+	 * owner sent it, or it is unknown.
+	 */
+	origin?: Origin;
+	/**
+	 * The message's revision: 0 when sent, one more with each change. A
+	 * `progress` event applies to the revision it names as its `base`.
+	 */
+	rev?: number;
+}
+
+/**
+ * A running turn's change that only touches its end, sent instead of a full
+ * `edit`: the responses from `from` on are replaced by `responses`, with
+ * their content keys in `same`. It applies to a held copy whose `rev` is
+ * `base` and makes it `rev`; any other copy asks for the message with
+ * `get_message`.
+ */
+export interface ProgressDelta {
+	/** Absent for the root chat. */
+	topic?: string;
+	id: string;
+	base: number;
+	rev: number;
+	/** The index of the first response replaced; the count when only appending. */
+	from: number;
+	responses: string[];
+	/** The content keys of `responses`, one each. */
+	same: string[];
+	/** Every response that is thinking, by index, ascending. */
+	thinking?: number[];
+	/**
+	 * The plan and footer stay as they were; otherwise they are as given,
+	 * absent being none.
+	 */
+	plan_unchanged?: boolean;
+	plan?: Plan;
+	footer?: Styled;
+	/** The message's web links and references after the change, in full. */
+	links?: string[];
+	refs?: Ref[];
+	edited: number;
+}
+
 /**
  * A client's request for a message's current copy, when a `progress` event
  * does not apply to the copy it holds.
@@ -117,40 +276,6 @@ export interface MessageCopy {
 	topic?: string;
 	id: string;
 	message?: Message;
-}
-
-export type OriginKind = "agent" | "worker" | "schedule" | "dictation";
-
-/** Who sent an owner-side message in the owner's place. */
-export interface Origin {
-	kind: OriginKind;
-	/**
-	 * What to call the sender: "Team update", the sending agent's title,
-	 * or the schedule's ID.
-	 */
-	name?: string;
-	/** The sending agent's chat, when it has one. */
-	topic?: string;
-}
-
-/** A link to another agent's chat, or to one final reply in it. */
-export interface Ref {
-	/** The link as the text has it. */
-	link: string;
-	/** The app chat of that conversation, when there is one. */
-	topic?: string;
-	/** The reply's anchor, for a link to one reply. */
-	anchor?: string;
-}
-
-export type TimerState = "running" | "done" | "cancelled";
-
-/** A countdown an agent set: the alert it ends with sounds at `ends_ms`. */
-export interface Timer {
-	/** The alert's ID, which `timer` requests name. */
-	id: string;
-	ends_ms: number;
-	state: TimerState;
 }
 
 export interface Group {
@@ -539,19 +664,4 @@ export interface Screen {
 	/** `no_terminal`, `not_live`, or `error`, when there is no screen. */
 	unavailable?: string;
 }
-
-export type Sender = "agent" | "owner";
-
-export type Kind = "text" | "image" | "audio" | "voice" | "document" | "album";
-
-/** How a message's text is shown. */
-export type TextFormat = "plain" | "markdown" | "question" | "progress" | "styled";
-
-export type Outcome = "accepted" | "rejected";
-
-/** What became of an owner prompt the agent accepted. */
-export type Receipt = "waiting" | "read" | "dropped";
-
-/** The sounds an agent's alert can make. */
-export type AlertSound = "ping" | "chime" | "bell" | "alarm";
 
