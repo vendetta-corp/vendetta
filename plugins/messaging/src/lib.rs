@@ -907,6 +907,10 @@ impl Runtime {
                                 // a fresh router, which reloads its durable checkpoint.
                                 while !shutdown.load(Ordering::Acquire) && !backend.closed() {
                                     heartbeat.beat();
+                                    // Read before the tick: a change that arrives during it
+                                    // may be taken after the step that acts on it, and must
+                                    // still start the next tick at once.
+                                    let seen = inbox.generation();
                                     let ticked = router.tick();
                                     let next = if ticked.is_ok() { 1 } else { 2 };
                                     if status.swap(next, Ordering::Release) != next
@@ -915,7 +919,6 @@ impl Runtime {
                                         eprintln!("{name} messaging unavailable or blocked ({}); preserving delivery checkpoints", diagnostic(error));
                                     }
                                     // Core changes wake at once; local deadlines use the bound.
-                                    let seen = inbox.generation();
                                     if !inbox.has_events() {
                                         inbox.wait(seen, TICK);
                                     }
