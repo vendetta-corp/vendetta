@@ -318,8 +318,9 @@ pub struct Message {
     /// owner sent it, or it is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
-    /// The message's revision: 0 when sent, one more with each change. A
-    /// `progress` event applies to the revision it names as its `base`.
+    /// The message's revision: 0 when sent, greater with each change, and
+    /// greater across restarts. A `progress` event applies to the revision
+    /// it names as its `base`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rev: Rev,
 }
@@ -333,7 +334,6 @@ fn is_zero(value: &Rev) -> bool {
 /// their content keys in `same`. It applies to a held copy whose `rev` is
 /// `base` and makes it `rev`; any other copy asks for the message with
 /// `get_message`.
-#[cfg_attr(not(test), allow(dead_code))]
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProgressDelta {
@@ -369,7 +369,6 @@ pub struct ProgressDelta {
 
 /// A client's request for a message's current copy, when a `progress` event
 /// does not apply to the copy it holds.
-#[allow(dead_code)]
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetMessage {
@@ -381,7 +380,6 @@ pub struct GetMessage {
 
 /// The reply to `get_message`, to that connection alone and without `seq`:
 /// the message as it is now, absent when the server no longer holds it.
-#[cfg_attr(not(test), allow(dead_code))]
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MessageCopy {

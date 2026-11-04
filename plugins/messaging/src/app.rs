@@ -453,7 +453,14 @@ fn sweep_avatars(directory: &Path, persisted: &Persisted) {
 /// An event a later one replaces is left out: a message, topic, group, queue,
 /// read marker, or task list keeps its first event's place, `type`, and `seq`
 /// with its last content, so a new message stays new.
-pub(crate) fn batch(events: &[Arc<String>], seq: u64) -> Value {
+/// A `progress` event comes as the full copy in `copies` (see
+/// [`State::copies`]), or not at all when the hub no longer holds it; one
+/// `copies` leaves out stays a delta.
+pub(crate) fn batch(
+    events: &[Arc<String>],
+    seq: u64,
+    copies: &HashMap<String, Option<Value>>,
+) -> Value {
     let mut batch: Vec<Value> = Vec::with_capacity(events.len());
     let mut places = HashMap::new();
     for text in events {
@@ -464,6 +471,17 @@ pub(crate) fn batch(events: &[Arc<String>], seq: u64) -> Value {
             batch.push(event);
             continue;
         };
+        if event["type"] == "progress" {
+            match copies.get(&subject) {
+                Some(Some(copy)) => {
+                    let seq = event["seq"].take();
+                    event = copy.clone();
+                    event["seq"] = seq;
+                }
+                Some(None) => continue,
+                None => {}
+            }
+        }
         match places.get(&subject) {
             Some(&place) => {
                 let first: &mut Value = &mut batch[place];
@@ -480,10 +498,66 @@ pub(crate) fn batch(events: &[Arc<String>], seq: u64) -> Value {
     json!({"type": "events", "seq": seq, "events": batch})
 }
 
+/// The `progress` event taking a running turn from `before`, the copy
+/// clients hold, to `after`: when only its responses from some index on, its
+/// thinking, plan, footer, links, and references changed, and a response
+/// before that index is kept.
+fn progress_delta(before: &wire::Message, after: &wire::Message) -> Option<wire::ProgressDelta> {
+    if before.format != TextFormat::Progress
+        || after.format != TextFormat::Progress
+        || after.same.len() != after.responses.len()
+    {
+        return None;
+    }
+    let rest = |message: &wire::Message| {
+        let mut message = message.clone();
+        message.responses.clear();
+        message.same.clear();
+        message.thinking.clear();
+        message.plan = None;
+        message.footer = None;
+        message.links.clear();
+        message.refs.clear();
+        message.edited = None;
+        message.rev = 0;
+        message
+    };
+    if rest(before) != rest(after) {
+        return None;
+    }
+    let from = before
+        .responses
+        .iter()
+        .zip(&after.responses)
+        .take_while(|(old, new)| old == new)
+        .count();
+    if from == 0 && !before.responses.is_empty() {
+        return None;
+    }
+    let plan_unchanged = before.plan == after.plan && before.footer == after.footer;
+    Some(wire::ProgressDelta {
+        topic: after.topic.clone(),
+        id: after.id.clone(),
+        base: before.rev,
+        rev: after.rev,
+        from: u32::try_from(from).ok()?,
+        responses: after.responses[from..].to_vec(),
+        same: after.same[from..].to_vec(),
+        thinking: after.thinking.clone(),
+        plan_unchanged,
+        plan: (!plan_unchanged).then(|| after.plan.clone()).flatten(),
+        footer: (!plan_unchanged).then(|| after.footer.clone()).flatten(),
+        links: after.links.clone(),
+        refs: after.refs.clone(),
+        edited: after.edited.unwrap_or_default(),
+    })
+}
+
 /// What an event carries whole, so a later event about it replaces it.
 fn subject(event: &Value) -> Option<String> {
     let (family, id) = match event["type"].as_str()? {
         "message" | "edit" => ("message", &event["message"]["id"]),
+        "progress" => ("message", &event["id"]),
         "topic" => ("topic", &event["topic"]["id"]),
         "group" => ("group", &event["group"]["id"]),
         "queue" => ("queue", &event["topic"]),
@@ -1312,16 +1386,99 @@ impl State {
 
     /// Announces a stored message's new content.
     fn emit_edit(&mut self, topic: &Option<String>, id: &str) {
+        self.emit_change(topic, id, None);
+    }
+
+    /// Announces a stored message's new content at a new revision: as a
+    /// `progress` event when `before`, the copy clients hold, differs from it
+    /// only at the end of a running turn's responses, else as a full `edit`.
+    fn emit_change(&mut self, topic: &Option<String>, id: &str, before: Option<wire::Message>) {
+        // Revisions follow the clock, so they keep growing across restarts.
+        let rev = self.next_id();
         let Some(message) = self.message_mut(topic, id) else {
             return;
         };
         message.derive();
+        message.rev = rev;
         let mut message = message.clone();
         self.link_refs(&mut message);
         if let Some(stored) = self.message_mut(topic, id) {
             stored.refs = message.refs.clone();
         }
-        self.emit(json!({"type": "edit", "message": message}));
+        match before.and_then(|before| progress_delta(&before, &message)) {
+            Some(delta) => self.emit(wire::frame("progress", &delta)),
+            None => self.emit(json!({"type": "edit", "message": message})),
+        }
+    }
+
+    /// The current copy of messages a `progress` event in `events` changed,
+    /// as the full `edit` an `events` batch carries instead: a batch keeps one
+    /// event per message, and deltas cannot be merged. `missed`, for the
+    /// events a device missed, takes every such message; otherwise only those
+    /// with more than one event here, as one delta alone still applies to the
+    /// copy the device holds. `None` for one the hub no longer holds. Taken
+    /// under the lock `events` was read under, so each copy is the message as
+    /// of the batch's `seq`.
+    pub(crate) fn copies(
+        &self,
+        events: &[Arc<String>],
+        missed: bool,
+    ) -> HashMap<String, Option<Value>> {
+        let mut copies = HashMap::new();
+        if events.len() < 2
+            || !events
+                .iter()
+                .any(|text| text.contains("\"type\":\"progress\""))
+        {
+            return copies;
+        }
+        let parsed: Vec<Value> = events
+            .iter()
+            .filter_map(|text| serde_json::from_str(text).ok())
+            .collect();
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for event in &parsed {
+            if let Some(subject) = subject(event) {
+                *counts.entry(subject).or_default() += 1;
+            }
+        }
+        for event in &parsed {
+            if event["type"] != "progress" {
+                continue;
+            }
+            let (Some(subject), Some(id)) = (subject(event), event["id"].as_str()) else {
+                continue;
+            };
+            if !missed && counts.get(&subject).is_some_and(|count| *count < 2) {
+                continue;
+            }
+            let topic = event["topic"].as_str().map(str::to_owned);
+            copies.entry(subject).or_insert_with(|| {
+                self.message(&topic, id).map(|message| {
+                    let mut message = message.clone();
+                    self.link_refs(&mut message);
+                    json!({"type": "edit", "message": message})
+                })
+            });
+        }
+        copies
+    }
+
+    /// The reply to `get_message`: the message as it is now.
+    pub(crate) fn message_copy(&self, topic: Option<String>, id: &str) -> Value {
+        let message = self.message(&topic, id).map(|message| {
+            let mut message = message.clone();
+            self.link_refs(&mut message);
+            message
+        });
+        wire::frame(
+            "message_copy",
+            &wire::MessageCopy {
+                topic,
+                id: id.to_owned(),
+                message,
+            },
+        )
     }
 
     pub(crate) fn add_blob(&mut self, id: String, blob: Blob) -> Result<()> {
@@ -2602,9 +2759,10 @@ impl Transport for App {
             current.from == Sender::Agent,
             "Only agent messages can be edited"
         );
+        let before = current.clone();
         body.apply(current);
         current.edited = Some(crate::app_devices::now_ms());
-        state.emit_edit(&topic, message_id);
+        state.emit_change(&topic, message_id, Some(before));
         drop(state);
         self.hub.changed.notify_all();
         Ok(())

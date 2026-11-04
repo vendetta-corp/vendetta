@@ -151,19 +151,23 @@ The server prepares what clients show:
   message's 8,000 UTF-16 units continues in a new `progress` message below; the
   full one keeps every response it showed and gives its plan to the new one.
   Final replies are `markdown`; nothing else is.
-- `rev` is a message's revision: 0 (absent) when sent, one more with each change.
-  A change that keeps a running turn's responses up to some index comes as a
-  `progress` event instead of an `edit`: on a held copy whose `rev` is `base`,
-  keep `responses` and `same` up to `from`, append the event's (one key per
-  response), take its `thinking` (all indices), its `links` and `refs` (all, absent
-  meaning none), and its `plan` and `footer` (absent meaning none) unless
-  `plan_unchanged`, then set `rev` and `edited`. A client that does not hold the
-  message at `base` changes nothing, sends `get_message {topic?, id}`, and holds
-  later `progress` events for that message until `message_copy {topic?, id,
-  message?}` answers: the message as it is now, with no `seq`, or no `message`
-  when the server no longer has it. It replaces the copy and the held events whose
-  `base` follows on apply in order; the rest are dropped. Missed events never come
-  as `progress`: a reconnect's batch carries each such message as a full `edit`.
+- `rev` is a message's revision: 0 (absent) when sent, greater with each change,
+  and greater across server restarts. A change that keeps a running turn's
+  responses up to some index comes as a `progress` event instead of an `edit`: on
+  a held copy whose `rev` is `base`, keep `responses` and `same` up to `from`,
+  append the event's (one key per response), take its `thinking` (all indices),
+  its `links` and `refs` (all, absent meaning none), and its `plan` and `footer`
+  (absent meaning none) unless `plan_unchanged`, then set `rev` and `edited`. An
+  event whose `rev` the held copy already has (not above it) changes nothing. A
+  client holding the message at another revision, or not at all, changes nothing,
+  sends `get_message {topic?, id}`, and holds later `progress` events for that
+  message until `message_copy {topic?, id, message?}` answers: the message as it is
+  now, with no `seq`, or no `message` when the server no longer has it. A copy not
+  older than the held one replaces it; then the held events whose `base` follows
+  apply in order, and the rest are dropped. The batch after a `welcome` never
+  carries `progress` events: each message one changed comes whole as an `edit`.
+  A later batch carries a message's `progress` event only when it is that
+  message's one event there.
 - A question menu carries `question`: `step`/`steps` (absent on the review
   page), `review`, `prompt`, `multi`, `freeform`, `options`
   `[{number,label,detail?,recommended,selected,data}]`, `actions` (custom, note,

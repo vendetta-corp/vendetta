@@ -349,8 +349,9 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// Who sent an owner-side message the owner did not; absent when the
 	/// owner sent it, or it is unknown.
 	public let origin: WireOrigin?
-	/// The message's revision: 0 when sent, one more with each change. A
-	/// `progress` event applies to the revision it names as its `base`.
+	/// The message's revision: 0 when sent, greater with each change, and
+	/// greater across restarts. A `progress` event applies to the revision
+	/// it names as its `base`.
 	public let rev: UInt64?
 
 	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?) {

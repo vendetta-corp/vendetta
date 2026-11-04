@@ -430,11 +430,17 @@ fn send_text(socket: &mut WebSocket<TcpStream>, text: String) -> Result<()> {
 }
 
 /// One event goes as it is; several go as one `events` frame up to `seq`.
-fn send_events(socket: &mut WebSocket<TcpStream>, events: &[Arc<String>], seq: u64) -> Result<()> {
+/// `copies` are [`crate::app::State::copies`] of `events`, taken with them.
+fn send_events(
+    socket: &mut WebSocket<TcpStream>,
+    events: &[Arc<String>],
+    seq: u64,
+    copies: &std::collections::HashMap<String, Option<Value>>,
+) -> Result<()> {
     match events {
         [] => Ok(()),
         [event] => send_text(socket, event.as_str().to_owned()),
-        _ => send_text(socket, crate::app::batch(events, seq).to_string()),
+        _ => send_text(socket, crate::app::batch(events, seq, copies).to_string()),
     }
 }
 
@@ -612,7 +618,7 @@ fn session(
     } = handshake;
     let cursor = *cursor;
     socket.get_ref().set_read_timeout(Some(SLICE))?;
-    let (first, missed, mut cursor) = {
+    let (first, missed, copies, mut cursor) = {
         let state = shared.hub.lock();
         match state.events_after(epoch, cursor) {
             Some(events) => {
@@ -622,16 +628,22 @@ fn session(
                     device: device.to_owned(),
                     features: shared.features(),
                 };
-                (wire::frame("welcome", &welcome), events, state.seq)
+                let copies = state.copies(&events, true);
+                (wire::frame("welcome", &welcome), events, copies, state.seq)
             }
             None => {
                 let snapshot = state.snapshot(device, shared.features(), known);
-                (wire::frame("snapshot", &snapshot), Vec::new(), state.seq)
+                (
+                    wire::frame("snapshot", &snapshot),
+                    Vec::new(),
+                    std::collections::HashMap::new(),
+                    state.seq,
+                )
             }
         }
     };
     send(socket, &first)?;
-    send_events(socket, &missed, cursor)?;
+    send_events(socket, &missed, cursor, &copies)?;
     let mut epoch = shared.hub.lock().epoch.clone();
     let mut last_frame = Instant::now();
     let mut last_ping = Instant::now();
@@ -686,7 +698,7 @@ fn session(
                 return Ok(());
             }
         }
-        let (events, direct, resync) = {
+        let (events, copies, direct, resync) = {
             let mut state = shared.hub.lock();
             if state.epoch != epoch {
                 epoch = state.epoch.clone();
@@ -706,19 +718,25 @@ fn session(
             match state.events_after(&epoch, cursor) {
                 Some(events) => {
                     cursor = state.seq;
-                    (events, direct, None)
+                    let copies = state.copies(&events, false);
+                    (events, copies, direct, None)
                 }
                 None => {
                     cursor = state.seq;
                     let snapshot = state.snapshot(device, shared.features(), known);
-                    (Vec::new(), direct, Some(wire::frame("snapshot", &snapshot)))
+                    (
+                        Vec::new(),
+                        std::collections::HashMap::new(),
+                        direct,
+                        Some(wire::frame("snapshot", &snapshot)),
+                    )
                 }
             }
         };
         if let Some(snapshot) = resync {
             send(socket, &snapshot)?;
         }
-        send_events(socket, &events, cursor)?;
+        send_events(socket, &events, cursor, &copies)?;
         for payload in direct {
             send(socket, &payload)?;
         }
@@ -740,6 +758,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
     let result = (|| -> Result<Option<Value>> {
         match kind {
             "ping" => Ok(Some(json!({"type":"pong"}))),
+            // A client's copy a `progress` event did not apply to.
+            "get_message" => {
+                let request: wire::GetMessage =
+                    serde_json::from_value(value.clone()).context("Invalid message request")?;
+                ensure!(
+                    !request.id.is_empty() && request.id.len() <= 64,
+                    "Missing message ID"
+                );
+                Ok(Some(
+                    shared.hub.lock().message_copy(request.topic, &request.id),
+                ))
+            }
             "send" => {
                 let client_id = value["client_id"]
                     .as_str()
