@@ -105,7 +105,7 @@ where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
-`timer`, `anchor`, and `refs`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`timer`, `anchor`, `refs`, and `origin`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -124,6 +124,16 @@ what a reference link names that reply by (see [References](#references)).
 `refs` `[{link,topic?,anchor?}]` lists the `muxscope://conversation/…` links
 in the text, in order and without repeats: `link` as written, `topic` the app
 chat of that conversation when there is one, and `anchor` the reply it names.
+`origin` `{kind,name?,topic?}`, on an owner-side message (`from: "owner"`) the
+owner did not send, live and history copies alike, says who sent it in their
+place: `kind` `agent` (another agent's `muxscope agent send`), `worker`
+(Muxscope itself: a manager's brief and its team's updates), `schedule`, or
+`dictation`; `name` what to call the sender ("Team update", the sending
+agent's title, the schedule's ID); `topic` the sending agent's chat when it
+has one. Such a message is `markdown` with `links` and `refs` as an agent
+reply has. Clients show it as a compact card labeled with its sender, not the
+owner's bubble: it has no delivery marks, receipt, or Resend, and is not among
+the owner's own messages. Without `origin`, the owner sent it, or no one knows.
 Clients derive what agent text reads aloud when they read it, as
 `fixtures/speakable.json` shows.
 
