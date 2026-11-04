@@ -12,6 +12,8 @@ use typeshare::typeshare;
 pub(crate) type Millis = i64;
 /// An event sequence number.
 pub(crate) type Seq = u64;
+/// A message revision: from the hub's clock-based IDs, so below 2^53.
+pub(crate) type Rev = u64;
 
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,10 +321,10 @@ pub struct Message {
     /// The message's revision: 0 when sent, one more with each change. A
     /// `progress` event applies to the revision it names as its `base`.
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub rev: u64,
+    pub rev: Rev,
 }
 
-fn is_zero(value: &u64) -> bool {
+fn is_zero(value: &Rev) -> bool {
     *value == 0
 }
 
@@ -339,8 +341,8 @@ pub struct ProgressDelta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     pub id: String,
-    pub base: u64,
-    pub rev: u64,
+    pub base: Rev,
+    pub rev: Rev,
     /// The index of the first response replaced; the count when only appending.
     pub from: u32,
     pub responses: Vec<String>,
@@ -1262,13 +1264,13 @@ mod tests {
         let mut swift = Swift {
             prefix: "Wire".into(),
             no_version_header: true,
-            type_mappings: mappings(&[("Millis", "Int64"), ("Seq", "UInt64")]),
+            type_mappings: mappings(&[("Millis", "Int64"), ("Seq", "UInt64"), ("Rev", "UInt64")]),
             default_decorators: vec!["Equatable".into(), "Sendable".into()],
             ..Default::default()
         };
         let mut typescript = TypeScript {
             no_version_header: true,
-            type_mappings: mappings(&[("Millis", "number"), ("Seq", "number")]),
+            type_mappings: mappings(&[("Millis", "number"), ("Seq", "number"), ("Rev", "number")]),
             ..Default::default()
         };
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
