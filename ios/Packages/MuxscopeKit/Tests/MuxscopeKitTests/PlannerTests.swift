@@ -326,10 +326,10 @@ final class PlannerTests: XCTestCase {
     func testHistoryAndProjectsKeepTheServersOrder() {
         let entries = HistoryEntry.list([
             "entries": [
-                ["id": "h3", "title": "Codex", "provider": "codex", "project": "mux", "state": "running", "updated_ms": 1000, "conversation_key": ""],
+                ["id": "h3", "title": "Codex", "provider": "codex", "project": "mux", "state": "running", "updated_ms": 1000, "conversation_key": "", "kept": false],
                 [
                     "id": "h1", "title": "Personal coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 3000,
-                    "topic": "t9", "conversation_key": "muxscope:conversation:v1/6:claude/3:abc",
+                    "topic": "t9", "conversation_key": "muxscope:conversation:v1/6:claude/3:abc", "kept": false,
                 ],
             ]
         ])
@@ -346,7 +346,7 @@ final class PlannerTests: XCTestCase {
 
     func testADeletionPlanNamesEachTopicAndKeepsThePlanAsSent() {
         let entry = HistoryEntry.list([
-            "entries": [["id": "h1", "title": "Coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 1, "conversation_key": "k"]]
+            "entries": [["id": "h1", "title": "Coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 1, "conversation_key": "k", "kept": false]]
         ])[0]
         let plan = HistoryDeletion(
             ["plan": #"{"entries":[1]}"#, "title": "Personal coach",

@@ -264,6 +264,13 @@ export interface Topic {
 	pins?: Pin[];
 	/** The agent is muted: its chat notifies no one, but for its alerts. */
 	muted: boolean;
+	/** The owner keeps the conversation: auto-delete never removes it. */
+	kept: boolean;
+	/**
+	 * When auto-delete will remove this stopped conversation; absent while
+	 * it is live, kept, otherwise exempt, or auto-delete is off.
+	 */
+	deletes_ms?: number;
 }
 
 export interface QueueItem {
@@ -324,6 +331,10 @@ export interface HistoryEntry {
 	topic?: string;
 	/** Muxscope's identity for the conversation, which notification links hash. */
 	conversation_key: string;
+	/** The owner keeps the conversation: auto-delete never removes it. */
+	kept: boolean;
+	/** When auto-delete will remove this stopped conversation. */
+	deletes_ms?: number;
 }
 
 /** A project a new agent can start in. */

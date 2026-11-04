@@ -400,6 +400,12 @@ pub struct Topic {
     pub pins: Vec<Pin>,
     /// The agent is muted: its chat notifies no one, but for its alerts.
     pub muted: bool,
+    /// The owner keeps the conversation: auto-delete never removes it.
+    pub kept: bool,
+    /// When auto-delete will remove this stopped conversation; absent while
+    /// it is live, kept, otherwise exempt, or auto-delete is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_ms: Option<Millis>,
 }
 
 /// A page pinned to a chat, as its file now is.
@@ -514,6 +520,11 @@ pub struct HistoryEntry {
     pub topic: Option<String>,
     /// Muxscope's identity for the conversation, which notification links hash.
     pub conversation_key: String,
+    /// The owner keeps the conversation: auto-delete never removes it.
+    pub kept: bool,
+    /// When auto-delete will remove this stopped conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_ms: Option<Millis>,
 }
 
 /// A project a new agent can start in.

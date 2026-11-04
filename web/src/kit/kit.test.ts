@@ -16,7 +16,7 @@ function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">)
   return { ts: 0, kind: "text", text: "", format: "plain", ...fields };
 }
 
-const topic = (id: string, title: string, state: Wire.TopicState, group?: string, master = false): Wire.Topic => ({ id, title, state, group, master, manager: false, read: "0", created_ms: 0, muted: false });
+const topic = (id: string, title: string, state: Wire.TopicState, group?: string, master = false): Wire.Topic => ({ id, title, state, group, master, manager: false, read: "0", created_ms: 0, muted: false, kept: false });
 
 const snapshot: Wire.Snapshot & { type: string } = {
   type: "snapshot",

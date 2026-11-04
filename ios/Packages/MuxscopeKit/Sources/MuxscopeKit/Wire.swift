@@ -446,8 +446,13 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let pins: [WirePin]?
 	/// The agent is muted: its chat notifies no one, but for its alerts.
 	public let muted: Bool
+	/// The owner keeps the conversation: auto-delete never removes it.
+	public let kept: Bool
+	/// When auto-delete will remove this stopped conversation; absent while
+	/// it is live, kept, otherwise exempt, or auto-delete is off.
+	public let deletes_ms: Int64?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, deletes_ms: Int64?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -461,6 +466,8 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.tools = tools
 		self.pins = pins
 		self.muted = muted
+		self.kept = kept
+		self.deletes_ms = deletes_ms
 	}
 }
 
@@ -559,8 +566,12 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	public let topic: String?
 	/// Muxscope's identity for the conversation, which notification links hash.
 	public let conversation_key: String
+	/// The owner keeps the conversation: auto-delete never removes it.
+	public let kept: Bool
+	/// When auto-delete will remove this stopped conversation.
+	public let deletes_ms: Int64?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -569,6 +580,8 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 		self.updated_ms = updated_ms
 		self.topic = topic
 		self.conversation_key = conversation_key
+		self.kept = kept
+		self.deletes_ms = deletes_ms
 	}
 }
 
