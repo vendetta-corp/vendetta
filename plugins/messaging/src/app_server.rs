@@ -29,7 +29,9 @@ pub(crate) const PATH: &str = "/v1";
 const MAX_CONNECTIONS: usize = 8;
 const MAX_MESSAGE_BYTES: usize = 48 * 1024 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(10);
-const SLICE: Duration = Duration::from_millis(40);
+/// How long a connection waits on its socket before it sends what the hub
+/// queued for it: replies and events wait for this at most.
+const SLICE: Duration = Duration::from_millis(10);
 const PING: Duration = Duration::from_secs(20);
 const IDLE: Duration = Duration::from_secs(70);
 #[cfg(not(test))]
