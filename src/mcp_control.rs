@@ -1675,9 +1675,10 @@ impl Control {
         self.resolve_scan(id).map(|(pane, agent, _)| (pane, agent))
     }
 
-    /// [`Self::resolve`] for a read that resolves the agent again, freshly,
-    /// once it has read: the scan before it only picks the exact process to
-    /// read, so one this connection took in the last [`RECENT_SCAN`] serves.
+    /// [`Self::resolve`] for a read that checks the agent again with
+    /// [`Self::still`] once it has read: the scan before it only picks the
+    /// exact process to read, so one this connection took in the last
+    /// [`RECENT_SCAN`] serves.
     fn resolve_recent(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
         let expected = self
             .agents
@@ -1691,6 +1692,28 @@ impl Control {
             return Ok((pane, agent));
         }
         self.resolve(id)
+    }
+
+    /// That the processes a read reached are still the agent's: its own and
+    /// its pane's, by pid and start time, running the same executable. What
+    /// a read returns is the owner's to see, never permission to write, so
+    /// this stands in for a fresh scan after it; writes resolve freshly.
+    fn still(&self, id: &str) -> Result<()> {
+        let identity = self
+            .agents
+            .get(id)
+            .context("Unknown agent handle; call list_agents first")?;
+        ensure!(
+            !identity.start.is_empty()
+                && codex::process_start(identity.pid) == identity.start
+                && (identity.pane.is_empty()
+                    || (!identity.pane_start.is_empty()
+                        && codex::process_start(identity.pane_pid) == identity.pane_start))
+                && muxscope_protocol::process::executable(identity.pid).unwrap_or_default()
+                    == identity.executable,
+            "Agent closed or restarted; refresh list_agents"
+        );
+        Ok(())
     }
 
     /// The live agent of `expected` in a scan, if it shows it.
@@ -2952,7 +2975,7 @@ impl Control {
                 let (pane, _) = self.resolve_recent(&args.id)?;
                 let pane = pane.context(InputBlockReason::NoTerminal)?;
                 let screen = self.host.screen(&pane)?;
-                self.resolve(&args.id)?;
+                self.still(&args.id)?;
                 let mut value = crate::screen::runs(&screen);
                 value["id"] = json!(args.id);
                 Ok(value)
@@ -3199,7 +3222,7 @@ impl Control {
                 let text = match pane {
                     Some(pane) => {
                         let text = self.host.capture(&pane, lines)?;
-                        self.resolve(&args.id)?;
+                        self.still(&args.id)?;
                         text
                     }
                     None if args.check_input => String::new(),
@@ -3330,7 +3353,7 @@ impl Control {
                     .context("Agent identity unavailable")?
                     .start;
                 let (supported, todos) = crate::interactive::read_todos(&agent, start)?;
-                self.resolve(&args.id)?;
+                self.still(&args.id)?;
                 Ok(json!({"id":args.id,"supported":supported,"todos":todos}))
             }
             "read_agent_question" => {
@@ -3342,7 +3365,7 @@ impl Control {
                     .context("Agent identity unavailable")?
                     .start;
                 let inspection = crate::interactive::inspect(&agent, start)?;
-                let (_, agent) = self.resolve(&args.id)?;
+                self.still(&args.id)?;
                 Ok(json!({
                     "id":args.id,
                     "question_pending":agent.question_pending,
