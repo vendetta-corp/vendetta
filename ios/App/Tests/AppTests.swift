@@ -255,6 +255,31 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.shown(docsEntry).kept)
     }
 
+    /// Prompts the owner did not send arrive with their sender, are never the
+    /// owner's to track, and start their own run.
+    func testPromptsSomeoneElseSentCarryTheirSender() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let update = try XCTUnwrap(model.state.messages["t-lead"]?.first { $0.origin != nil })
+        XCTAssertEqual(update.origin?.title, "Team update")
+        XCTAssertEqual(update.format, .markdown)
+        XCTAssertNil(update.delivery)
+        XCTAssertNil(update.receipt)
+        XCTAssertFalse(update.isOwn)
+        let brief = try XCTUnwrap(model.state.messages["t-running"]?.first { $0.origin != nil })
+        XCTAssertTrue(brief.origin!.label == ("From", "Release lead"))
+        XCTAssertEqual(brief.origin?.topic, "t-lead")
+        XCTAssertEqual(model.state.messages["t-coach"]?.first { $0.origin != nil }?.origin?.title, "Schedule morning-training")
+        XCTAssertEqual(model.state.messages[ChatState.rootKey]?.first { $0.origin != nil }?.origin?.title, "Dictation")
+        // The owner's own prompt right after is its own run.
+        model.send(text: "Hold off until the tests are green", topic: "t-lead")
+        let mine = try XCTUnwrap(model.state.messages["t-lead"]?.last { $0.isOwn })
+        XCTAssertFalse(ChatView.sameRun(update, mine))
+        // Resend shows only for the owner's dropped prompts; this one never has a receipt.
+        XCTAssertNil(model.state.messages["t-lead"]?.first { $0.id == update.id }?.receipt)
+    }
+
     func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {
         let model = model()
         model.send(text: "while offline", topic: "t-running")
@@ -293,7 +318,7 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline }
-        let lead = try XCTUnwrap(model.state.messages["t-lead"]?.first { $0.refs != nil })
+        let lead = try XCTUnwrap(model.state.messages["t-lead"]?.first { $0.refs != nil && $0.from == .agent })
         let refs = try XCTUnwrap(lead.refs)
         XCTAssertEqual(refs.count, 3)
         // A reply in a chat the message names: opened over the chat it was tapped in.
