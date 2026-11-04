@@ -205,6 +205,8 @@ pub(crate) enum Reason {
     NotIncluded,
     /// A `skip_projects` pattern matches its project.
     Skipped(String),
+    /// A deletion was requested before and did not finish; never retried.
+    Requested,
     /// Something auto-delete must read cannot be.
     Unreadable(String),
 }
@@ -219,6 +221,7 @@ impl Reason {
             Self::Schedule(_) => "schedule",
             Self::NotIncluded => "not_included",
             Self::Skipped(_) => "skipped",
+            Self::Requested => "requested",
             Self::Unreadable(_) => "unreadable",
         }
     }
@@ -232,6 +235,9 @@ impl Reason {
             Self::Schedule(id) => format!("Schedule {id} reuses or targets it"),
             Self::NotIncluded => "Its project matches none of auto_delete.projects".into(),
             Self::Skipped(pattern) => format!("Its project matches skip_projects {pattern:?}"),
+            Self::Requested => {
+                "A deletion was requested before and did not finish; it is not retried".into()
+            }
             Self::Unreadable(why) => format!("Auto-delete cannot check it: {why}"),
         }
     }
@@ -272,6 +278,8 @@ pub(crate) struct Judge {
     teams: Result<Arc<crate::teams::Teams>, String>,
     /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
+    /// The conversations with a deletion request in the lifecycle journal.
+    requested: Result<HashSet<String>, String>,
     master: Option<String>,
     /// The conversations running now.
     live: HashSet<String>,
@@ -305,6 +313,14 @@ impl Judge {
             kept: crate::kept::checked().map_err(|error| format!("Kept conversations: {error}")),
             teams: crate::teams::checked().map_err(|error| format!("Teams: {error}")),
             schedules,
+            requested: crate::lifecycle::list(&crate::lifecycle::directory())
+                .map(|requests| {
+                    requests
+                        .into_iter()
+                        .map(|request| request.conversation_key)
+                        .collect()
+                })
+                .map_err(|error| format!("Deletion requests: {error:#}")),
             master: master.map(str::to_owned),
             live,
         }
@@ -324,11 +340,18 @@ impl Judge {
             .schedules
             .as_ref()
             .map_err(|why| Reason::Unreadable(why.clone()))?;
+        let requested = self
+            .requested
+            .as_ref()
+            .map_err(|why| Reason::Unreadable(why.clone()))?;
         if candidate.conversation.is_empty() {
             return Err(Reason::Unreadable("It has no conversation key".into()));
         }
         if self.live.contains(candidate.conversation) {
             return Err(Reason::Live);
+        }
+        if requested.contains(candidate.conversation) {
+            return Err(Reason::Requested);
         }
         if crate::kept::is_kept(kept, candidate.conversation, candidate.process) {
             return Err(Reason::Kept);
@@ -665,6 +688,7 @@ mod tests {
             ]))),
             teams: Ok(Arc::new(teams)),
             schedules: Ok(vec![("daily".into(), "omp".into(), "remembered".into())]),
+            requested: Ok(HashSet::from(["blocked".to_owned()])),
             master: Some("master".into()),
             live: HashSet::from(["running".to_owned()]),
         }
@@ -712,6 +736,10 @@ mod tests {
         by_process.process = "kept-process";
         assert_eq!(at(by_process), Err(Reason::Kept));
         assert_eq!(at(candidate("running", "work", "s1")), Err(Reason::Live));
+        assert_eq!(
+            at(candidate("blocked", "work", "s1")),
+            Err(Reason::Requested)
+        );
         assert_eq!(at(candidate("plain", "master", "s1")), Err(Reason::Master));
         assert_eq!(at(candidate("manager", "work", "s1")), Err(Reason::Manager));
         assert_eq!(
@@ -746,6 +774,12 @@ mod tests {
         ));
         let mut unreadable = judge(Settings::default().policy().unwrap());
         unreadable.schedules = Err("Schedules: damaged".into());
+        assert!(matches!(
+            unreadable.verdict(&candidate("plain", "work", "s1")),
+            Err(Reason::Unreadable(_))
+        ));
+        let mut unreadable = judge(Settings::default().policy().unwrap());
+        unreadable.requested = Err("Deletion requests: damaged".into());
         assert!(matches!(
             unreadable.verdict(&candidate("plain", "work", "s1")),
             Err(Reason::Unreadable(_))
