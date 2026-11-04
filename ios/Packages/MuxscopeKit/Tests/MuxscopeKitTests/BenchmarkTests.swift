@@ -1,0 +1,259 @@
+import Foundation
+import XCTest
+
+@testable import MuxscopeKit
+
+/// Wire-level fixtures at the sizes the owner's server reaches: about 150
+/// chats in 20 projects, a snapshot with tens of messages each, and running
+/// turns whose progress grows toward 8,000 characters.
+enum Bench {
+    static let words = [
+        "deploy", "cache", "tests", "release", "notes", "checkout", "anchor", "build", "pipeline", "schema",
+        "migration", "the", "and", "with", "fixes", "panel", "server", "client", "socket", "worker", "queue",
+        "review", "branch", "merge", "commit", "Swift", "Rust", "React", "layout", "—", "→", "it’s", "`code`", "**bold**",
+    ]
+
+    struct Words {
+        var seed: UInt64 = 7
+        mutating func next() -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33)
+        }
+        mutating func sentence(_ count: Int) -> String {
+            (0..<count).map { _ in Bench.words[next() % Bench.words.count] }.joined(separator: " ")
+        }
+    }
+
+    static func topic(_ index: Int, state: String = "idle", tools: Int = 0) -> JSON {
+        var topic: [String: JSON] = [
+            "id": .string("t\(index)"), "title": .string("Agent \(index) on the checkout"), "state": .string(state),
+            "group": .string("g\(index % 20)"), "master": .bool(index == 0), "manager": false, "read": "0",
+            "created_ms": .number(1_700_000_000_000), "muted": false,
+        ]
+        if tools > 0 {
+            topic["tools"] = .array((0..<tools).map { ["name": "Bash", "detail": .string("cargo test -p crate\($0)")] })
+        }
+        return .object(topic)
+    }
+
+    /// One wire message; agent messages alternate Markdown finals and progress turns.
+    static func message(_ id: Int, topic: String, _ words: inout Words, history: Bool = false) -> JSON {
+        let ts = Double(1_700_000_000_000 + id * 1000)
+        var message: [String: JSON] = [
+            "id": .string(String(id)), "topic": .string(topic), "ts": .number(ts), "kind": "text",
+        ]
+        switch id % 3 {
+        case 0:
+            message["from"] = "owner"
+            message["format"] = "plain"
+            message["text"] = .string(words.sentence(14))
+            message["client_id"] = .string("c\(id)")
+        case 1:
+            message["from"] = "agent"
+            message["format"] = "markdown"
+            message["text"] = .string("## Done\n\n**\(words.sentence(4))** \(words.sentence(120))\n\n- \(words.sentence(8))\n- \(words.sentence(8))")
+            message["anchor"] = .string("a\(id)")
+        default:
+            message["from"] = "agent"
+            message["format"] = "progress"
+            message["text"] = .string(words.sentence(6))
+            message["responses"] = .array((0..<3).map { _ in .string(words.sentence(60)) })
+            message["thinking"] = [0]
+        }
+        message["same"] = .array([.string("k\(id)")])
+        if history { message["history"] = true }
+        return .object(message)
+    }
+
+    /// A snapshot of `chats` chats with `messages` messages each, as text.
+    static func snapshot(chats: Int = 150, messages: Int = 40, epoch: String = "e1", seq: Int = 1000) -> String {
+        var words = Words()
+        var list: [JSON] = []
+        for c in 0..<chats {
+            for m in 0..<messages { list.append(message(c * 10_000 + m + 1, topic: "t\(c)", &words)) }
+        }
+        let frame: JSON = [
+            "type": "snapshot", "epoch": .string(epoch), "seq": .number(Double(seq)), "device": "d1",
+            "features": ["personal_hub": true, "narration": false, "narration_rewrite": false],
+            "groups": .array((0..<20).map { ["id": .string("g\($0)"), "name": .string("project-\($0)")] }),
+            "topics": .array((0..<chats).map { topic($0, state: $0 % 7 == 0 ? "running" : "idle", tools: $0 % 7 == 0 ? 2 : 0) }),
+            "messages": .array(list), "root_read": "0", "queues": [],
+        ]
+        return frame.serialized()
+    }
+
+    /// The state a phone holds after weeks of use: `chats` chats with `held`
+    /// messages each.
+    static func heldState(chats: Int = 150, held: Int = 200) -> ChatState {
+        var state = ChatState()
+        _ = state.apply(try! JSON.parse(snapshot(chats: chats, messages: held)))
+        return state
+    }
+
+    /// A running turn's progress after `responses` responses, as an `edit`.
+    static func progressEdit(id: Int, topic: String, responses: Int, seq: Int) -> String {
+        var words = Words(seed: UInt64(responses))
+        let parts = (0..<responses).map { _ in JSON.string(words.sentence(55)) }
+        let frame: JSON = [
+            "type": "edit", "seq": .number(Double(seq)),
+            "message": [
+                "id": .string(String(id)), "topic": .string(topic), "from": "agent", "ts": .number(1_800_000_000_000),
+                "kind": "text", "format": "progress", "text": "Working", "responses": .array(parts),
+                "thinking": [0], "same": .array((0..<responses).map { .string("p\(id)-\($0)") }),
+                "plan": [
+                    "title": "Plan", "done": 1, "total": 3,
+                    "phases": [["name": "Work", "items": [["text": "Read", "status": "done"], ["text": "Fix", "status": "in_progress"]]]],
+                ],
+            ],
+        ]
+        return frame.serialized()
+    }
+
+    static func topicEvent(_ index: Int, tools: Int, seq: Int) -> String {
+        JSON.object(["type": "topic", "seq": .number(Double(seq)), "topic": topic(index, state: "running", tools: tools)]).serialized()
+    }
+
+    /// The best of `runs` timings of `body`, in milliseconds, printed with `label`.
+    @discardableResult
+    static func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
+        body()
+        let clock = ContinuousClock()
+        var best = Duration.seconds(1000)
+        for _ in 0..<runs {
+            let start = clock.now
+            body()
+            best = min(best, clock.now - start)
+        }
+        let ms = Double(best.components.attoseconds) / 1e15 + Double(best.components.seconds) * 1000
+        print(String(format: "benchmark %@: %.3f ms", label, ms))
+        return ms
+    }
+}
+
+/// Times the kit's hot paths. Set MUXSCOPE_BENCHMARK=1 and build with
+/// `-c release -Xswiftc -enable-testing` for numbers that mean something.
+final class BenchmarkTests: XCTestCase {
+    override func setUpWithError() throws {
+        guard ProcessInfo.processInfo.environment["MUXSCOPE_BENCHMARK"] != nil else {
+            throw XCTSkip("set MUXSCOPE_BENCHMARK=1 to time the kit")
+        }
+    }
+
+    func testBenchmarkSnapshot() throws {
+        let text = Bench.snapshot()
+        print("benchmark snapshot: \(text.utf8.count / 1024) KiB, 150 chats x 40 messages")
+        var frame = JSON.null
+        Bench.time("snapshot parse (JSON.parse)") { frame = try! JSON.parse(text) }
+        Bench.time("snapshot apply, empty state", runs: 3) {
+            var state = ChatState()
+            _ = state.apply(frame)
+        }
+        let held = Bench.heldState()
+        print("benchmark held: \(held.messages.values.reduce(0) { $0 + $1.count }) messages")
+        let again = try! JSON.parse(Bench.snapshot(epoch: "e2"))
+        Bench.time("snapshot apply, reconnect over held state", runs: 3) {
+            var state = held
+            _ = state.apply(again)
+        }
+        Bench.time("knownKeys over held state") { _ = held.knownKeys() }
+        let message = frame["messages"][1]
+        Bench.time("Message(json:) x1000") {
+            for _ in 0..<1000 { _ = Message(json: message) }
+        }
+        let data = Data(message.serialized().utf8)
+        Bench.time("WireMessage from Data x1000") {
+            for _ in 0..<1000 { _ = try! JSONDecoder().decode(WireMessage.self, from: data) }
+        }
+    }
+
+    /// One running turn streams: an edit per update, a topic event per tool
+    /// call, each applied as AppModel.handle applies it: to a copy, compared
+    /// with the state before.
+    func testBenchmarkStreaming() throws {
+        var state = Bench.heldState()
+        var seq = 2000
+        let id = 7 * 10_000 + 199
+        func handle(_ text: String) {
+            guard let frame = try? JSON.parse(text) else { return }
+            let before = state
+            var next = state
+            _ = next.apply(frame)
+            if next != before { state = next }
+        }
+        for responses in [1, 10, 30] {
+            let edits = (0..<50).map { _ -> String in
+                seq += 1
+                return Bench.progressEdit(id: id, topic: "t7", responses: responses, seq: seq)
+            }
+            let size = edits[0].utf8.count
+            Bench.time("streaming edit, \(responses) responses (\(size) B): parse+apply+compare, 50 edits", runs: 3) {
+                state.seq = 0
+                for edit in edits { handle(edit) }
+            }
+            // Per edit, not per batch.
+            var parse = 0.0, apply = 0.0, compare = 0.0
+            let clock = ContinuousClock()
+            state.seq = 0
+            for edit in edits {
+                let a = clock.now
+                let frame = try! JSON.parse(edit)
+                let b = clock.now
+                var next = state
+                _ = next.apply(frame)
+                let c = clock.now
+                _ = next != state
+                let d = clock.now
+                parse += Double((b - a).components.attoseconds) / 1e15
+                apply += Double((c - b).components.attoseconds) / 1e15
+                compare += Double((d - c).components.attoseconds) / 1e15
+                state = next
+            }
+            print(String(format: "benchmark   split per edit: parse %.3f, apply %.3f, compare %.3f ms", parse / 50, apply / 50, compare / 50))
+        }
+        let topics = (0..<50).map { i -> String in
+            seq += 1
+            return Bench.topicEvent(7, tools: 1 + i % 3, seq: seq)
+        }
+        Bench.time("topic event (tools), 50 events", runs: 3) {
+            state.seq = 0
+            for event in topics { handle(event) }
+        }
+    }
+
+    func testBenchmarkLists() throws {
+        var state = Bench.heldState()
+        Bench.time("totalUnread, nothing read") { _ = state.totalUnread }
+        // As on a phone in use: all but every tenth chat read to its end.
+        for (id, list) in state.messages where (Int(id.dropFirst()) ?? 0) % 10 != 0 {
+            state.markRead(id, upto: list.last?.numericId ?? 0)
+        }
+        Bench.time("tree()") { _ = state.tree() }
+        Bench.time("tree() x3 (one home redraw)") {
+            _ = state.tree()
+            _ = state.tree()
+            _ = state.tree()
+        }
+        Bench.time("totalUnread") { _ = state.totalUnread }
+        Bench.time("unread+latest for 150 rows") {
+            for topic in state.topics.values {
+                _ = state.unread(topic.id)
+                _ = state.latest(topic.id)?.preview
+            }
+        }
+        let tree = state.tree()
+        Bench.time("Tree == Tree (animation value)") { _ = tree == state.tree() }
+        Bench.time("state == copy with one edit") {
+            var other = state
+            other.topics["t3"]?.title = "x"
+            _ = other == state
+        }
+    }
+
+    func testBenchmarkMarkdown() throws {
+        var words = Bench.Words()
+        let reply = (0..<8).map { _ in "## \(words.sentence(3))\n\n\(words.sentence(80))\n\n- \(words.sentence(9))\n- \(words.sentence(9))\n\n```swift\nlet x = 1\n```" }
+            .joined(separator: "\n\n")
+        print("benchmark reply: \(reply.utf8.count) B")
+        Bench.time("Markdown.blocks, long reply") { _ = Markdown.blocks(reply) }
+    }
+}
