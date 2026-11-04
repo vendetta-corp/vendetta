@@ -289,10 +289,14 @@ messaging is explicitly configured.
   project's agents beneath them, as the tree shows them, history top right, and the
   preview below it. `[layout]` places and sizes every panel, and lists `tree` instead
   for every project's agents in one list. A layout that makes no sense falls back to
-  the default, and the chooser says why. In the projects view Right moves into a
-  project's agents and Left from their first level back, returning to the agent last
-  selected there; Tab, hints, search, Esc, and `g` act as in the tree. Compact mode
-  shows one list at a time: the projects, or the selected project's agents.
+  the default, and the chooser says why. In the projects view Enter (or a hint that
+  opens at once) and Right move into a project's agents and Left from their first
+  level back, returning to the agent last selected there; Enter on a project with
+  nothing beneath it opens its session. Tab, hints, search, Esc, and `g` act as in the
+  tree. Each project row counts its agents by state and its exited conversations, a
+  column a state, aligned across rows. The projects view previews only a live agent
+  (in the agents list or history); otherwise history takes the preview's room. Compact
+  mode shows one list at a time: the projects, or the selected project's agents.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
   Esc in the tree clears the search and filters and shows every project, the way
   to reach one with no agent, whatever the configured view.
@@ -353,7 +357,7 @@ messaging is explicitly configured.
   linked-window memberships and other projects.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.
-- Provider badges and status icons accompany titles. Session rows show one
+- Provider badges and status icons accompany titles. Session rows in the tree show one
   status icon per agent in tab/pane order, without provider labels or counts.
 - Every displayed jump hint works directly. Reserve command keys from hint
   prefixes; subsequent hint letters must not trigger ordinary commands. Hints

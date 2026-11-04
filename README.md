@@ -60,10 +60,11 @@ Muxscope never replaces them.
 
 ### A chooser in your terminal
 
-Press Alt+s in tmux, or run `muxscope` anywhere. Your projects are on the left with live
-status icons, and the selected project's agents, tabs, and panes beneath them. On the
-right are activity history, with exited conversations ready to restore, and a preview of
-the selected terminal, which you can also type into. The panels can go anywhere, or keep
+Press Alt+s in tmux, or run `muxscope` anywhere. Your projects are on the left with how
+many agents each has waiting, working, ready, and exited, and the selected project's
+agents, tabs, and panes beneath them; Enter goes into them. On the right are activity
+history, with exited conversations ready to restore, and a preview of the selected
+agent's terminal, which you can also type into. The panels can go anywhere, or keep
 every project in one tree. Every row has a jump hint and every key can be rebound.
 
 ![The chooser: projects on the left with the selected project's agents beneath them, activity history top right, and a live preview below it](docs/images/chooser.png)

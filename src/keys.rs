@@ -33,7 +33,7 @@ actions! {
     Up: "Move up" => ["Up", "k"],
     Collapse: "Collapse / move to parent; from a project's agents, back to the projects" => ["Left", "h"],
     Expand: "Expand / move to child; from the projects, into the project's agents" => ["Right", "l"],
-    Confirm: "Open selection / restore exited session / confirm input" => ["Enter"],
+    Confirm: "Open selection / restore exited session / confirm input; on a project, its agents" => ["Enter"],
     Cancel: "Cancel / clear search and filters; shows every project" => ["Esc"],
     Backspace: "Delete the previous input character" => ["Backspace"],
     ClearInput: "Clear the text being typed" => ["Ctrl+u"],

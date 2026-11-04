@@ -706,6 +706,15 @@ fn states<'a>(
     row_agents(row, panes, unplaced).map(|a| a.state)
 }
 
+/// The states a project's counts list, most urgent first.
+const STATES: [State; 5] = [
+    State::Approval,
+    State::Input,
+    State::Running,
+    State::Idle,
+    State::Unknown,
+];
+
 fn color(state: State) -> Color {
     match state {
         State::Running => GREEN,
@@ -980,7 +989,8 @@ impl App {
         self.interaction.is_some()
             || (self.config.preview.enabled
                 && width >= self.config.preview.min_width
-                && !self.config.compact.active(width, height))
+                && !self.config.compact.active(width, height)
+                && self.previews_selection())
     }
 
     fn preview_return_keys(&self) -> String {
@@ -1160,6 +1170,11 @@ impl App {
     }
 
     fn open_selected(&mut self, hosts: &Hosts) -> Option<TerminalRef> {
+        // A project opens into its agents; one with none opens its session.
+        if self.opens_agents() {
+            self.enter_agents();
+            return None;
+        }
         let hostless = match self.focus {
             Focus::Tree => self
                 .rows
@@ -1858,14 +1873,61 @@ impl App {
 
     /// The rows beneath the selected project's header.
     fn agent_rows(&self) -> Vec<usize> {
-        let Some(project) = self.current_project() else {
-            return Vec::new();
-        };
+        self.current_project()
+            .map_or_else(Vec::new, |project| self.beneath(project).collect())
+    }
+
+    /// The rows beneath the project header at `project`.
+    fn beneath(&self, project: usize) -> std::ops::Range<usize> {
         let end = self.rows[project + 1..]
             .iter()
             .position(|row| row.kind == Kind::Session)
             .map_or(self.rows.len(), |next| project + 1 + next);
-        (project + 1..end).collect()
+        project + 1..end
+    }
+
+    /// How many of a project's agents are in each state, in `STATES` order,
+    /// and how many of its conversations exited.
+    fn project_counts(&self, project: usize) -> [usize; STATES.len() + 1] {
+        let mut counts = [0; STATES.len() + 1];
+        for agent in row_agents(&self.rows[project], &self.panes, &self.unplaced) {
+            if let Some(i) = STATES.iter().position(|state| *state == agent.state) {
+                counts[i] += 1;
+            }
+        }
+        counts[STATES.len()] = self
+            .beneath(project)
+            .filter(|i| self.rows[*i].archive.is_some())
+            .count();
+        counts
+    }
+
+    /// Whether opening the selection goes into a project's agents: in the
+    /// projects view, from a project that lists any.
+    fn opens_agents(&self) -> bool {
+        self.projects_view()
+            && self.focus == Focus::Tree
+            && self.on_project()
+            && self
+                .current_project()
+                .is_some_and(|project| !self.beneath(project).is_empty())
+    }
+
+    /// Whether the selection has a terminal worth previewing. The projects
+    /// view previews only a live agent; the tree, any pane.
+    fn previews_selection(&self) -> bool {
+        if !self.projects_view() {
+            return true;
+        }
+        match self.focus {
+            Focus::History => self.selected_history().is_some_and(|entry| !entry.exited),
+            Focus::Tree => self.rows.get(self.selected).is_some_and(|row| {
+                row.kind != Kind::Session
+                    && row_agents(row, &self.panes, &self.unplaced)
+                        .next()
+                        .is_some()
+            }),
+        }
     }
 
     /// A list's rows, as indices into `rows`.
@@ -4178,10 +4240,16 @@ impl App {
                 (Action::FocusHistory, self.focus_hint()),
                 (Action::Down, "move"),
                 // In the projects view, the way to the other list.
-                (Action::Expand, "agents"),
+                (
+                    Action::Confirm,
+                    if self.opens_agents() {
+                        "agents"
+                    } else {
+                        "open"
+                    },
+                ),
                 (Action::Collapse, "projects"),
                 (Action::NextProject, "project"),
-                (Action::Confirm, "open"),
                 (Action::PreviewEnter, "type"),
                 (Action::Jump, "jump"),
                 (Action::Search, "search"),
@@ -4198,8 +4266,6 @@ impl App {
             .filter(|(action, _)| {
                 (!matches!(action, Action::Tasks | Action::Calendar)
                     || !matches!(self.hub, crate::tasks_ui::Hub::Off))
-                    && (*action != Action::Expand
-                        || (self.focus == Focus::Tree && self.list_panel() == Panel::Projects))
                     && (*action != Action::Collapse
                         || (self.focus == Focus::Tree && self.list_panel() == Panel::Agents))
                     && (!matches!(action, Action::Mute | Action::Keep)
@@ -4320,7 +4386,7 @@ impl App {
             };
             // The projects view's one list says how to reach the other.
             let other = match panel {
-                Panel::Projects => format!("{} ", keys.first_label(Action::Expand)),
+                Panel::Projects => format!("{} ", keys.first_label(Action::Confirm)),
                 Panel::Agents => format!("{} ", keys.first_label(Action::Collapse)),
                 _ => String::new(),
             };
@@ -4373,6 +4439,31 @@ impl App {
         }
         // The agents list starts a level down, beneath its project.
         let base = usize::from(panel == Panel::Agents);
+        // Each project's agents by state, a column a state, in the same
+        // place on every row; a state no project has takes no column.
+        let counts: HashMap<usize, [usize; STATES.len() + 1]> = if panel == Panel::Projects {
+            list.iter()
+                .map(|&index| (index, self.project_counts(index)))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let count_icons: Vec<(&str, Color)> = STATES
+            .iter()
+            .map(|state| (self.icons.state(*state), color(*state)))
+            .chain([(self.icons.get(Icon::Exited), MUTED)])
+            .collect();
+        let count_widths: Vec<usize> = (0..count_icons.len())
+            .map(|column| {
+                counts
+                    .values()
+                    .map(|counts| counts[column])
+                    .filter(|count| *count > 0)
+                    .map(|count| Span::raw(format!("{} {count}", count_icons[column].0)).width())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
         for (visible, &index) in list
             .iter()
             .skip(offset)
@@ -4489,6 +4580,50 @@ impl App {
                 Paragraph::new(prefix).style(style.fg(if selected { BLUE } else { MUTED })),
                 rect,
             );
+            if let Some(counts) = counts.get(&index) {
+                let mut cells = Vec::new();
+                for (column, width) in count_widths.iter().enumerate() {
+                    if *width == 0 {
+                        continue;
+                    }
+                    let (icon, color) = count_icons[column];
+                    let cell = match counts[column] {
+                        0 => String::new(),
+                        count => format!("{icon} {count}"),
+                    };
+                    let pad = width.saturating_sub(Span::raw(&cell).width());
+                    cells.push(Span::raw("  "));
+                    cells.push(Span::styled(format!("{cell}{}", " ".repeat(pad)), color));
+                }
+                let cells = Line::from(cells);
+                let label = clean(label);
+                let name = Span::raw(&label).width() as u16;
+                // The name keeps some room; the counts give up their end first.
+                let counts_width =
+                    (cells.width() as u16).min(available.saturating_sub(name.min(10)));
+                let x = rect.x + rect.width - available;
+                let name_width = available - counts_width;
+                let live = counts[..STATES.len()].iter().any(|count| *count > 0);
+                let mut spans = vec![Span::styled(
+                    fit(&label, name_width),
+                    if live || p.is_some() { BLUE } else { MUTED },
+                )];
+                if let Some(tasks) =
+                    tasks.filter(|tasks| name + 2 + tasks.width() as u16 <= name_width)
+                {
+                    spans.push(Span::raw("  "));
+                    spans.push(tasks);
+                }
+                frame.render_widget(
+                    Paragraph::new(Line::from(spans)).style(style),
+                    Rect::new(x, rect.y, name_width, 1),
+                );
+                frame.render_widget(
+                    Paragraph::new(cells).style(style),
+                    Rect::new(x + name_width, rect.y, counts_width, 1),
+                );
+                continue;
+            }
             if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
                 frame.render_widget(
                     Paragraph::new(fit(&clean(label), available)).style(style.fg(
@@ -7670,7 +7805,8 @@ mod tests {
         assert_eq!(app.jump_hints().count, 2);
         app.activate_hint(1);
         assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
-        // Enter on a project opens the project; on an agent row, that tab.
+        // Enter on an agent row opens that tab.
+        assert!(!app.opens_agents());
         assert_eq!(
             app.selected_target(),
             Some(TerminalRef::new("test,1".into(), "$1:@1".into()))
@@ -7680,6 +7816,109 @@ mod tests {
             app.selected_target(),
             Some(TerminalRef::new("test,1".into(), "$1".into()))
         );
+    }
+
+    #[test]
+    fn enter_on_a_project_goes_into_its_agents_and_one_with_none_opens() {
+        let hosts = &Hosts::new("/unused".into());
+        let mut app = projects_fixture();
+        app.selected = 0;
+        assert!(app.opens_agents());
+        assert_eq!(app.open_selected(hosts), None);
+        assert_eq!(app.list_panel(), Panel::Agents);
+        assert!(app.rows[app.selected].label.starts_with("0: Alpha one"));
+        // Back out and in again, at the agent last selected there.
+        app.move_by(1);
+        app.branch(false);
+        assert_eq!(app.open_selected(hosts), None);
+        assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
+        // A hint that opens at once goes in the same way.
+        app.branch(false);
+        app.config.confirm_jumps = false;
+        rendered(&mut app, 200, 50);
+        assert!(app.activate_hint(1));
+        assert_eq!(app.rows[app.selected].label, "beta");
+        assert_eq!(app.open_selected(hosts), None);
+        assert!(app.rows[app.selected].label.starts_with("0: Beta one"));
+        // A project with nothing beneath it still opens its session.
+        app.panes
+            .extend(panes().into_iter().take(1).map(|mut pane| {
+                pane.session = "$3".into();
+                pane.session_name = "quiet".into();
+                pane
+            }));
+        app.agent_filter = View::Agents;
+        app.clear_filters();
+        let quiet = app
+            .rows
+            .iter()
+            .position(|row| row.label == "quiet")
+            .unwrap();
+        app.selected = quiet;
+        if app.beneath(quiet).is_empty() {
+            assert!(!app.opens_agents());
+        }
+        // The tree's projects open as before.
+        app.config.layout = crate::chooser_layout::Layout::tree();
+        app.rebuild();
+        app.selected = 0;
+        assert!(!app.opens_agents());
+    }
+
+    #[test]
+    fn projects_count_their_agents_by_state_in_aligned_columns() {
+        let mut app = projects_fixture();
+        app.panes[2].agents[0].state = State::Running;
+        app.server = "/tmp/muxscope-test,200,2000".into();
+        app.update_history(vec![gone(&app.panes[0])]);
+        app.rebuild();
+        let alpha = app.project_rows()[0];
+        let beta = app.project_rows()[1];
+        // Approval, input, running, idle, unknown, exited.
+        assert_eq!(app.project_counts(alpha), [0, 2, 1, 0, 0, 1]);
+        assert_eq!(app.project_counts(beta), [0, 1, 0, 0, 0, 0]);
+        app.selected = alpha;
+        let text = rendered(&mut app, 200, 50);
+        let line = |name: &str| {
+            text.lines()
+                .find(|line| line.contains(&format!(" {name} ")) && line.contains("? "))
+                .unwrap_or_else(|| panic!("{name}: {text}"))
+                .to_owned()
+        };
+        let (alpha_line, beta_line) = (line("alpha"), line("beta"));
+        assert!(alpha_line.contains("▶ 1"), "{alpha_line}");
+        // Each state keeps its column: beta's waiting count under alpha's.
+        assert!(alpha_line.contains("? 2") && beta_line.contains("? 1"));
+        let column = |line: &str| line[..line.find("? ").unwrap()].chars().count();
+        assert_eq!(column(&alpha_line), column(&beta_line));
+        assert!(!beta_line.contains('▶'), "{beta_line}");
+        assert!(alpha_line.contains("× 1"), "{alpha_line}");
+    }
+
+    #[test]
+    fn the_projects_view_previews_only_a_live_agent() {
+        let mut app = projects_fixture();
+        app.selected = 0;
+        assert!(!app.previews_selection());
+        assert!(!app.preview_visible(200, 50));
+        app.branch(true);
+        assert!(app.previews_selection() && app.preview_visible(200, 50));
+        // History previews its live agents, not its exited ones.
+        app.update_history(vec![
+            activity(&app.panes[0], State::Input, 2),
+            gone(&app.panes[2]),
+        ]);
+        app.focus = Focus::History;
+        for (row, &index) in app.history_rows.clone().iter().enumerate() {
+            app.history_selected = row;
+            assert_eq!(app.previews_selection(), !app.history[index].exited);
+        }
+        // The tree previews any pane, as before.
+        app.focus = Focus::Tree;
+        app.config.layout = crate::chooser_layout::Layout::tree();
+        app.rebuild();
+        app.selected = 0;
+        assert!(app.previews_selection());
     }
 
     #[test]
@@ -7716,6 +7955,16 @@ mod tests {
         let mut app = projects_fixture();
         app.selected = 0;
         app.update_history(vec![activity(&app.panes[0], State::Input, 1)]);
+        // Over a project, history takes the whole column.
+        let text = rendered(&mut app, 200, 50);
+        assert!(text.contains("Activity history") && !text.contains("Preview"));
+        assert_eq!(app.preview_area, Rect::default());
+        assert_eq!(
+            app.history_area.height,
+            app.projects_area.height + app.tree_area.height + 2
+        );
+        // Over an agent, the preview is beneath it.
+        app.branch(true);
         let text = rendered(&mut app, 200, 50);
         assert!(text.contains("Activity history") && text.contains("Preview"));
         assert_eq!(app.projects_area.x, app.tree_area.x);
@@ -7761,7 +8010,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("alpha") && text.contains("beta") && !text.contains("Alpha two"));
-        assert!(text.contains("Right g ?"), "{text}");
+        assert!(text.contains("Enter g ?"), "{text}");
         assert_eq!(app.tree_area, Rect::default());
         assert!(app.projects_area.height > 0 && app.history_area.height > 0);
         app.branch(true);
@@ -7782,12 +8031,13 @@ mod tests {
         let footer = |app: &mut App| rendered(app, 200, 50).replace('\u{a0}', " ");
         let text = footer(&mut app);
         assert!(
-            text.contains("g projects/history") && text.contains("Right/l agents"),
+            text.contains("g projects/history") && text.contains("Enter agents"),
             "{text}"
         );
-        assert!(!text.contains("Left/h projects"));
+        assert!(!text.contains("Left/h projects") && !text.contains("Enter open"));
         app.branch(true);
         let text = footer(&mut app);
+        assert!(text.contains("Enter open"), "{text}");
         assert!(
             text.contains("g agents/history") && text.contains("Left/h projects"),
             "{text}"
@@ -7943,6 +8193,15 @@ mod tests {
             session_file: String::new(),
             exited: false,
         }
+    }
+
+    /// An exited conversation in `pane`'s project, of another process.
+    fn gone(pane: &Pane) -> crate::history::Entry {
+        let mut entry = archived(pane);
+        entry.pid = 999;
+        entry.session_id = "gone".into();
+        entry.tab = "9: gone".into();
+        entry
     }
 
     fn archived(pane: &Pane) -> crate::history::Entry {
