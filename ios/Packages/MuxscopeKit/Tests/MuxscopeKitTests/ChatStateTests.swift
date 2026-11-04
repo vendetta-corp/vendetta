@@ -41,6 +41,41 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.knownKeys(limit: 2), ["b", "c"])
     }
 
+    /// Known keys come out as sorting every held message newest first gave
+    /// them, ties and messages without keys included.
+    func testKnownKeysAreThoseOfTheNewestMessages() {
+        var state = ChatState()
+        var seed: UInt64 = 3
+        func next() -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33)
+        }
+        for index in 0..<3000 {
+            var message = Message(
+                id: String(index + 1), topic: "t\(next() % 7)", from: .agent, ts: Int64(next() % 500), text: "m")
+            message.same = next() % 4 == 0 ? nil : (0..<(1 + next() % 3)).map { "k\(index)-\($0)" }
+            state.upsert(message)
+        }
+        func reference(limit: Int) -> [String] {
+            var keys: [String] = []
+            for message in state.messages.values.joined().sorted(by: { $0.ts > $1.ts }) {
+                keys += message.same ?? []
+                if keys.count >= limit { break }
+            }
+            return Array(keys.prefix(limit))
+        }
+        let times = Dictionary(
+            state.messages.values.joined().flatMap { message in (message.same ?? []).map { ($0, message.ts) } },
+            uniquingKeysWith: { $1 })
+        for limit in [1, 10, 999, 1000, 100_000] {
+            let keys = state.knownKeys(limit: limit), expected = reference(limit: limit)
+            XCTAssertEqual(keys.count, expected.count)
+            // Equal times may come in either order; the times themselves match, newest first.
+            XCTAssertEqual(keys.map { times[$0]! }, expected.map { times[$0]! })
+            if limit == 100_000 { XCTAssertEqual(Set(keys), Set(expected)) }
+        }
+    }
+
     func snapshot(epoch: String = "e1", seq: Int = 5, topics: [JSON]? = nil, messages: [JSON]? = nil) -> JSON {
         [
             "type": "snapshot", "epoch": .string(epoch), "seq": .number(Double(seq)), "device": "d1",
