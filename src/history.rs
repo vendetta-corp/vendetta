@@ -209,22 +209,46 @@ impl Entry {
             return true;
         }
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
+        // A Codex title comes from its session index, which changes apart
+        // from the transcript; the others' only from the transcript itself.
+        let cached = (provider != Provider::Codex)
+            .then(|| hint.and_then(|hint| Recovered::key(provider, &self.session_id, hint)))
+            .flatten();
+        if let Some((key, stamp)) = &cached
+            && let Some(recovered) = Recovered::get(key, stamp)
+        {
+            if let Some(cwd) = recovered.cwd {
+                self.cwd = cwd;
+            }
+            if let Some(title) = recovered.title {
+                self.title = title;
+            }
+            self.session_file = key.2.to_string_lossy().into_owned();
+            return true;
+        }
         let path = match crate::providers::resolve_session_file(provider, &self.session_id, hint) {
             Ok(Some(path)) => path,
             Ok(None) => return provider != Provider::Claude,
             Err(_) => return true,
         };
+        let mut cwd = None;
         if provider == Provider::Claude {
-            let Some((_, cwd)) = fs::File::open(&path).ok().and_then(|mut file| {
+            let Some((_, found)) = fs::File::open(&path).ok().and_then(|mut file| {
                 crate::providers::session_metadata_file(&mut file, provider, &self.session_id)
             }) else {
                 return true;
             };
-            self.cwd = cwd;
+            self.cwd.clone_from(&found);
+            cwd = Some(found);
         }
-        if let Some(title) = crate::titles::conversation(&path, provider, &self.session_id, indexes)
+        let title = crate::titles::conversation(&path, provider, &self.session_id, indexes);
+        if let Some(title) = &title {
+            self.title.clone_from(title);
+        }
+        if let Some((key, stamp)) = cached
+            && key.2 == path
         {
-            self.title = title;
+            Recovered::put(key, Recovered { stamp, cwd, title });
         }
         self.session_file = path.to_string_lossy().into_owned();
         true
@@ -287,6 +311,57 @@ fn stamp(metadata: &fs::Metadata) -> Stamp {
         metadata.mtime(),
         metadata.mtime_nsec(),
     )
+}
+
+/// What [`Entry::recover_title`] read from a transcript, kept while the
+/// file is unchanged: every listing of the history recovers each entry.
+struct Recovered {
+    stamp: Stamp,
+    cwd: Option<String>,
+    title: Option<String>,
+}
+
+/// The provider, conversation, and transcript a hint resolves to.
+type RecoveredKey = (Provider, String, PathBuf);
+
+static RECOVERED: std::sync::Mutex<Option<std::collections::HashMap<RecoveredKey, Recovered>>> =
+    std::sync::Mutex::new(None);
+
+impl Recovered {
+    /// The key and the file's stamp for a hint that names a file now.
+    fn key(provider: Provider, session_id: &str, hint: &Path) -> Option<(RecoveredKey, Stamp)> {
+        // As resolve_session_file refuses them.
+        if !hint.is_absolute() || hint.to_string_lossy().chars().any(char::is_control) {
+            return None;
+        }
+        let path = fs::canonicalize(hint).ok()?;
+        let metadata = fs::metadata(&path).ok().filter(fs::Metadata::is_file)?;
+        Some(((provider, session_id.to_owned(), path), stamp(&metadata)))
+    }
+
+    fn get(key: &RecoveredKey, stamp: &Stamp) -> Option<Self> {
+        let cache = RECOVERED
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let recovered = cache.as_ref()?.get(key)?;
+        (recovered.stamp == *stamp).then(|| Self {
+            stamp: recovered.stamp,
+            cwd: recovered.cwd.clone(),
+            title: recovered.title.clone(),
+        })
+    }
+
+    fn put(key: RecoveredKey, recovered: Self) {
+        let mut cache = RECOVERED
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let cache = cache.get_or_insert_with(std::collections::HashMap::new);
+        // Bounded: history holds a week of conversations.
+        if cache.len() >= 8192 {
+            cache.clear();
+        }
+        cache.insert(key, recovered);
+    }
 }
 
 pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
@@ -1455,6 +1530,37 @@ mod tests {
             project: "project".into(),
             tab: "1: agent".into(),
         }
+    }
+
+    #[test]
+    fn a_recovered_title_is_read_again_once_its_transcript_changes() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let transcript = dir.path().join("2026-11-04_recovered-1.jsonl");
+        let write = |title: &str| {
+            fs::write(
+                &transcript,
+                format!(
+                    "{}\n",
+                    serde_json::json!({"type":"session","id":"recovered-1",
+                        "cwd":dir.path(),"title":title})
+                ),
+            )
+            .unwrap();
+        };
+        let mut entry = entry();
+        entry.provider = "omp".into();
+        entry.session_id = "recovered-1".into();
+        entry.session_file = transcript.to_string_lossy().into_owned();
+        let recovered = |entry: &Entry| {
+            let mut entry = entry.clone();
+            assert!(entry.recover_title(&mut std::collections::HashMap::new()));
+            entry.title
+        };
+        write("First");
+        assert_eq!(recovered(&entry), "First");
+        assert_eq!(recovered(&entry), "First");
+        write("Second name");
+        assert_eq!(recovered(&entry), "Second name");
     }
 
     #[test]
