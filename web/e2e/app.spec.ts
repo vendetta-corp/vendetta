@@ -1597,6 +1597,88 @@ test("mutes and unmutes a chat from its row and its chat: a muted glyph, no noti
   await expect(chat.locator(".message--agent", { hasText: "Muted. This chat no longer notifies you" })).toBeVisible();
 });
 
+test("keeps and stops keeping a chat from its row and its chat, and /keep does the same: a bookmark beside it, never on the Master", async ({ page }) => {
+  await open(page);
+  const kept = (scope: ReturnType<Page["locator"]>) => scope.getByRole("img", { name: "Kept" });
+  await expect(kept(row(page, "Training coach"))).toHaveCount(0);
+  // The Master is never auto-deleted, so its menu has no Keep.
+  await row(page, "Master").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Mute", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Keep", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // The row's menu keeps it; its board window says so too.
+  await row(page, "Training coach").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
+  await expect(page.locator(".toast")).toHaveText("Keeping Training coach");
+  await expect(kept(row(page, "Training coach"))).toBeVisible();
+  await expect(kept(canvasWindow(page, "Training coach"))).toBeVisible();
+  // The chat's header shows it, and its menu stops keeping it.
+  await row(page, "Training coach").click();
+  const chat = page.getByRole("main", { name: "Training coach" });
+  await expect(kept(chat.locator(".chat__head"))).toBeVisible();
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Don’t keep" }).click();
+  await expect(page.locator(".toast")).toHaveText("No longer keeping Training coach");
+  await expect(kept(chat.locator(".chat__head"))).toHaveCount(0);
+  await expect(kept(row(page, "Training coach"))).toHaveCount(0);
+  // /keep typed in the chat does the same, through Muxscope, and /unkeep undoes it.
+  await page.getByLabel("Message", { exact: true }).fill("/keep");
+  await page.keyboard.press("Enter");
+  await expect(kept(chat.locator(".chat__head"))).toBeVisible();
+  await expect(chat.locator(".message--agent", { hasText: "Kept. Auto-delete never removes this conversation." })).toBeVisible();
+  await page.getByLabel("Message", { exact: true }).fill("/unkeep");
+  await page.keyboard.press("Enter");
+  await expect(kept(chat.locator(".chat__head"))).toHaveCount(0);
+  await expect(chat.locator(".message--agent", { hasText: "No longer kept." })).toBeVisible();
+});
+
+test("a stopped conversation says when auto-delete removes it, a kept one never does, and History keeps entries with or without a chat", async ({ page }) => {
+  await open(page);
+  const kept = (scope: ReturnType<Page["locator"]>) => scope.getByRole("img", { name: "Kept" });
+  const history = (title: string) => page.locator(".sidebar .row--history", { hasText: title });
+  await page.getByRole("radio", { name: "History" }).click();
+  // The coach is kept, so it never goes; a project auto-delete skips shows nothing either.
+  await expect(kept(history("Personal coach"))).toBeVisible();
+  await expect(history("Personal coach")).not.toContainText("Deletes in");
+  await expect(history("Old pricing experiment")).not.toContainText("Deletes in");
+  // Days, or hours within the day; live agents never.
+  await expect(history("Health check").locator(".deletes-in")).toHaveText("Deletes in 2d");
+  await expect(history("Flaky test triage").locator(".deletes-in")).toHaveText("Deletes in 10h");
+  await expect(history("Checkout copy").locator(".deletes-in")).toHaveCount(0);
+  // An entry without a chat keeps by its conversation key, from its actions button.
+  await history("Flaky test triage").getByRole("button", { name: "Actions for Flaky test triage" }).click();
+  await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
+  await expect(page.locator(".toast")).toHaveText("Keeping Flaky test triage");
+  await expect(kept(history("Flaky test triage"))).toBeVisible();
+  await expect(history("Flaky test triage").locator(".deletes-in")).toHaveCount(0);
+  // A right-click stops keeping it, and its countdown is back.
+  await history("Flaky test triage").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Don’t keep" }).click();
+  await expect(page.locator(".toast")).toHaveText("No longer keeping Flaky test triage");
+  await expect(kept(history("Flaky test triage"))).toHaveCount(0);
+  await expect(history("Flaky test triage").locator(".deletes-in")).toHaveText("Deletes in 10h");
+  // An entry with a chat keeps the chat: its header shows it, without a countdown.
+  await history("Health check").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
+  await expect(kept(history("Health check"))).toBeVisible();
+  await expect(history("Health check").locator(".deletes-in")).toHaveCount(0);
+  await page.goto("/#/topic/t8");
+  const chat = page.getByRole("main", { name: "Health check" });
+  await expect(kept(chat.locator(".chat__head"))).toBeVisible();
+  await expect(chat.locator(".chat__head .deletes-in")).toHaveCount(0);
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Don’t keep" }).click();
+  await expect(chat.locator(".chat__head")).toContainText("Exited");
+  await expect(chat.locator(".chat__head .deletes-in")).toHaveText("Deletes in 2d");
+  // An agent stopped now goes once the whole wait has passed, from the moment it stopped.
+  await page.goto("/#/topic/t7");
+  const coach = page.getByRole("main", { name: "Training coach" });
+  await expect(coach.locator(".chat__head .deletes-in")).toHaveCount(0);
+  await page.getByLabel("Message", { exact: true }).fill("/stop");
+  await page.keyboard.press("Enter");
+  await expect(coach.locator(".chat__head .deletes-in")).toHaveText("Deletes in 2d");
+});
+
 test("a reference in a manager's message opens the reply it names, scrolled to and highlighted a moment", async ({ page }) => {
   // Short enough that the chat's end hides the reply.
   await page.setViewportSize({ width: 1280, height: 600 });
@@ -3191,7 +3273,7 @@ const menuLayer = (page: Page) => page.locator(".menu-layer");
 const sized = (page: Page) => expect.poll(() => page.locator('[data-window="k-t4"]').evaluate((el) => parseFloat((el as HTMLElement).style.height))).toBeGreaterThan(24 * 16);
 const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 /** Checkout copy's window menu: its chat and a voice note first, then its chat's actions in their order. */
-const WINDOW_MENU = ["Open chat", "Voice note", "Interrupt", "Pin", "Mute", "Mark as read", "Check status", "Usage & Context", "View terminal", "Voice mode", "Rename", "Change picture…", "Stop agent", "Delete agent and chat"];
+const WINDOW_MENU = ["Open chat", "Voice note", "Interrupt", "Pin", "Mute", "Keep", "Mark as read", "Check status", "Usage & Context", "View terminal", "Voice mode", "Rename", "Change picture…", "Stop agent", "Delete agent and chat"];
 /** A menu opened where the pointer was: pointer events come in whole pixels. */
 async function expectMenuAt(page: Page, at: { x: number; y: number }) {
   const layer = (await menuLayer(page).boundingBox())!;
