@@ -89,6 +89,9 @@ const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// The Master's name wherever Muxscope shows it, whatever its conversation's.
 const MASTER: &str = "Master";
 
+/// A history entry's process (boot, provider, pid, start) and conversation.
+type ArchiveKey = ((String, String, u32, String), String);
+
 /// A snapshot as it was taken.
 struct Scan {
     at: std::time::Instant,
@@ -128,6 +131,8 @@ pub struct Control {
     agents: HashMap<String, Identity>,
     tmux_sessions: HashMap<String, SessionIdentity>,
     archives: HashMap<String, history::Entry>,
+    /// Each archive's handle by its process and conversation.
+    archive_ids: HashMap<ArchiveKey, String>,
     transcript_paths: HashMap<String, PathBuf>,
     /// The overview's peeks at live agents' transcripts by agent handle, or
     /// when one was last not found.
@@ -686,6 +691,7 @@ impl Control {
             agents: HashMap::new(),
             tmux_sessions: HashMap::new(),
             archives: HashMap::new(),
+            archive_ids: HashMap::new(),
             transcript_paths: HashMap::new(),
             peeks: HashMap::new(),
             resumed: std::collections::HashSet::new(),
@@ -3966,13 +3972,14 @@ impl Control {
                     if master == Some(entry.project.as_str()) {
                         entry.title = MASTER.into();
                     }
-                    let id = if let Some((id, _)) = self.archives.iter().find(|(_, old)| {
-                        old.agent_key() == entry.agent_key() && old.session_id == entry.session_id
-                    }) {
+                    let key = (entry.agent_key(), entry.session_id.clone());
+                    let id = if let Some(id) = self.archive_ids.get(&key) {
                         id.clone()
                     } else {
                         self.next += 1;
-                        format!("history-{}-{}", self.namespace, self.next)
+                        let id = format!("history-{}-{}", self.namespace, self.next);
+                        self.archive_ids.insert(key, id.clone());
+                        id
                     };
                     let mut value = serde_json::to_value(&entry)?;
                     value["id"] = json!(id);
