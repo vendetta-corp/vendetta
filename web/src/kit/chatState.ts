@@ -5,6 +5,7 @@ import {
   type Message,
   type ProjectGroup,
   type Topic,
+  applyProgress,
   arr,
   bool,
   fromWire,
@@ -45,6 +46,11 @@ export interface ChatState {
   queues: Record<string, MessageQueue>;
   /** Queued messages a server restart dropped before they were sent. */
   droppedQueues: Record<string, QueueItem[]>;
+  /**
+   * Messages this connection asked for with `get_message`, by `fetchKey`, with
+   * the `progress` events for each held until the copy arrives.
+   */
+  fetching?: Record<string, Wire.ProgressDelta[]>;
 }
 
 export function emptyState(): ChatState {
@@ -99,7 +105,9 @@ export type Effect =
   /** One piece of a narration's audio, as soon as the server has it, with the server's estimate of the whole reading's seconds at 1×. */
   | { type: "narrationPart"; request: string; index: number; mime: string; data: string; length?: number }
   | { type: "pushRegistered" }
-  | { type: "resynced" };
+  | { type: "resynced" }
+  /** A `progress` event did not apply to the held copy: ask for the message (`get_message`). */
+  | { type: "getMessage"; topic?: string; id: string };
 
 export const key = (topic?: string | null): string => topic ?? ROOT_KEY;
 
@@ -116,11 +124,14 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       return [{ ...state, device }, [{ type: "paired", device, token }]];
     }
     case "snapshot":
-      return [applySnapshot(state, f), [{ type: "resynced" }]];
+      // A new connection: requests the old one made get no answer.
+      return [{ ...applySnapshot(state, f), fetching: {} }, [{ type: "resynced" }]];
     case "welcome": {
       const welcome = f as unknown as Wire.Welcome;
-      return [{ ...state, epoch: welcome.epoch, device: welcome.device, ...features(welcome.features) }, []];
+      return [{ ...state, epoch: welcome.epoch, device: welcome.device, ...features(welcome.features), fetching: {} }, []];
     }
+    case "message_copy":
+      return [applyCopy(state, f as unknown as Wire.MessageCopy), []];
     case "error": {
       const code = str(f.code) ?? "error";
       const message = str(f.message) ?? "Request failed";
@@ -269,8 +280,46 @@ function applySnapshot(state: ChatState, f: Record<string, unknown>): ChatState 
   return next;
 }
 
+const fetchKey = (topic: string | undefined, id: string) => `${key(topic)}\n${id}`;
+
+/** A `progress` event: applied to the copy at its `base`, ignored when the copy has it, else held while the message is asked for. */
+function applyDelta(state: ChatState, delta: Wire.ProgressDelta): [ChatState, Effect[]] {
+  const k = fetchKey(delta.topic, delta.id);
+  const held = state.fetching?.[k];
+  if (held) return [{ ...state, fetching: { ...state.fetching, [k]: [...held, delta] } }, []];
+  const message = find(state, delta.topic, delta.id);
+  const rev = message?.rev ?? 0;
+  if (message && rev === delta.base) return [update(state, delta.topic, delta.id, (m) => applyProgress(m, delta)), []];
+  if (message && delta.rev <= rev) return [state, []];
+  return [
+    { ...state, fetching: { ...state.fetching, [k]: [delta] } },
+    [{ type: "getMessage", ...(delta.topic ? { topic: delta.topic } : {}), id: delta.id }],
+  ];
+}
+
+/** The answer to `get_message`: the copy, then the held events that build on it. */
+function applyCopy(state: ChatState, copy: Wire.MessageCopy): ChatState {
+  const k = fetchKey(copy.topic, copy.id);
+  const held = state.fetching?.[k] ?? [];
+  const fetching = { ...state.fetching };
+  delete fetching[k];
+  let next: ChatState = { ...state, fetching };
+  if (copy.message) {
+    const message = fromWire(copy.message);
+    const current = find(next, copy.topic, copy.id);
+    if (!current || (message.rev ?? 0) >= (current.rev ?? 0)) next = upsert(next, message);
+  }
+  for (const delta of held) {
+    const current = find(next, delta.topic, delta.id);
+    if (current && (current.rev ?? 0) === delta.base) next = update(next, delta.topic, delta.id, (m) => applyProgress(m, delta));
+  }
+  return next;
+}
+
 function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, Effect[]] {
   switch (str(f.type)) {
+    case "progress":
+      return applyDelta(state, f as unknown as Wire.ProgressDelta);
     case "queue": {
       const queue = f as unknown as Wire.Queue;
       const queues = { ...state.queues };

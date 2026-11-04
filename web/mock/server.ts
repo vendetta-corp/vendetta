@@ -1341,6 +1341,44 @@ function wireTopic(t: J): J {
   };
 }
 
+/**
+ * Stores a message's new content at its next revision and announces it, as the
+ * server does: a running turn whose earlier responses stay as a `progress`
+ * event with what changed at its end, anything else as an `edit`.
+ */
+function change(next: J): J {
+  const index = messages.findIndex((m) => m.id === next.id && (m.topic ?? null) === (next.topic ?? null));
+  const before = index >= 0 ? messages[index] : undefined;
+  const after = { ...next, rev: (before?.rev ?? 0) + 1 };
+  if (index >= 0) messages[index] = after;
+  const old: string[] = before?.responses ?? [];
+  const now: string[] = after.responses ?? [];
+  let from = 0;
+  while (from < old.length && from < now.length && old[from] === now[from]) from++;
+  const progress = before?.format === "progress" && after.format === "progress" && now.length > 0 && (from > 0 || old.length === 0);
+  if (!progress) {
+    emit({ type: "edit", message: after });
+    return after;
+  }
+  const unchanged = JSON.stringify([before.plan, before.footer]) === JSON.stringify([after.plan, after.footer]);
+  emit({
+    type: "progress",
+    ...(after.topic ? { topic: after.topic } : {}),
+    id: after.id,
+    base: before.rev ?? 0,
+    rev: after.rev,
+    from,
+    responses: now.slice(from),
+    same: (after.same ?? []).slice(from),
+    ...(after.thinking?.length ? { thinking: after.thinking } : {}),
+    ...(unchanged ? { plan_unchanged: true } : { plan: after.plan, footer: after.footer }),
+    ...(after.links?.length ? { links: after.links } : {}),
+    ...(after.refs?.length ? { refs: after.refs } : {}),
+    edited: after.edited ?? Date.now(),
+  });
+  return after;
+}
+
 function emit(frame: J) {
   seq += 1;
   const text = JSON.stringify({ ...(frame.type === "topic" ? { ...frame, topic: wireTopic(frame.topic) } : frame), seq });
@@ -1405,8 +1443,8 @@ function turn(topic: string, prompt: string) {
   steps.forEach((s, i) =>
     later(
       current(() => {
-        last = derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() });
-        emit({ type: "edit", message: last });
+        // A step that keeps the responses before it reaches clients as a `progress` event.
+        last = change(derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() }));
         // The read starts with the first step and finishes with the second, then stays, done, until the turn ends.
         setTools(topic, [{ name: "Read", detail: "src/ui.rs", ...(i === 0 ? {} : { done: true }) }]);
       }),
@@ -1415,7 +1453,7 @@ function turn(topic: string, prompt: string) {
   );
   later(
     current(() => {
-      emit({ type: "edit", message: { ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() } });
+      change({ ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() });
       emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.split("\n")[0].slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
       setState(topic, "idle");
       drainQueue(topic);
@@ -1658,6 +1696,11 @@ function handle(ws: any, frame: J) {
   switch (frame.type) {
     case "ping":
       return out(ws, JSON.stringify({ type: "pong" }));
+    case "get_message": {
+      // The message as it is now, for a client a `progress` event did not apply to.
+      const message = messages.find((m) => m.id === frame.id && (m.topic ?? null) === (frame.topic ?? null));
+      return out(ws, JSON.stringify({ type: "message_copy", ...(frame.topic ? { topic: frame.topic } : {}), id: frame.id, ...(message ? { message } : {}) }));
+    }
     case "send": {
       const topic = frame.topic ?? null;
       if (topic && !topics[topic]) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));
