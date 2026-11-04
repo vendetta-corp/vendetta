@@ -7,7 +7,7 @@ import { displayed, images, isStatus, stateLabel } from "../kit/models";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, MutedMark, Spinner, StateDot, cx, useBlobUrl } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MutedMark, Spinner, StateDot, cx, useBlobUrl } from "./common";
 import { Gallery } from "./Media";
 import { PlanView } from "./MessageRow";
 
@@ -133,6 +133,7 @@ export function Inspector({ topic }: { topic?: string }) {
           <h2>
             {name}
             {info.muted && <MutedMark />}
+            {info.kept && <KeptMark />}
           </h2>
           <p className="muted small">{project ?? (info.master ? "Your personal agent" : "No project")}</p>
         </div>
@@ -142,6 +143,7 @@ export function Inspector({ topic }: { topic?: string }) {
           <dt>State</dt>
           <dd className={cx("state-text", `tone-${info.state}`)}>
             <StateDot state={info.state} size={8} /> {stateLabel[info.state]}
+            <DeletesIn deletesMs={info.deletesMs} />
           </dd>
         </div>
         {latest && (

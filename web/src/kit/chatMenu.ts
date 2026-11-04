@@ -8,6 +8,7 @@ export type ChatAction =
   | "interrupt"
   | "pin"
   | "mute"
+  | "keep"
   | "read"
   | "status"
   | "usage"
@@ -30,7 +31,7 @@ export interface ChatMenuOptions {
   interrupt?: boolean;
   /** Whether the chat has unread messages to mark as read. */
   unread?: boolean;
-  /** Master's chat, which is never renamed or deleted. */
+  /** Master's chat, which is never renamed, kept, or deleted. */
   master?: boolean;
   /** Whether the agent is still there to stop. */
   live?: boolean;
@@ -51,6 +52,8 @@ export function chatMenu({ window = false, interrupt = false, unread = false, ma
     ...(window ? [] : (["voice"] as const)),
     "pin",
     "mute",
+    // Auto-delete never removes the Master, so it is never kept.
+    ...(master ? [] : (["keep"] as const)),
     ...(unread ? (["read"] as const) : []),
     RULE,
     "status",

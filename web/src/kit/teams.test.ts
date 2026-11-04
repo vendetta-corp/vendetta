@@ -140,7 +140,7 @@ describe("selecting agents for teams", () => {
   });
 
   it("offers a member Remove from Manager and a manager Stop Managing, never the Master", () => {
-    expect(chatMenu({ member: true })).toEqual(["voice", "pin", "mute", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "removeFromManager", RULE, "stop", "delete"]);
+    expect(chatMenu({ member: true })).toEqual(["voice", "pin", "mute", "keep", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "removeFromManager", RULE, "stop", "delete"]);
     expect(chatMenu({ manager: true })).toContain("stopManaging");
     expect(chatMenu({ master: true, member: true, manager: true })).not.toContain("stopManaging");
     expect(chatMenu({ master: true, member: true })).not.toContain("removeFromManager");

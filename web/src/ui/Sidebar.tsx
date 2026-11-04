@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, Bell, BellOff, CalendarClock, Check, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
@@ -13,7 +13,7 @@ import { between, count, inTeams, managerChoices, teamSize } from "../kit/teams"
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, MutedMark, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MutedMark, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -154,6 +154,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const stopping = useApp((s) => s.stopping.has(topic.id));
   const interrupting = useApp((s) => s.interrupting.has(topic.id));
   const muting = useApp((s) => s.muting.has(topic.id));
+  const keeping = useApp((s) => s.keeping.has(topic.id));
   const menu = useMenu();
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
@@ -177,6 +178,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) };
       case "mute":
         return { label: topic.muted ? "Unmute" : "Mute", icon: topic.muted ? <Bell size={15} /> : <BellOff size={15} />, disabled: muting, onSelect: () => void store.muteAgent(topic.id, !topic.muted) };
+      case "keep":
+        return { label: topic.kept ? "Don’t keep" : "Keep", icon: topic.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping, onSelect: () => void store.keepAgent({ topic: topic.id }, !topic.kept) };
       case "read":
         return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) };
       case "status":
@@ -287,7 +290,8 @@ export const TopicRow = memo(function TopicRow({
           {topic.manager && !topic.master && <ManagerMark topic={topic.id} />}
           <span className="row__title">{highlight(title, query)}</span>
           {topic.muted && <MutedMark className="row__muted" />}
-            {busy && <Spinner size={12} label={busy} className="row__busy" />}
+          {topic.kept && <KeptMark className="row__kept" />}
+          {busy && <Spinner size={12} label={busy} className="row__busy" />}
           {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           {latest && <span className="row__time num">{relative(latest.ts)}</span>}
         </span>
@@ -304,6 +308,7 @@ export const TopicRow = memo(function TopicRow({
           ) : (
             <span className="row__subtitle">{subtitle}</span>
           )}
+          <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />
           <UnreadBadge count={count} />
         </span>
       </span>
@@ -430,6 +435,10 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   const avatar = useApp((s) => (entry.topic ? s.state.topics[entry.topic]?.avatar : undefined));
   const muted = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.muted);
   const deleting = useApp((s) => s.deleting.get(resumeKey(entry)));
+  // A chat keeps by its chat; an entry without one by its conversation key.
+  const chat = live ? entry.topic : undefined;
+  const keeping = useApp((s) => s.keeping.has(chat ?? entry.conversationKey));
+  const menu = useMenu();
   const open = () => {
     if (entry.exited) onResume(entry);
     else if (entry.topic && live) store.show({ kind: "topic", topic: entry.topic });
@@ -439,14 +448,25 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
     const plan = await store.planDeletion(entry);
     if (plan) onConfirm(historyDeletionConfirmation(entry, plan));
   };
+  const keep = () => void store.keepAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.kept);
+  const items: MenuItem[] = [
+    ...(entry.exited ? [{ label: "Resume", icon: <Play size={15} />, disabled: !!deleting, onSelect: open }] : live ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: open }] : []),
+    // Without a key there is no conversation to keep.
+    ...(entry.conversationKey || chat
+      ? [{ label: entry.kept ? "Don’t keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep }]
+      : []),
+    ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: () => void remove() }] : []),
+  ];
   return (
-    <div className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting")} aria-busy={deleting ? true : undefined}>
+    <div className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting")} aria-busy={deleting ? true : undefined} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
         <Avatar name={entry.title} state={entry.state} avatar={avatar} size={32} dim={entry.exited} />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
             {muted && <MutedMark className="row__muted" />}
+            {entry.kept && <KeptMark className="row__kept" />}
+            {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
             {entry.state === "starting" ? <span className="row__state">{stateLabel.starting}</span> : entry.updatedMs > 0 && <span className="row__time num">{relative(entry.updatedMs)}</span>}
           </span>
           <span className="row__bottom">
@@ -454,6 +474,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
               {highlight(entry.project, query)}
               {entry.provider && <span className="row__provider">{PROVIDER_NAMES[entry.provider] ?? entry.provider}</span>}
             </span>
+            {entry.exited && <DeletesIn deletesMs={entry.deletesMs} className="row__deletes" />}
             {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <StateDot state={entry.state} size={8} />}
           </span>
         </span>
@@ -469,6 +490,12 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
           </button>
         )
       )}
+      {items.length > 0 && (
+        <button type="button" className="row__more icon-button" onClick={menu.fromButton} aria-label={`Actions for ${entry.title}`} aria-haspopup="menu">
+          <MoreHorizontal size={16} />
+        </button>
+      )}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} />}
     </div>
   );
 }

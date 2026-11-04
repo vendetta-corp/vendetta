@@ -5,8 +5,8 @@ import { PanelRightClose, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Topic, stateLabel } from "../kit/models";
 import { type OverviewAgent, type OverviewMessage, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
-import { store, useApp } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, MutedMark, SkeletonRows, StateDot, cx } from "./common";
+import { type AppStore, store, useApp } from "../model/store";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MutedMark, SkeletonRows, StateDot, cx } from "./common";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
@@ -66,12 +66,23 @@ function LiveAgent({ topic, title, href, body, peek, onConfirm }: { topic: Topic
   );
 }
 
+/** Whether the owner keeps an agent's conversation, and when auto-delete removes it: its chat's, else history's. */
+function keptOf(s: AppStore, agent: OverviewAgent): { kept: boolean; deletesMs?: number } {
+  const chat = agent.topic ? s.state.topics[agent.topic] : undefined;
+  if (chat) return chat;
+  const entry = agent.conversation_key ? s.history?.find((e) => e.conversationKey === agent.conversation_key) : undefined;
+  return entry ?? { kept: false };
+}
+
 function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAgent; now: number; onResume: Resume; onConfirm: Confirm; latest?: boolean }) {
   const resuming = useApp((s) => agent.state === "exited" && s.resuming.has(agent.conversation_key || agent.id));
   const state = resuming ? "starting" : agent.state;
   const topic = useApp((s) => (agent.topic && state !== "exited" ? s.view.topics[agent.topic] : undefined));
   const avatar = useApp((s) => (agent.topic ? s.state.topics[agent.topic]?.avatar : undefined));
   const muted = useApp((s) => !!agent.topic && !!s.state.topics[agent.topic]?.muted);
+  // Keeping comes from its chat, else from history once read.
+  const kept = useApp((s) => keptOf(s, agent).kept);
+  const deletesMs = useApp((s) => (state === "exited" ? keptOf(s, agent).deletesMs : undefined));
   // Ready agents show only their last reply, so a long list stays short.
   const said = latest ? agent.peek?.slice(-1) : agent.peek;
   const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
@@ -82,12 +93,19 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
         <strong>
           {agent.title}
           {muted && <MutedMark />}
+          {kept && <KeptMark />}
         </strong>
         <span className="muted small">{agent.detail && state !== "exited" ? agent.detail : meta}</span>
       </span>
       <span className="overview__aside muted small" title={stateLabel[state]}>
         {agent.detail && state !== "exited" ? <span className="overview__meta">{meta} · </span> : null}
         {state === "starting" ? stateLabel.starting : ago(agent.updated_ms, now)}
+        {deletesMs !== undefined && (
+          <>
+            {" · "}
+            <DeletesIn deletesMs={deletesMs} />
+          </>
+        )}
       </span>
     </>
   );
@@ -167,7 +185,7 @@ export function OverviewPanel({ full, onClose }: { full?: boolean; onClose?: () 
   // Resuming launches an agent, so it asks first, as the history does.
   const onResume: Resume = (agent) =>
     setConfirm(
-      resumeConfirmation({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key, topic: agent.topic }),
+      resumeConfirmation({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key, topic: agent.topic, kept: false }),
     );
   const close = onClose && <Button variant="ghost" size="sm" label="Hide the side panel" icon={<PanelRightClose size={16} />} onClick={onClose} className="overview__close" />;
 

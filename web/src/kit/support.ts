@@ -86,6 +86,10 @@ export interface HistoryEntry {
   conversationKey: string;
   /** The app chat of this conversation, when it has one. */
   topic?: string;
+  /** The owner keeps the conversation: auto-delete never removes it. */
+  kept: boolean;
+  /** When auto-delete will remove this stopped conversation; only while it would. */
+  deletesMs?: number;
 }
 
 /** History as the server orders it: live first, running before the rest, then by recent activity. */
@@ -100,7 +104,22 @@ export function parseHistory(value: unknown): HistoryEntry[] {
     exited: entry.state === "exited",
     conversationKey: entry.conversation_key,
     topic: entry.topic,
+    kept: entry.kept === true,
+    ...(entry.state === "exited" && !entry.kept && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
   }));
+}
+
+/**
+ * When auto-delete removes a stopped conversation, as its row says it: in days,
+ * in hours under a day, in minutes under an hour; nothing without a time.
+ */
+export function deletesIn(deletesMs: number | undefined, now = Date.now()): string | undefined {
+  if (deletesMs === undefined) return undefined;
+  const minutes = Math.floor((deletesMs - now) / 60_000);
+  if (minutes < 1) return "Deletes soon";
+  if (minutes < 60) return `Deletes in ${minutes}m`;
+  if (minutes < 1440) return `Deletes in ${Math.floor(minutes / 60)}h`;
+  return `Deletes in ${Math.floor(minutes / 1440)}d`;
 }
 
 /** What deleting an exited conversation removes; `plan` goes back unchanged once the owner confirms. */
@@ -166,10 +185,24 @@ export function stillResuming(
  * chat's state, and one being resumed reads as starting.
  */
 export function shownEntry(entry: HistoryEntry, resuming: ReadonlyMap<string, Resuming>, topics: ChatState["topics"]): HistoryEntry {
-  if (!entry.exited) return entry;
   const chat = entry.topic ? topics[entry.topic] : undefined;
-  if (chat && chat.state !== "exited") return { ...entry, state: chat.state, exited: false };
-  return resuming.has(resumeKey(entry)) ? { ...entry, state: "starting", exited: false } : entry;
+  // The chat's topic events are newer than the history read: keeping follows them.
+  const kept = chat ? withKeep(entry, chat) : entry;
+  if (!entry.exited) return kept;
+  if (chat && chat.state !== "exited") return live(kept, chat.state);
+  return resuming.has(resumeKey(entry)) ? live(kept, "starting") : kept;
+}
+
+function withKeep(entry: HistoryEntry, chat: { kept: boolean; deletesMs?: number }): HistoryEntry {
+  if (entry.kept === chat.kept && entry.deletesMs === chat.deletesMs) return entry;
+  const { deletesMs: _, ...rest } = entry;
+  return { ...rest, kept: chat.kept, ...(chat.deletesMs !== undefined ? { deletesMs: chat.deletesMs } : {}) };
+}
+
+/** An entry no longer exited, which auto-delete leaves alone. */
+function live(entry: HistoryEntry, state: AgentState): HistoryEntry {
+  const { deletesMs: _, ...rest } = entry;
+  return { ...rest, state, exited: false };
 }
 
 /** An agent started from this app whose chat has not appeared yet. */

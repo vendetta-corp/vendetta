@@ -1,11 +1,11 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { BellOff, Crown, Loader2 } from "lucide-react";
+import { BellOff, Bookmark, Crown, Loader2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentState, Avatar as ChatAvatar } from "../kit/models";
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
-import { initials } from "../kit/support";
+import { deletesIn, initials } from "../kit/support";
 import { store } from "../model/store";
 import { holdFor } from "./press";
 
@@ -122,6 +122,26 @@ export function MutedMark({ className }: { className?: string }) {
   return (
     <span className={cx("muted-mark", className)} role="img" aria-label="Muted" title="Muted: no notifications but its alerts">
       <BellOff size={12} aria-hidden />
+    </span>
+  );
+}
+
+/** A kept conversation's mark beside its name: auto-delete never removes it. */
+export function KeptMark({ className }: { className?: string }) {
+  return (
+    <span className={cx("kept-mark", className)} role="img" aria-label="Kept" title="Kept: never deleted automatically">
+      <Bookmark size={12} aria-hidden />
+    </span>
+  );
+}
+
+/** When auto-delete removes a stopped conversation, where its state shows; nothing for one it keeps. */
+export function DeletesIn({ deletesMs, className }: { deletesMs?: number; className?: string }) {
+  const text = deletesIn(deletesMs);
+  if (!text) return null;
+  return (
+    <span className={cx("deletes-in", className)} title={`Muxscope deletes this stopped conversation ${new Date(deletesMs!).toLocaleString()}; its files stay. Keep it to stop that.`}>
+      {text}
     </span>
   );
 }

@@ -1159,15 +1159,26 @@ input[type="range"] {
   flex: none;
 }
 /* A muted agent: a bell struck through, in the quiet ink, beside its name wherever it shows. */
-.muted-mark {
+/* A kept conversation: a bookmark, in the same quiet ink, which auto-delete never removes. */
+.muted-mark,
+.kept-mark {
   display: inline-flex;
   flex: none;
   color: var(--color-muted);
   vertical-align: -1px;
 }
 .inspector__who h2 .muted-mark,
-.overview__text strong .muted-mark {
+.overview__text strong .muted-mark,
+.inspector__who h2 .kept-mark,
+.overview__text strong .kept-mark {
   margin-left: 6px;
+}
+/* When auto-delete removes a stopped conversation: data, in the quiet ink. */
+.deletes-in {
+  flex: none;
+  color: var(--color-muted);
+  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  white-space: nowrap;
 }
 .row__state {
   font-size: var(--text-2xs);
@@ -1233,7 +1244,8 @@ span.row__delete {
   width: 24px;
   height: 24px;
 }
-.row__voice {
+.row__voice,
+.row--history .row__delete {
   right: 32px;
 }
 :root.js .row__more,
@@ -1555,7 +1567,8 @@ span.row__delete {
   color: var(--color-muted);
   font: 400 var(--text-xs) / 1.35 var(--font-body);
 }
-.chat__project::before {
+.chat__project::before,
+.chat__deletes::before {
   content: "";
   display: inline-block;
   width: 1px;
