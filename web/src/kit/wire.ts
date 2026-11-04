@@ -218,8 +218,9 @@ export interface Message {
 	 */
 	origin?: Origin;
 	/**
-	 * The message's revision: 0 when sent, one more with each change. A
-	 * `progress` event applies to the revision it names as its `base`.
+	 * The message's revision: 0 when sent, greater with each change, and
+	 * greater across restarts. A `progress` event applies to the revision
+	 * it names as its `base`.
 	 */
 	rev?: number;
 }

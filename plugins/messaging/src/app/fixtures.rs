@@ -363,7 +363,7 @@ fn catch_up() -> Value {
                 features: Features::default(),
             },
         ),
-        batch(&missed, 17),
+        batch(&missed, 17, &HashMap::new()),
         // The batch covers everything up to its own `seq`.
         event(
             17,
@@ -550,10 +550,21 @@ fn progress_catch_up() -> Value {
         &["Looking", "Found it", "Fixing", "Testing"],
         Some(plan(1)),
     );
-    let missed: Vec<Arc<String>> = [event(12, json!({"type": "edit", "message": caught}))]
-        .iter()
-        .map(|event| Arc::new(event.to_string()))
-        .collect();
+    let found = turn(2, &["Looking", "Found it"], None);
+    let fixing = turn(3, &["Looking", "Found it", "Fixing"], None);
+    // The server's log holds the deltas; its batch carries the hub's copy.
+    let missed: Vec<Arc<String>> = [
+        delta(12, &first, &found, 1),
+        delta(13, &found, &fixing, 2),
+        delta(14, &fixing, &caught, 3),
+    ]
+    .iter()
+    .map(|event| Arc::new(event.to_string()))
+    .collect();
+    let copies = HashMap::from([(
+        "message \"102\"".to_owned(),
+        Some(json!({"type": "edit", "message": caught})),
+    )]);
     let frames = vec![
         snapshot(
             "a",
@@ -570,7 +581,7 @@ fn progress_catch_up() -> Value {
                 features: Features::default(),
             },
         ),
-        batch(&missed, 14),
+        batch(&missed, 14, &copies),
         delta(15, &caught, &next, 3),
     ];
     json!({
