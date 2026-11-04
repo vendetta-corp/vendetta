@@ -83,6 +83,7 @@ def main():
             'master': ('hq', 4 * DAY, 'auto-master'),
             'manager': ('work', 4 * DAY, 'auto-manager'),
             'blocked': ('work', 4 * DAY, 'auto-blocked'),
+            'led': ('work', 4 * DAY, 'auto-led'),
         }
         entries = {}
         for index, (name, (project, age, session)) in enumerate(fixtures.items()):
@@ -178,6 +179,14 @@ def main():
                 assert all(agent['kept'] is False for agent in live), live
                 print('PASS listings carry kept, and no deletes_ms while auto-delete is off')
 
+                # The live fixture agent manages an exited conversation, `led`.
+                lead = live[0]['conversation_key']
+                private(hooks / 'teams.json', dict(managers={
+                    conversation['manager']: dict(members=[conversation['recent']], briefed=True),
+                    lead: dict(members=[conversation['led']], briefed=True)}))
+                wait_for(lambda: listed()[conversation['led']]['managed_by'] == lead,
+                         'The exited member did not list its manager')
+
                 watcher = owned_worker.Control(env, 'auto-delete-events')
                 watcher.call('subscribe', {'topics': ['history']})
                 events = teams.Events(watcher)
@@ -214,7 +223,7 @@ def main():
                 reasons = {item['conversation_key']: item['reason'] for item in plan['stay']}
                 expected = {'recent': 'recent', 'kept': 'kept', 'coach': 'skipped', 'home': 'not_included',
                             'exact': 'schedule', 'reused': 'schedule', 'master': 'master',
-                            'manager': 'manager', 'blocked': 'requested'}
+                            'manager': 'manager', 'blocked': 'requested', 'led': 'team'}
                 assert reasons == {conversation[name]: reason for name, reason in expected.items()}, reasons
                 recent = next(item for item in plan['stay'] if item['conversation_key'] == conversation['recent'])
                 assert recent['deletes_ms'] == entries['recent']['updated_ms'] + 72 * HOUR, recent
@@ -242,7 +251,8 @@ def main():
                     assert conversation[name] in survivors, (name, 'deleted')
                 assert survivors[conversation['recent']]['deletes_ms'] == \
                     entries['recent']['updated_ms'] + 72 * HOUR, survivors[conversation['recent']]
-                for name in ('kept', 'coach', 'home', 'exact', 'reused', 'master', 'manager', 'blocked'):
+                for name in ('kept', 'coach', 'home', 'exact', 'reused', 'master', 'manager', 'blocked',
+                             'led'):
                     assert 'deletes_ms' not in survivors[conversation[name]], name
                 receipts = requests()
                 topics = sorted((request['conversation_key'], request['state'],
@@ -311,15 +321,24 @@ def main():
                 keys('q')
                 print('PASS the chooser shows when exited conversations go and its key keeps them, with a bookmark')
 
-                # Unkept, the conversation goes in the pass a configuration change brings.
+                # Unkept, the conversation goes in the pass a configuration change brings;
+                # so does the member once its manager stopped.
                 assert rpc.call('keep_agents', {'agents': [conversation['kept']], 'kept': False}) == {
                     'agents': [conversation['kept']], 'kept': False}
                 assert json.loads((hooks / 'kept.json').read_text()) == []
+                # Something else keeps the owned tmux server up once the manager ends.
+                subprocess.run([*tmux, 'new-window', '-d', '-t', 'work:', 'sleep 600'], env=env, check=True)
+                os.kill(agent['pid'], 15)
+                wait_for(lambda: all(found['pid'] != agent['pid']
+                                     for found in rpc.call('list_agents')['agents']),
+                         'The manager did not stop')
                 configure(True, 'touched')
-                wait_for(lambda: conversation['kept'] not in listed(),
-                         'The unkept conversation was not deleted', timeout=60)
+                wait_for(lambda: conversation['kept'] not in listed() and conversation['led'] not in listed(),
+                         lambda: 'The unkept conversation or the stopped manager\'s member stayed:\n'
+                         + log.read_text(errors='replace')[-3000:], timeout=60)
                 assert conversation['recent'] in listed() and conversation['coach'] in listed()
-                print('PASS an unkept conversation is deleted by the next pass')
+                assert lead in listed(), 'the stopped manager, stopped just now, went too'
+                print('PASS an unkept conversation, and a stopped manager\'s member, go in the next pass')
                 watcher.close()
                 rpc.close()
         finally:

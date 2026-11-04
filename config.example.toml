@@ -457,8 +457,9 @@ events = ["started", "working", "input", "approval", "completed", "interrupted",
 [auto_delete]
 # The worker deletes a conversation stopped longer than `after` from Muxscope, as x
 # does: its history entry, Telegram topics, Discord channels, and app chats. Files stay.
-# Never kept ones (P), live ones, those a schedule reuses or targets, the Master, or
-# a manager with members. `muxscope agent auto-delete --dry-run` previews a pass.
+# Never kept ones (P), live ones, those a schedule reuses or targets, the Master, a
+# manager with members, or a member while its manager runs.
+# `muxscope agent auto-delete --dry-run` previews a pass.
 enabled = false
 after = "72h" # 1m to 6d, as 3d, 72h, 1d12h, or 90m; history keeps seven days
 projects = [] # regexes over project names; empty means every project

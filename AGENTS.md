@@ -444,7 +444,8 @@ messaging is explicitly configured.
   days) in an included, unskipped project, through `Deletion::carry_out` as a confirmed
   manual deletion, judging it afresh from current state right before it goes, at most
   16 a pass, never replayed. Never a kept, live, schedule-remembered (`reuse` or exact
-  session), Master, or member-holding manager conversation, and nothing while the kept,
+  session), Master, or member-holding manager conversation, nor a member while its
+  manager runs, and nothing while the kept,
   team, or schedule state cannot be read. Keeping is the owner's alone; agents are
   refused. The dry run deletes nothing.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place

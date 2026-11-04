@@ -185,8 +185,8 @@ been stopped (its last recorded activity) longer than `after`, exactly as a conf
 `delete_history` does: its history entry, and a deletion request for each app chat,
 Telegram topic, and Discord channel bound to it. Conversation files stay. It never
 deletes a kept conversation, a live one, one a schedule reuses or targets by session,
-the Master, a manager whose team has members, or one whose earlier deletion request
-never finished, and deletes nothing while the kept, team, schedule, or deletion state
+the Master, a manager whose team has members, a member whose manager is running, or
+one whose earlier deletion request never finished, and deletes nothing while the kept, team, schedule, or deletion state
 cannot be read. A pass runs 20 s after the worker starts, 5 s after the configuration
 file changes, and every ten minutes; it deletes at most 16.
 
@@ -199,7 +199,7 @@ is enabled and they are not excluded; absent otherwise.
 | Method | Notes |
 |---|---|
 | `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's alone: the chooser, supervised plugins, and callers no agent runs; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
-| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, deletes_ms?}`, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `live`, `master`, `manager`, `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
+| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, deletes_ms?}`, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `live`, `master`, `manager`, `team` (its manager is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
 
 Agents running in a terminal outside every tmux server are listed too, unless
 their environment names another Muxscope state directory (`XDG_STATE_HOME`), whose
