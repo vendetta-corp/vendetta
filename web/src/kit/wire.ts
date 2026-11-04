@@ -133,6 +133,20 @@ export interface Ref {
 	anchor?: string;
 }
 
+export type OriginKind = "agent" | "worker" | "schedule" | "dictation";
+
+/** Who sent an owner-side message in the owner's place. */
+export interface Origin {
+	kind: OriginKind;
+	/**
+	 * What to call the sender: "Team update", the sending agent's title,
+	 * or the schedule's ID.
+	 */
+	name?: string;
+	/** The sending agent's chat, when it has one. */
+	topic?: string;
+}
+
 export interface Message {
 	id: string;
 	/** Absent for the root chat. */
@@ -198,6 +212,11 @@ export interface Message {
 	 * without repeats.
 	 */
 	refs?: Ref[];
+	/**
+	 * Who sent an owner-side message the owner did not; absent when the
+	 * owner sent it, or it is unknown.
+	 */
+	origin?: Origin;
 }
 
 export interface Group {

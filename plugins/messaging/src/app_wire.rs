@@ -312,6 +312,39 @@ pub struct Message {
     /// without repeats.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<Ref>,
+    /// Who sent an owner-side message the owner did not; absent when the
+    /// owner sent it, or it is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+}
+
+/// Who sent an owner-side message in the owner's place.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Origin {
+    pub kind: OriginKind,
+    /// What to call the sender: "Team update", the sending agent's title,
+    /// or the schedule's ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The sending agent's chat, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginKind {
+    /// Another agent, through `muxscope agent send`.
+    Agent,
+    /// Muxscope itself: a manager's brief and its team's updates.
+    Worker,
+    /// A schedule's run.
+    Schedule,
+    /// The owner's dictation.
+    Dictation,
 }
 
 /// A link to another agent's chat, or to one final reply in it.
@@ -998,6 +1031,7 @@ impl Message {
             timer: None,
             anchor: None,
             refs: Vec::new(),
+            origin: None,
         }
     }
 

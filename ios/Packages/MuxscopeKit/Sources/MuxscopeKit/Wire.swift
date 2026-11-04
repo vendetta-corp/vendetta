@@ -266,6 +266,33 @@ public struct WireRef: Codable, Equatable, Sendable {
 	}
 }
 
+public enum WireOriginKind: String, Codable, Equatable, Sendable {
+	/// Another agent, through `muxscope agent send`.
+	case agent
+	/// Muxscope itself: a manager's brief and its team's updates.
+	case worker
+	/// A schedule's run.
+	case schedule
+	/// The owner's dictation.
+	case dictation
+}
+
+/// Who sent an owner-side message in the owner's place.
+public struct WireOrigin: Codable, Equatable, Sendable {
+	public let kind: WireOriginKind
+	/// What to call the sender: "Team update", the sending agent's title,
+	/// or the schedule's ID.
+	public let name: String?
+	/// The sending agent's chat, when it has one.
+	public let topic: String?
+
+	public init(kind: WireOriginKind, name: String?, topic: String?) {
+		self.kind = kind
+		self.name = name
+		self.topic = topic
+	}
+}
+
 public struct WireMessage: Codable, Equatable, Sendable {
 	public let id: String
 	/// Absent for the root chat.
@@ -319,8 +346,11 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// The `muxscope://conversation/…` links in the text, in order and
 	/// without repeats.
 	public let refs: [WireRef]?
+	/// Who sent an owner-side message the owner did not; absent when the
+	/// owner sent it, or it is unknown.
+	public let origin: WireOrigin?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -352,6 +382,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.timer = timer
 		self.anchor = anchor
 		self.refs = refs
+		self.origin = origin
 	}
 }
 
