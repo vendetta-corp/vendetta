@@ -254,6 +254,55 @@ def main():
                 assert after['enabled'] is True and after['delete'] == [], after
                 print('PASS the pass deletes due conversations as a confirmed deletion does, files untouched')
 
+                # The chooser: exited rows say when they go; its key keeps them, with a pin.
+                chooser_config = temp / 'chooser.toml'
+                chooser_config.write_text('icons = "text"\nrefresh_ms = 250\nfocus = "history"\n'
+                                          + owned_worker.tmux_table(socket))
+                pane = subprocess.check_output([*tmux, 'new-window', '-t', 'work:', '-n', 'chooser', '-P', '-F',
+                                                '#{pane_id}', str(BINARY), '--socket', socket,
+                                                '--config', str(chooser_config)], env=env, text=True).strip()
+
+                def screen():
+                    return subprocess.check_output([*tmux, 'capture-pane', '-p', '-t', pane], env=env, text=True)
+
+                def keys(*names):
+                    subprocess.run([*tmux, 'send-keys', '-t', pane, *names], env=env, check=True)
+
+                def row(title):
+                    return next((line for line in screen().splitlines()
+                                 if title in line and '(exited)' in line), '')
+
+                wait_for(lambda: 'deletes in 2d' in row('Auto recent'),
+                         lambda: 'The chooser did not show when the recent conversation goes:\n' + screen())
+                assert 'deletes' not in row('Auto home') and '⚲' not in row('Auto home'), screen()
+                keys('/')
+                keys('-l', 'Auto recent')
+                keys('Enter')
+                wait_for(lambda: 'Activity history  1/1' in screen(), lambda: 'Search did not select:\n' + screen())
+                footers = []
+
+                def footer(text):
+                    last = screen().rstrip('\n').splitlines()[-1]
+                    if last not in footers:
+                        footers.append(last)
+                    return text in last
+
+                wait_for(lambda: footer(' P\xa0keep'), lambda: 'The footer lacks the keep key:\n' + repr(footers))
+                keys('P')
+                wait_for(lambda: '⚲' in row('Auto recent') and 'deletes' not in row('Auto recent'),
+                         lambda: 'The chooser did not keep the conversation:\n' + screen())
+                assert listed()[conversation['recent']]['kept'] is True
+                assert 'deletes_ms' not in listed()[conversation['recent']]
+                assert footer('auto-delete never deletes it.'), footers
+                keys('j')  # A key clears the notice; the only row stays selected.
+                wait_for(lambda: footer(' P\xa0unkeep'), lambda: 'The footer did not offer unkeep:\n' + repr(footers))
+                keys('P')
+                wait_for(lambda: '⚲' not in row('Auto recent') and 'deletes in 2d' in row('Auto recent'),
+                         lambda: 'The chooser did not stop keeping the conversation:\n' + screen())
+                assert listed()[conversation['recent']]['kept'] is False
+                keys('q')
+                print('PASS the chooser shows when exited conversations go and its key keeps them, with a pin')
+
                 # Unkept, the conversation goes in the pass a configuration change brings.
                 assert rpc.call('keep_agents', {'agents': [conversation['kept']], 'kept': False}) == {
                     'agents': [conversation['kept']], 'kept': False}

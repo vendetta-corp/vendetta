@@ -33,6 +33,7 @@ const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
 /// A manager's mark: its agents are listed beneath it.
 const MANAGER: Color = Color::Rgb(245, 194, 231);
+const KEPT: Color = Color::Rgb(116, 199, 236);
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
 
@@ -110,6 +111,10 @@ struct Teams {
     names: HashMap<String, String>,
     /// Conversations the owner or their manager muted.
     muted: HashSet<String>,
+    /// Conversations the owner keeps from auto-delete.
+    kept: HashSet<String>,
+    /// When auto-delete deletes each exited conversation it will, by conversation.
+    deletes: HashMap<String, i64>,
 }
 
 impl Teams {
@@ -128,6 +133,12 @@ impl Teams {
             }
             if value["muted"] == true {
                 teams.muted.insert(key.to_owned());
+            }
+            if value["kept"] == true {
+                teams.kept.insert(key.to_owned());
+            }
+            if let Some(at) = value["deletes_ms"].as_i64() {
+                teams.deletes.insert(key.to_owned(), at);
             }
             if let Some(manager) = value["managed_by"].as_str() {
                 teams.managed_by.insert(key.to_owned(), manager.to_owned());
@@ -604,6 +615,8 @@ struct App {
     team_change: Option<mpsc::Receiver<TeamOutcome>>,
     /// A mute's outcome arrives here.
     muting: Option<mpsc::Receiver<MuteOutcome>>,
+    /// A keep's outcome arrives here.
+    keeping: Option<mpsc::Receiver<KeepOutcome>>,
     /// A completed action's outcome, shown in the footer until the next key.
     notice: String,
     /// A completed action's caveat, such as a manager that was not told.
@@ -838,6 +851,7 @@ impl App {
             teams: Teams::default(),
             team_change: None,
             muting: None,
+            keeping: None,
             notice: String::new(),
             warning: String::new(),
             worker_error: None,
@@ -1403,6 +1417,7 @@ impl App {
             Action::Schedule => self.open_schedules(socket),
             // Only this agent, whatever rows are tagged.
             Action::Mute => self.toggle_mute(socket, false),
+            Action::Keep => self.toggle_keep(socket, false),
             // The agent's own name, which every app shows.
             Action::Rename => match self.name_subject() {
                 Some((key, input)) => self.mode = Mode::Name { key, input },
@@ -1781,6 +1796,20 @@ impl App {
         }
     }
 
+    /// What the keep key does to the selection, for the footer.
+    fn keep_hint(&self) -> &'static str {
+        let agents = self.selected_team_agents();
+        if !agents.is_empty()
+            && agents
+                .iter()
+                .all(|agent| self.teams.kept.contains(&agent.key))
+        {
+            "unkeep"
+        } else {
+            "keep"
+        }
+    }
+
     /// What the history key switches between, for the footer.
     fn focus_hint(&self) -> &'static str {
         match self.list_panel() {
@@ -2008,7 +2037,16 @@ impl App {
                     MUTED,
                 ));
             }
+            if self.entry_kept(entry) {
+                spans.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Kept)),
+                    KEPT,
+                ));
+            }
             let mut label = self.history_label(entry, compact);
+            if let Some(deletes) = self.deletes_in(entry) {
+                label.push_str(&format!(" · {deletes}"));
+            }
             if !compact {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
                 label.push_str(&detail);
@@ -3321,6 +3359,75 @@ impl App {
             })
     }
 
+    /// Whether a row's conversation, or any of a tab's, is kept.
+    fn row_kept(&self, row: &Row) -> bool {
+        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
+            return self.entry_kept(entry);
+        }
+        row.kind != Kind::Session
+            && row_agents(row, &self.panes, &self.unplaced).any(|agent| {
+                self.teams
+                    .key(agent)
+                    .is_some_and(|key| self.teams.kept.contains(key))
+            })
+    }
+
+    fn entry_kept(&self, entry: &crate::history::Entry) -> bool {
+        self.teams
+            .kept
+            .contains(&crate::lifecycle::conversation(entry))
+    }
+
+    /// When auto-delete deletes an exited conversation, as "deletes in 2d".
+    fn deletes_in(&self, entry: &crate::history::Entry) -> Option<String> {
+        if !entry.exited {
+            return None;
+        }
+        let at = *self
+            .teams
+            .deletes
+            .get(&crate::lifecycle::conversation(entry))?;
+        Some(deletes_in(at, chrono::Utc::now().timestamp_millis()))
+    }
+
+    /// The conversations the keep key changes, the tagged agents' or else
+    /// the selection's, and whether it keeps them: not when every one is
+    /// kept already. `tagged` false takes the selection alone.
+    fn keep_targets(&self, tagged: bool) -> Result<(Vec<String>, bool), String> {
+        let tagged = tagged && !self.tags.is_empty();
+        let agents = if tagged {
+            self.tagged_team_agents()
+        } else {
+            self.selected_team_agents()
+        };
+        if agents.is_empty() {
+            return Err(if tagged {
+                "No tagged row has a conversation the worker lists."
+            } else {
+                "Select an agent or a conversation to keep."
+            }
+            .into());
+        }
+        let kept = !agents
+            .iter()
+            .all(|agent| self.teams.kept.contains(&agent.key));
+        Ok((agents.into_iter().map(|agent| agent.key).collect(), kept))
+    }
+
+    fn toggle_keep(&mut self, socket: &std::path::Path, tagged: bool) {
+        if self.keeping.is_some() {
+            self.error = "A keep is still under way.".into();
+            return;
+        }
+        match self.keep_targets(tagged) {
+            Ok((keys, kept)) => {
+                self.notice = if kept { "Keeping…" } else { "Unkeeping…" }.into();
+                self.keeping = Some(keep_agents(socket, keys, kept));
+            }
+            Err(error) => self.error = error,
+        }
+    }
+
     /// The conversations the mute key changes, the tagged agents' or else
     /// the selection's, and whether it mutes them: not when every one is
     /// muted already. `tagged` false takes the selection alone.
@@ -4045,6 +4152,7 @@ impl App {
                 (keys.label(Action::CloseTagged), "close tagged"),
                 (keys.label(Action::Stop), "stop tagged"),
                 (team(Action::Mute), "mute/unmute tagged"),
+                (team(Action::Keep), "keep/unkeep tagged"),
                 (keys.label(Action::ClearTags), "clear tags"),
                 (keys.label(Action::Help), "help"),
             ])
@@ -4054,6 +4162,7 @@ impl App {
                 (keys.label(Action::NewSession), "new session"),
                 (keys.label(Action::Confirm), "restore"),
                 (keys.label(Action::Close), "delete history"),
+                (keys.label(Action::Keep), self.keep_hint()),
                 (keys.label(Action::Schedule), "schedule"),
                 (keys.label(Action::FocusHistory), self.focus_hint()),
                 (keys.label(Action::Help), "help"),
@@ -4080,6 +4189,7 @@ impl App {
                 (Action::Tag, "select"),
                 (Action::Release, "release from team"),
                 (Action::Mute, self.mute_hint()),
+                (Action::Keep, self.keep_hint()),
                 (Action::Stop, "stop"),
                 (Action::Help, "help"),
                 (Action::Quit, "close"),
@@ -4092,7 +4202,8 @@ impl App {
                         || (self.focus == Focus::Tree && self.list_panel() == Panel::Projects))
                     && (*action != Action::Collapse
                         || (self.focus == Focus::Tree && self.list_panel() == Panel::Agents))
-                    && (*action != Action::Mute || !self.selected_team_agents().is_empty())
+                    && (!matches!(action, Action::Mute | Action::Keep)
+                        || !self.selected_team_agents().is_empty())
                     // Release only while the selection is in a team.
                     && (*action != Action::Release
                         || self
@@ -4121,8 +4232,8 @@ impl App {
         );
         match &self.mode {
             Mode::Help => {
-                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n{} manager: the agents it manages are listed beneath it\n{} muted: only its own alerts and timers reach you\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Manager), self.icons.get(Icon::Muted), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n{} manager: the agents it manages are listed beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Manager), self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
                 let help = self.help_text(frame.area(), &legend);
                 self.overlay(frame, "Keys", help, 140);
             }
@@ -4405,9 +4516,21 @@ impl App {
                 } else {
                     String::new()
                 };
+                let kept = if self.row_kept(row) {
+                    format!(" {}", self.icons.get(Icon::Kept))
+                } else {
+                    String::new()
+                };
+                let deletes = self
+                    .deletes_in(&self.history[archive])
+                    .map(|deletes| format!(" · {deletes}"))
+                    .unwrap_or_default();
                 frame.render_widget(
                     Paragraph::new(fit(
-                        &format!("{manager}{provider}{muted} {} (exited)", clean(label)),
+                        &format!(
+                            "{manager}{provider}{muted}{kept} {} (exited){deletes}",
+                            clean(label)
+                        ),
                         available,
                     ))
                     .style(style.fg(MUTED)),
@@ -4439,6 +4562,12 @@ impl App {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Muted)),
                         MUTED,
+                    ));
+                }
+                if self.row_kept(row) {
+                    badges.spans.push(Span::styled(
+                        format!("{} ", self.icons.get(Icon::Kept)),
+                        KEPT,
                     ));
                 }
                 if compact && row.kind == Kind::Session {
@@ -5093,6 +5222,54 @@ fn mute_agents(
     receiver
 }
 
+/// What a keep did: the conversations it changed and whether they are kept
+/// now, or why it failed.
+type KeepOutcome = Result<(Vec<String>, bool), String>;
+
+fn keep_agents(
+    socket: &std::path::Path,
+    keys: Vec<String>,
+    kept: bool,
+) -> mpsc::Receiver<KeepOutcome> {
+    let (sender, receiver) = mpsc::channel();
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let result = crate::server::shared(&socket)
+            .and_then(|server| {
+                server.call(
+                    "keep_agents",
+                    serde_json::json!({"agents": keys, "kept": kept}),
+                )
+            })
+            .map(|value| {
+                let agents = value["agents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|key| key.as_str().map(str::to_owned))
+                    .collect();
+                (agents, value["kept"] == true)
+            })
+            .map_err(|error| format!("Keep failed: {error:#}"));
+        let _ = sender.send(result);
+    });
+    receiver
+}
+
+/// "deletes in 2d", to the nearest day or hour, or "deletes soon" once due.
+fn deletes_in(at_ms: i64, now_ms: i64) -> String {
+    let seconds = (at_ms - now_ms) / 1000;
+    if seconds <= 0 {
+        "deletes soon".into()
+    } else if seconds < 3600 {
+        format!("deletes in {}m", (seconds + 59) / 60)
+    } else if seconds < 86400 - 1800 {
+        format!("deletes in {}h", (seconds + 1800) / 3600)
+    } else {
+        format!("deletes in {}d", (seconds + 43200) / 86400)
+    }
+}
+
 fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Receiver<TeamOutcome> {
     let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
@@ -5426,6 +5603,31 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     Err(error) => app.error = error,
                 }
                 app.muting = None;
+            }
+            if let Some(outcome) = app.keeping.as_ref().and_then(|r| r.try_recv().ok()) {
+                match outcome {
+                    Ok((agents, kept)) => {
+                        let count = agents.len();
+                        let plural = if count == 1 { "" } else { "s" };
+                        let them = if count == 1 { "it" } else { "them" };
+                        app.notice = if kept {
+                            format!(
+                                "Kept {count} conversation{plural}: auto-delete never deletes {them}."
+                            )
+                        } else {
+                            format!("Stopped keeping {count} conversation{plural}.")
+                        };
+                        for key in agents {
+                            if kept {
+                                app.teams.kept.insert(key);
+                            } else {
+                                app.teams.kept.remove(&key);
+                            }
+                        }
+                    }
+                    Err(error) => app.error = error,
+                }
+                app.keeping = None;
             }
             if let Some(changing) = &app.team_change {
                 let outcome = match changing.try_recv() {
@@ -6395,6 +6597,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 Some(Action::Stop) => app.stop_mode(),
                 Some(Action::Absorb) => app.absorb_mode(),
                 Some(Action::Mute) => app.toggle_mute(hosts.socket(), true),
+                Some(Action::Keep) => app.toggle_keep(hosts.socket(), true),
                 Some(Action::Release) => app.release_mode(),
                 Some(Action::Rename) => {
                     if let Some((key, input)) = app.name_subject() {
@@ -6729,6 +6932,93 @@ mod tests {
         app.focus = Focus::Tree;
         app.selected = 0;
         assert!(app.mute_targets(true).is_err());
+    }
+
+    #[test]
+    fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
+        let mut app = team_fixture();
+        let glyph = app.icons.get(Icon::Kept);
+        app.selected = row_of(&app, "Fix A");
+        assert_eq!(app.keep_targets(true), Ok((vec!["k-201".to_owned()], true)));
+        assert_eq!(app.keep_hint(), "keep");
+        app.tags.insert(app.rows[row_of(&app, "Lead")].key.clone());
+        app.tags.insert(app.rows[row_of(&app, "Fix B")].key.clone());
+        assert_eq!(
+            app.keep_targets(true),
+            Ok((vec!["k-200".to_owned(), "k-202".to_owned()], true))
+        );
+        assert_eq!(
+            app.keep_targets(false),
+            Ok((vec!["k-201".to_owned()], true))
+        );
+        app.tags.clear();
+        app.teams.kept.insert("k-201".into());
+        assert_eq!(
+            app.keep_targets(true),
+            Ok((vec!["k-201".to_owned()], false))
+        );
+        assert_eq!(app.keep_hint(), "unkeep");
+        let mark = |screen: &str, title: &str| {
+            screen
+                .lines()
+                .map(|line| line.split("││").next().unwrap_or_default())
+                .find(|line| line.contains(title))
+                .unwrap_or_else(|| panic!("{title} not drawn:\n{screen}"))
+                .contains(glyph)
+        };
+        let tree = rendered(&mut app, 160, 40);
+        assert!(mark(&tree, "Fix A") && !mark(&tree, "Lead"), "{tree}");
+        assert!(
+            tree.contains("unkeep"),
+            "the footer names the key's effect:\n{tree}"
+        );
+        // An exited conversation shows when auto-delete deletes it, and the pin once kept.
+        let mut entry = activity(&app.panes[2], State::Idle, 1);
+        entry.title = "Gone soon".into();
+        entry.session_id = "s-gone".into();
+        entry.exited = true;
+        app.update_history(vec![entry.clone()]);
+        let key = crate::lifecycle::conversation(&entry);
+        let now = chrono::Utc::now().timestamp_millis();
+        app.teams
+            .deletes
+            .insert(key.clone(), now + 2 * 86_400_000 + 60_000);
+        app.focus = Focus::History;
+        let history = rendered(&mut app, 200, 50);
+        let row = |screen: &str| {
+            screen
+                .split("Activity history")
+                .nth(1)
+                .and_then(|panel| panel.lines().find(|row| row.contains("Gone soon")))
+                .map(str::to_owned)
+                .unwrap_or_else(|| panic!("no history row:\n{screen}"))
+        };
+        assert!(row(&history).contains("deletes in 2d"), "{history}");
+        assert!(!row(&history).contains(glyph), "{history}");
+        app.teams.deletes.clear();
+        app.teams.kept.insert(key);
+        let history = rendered(&mut app, 200, 50);
+        assert!(
+            row(&history).contains(glyph) && !row(&history).contains("deletes"),
+            "{history}"
+        );
+        assert_eq!(
+            app.keep_targets(false),
+            Ok((vec![crate::lifecycle::conversation(&entry)], false))
+        );
+        app.focus = Focus::Tree;
+        app.selected = 0;
+        assert!(app.keep_targets(true).is_err());
+    }
+
+    #[test]
+    fn deletion_times_read_as_the_largest_whole_unit() {
+        assert_eq!(deletes_in(5 * 86_400_000 + 1, 0), "deletes in 5d");
+        assert_eq!(deletes_in(47 * 3_600_000 + 50 * 60_000, 0), "deletes in 2d");
+        assert_eq!(deletes_in(23 * 3_600_000 + 40 * 60_000, 0), "deletes in 1d");
+        assert_eq!(deletes_in(3 * 3_600_000, 0), "deletes in 3h");
+        assert_eq!(deletes_in(90_000, 0), "deletes in 2m");
+        assert_eq!(deletes_in(0, 1), "deletes soon");
     }
 
     #[test]

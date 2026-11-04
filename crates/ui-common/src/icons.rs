@@ -40,10 +40,11 @@ pub enum Icon {
     Clock,
     Manager,
     Muted,
+    Kept,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 25] = [
+const GLYPHS: [(&str, &str); 26] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{f185}", "Claude"),   // nf-fa-sun_o
@@ -69,6 +70,7 @@ const GLYPHS: [(&str, &str); 25] = [
     ("\u{f017}", "◷"),        // nf-fa-clock_o
     ("\u{f0e8}", "⚑"),        // nf-fa-sitemap
     ("\u{f1f6}", "⊘"),        // nf-fa-bell_slash
+    ("\u{f0403}", "⚲"),       // nf-md-pin
 ];
 
 pub struct IconSet {

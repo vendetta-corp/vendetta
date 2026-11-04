@@ -80,6 +80,7 @@ actions! {
     Absorb: "Make the selected agent the manager of the tagged agents" => ["m"],
     Release: "Release the selected or tagged agents from their manager; a manager's team dissolves" => ["M"],
     Mute: "Mute or unmute the selected or tagged agents; muted, only their own alerts and timers reach you" => ["d"],
+    Keep: "Keep the selected or tagged conversations, or stop keeping them; auto-delete never deletes a kept one" => ["P"],
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
@@ -354,6 +355,16 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::FocusMaster, Vec::new());
         }
+        if !overrides.bindings.contains_key(&Action::Keep)
+            && overrides
+                .bindings
+                .iter()
+                .filter(|(bound, _)| !BOARD.contains(bound))
+                .flat_map(|(_, values)| values)
+                .any(|value| parse(value).ok() == parse("P").ok())
+        {
+            keys.bindings.insert(Action::Keep, Vec::new());
+        }
         if !overrides.bindings.contains_key(&Action::Mute)
             && overrides
                 .bindings
@@ -603,6 +614,7 @@ impl Keys {
                     Absorb,
                     Release,
                     Mute,
+                    Keep,
                     Native,
                 ],
             ),
@@ -681,6 +693,26 @@ fn hint(digits: &str, prefixes: &str, alphabet: &str, index: usize, count: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keep_defaults_to_capital_p_in_the_tree_and_yields_to_a_custom_p() {
+        let keys = Keys::default();
+        let p = KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT);
+        assert_eq!(keys.action(p), Some(Action::Keep));
+        assert_eq!(keys.label(Action::Keep), "P");
+        let keys: Keys = toml::from_str("tasks = ['P']").unwrap();
+        assert_eq!(keys.label(Action::Keep), "");
+        assert_eq!(keys.action(p), Some(Action::Tasks));
+        let keys: Keys = toml::from_str("keep = ['Ctrl+k']").unwrap();
+        assert_eq!(keys.label(Action::Keep), "Ctrl+k");
+        assert!(
+            Keys::default()
+                .sections()
+                .iter()
+                .any(|(title, rows)| *title == "Manage"
+                    && rows.iter().any(|(keys, _)| keys == "P"))
+        );
+    }
+
     #[test]
     fn mute_defaults_to_d_acts_on_the_board_and_yields_to_a_custom_d() {
         let keys = Keys::default();
