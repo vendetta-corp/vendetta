@@ -725,10 +725,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         else { return }
         running["state"] = "running"
         var responses: [JSON] = []
+        // Revisions as the server makes them: clock-based, below 2^53, only compared.
+        let clock = (Date().timeIntervalSince1970 * 1000).rounded() * 1000
         for step in 0..<count {
             let response = JSON.string("Step \(step): checking the **retry** helper against the lease timer once more.")
             responses.append(response)
-            let rev = Double(step + 1)
+            let rev = clock + Double(step * 7)
             let message: JSON = [
                 "id": .string(progress), "topic": .string(chat), "from": "agent", "ts": started, "kind": "text",
                 "format": "progress", "text": "", "responses": .array(responses),
@@ -741,7 +743,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 event(["type": "message", "message": message])
             } else {
                 event([
-                    "type": "progress", "topic": .string(chat), "id": .string(progress), "base": .number(rev - 1),
+                    "type": "progress", "topic": .string(chat), "id": .string(progress), "base": .number(rev - 7),
                     "rev": .number(rev), "from": .number(Double(step)), "responses": [response],
                     "same": [.string("\(progress)-\(step)")], "plan_unchanged": true, "edited": now(),
                 ])

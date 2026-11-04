@@ -632,6 +632,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         timer = wire.timer.map(AgentTimer.init(wire:))
         anchor = wire.anchor
         refs = wire.refs
+        rev = wire.rev
         receipt = wire.receipt
         if wire.from == .owner, let sender = wire.origin {
             // A prompt someone else sent is not the owner's to track.
@@ -655,7 +656,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public init?(json: JSON) {
         if let wire = try? json.decode(WireMessage.self) {
             self.init(wire: wire)
-            rev = ProgressDelta.count(json["rev"])
             return
         }
         // An origin of a kind this app does not know yet leaves the rest of the
@@ -664,7 +664,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         fields["origin"] = nil
         guard let wire = try? JSON.object(fields).decode(WireMessage.self) else { return nil }
         self.init(wire: wire)
-        rev = ProgressDelta.count(json["rev"])
     }
 
     public var numericId: UInt64 { UInt64(id) ?? 0 }
