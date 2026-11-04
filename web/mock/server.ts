@@ -524,6 +524,20 @@ const failures: Record<string, { message: string; after: number }> = {};
 const drops = new Set<string>();
 /** Conversations deleted from history, by conversation key. */
 const deletedHistory = new Set<string>();
+/** Auto-delete as the server is configured here: on, after 72 hours, skipping acme-art.shop. */
+const AUTO_DELETE_AFTER = 72 * 3_600_000;
+const AUTO_DELETE_SKIPS = /^acme-art\.shop$/;
+/** Conversations the owner keeps from auto-delete, by conversation key: the coach is never deleted. */
+const INITIAL_KEPT = ["k-coach"];
+const kept = new Set<string>(INITIAL_KEPT);
+/** When each stopped chat stopped, by chat. */
+const INITIAL_STOPPED: Record<string, number> = { t8: now - 4.8 * 60 * minute };
+const stoppedMs: Record<string, number> = { ...INITIAL_STOPPED };
+/** When auto-delete removes a conversation, as `deletes_ms`: only one stopped, not kept, and in a project it covers. */
+function deletesAt(key: string, state: string, project: string, stopped: number | undefined): J {
+  if (state !== "exited" || kept.has(key) || key === "k-master" || stopped === undefined || AUTO_DELETE_SKIPS.test(project)) return {};
+  return { deletes_ms: stopped + AUTO_DELETE_AFTER };
+}
 /** Bumped by every reset, so timers of an earlier test do nothing. */
 let generation = 0;
 function later(fn: () => void, ms: number) {
@@ -577,6 +591,10 @@ function reset() {
   drops.clear();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
+  kept.clear();
+  for (const key of INITIAL_KEPT) kept.add(key);
+  for (const k of Object.keys(stoppedMs)) delete stoppedMs[k];
+  Object.assign(stoppedMs, INITIAL_STOPPED);
   tidy();
   colors = {};
   for (const k of Object.keys(screenExtra)) delete screenExtra[k];
@@ -600,15 +618,20 @@ const demoEnded: J[] = [
 const historyEntries = (): J[] => {
   const live = Object.values(topics)
     .filter((t) => !t.master)
-    .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id }))
+    .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: stoppedMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id }))
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
   const ended = process.env.MOCK_DEMO ? demoEnded : [
     // An agent still starting: no activity yet.
     { id: "history-starting", provider: "claude", project: "muxscope", title: "Claude", state: "starting", updated_ms: 0, conversation_key: "k-starting" },
     { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
+    // Auto-delete removes it within the day.
+    { id: "history-triage", provider: "codex", project: "muxscope", title: "Flaky test triage", state: "exited", updated_ms: now - 61.5 * 3_600_000, conversation_key: "k-triage" },
+    // Auto-delete skips its project.
     { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
   ];
-  return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))].filter((e) => !deletedHistory.has(e.conversation_key));
+  return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
+    .filter((e) => !deletedHistory.has(e.conversation_key))
+    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms) }));
 };
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
@@ -673,6 +696,8 @@ const cmd = (name: string, description: string, source = "builtin", hint: string
 const muxscopeCommands = [
   cmd("mute", "Stop this chat notifying you, but for its alerts", "muxscope"),
   cmd("unmute", "Let this chat notify you again", "muxscope"),
+  cmd("keep", "Never auto-delete this conversation", "muxscope"),
+  cmd("unkeep", "Let auto-delete remove this conversation once stopped", "muxscope"),
   cmd("photo", "Send an image file from the agent's machine to this chat", "muxscope", "<path>"),
   cmd("queue", "Queue a prompt for after the agent's turn", "muxscope", "<prompt>"),
   cmd("transcribe", "Read the agent's latest reply aloud", "muxscope"),
@@ -1284,10 +1309,19 @@ function screens(list: J[]): J {
 
 const sockets = new Set<any>();
 
-/** A chat as the server sends it: `manager` and `muted` always, `managed_by` only while that manager has a chat. */
+/** A chat as the server sends it: `manager`, `muted`, and `kept` always, `managed_by` only while that manager has a chat, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
   const { managed_by, ...rest } = t;
-  return { ...rest, manager: t.manager === true, muted: t.muted === true, ...(managed_by && topics[managed_by] ? { managed_by } : {}) };
+  const key = t.master ? "k-master" : keyOf(t.id);
+  const project = groups.find((g) => g.id === t.group)?.name ?? "";
+  return {
+    ...rest,
+    manager: t.manager === true,
+    muted: t.muted === true,
+    kept: kept.has(key),
+    ...deletesAt(key, t.state, project, stoppedMs[t.id]),
+    ...(managed_by && topics[managed_by] ? { managed_by } : {}),
+  };
 }
 
 function emit(frame: J) {
@@ -1317,6 +1351,8 @@ function snapshot(known: Set<string> = new Set()): J {
 }
 
 function setState(topic: string, state: string) {
+  if (state === "exited") stoppedMs[topic] ??= Date.now();
+  else delete stoppedMs[topic];
   // Tool calls are in flight only while the agent runs.
   const { tools, ...rest } = topics[topic];
   topics[topic] = state === "running" && tools?.length ? { ...rest, state, tools } : { ...rest, state };
@@ -1401,6 +1437,14 @@ function mute(topic: string, muted: boolean) {
   emit({ type: "topic", topic: topics[topic] });
 }
 
+/** Keeps a conversation from auto-delete, or no longer; its chat's devices get its topic event. */
+function keep(key: string, value: boolean) {
+  if (value) kept.add(key);
+  else kept.delete(key);
+  const topic = Object.keys(topics).find((id) => !topics[id].master && keyOf(id) === key);
+  if (topic) emit({ type: "topic", topic: topics[topic] });
+}
+
 function command(ws: any, topic: string | null, text: string) {
   if (text === "/status") return reply(topic, `Working on the web client.\nState: ${topic ? topics[topic].state : "idle"}\nLast activity: 2 minutes ago`, 400, { format: "plain" });
   if (text === "/read") return reply(topic, "Terminal snapshot\n$ bun test\n bun test v1.4.2\n\n src/kit/kit.test.ts:\n ✓ chat state (16)\n ✓ parsing (11)\n\n 33 pass\n 0 fail\n❯ ", 500, { format: "plain" });
@@ -1411,6 +1455,10 @@ function command(ws: any, topic: string | null, text: string) {
   if ((text === "/mute" || text === "/unmute") && topic) {
     mute(topic, text === "/mute");
     return reply(topic, text === "/mute" ? "Muted. This chat no longer notifies you, but for its alerts." : "Unmuted. This chat notifies you again.", 300, { format: "plain" });
+  }
+  if ((text === "/keep" || text === "/unkeep") && topic) {
+    keep(keyOf(topic), text === "/keep");
+    return reply(topic, text === "/keep" ? "Kept. Auto-delete never removes this conversation." : "No longer kept. Auto-delete removes this conversation once it has been stopped long enough.", 300, { format: "plain" });
   }
   if (text === "/delete" && topic) {
     return reply(topic, "Delete this agent and its chat, including all messages?", 400, {
@@ -1886,6 +1934,8 @@ function handle(ws: any, frame: J) {
           if (entry.state !== "exited") return fail("This agent is still running; stop it, or delete it from its chat");
           if ((entry.topic ?? null) !== plan.topic) return fail("This conversation or its chats changed; review the deletion again");
           deletedHistory.add(entry.conversation_key);
+          // A conversation deleted by hand loses its keep.
+          kept.delete(entry.conversation_key);
           if (entry.topic) {
             delete topics[entry.topic];
             emit({ type: "topic_deleted", topic: entry.topic });
@@ -1974,6 +2024,21 @@ function handle(ws: any, frame: J) {
             return out(ws, JSON.stringify({ type: "error", code: "request", request: "agents", id: frame.request ?? null, message: "That chat has no conversation" }));
           }
           return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()) });
+        }
+        case "keep": {
+          // As the server: by a chat, or a history entry without one by its conversation key.
+          const topic = frame.args?.topic;
+          const byKey = frame.args?.conversation_key;
+          if (typeof frame.args?.kept !== "boolean") return fail("Missing kept");
+          if (typeof topic === "string") {
+            if (!topics[topic]) return fail("Unknown chat");
+            if (topics[topic].master) return fail("The Master is never auto-deleted");
+            keep(keyOf(topic), frame.args.kept);
+            return ok({ conversation_key: keyOf(topic), kept: frame.args.kept });
+          }
+          if (typeof byKey !== "string" || !historyEntries().some((e) => e.conversation_key === byKey)) return fail("Unknown conversation");
+          keep(byKey, frame.args.kept);
+          return ok({ conversation_key: byKey, kept: frame.args.kept });
         }
         case "mute": {
           const topic = frame.args?.topic;
