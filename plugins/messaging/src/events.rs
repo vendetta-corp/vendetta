@@ -9,6 +9,7 @@ use muxscope_protocol::Event;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 #[derive(Default)]
@@ -25,8 +26,9 @@ pub(super) struct Observed {
     /// Reads that failed this tick; their keys never become current.
     failed: HashSet<String>,
     /// Inactivity inspections by conversation key, with the process they
-    /// describe. Activity is transcripts and typed input, both of which emit events.
-    idle: HashMap<String, (String, super::idle_timeout::IdleStatus)>,
+    /// describe. Activity is transcripts and typed input, both of which emit
+    /// events; an agents event keeps those of unchanged agents, as `carried`.
+    idle: HashMap<String, Idle>,
     /// No local deletion request needed work at the last check.
     deletions_settled: bool,
     /// Deletion requests were read under the creation lock since the last
@@ -38,6 +40,21 @@ pub(super) struct Observed {
     /// those chats go first. Agents events keep it; only a sync clears one.
     written: HashSet<String>,
 }
+
+/// One agent's inactivity inspection.
+pub(super) struct Idle {
+    process_key: String,
+    status: super::idle_timeout::IdleStatus,
+    at: Instant,
+    /// An agents event came since: typed input may have changed it, so it is
+    /// asked again once it is [`IDLE_RECHECK`] old.
+    carried: bool,
+}
+
+/// How long an inspection survives agents events while its agent's listing
+/// stays the same. Every change while any agent runs is an agents event; a
+/// stop is guarded by the worker's own fresh inspection either way.
+const IDLE_RECHECK: Duration = Duration::from_secs(10);
 
 /// What the router reads from `list_history`.
 pub(super) struct History {
@@ -77,6 +94,7 @@ impl Router {
                     let written = std::mem::take(&mut self.observed.written);
                     let current = std::mem::take(&mut self.observed.current);
                     let history = self.observed.history.take();
+                    let mut idle = std::mem::take(&mut self.observed.idle);
                     let previous = self
                         .observed
                         .agents
@@ -93,6 +111,10 @@ impl Router {
                         self.observed.current = current;
                         self.observed.previous = previous;
                         self.observed.history = history;
+                        for entry in idle.values_mut() {
+                            entry.carried = true;
+                        }
+                        self.observed.idle = idle;
                     }
                     // A lost event may have been an alert or a prompt's fate.
                     self.alerts.due |= event == Event::Resync;
@@ -105,7 +127,7 @@ impl Router {
                     self.observed.written.insert(process_key.clone());
                     self.observed
                         .idle
-                        .retain(|_, (process, _)| *process != process_key);
+                        .retain(|_, idle| idle.process_key != process_key);
                 }
                 Event::History | Event::Deletions => {
                     self.observed.deletions_settled = false;
@@ -198,6 +220,21 @@ impl Router {
 
     /// Remember a successful discovery; a later event invalidates it.
     pub(super) fn observe_agents(&mut self, agents: &[Agent]) {
+        if let Some(previous) = &self.observed.previous {
+            // An inspection outlives an agents event only for an agent the
+            // event did not change.
+            self.observed.idle.retain(|_, idle| {
+                let listed = |agents: &[Agent]| {
+                    agents
+                        .iter()
+                        .find(|agent| agent.process_key == idle.process_key)
+                        .cloned()
+                };
+                !idle.carried
+                    || matches!((listed(agents), listed(previous)),
+                        (Some(now), Some(then)) if now == then)
+            });
+        }
         if let Some(previous) = self.observed.previous.take() {
             self.observed.current.retain(|process_key| {
                 let now = agents
@@ -257,8 +294,9 @@ impl Router {
         self.observed
             .idle
             .get(&agent.conversation_key)
-            .filter(|(process, _)| *process == agent.process_key)
-            .map(|(_, status)| status.clone())
+            .filter(|idle| idle.process_key == agent.process_key)
+            .filter(|idle| !idle.carried || idle.at.elapsed() < IDLE_RECHECK)
+            .map(|idle| idle.status.clone())
     }
 
     pub(super) fn remember_idle(
@@ -269,7 +307,12 @@ impl Router {
         if self.observed.inbox.is_some() {
             self.observed.idle.insert(
                 agent.conversation_key.clone(),
-                (agent.process_key.clone(), status.clone()),
+                Idle {
+                    process_key: agent.process_key.clone(),
+                    status: status.clone(),
+                    at: Instant::now(),
+                    carried: false,
+                },
             );
         }
     }

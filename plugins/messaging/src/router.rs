@@ -20241,6 +20241,62 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_event_asks_about_inactivity_only_for_agents_whose_listing_changed() {
+        let asked = |harness: &Arc<Mutex<Harness>>| -> Vec<Value> {
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(name, _)| name == "idle_agent_status")
+                .map(|(_, args)| args["id"].clone())
+                .collect()
+        };
+        // Inactivity applies to owner chats, such as Telegram's.
+        let (_directory, harness, mut router) = platform_fixture("idle", true);
+        {
+            let mut harness = harness.lock();
+            let mut other = agent("idle");
+            other["id"] = json!("live-b");
+            other["conversation_key"] = json!("conversation-b");
+            other["process_key"] = json!("process-b");
+            other["session_id"] = json!("session-b");
+            other["pane"] = json!("%2");
+            harness.agents.push(other);
+        }
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        for _ in 0..4 {
+            router.tick().unwrap();
+        }
+        let first = asked(&harness);
+        assert!(
+            first.contains(&json!("live-a")) && first.contains(&json!("live-b")),
+            "{first:?}"
+        );
+        harness.lock().calls.clear();
+        harness.lock().agents[1]["title"] = json!("Renamed");
+        inbox.push(muxscope_protocol::Event::Agents);
+        router.tick().unwrap();
+        assert_eq!(asked(&harness), [json!("live-b")]);
+        // An agent its listing shows running is not asked at all.
+        harness.lock().calls.clear();
+        harness.lock().agents[0]["state"] = json!("running");
+        inbox.push(muxscope_protocol::Event::Agents);
+        router.tick().unwrap();
+        assert!(asked(&harness).is_empty(), "{:?}", asked(&harness));
+        // A resync forgets every inspection.
+        harness.lock().agents[0]["state"] = json!("idle");
+        harness.lock().calls.clear();
+        inbox.push(muxscope_protocol::Event::Resync);
+        router.tick().unwrap();
+        let resynced = asked(&harness);
+        assert!(
+            resynced.contains(&json!("live-a")) && resynced.contains(&json!("live-b")),
+            "{resynced:?}"
+        );
+    }
+
+    #[test]
     fn events_skip_unchanged_core_reads_and_resume_exactly_on_change() {
         let (_directory, harness, mut router) = fixture("idle");
         let inbox = Arc::new(crate::inbox::Inbox::default());
