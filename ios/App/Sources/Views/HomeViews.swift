@@ -120,11 +120,11 @@ struct HistoryList: View {
         // One this device is resuming opens its chat, if any, rather than resuming again.
         let exited = model.shownState(entry) == .exited
         return Button {
-            if let topic = entry.topic, model.state.topics[topic] != nil, !exited {
+            if let topic = entry.topic, model.listing.topics[topic] != nil, !exited {
                 model.show(.topic(topic))
             } else if exited {
                 resuming = entry
-            } else if let topic = entry.topic, model.state.topics[topic] != nil {
+            } else if let topic = entry.topic, model.listing.topics[topic] != nil {
                 model.show(.topic(topic))
             }
         } label: {
@@ -142,7 +142,7 @@ struct HistoryList: View {
             if exited {
                 Button { resuming = entry } label: { Label("Resume", systemImage: "play.fill") }
             }
-            if let topic = entry.topic, model.state.topics[topic] != nil {
+            if let topic = entry.topic, model.listing.topics[topic] != nil {
                 Button { model.show(.topic(topic)) } label: { Label("Open Chat", systemImage: "bubble.left") }
             }
             if exited {
@@ -161,7 +161,7 @@ struct HistoryRow: View {
         let exited = state == .exited
         HStack(spacing: 12) {
             AgentAvatar(
-                name: entry.title, state: state, picture: entry.topic.flatMap { model.state.topics[$0]?.picture }, size: 44)
+                name: entry.title, state: state, picture: entry.topic.flatMap { model.listing.topics[$0]?.picture }, size: 44)
                 .opacity(exited ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
@@ -590,7 +590,7 @@ struct OverviewLists: View {
             Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
         }
         .confirmationDialog(
-            "Stop \(stopping.map { model.state.displayName($0.id) } ?? "")?",
+            "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
@@ -710,7 +710,7 @@ struct OverviewLists: View {
             }
             ForEach(Array(agents.enumerated()), id: \.offset) { _, agent in
                 // A live agent with a chat has its chat row's own actions.
-                if agent.state != .exited, let topic = agent.topic.flatMap({ model.state.topics[$0] }) {
+                if agent.state != .exited, let topic = agent.topic.flatMap({ model.listing.topics[$0] }) {
                     agentRow(agent, latest: latest)
                         .modifier(ChatActions(topic: topic, title: agent.title, stop: { stopping = $0 }))
                 } else {
@@ -744,7 +744,7 @@ struct OverviewLists: View {
         let exited = state == .exited
         let meta = [agent.project, agent.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
         return Button {
-            if let topic = agent.topic, model.state.topics[topic] != nil, !exited {
+            if let topic = agent.topic, model.listing.topics[topic] != nil, !exited {
                 model.push(.topic(topic))
             } else if exited, !agent.id.isEmpty {
                 resuming = HistoryEntry(
@@ -752,19 +752,19 @@ struct OverviewLists: View {
                         id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
                         updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: false,
                         deletes_ms: nil))
-            } else if let topic = agent.topic, model.state.topics[topic] != nil {
+            } else if let topic = agent.topic, model.listing.topics[topic] != nil {
                 model.push(.topic(topic))
             }
         } label: {
             HStack(spacing: 12) {
                 AgentAvatar(
-                    name: agent.title, state: state, picture: agent.topic.flatMap { model.state.topics[$0]?.picture },
+                    name: agent.title, state: state, picture: agent.topic.flatMap { model.listing.topics[$0]?.picture },
                     size: 36)
                     .opacity(exited ? 0.55 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
-                        if let topic = agent.topic.flatMap({ model.state.topics[$0] }) { MutedMark(topic: topic) }
+                        if let topic = agent.topic.flatMap({ model.listing.topics[$0] }) { MutedMark(topic: topic) }
                         Spacer(minLength: 4)
                         Text(Overview.ago(agent.updated_ms)).font(.caption).foregroundStyle(.secondary)
                     }

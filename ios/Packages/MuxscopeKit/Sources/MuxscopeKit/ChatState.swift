@@ -722,6 +722,28 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// they are where they would be without a team. With `project`, only that
     /// project's chats and the members of its managers.
     public func tree(filter: String = "", exited: Bool = true, starting: Set<String> = [], project: String? = nil) -> Tree {
+        Tree(
+            topics: topics, groups: groups, activity: activity, filter: filter, exited: exited, starting: starting,
+            project: project)
+    }
+
+    /// The project a chat runs in, as its section is titled.
+    public func projectName(_ topic: Topic) -> String {
+        Tree.projectName(topic, groups: groups)
+    }
+
+    public func displayName(_ topic: String?) -> String {
+        topic.flatMap { topics[$0]?.title } ?? "Muxscope"
+    }
+}
+
+extension Tree {
+    /// The chats of `topics` by project, as `ChatState.tree` describes,
+    /// ordered by `activity`.
+    init(
+        topics: [String: Topic], groups: [String: ProjectGroup], activity: (Topic) -> Int64, filter: String,
+        exited: Bool, starting: Set<String>, project: String?
+    ) {
         let query = filter.trimmingCharacters(in: .whitespaces).lowercased()
         let shown = topics.values.map { topic in
             guard topic.state == .exited, starting.contains(topic.id) else { return topic }
@@ -740,7 +762,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         if let project {
             let all = shownChats
             shownChats = all.filter { id, topic in
-                projectName(topic) == project || managers[id].flatMap { all[$0] }.map(projectName) == project
+                Self.projectName(topic, groups: groups) == project || managers[id].flatMap { all[$0] }.map { Self.projectName($0, groups: groups) } == project
             }
             managers = Self.managers(of: shownChats)
         }
@@ -748,8 +770,8 @@ public struct ChatState: Codable, Equatable, Sendable {
         for topic in shownChats.values {
             if let manager = managers[topic.id] { members[manager, default: []].append(topic) }
         }
-        let order: (Topic, Topic) -> Bool = { left, right in
-            let (lp, rp) = (Self.priority(left.state), Self.priority(right.state))
+        func order(_ left: Topic, _ right: Topic) -> Bool {
+            let (lp, rp) = (ChatState.priority(left.state), ChatState.priority(right.state))
             if lp != rp { return lp < rp }
             let (la, ra) = (activity(left), activity(right))
             if la != ra { return la > ra }
@@ -767,11 +789,11 @@ public struct ChatState: Codable, Equatable, Sendable {
             if la != ra { return la > ra }
             return left.title < right.title
         }
-        return Tree(master: master, sections: sections)
+        self.init(master: master, sections: sections)
     }
 
     /// The project a chat runs in, as its section is titled.
-    public func projectName(_ topic: Topic) -> String {
+    static func projectName(_ topic: Topic, groups: [String: ProjectGroup]) -> String {
         topic.group.flatMap { groups[$0]?.name } ?? "Other"
     }
 
@@ -785,10 +807,6 @@ public struct ChatState: Codable, Equatable, Sendable {
             managers[topic.id] = id
         }
         return managers
-    }
-
-    public func displayName(_ topic: String?) -> String {
-        topic.flatMap { topics[$0]?.title } ?? "Muxscope"
     }
 }
 

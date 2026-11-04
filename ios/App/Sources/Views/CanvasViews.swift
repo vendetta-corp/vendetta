@@ -25,7 +25,7 @@ struct CanvasScreen: View {
 
     /// Changes whenever an agent appears, leaves, or changes state.
     private var agentStates: String {
-        model.state.topics.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.state.rawValue)" }.joined(separator: ",")
+        model.listing.topics.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.state.rawValue)" }.joined(separator: ",")
     }
 
     var body: some View {
@@ -232,7 +232,7 @@ struct BoardSurface: View {
     /// The windows with a chat here, whose exchanges Chat view measures.
     private var chats: [ExchangeMeasurer.Chat] {
         canvas.windows.compactMap { window in
-            window.topic.flatMap { model.state.topics[$0] != nil ? ExchangeMeasurer.Chat(key: window.key, topic: $0) : nil }
+            window.topic.flatMap { model.listing.topics[$0] != nil ? ExchangeMeasurer.Chat(key: window.key, topic: $0) : nil }
         }
     }
 
@@ -440,7 +440,7 @@ struct BoardSurface: View {
         }
         // What a window's long-press menu chose, carried out as its ⋯ menu would.
         .background {
-            if let id = acting, let topic = model.state.topics[id] {
+            if let id = acting, let topic = model.listing.topics[id] {
                 Color.clear
                     .modifier(
                         ChatActions(
@@ -456,7 +456,7 @@ struct BoardSurface: View {
             Text("Lays every window out again in its project's frame, for every app. Undo puts them back.")
         }
         .confirmationDialog(
-            "Stop \(stopping.map { model.state.displayName($0.id) } ?? "")?",
+            "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
@@ -886,9 +886,9 @@ struct BoardSurface: View {
                 },
             ].compactMap { $0 }
             guard !choices.isEmpty else { return nil }
-            return UIMenu(title: window.topic.flatMap { model.state.topics[$0]?.title } ?? window.title, children: choices)
+            return UIMenu(title: window.topic.flatMap { model.listing.topics[$0]?.title } ?? window.title, children: choices)
         }
-        guard let id = window.topic, let topic = model.state.topics[id] else { return nil }
+        guard let id = window.topic, let topic = model.listing.topics[id] else { return nil }
         return ChatAction.uiMenu(
             for: topic, title: topic.master ? "Master" : topic.title, interrupt: true, pinned: model.pins.pinned(chat: id),
             interrupting: model.interrupting.contains(id), open: true
@@ -902,7 +902,7 @@ struct BoardSurface: View {
             let choices = model.endedChoices(window)
             return choices.chat != nil || choices.resume != nil
         }
-        return window.topic.flatMap { model.state.topics[$0] } != nil
+        return window.topic.flatMap { model.listing.topics[$0] } != nil
     }
 
     /// Carries out a chat's action chosen on the board, as its ⋯ menu would.
@@ -1351,7 +1351,7 @@ struct CanvasWindowView: View, Equatable {
     static let endedOpacity = 0.55
 
     var body: some View {
-        let topic = window.topic.flatMap { model.state.topics[$0] }
+        let topic = window.topic.flatMap { model.listing.topics[$0] }
         let state = topic.map { $0.state == .exited || ended ? AgentState(window.state) : model.shownState($0) } ?? AgentState(window.state)
         // The chat's own title, so a rename shows at once.
         let title = topic?.master == true ? "Master" : topic?.title ?? window.title
@@ -1554,7 +1554,7 @@ struct ChatGlanceBody: View {
                 .allowsHitTesting(false)
                 .accessibilityElement(children: .combine)
         } else {
-            let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: true, running: false)
+            let glance = ChatGlance(messages: model.feed(topic).messages, showThinking: true, running: false)
             // The bubbles' shapes, cheap to draw.
             VStack(spacing: height * 0.04) {
                 if glance.owner != nil {
@@ -1588,9 +1588,11 @@ struct GlanceContent: View {
     var animated = false
 
     var body: some View {
-        let info = model.state.topics[topic]
+        // This chat's feed: the window redraws when its chat changes, not when any does.
+        let feed = model.feed(topic)
+        let info = feed.topic
         let running = info?.state == .running
-        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: running)
+        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running)
         VStack(alignment: .leading, spacing: 8) {
             if glance.owner == nil && glance.agent == nil {
                 Text(info.map { model.shownState($0) == .starting ? AgentState.starting.label : "No messages yet" } ?? "")
@@ -1610,7 +1612,7 @@ struct GlanceContent: View {
                             .frame(height: 10)
                             .foregroundStyle(.tint)
                     }
-                    if showTools, let tool = info?.currentTool {
+                    if showTools, let tool = feed.currentTool {
                         CurrentToolLine(call: tool.call, others: tool.others)
                     } else {
                         Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
@@ -1712,7 +1714,7 @@ extension CanvasWindowView {
         let content = max(1, (Double(window.h) * Board.cellHeight - CanvasLayout.barHeight) * room / (Double(window.w) * Board.cellWidth))
         let version = GlanceContent.version(model, topic: topic, showThinking: showThinking, showTools: showTools)
             + "|\(typeSize)|\(drawn)|\(dark)|\(Int(content))|\(attached.joined(separator: ","))"
-        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: false)
+        let glance = ChatGlance(messages: model.feed(topic).messages, showThinking: showThinking, running: false)
         let photos = GlanceContent.photos(model, topic: topic, showThinking: showThinking)
         RasterBody(slot: slot, width: rect.w, height: height, label: [glance.owner, glance.agent].compactMap { $0?.text }.joined(separator: "\n")) {
             ChatGlanceBody(topic: topic, width: rect.w, height: height, detailed: false)
@@ -1754,20 +1756,22 @@ extension GlanceContent {
 
     /// The photos in a chat's exchange as it shows.
     static func photos(_ model: AppModel, topic: String, showThinking: Bool) -> [Blob] {
-        let running = model.state.topics[topic]?.state == .running
-        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: running)
+        let feed = model.feed(topic)
+        let running = feed.topic?.state == .running
+        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running)
         return [glance.owner, glance.agent].compactMap { $0 }.flatMap(\.blobs).filter { $0.mime.hasPrefix("image/") }
     }
 
     /// What a chat's exchange shows, changing whenever it does.
     static func version(_ model: AppModel, topic: String, showThinking: Bool, showTools: Bool) -> String {
-        let info = model.state.topics[topic]
+        let feed = model.feed(topic)
+        let info = feed.topic
         let running = info?.state == .running
-        let glance = ChatGlance(messages: model.state.messages[topic] ?? [], showThinking: showThinking, running: running)
+        let glance = ChatGlance(messages: feed.messages, showThinking: showThinking, running: running)
         let said = [glance.owner, glance.agent].map { m in
             m.map { "\($0.id)/\($0.edited ?? 0)/\($0.text.count)/\($0.transcript?.count ?? 0)/\($0.delivery?.rawValue ?? "")" } ?? "-"
         }
-        let tool = running && showTools ? info?.currentTool.map { "\($0.call.name)/\($0.call.detail ?? "")/\($0.call.done)/\($0.others)" } ?? "" : ""
+        let tool = running && showTools ? feed.currentTool.map { "\($0.call.name)/\($0.call.detail ?? "")/\($0.call.done)/\($0.others)" } ?? "" : ""
         return said.joined(separator: "|") + "|\(running)|\(tool)|\(info.map { model.shownState($0).rawValue } ?? "")"
     }
 }
@@ -2005,7 +2009,7 @@ struct CanvasPrompt: View {
     @State private var opened = Int64(Date().timeIntervalSince1970 * 1000)
 
     var body: some View {
-        let topic = window.topic.flatMap { model.state.topics[$0] }
+        let topic = window.topic.flatMap { model.listing.topics[$0] }
         let title = topic?.master == true ? "Master" : topic?.title ?? window.title
         let state = topic.map(model.shownState) ?? AgentState(window.state)
         VStack(spacing: 0) {
@@ -2100,7 +2104,8 @@ struct CanvasPrompt: View {
 
     /// The newest message the owner sent to this chat since the box opened.
     private func lastSent(_ topic: String?) -> Message? {
-        guard let topic, let messages = model.state.messages[topic] else { return nil }
+        guard let topic else { return nil }
+        let messages = model.feed(topic).messages
         for message in messages.reversed() {
             if message.ts < opened { return nil }
             if message.from == .owner && message.clientId != nil { return message }

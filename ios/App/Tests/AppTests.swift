@@ -1,5 +1,6 @@
 import AVFoundation
 import MuxscopeKit
+import Observation
 import SwiftUI
 import UIKit
 import XCTest
@@ -68,6 +69,134 @@ final class AppModelTests: XCTestCase {
         let replied = await wait { model.state.messages["t-running"]?.contains { $0.text == "Got it: **hello**" } == true }
         XCTAssertTrue(replied)
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "hello" }.count, 1)
+    }
+
+    /// An edit in one chat, as a streaming reply or a prompt's receipt,
+    /// changes that chat's feed and nothing other chats or the lists read, so
+    /// only the views showing it redraw.
+    func testAnEditChangesOnlyItsChatsFeed() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        model.send(text: "hello", topic: "t-running")
+        let replied = await wait { model.state.messages["t-running"]?.contains { $0.text == "Got it: **hello**" } == true }
+        XCTAssertTrue(replied)
+        let running = model.feed("t-running")
+        XCTAssertEqual(running.messages, model.state.messages["t-running"])
+        let summary = ChatSummary(model.state, topic: "t-running")
+        XCTAssertEqual(running.latest, summary.latest)
+        XCTAssertEqual(running.topic?.id, summary.topic?.id)
+        XCTAssertEqual(running.unread, summary.unread)
+        XCTAssertEqual(model.listing, Listing(model.state))
+        final class Changed: @unchecked Sendable { var names: Set<String> = [] }
+        let changed = Changed()
+        func watch(_ name: String, _ read: @escaping () -> Void) {
+            withObservationTracking(read) { changed.names.insert(name) }
+        }
+        watch("running") { _ = running.messages }
+        for (name, feed) in [("master", model.feed("t-master")), ("root", model.feed(nil))] {
+            watch(name) {
+                _ = feed.messages
+                _ = feed.topic
+                _ = feed.latest
+                _ = feed.unread
+                _ = feed.queued
+            }
+        }
+        watch("listing") { _ = model.listing }
+        watch("synced") { _ = model.synced }
+        // The prompt's receipt arrives as an edit, 1.5 s after it was sent.
+        let read = await wait {
+            model.state.messages["t-running"]?.contains { $0.text == "hello" && $0.receipt == .read } == true
+        }
+        XCTAssertTrue(read)
+        XCTAssertEqual(changed.names, ["running"])
+        XCTAssertEqual(running.messages, model.state.messages["t-running"])
+        XCTAssertEqual(model.listing, Listing(model.state))
+    }
+
+    /// Counts the updates that would redraw a view reading what `read`
+    /// reads, as SwiftUI tracks a body: once per change, then again.
+    @MainActor
+    final class Redraws {
+        private(set) var count = 0
+        private let read: @MainActor () -> Void
+
+        init(_ read: @escaping @MainActor () -> Void) {
+            self.read = read
+            watch()
+        }
+
+        private func watch() {
+            withObservationTracking(read) {
+                Task { @MainActor [weak self] in
+                    self?.count += 1
+                    self?.watch()
+                }
+            }
+        }
+    }
+
+    /// A working agent's turn redraws its own chat and row, not the chat
+    /// list, other rows, or other chats; every view that read the whole
+    /// state used to redraw on each of its updates.
+    func testAStreamingTurnRedrawsOnlyItsOwnChat() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let running = model.feed("t-running"), master = model.feed("t-master")
+        let state = Redraws { _ = model.state }
+        let list = Redraws {
+            _ = model.listing
+            _ = model.synced
+        }
+        let runningRow = Redraws {
+            _ = running.latest
+            _ = running.unread
+        }
+        let masterRow = Redraws {
+            _ = master.latest
+            _ = master.unread
+        }
+        func chat(_ feed: ChatFeed) -> Redraws {
+            Redraws {
+                _ = feed.messages
+                _ = feed.topic
+                _ = feed.unread
+                _ = feed.queued
+                _ = model.synced
+            }
+        }
+        let runningChat = chat(running), masterChat = chat(master)
+        let toolLine = Redraws { _ = running.currentTool }
+        let updates = 20
+        await MockSocket.live?.streamTurn(in: "t-running", updates: updates)
+        let streamed = await wait {
+            model.state.messages["t-running"]?.last?.responses?.count == updates
+                && model.state.topics["t-running"]?.tools.first?.detail == "cargo test step \(updates - 1)"
+        }
+        XCTAssertTrue(streamed)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        print("redraws over \(updates) updates: state \(state.count), list \(list.count), row \(runningRow.count), other row \(masterRow.count), chat \(runningChat.count), other chat \(masterChat.count), tool line \(toolLine.count)")
+        XCTAssertEqual(state.count, 2 * updates)
+        // The new turn's first update moves its chat up the list; nothing else does.
+        XCTAssertLessThanOrEqual(list.count, 1)
+        XCTAssertEqual(masterRow.count, 0)
+        XCTAssertEqual(masterChat.count, 0)
+        // Each edit changes the row's preview and the chat; tool calls change
+        // only the working bar, which reads them.
+        XCTAssertLessThanOrEqual(runningRow.count, updates)
+        XCTAssertGreaterThan(runningRow.count, 0)
+        XCTAssertLessThanOrEqual(runningChat.count, updates + 1)
+        XCTAssertGreaterThan(runningChat.count, 0)
+        XCTAssertLessThanOrEqual(toolLine.count, 2 * updates)
+        XCTAssertEqual(running.messages, model.state.messages["t-running"])
+        var topic = model.state.topics["t-running"]
+        XCTAssertEqual(running.tools, topic?.tools)
+        XCTAssertEqual(running.currentTool?.call, topic?.currentTool?.call)
+        topic?.tools = []
+        XCTAssertEqual(running.topic, topic)
+        XCTAssertEqual(model.listing, Listing(model.state))
     }
 
     func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {

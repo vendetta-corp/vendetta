@@ -12,7 +12,7 @@ struct ProjectView: View {
     @State private var newAgent = false
 
     var body: some View {
-        let section = model.pins.arrange(model.state.tree(starting: model.resumingTopics, project: project)).sections
+        let section = model.pins.arrange(model.listing.tree(starting: model.resumingTopics, project: project)).sections
             .first { $0.title == project }
         let pending = model.startingAgents(in: project)
         let topics = section?.topics ?? []
@@ -80,7 +80,7 @@ struct ProjectView: View {
         }
         .sheet(isPresented: $newAgent) { NewAgentSheet(project: project) }
         .confirmationDialog(
-            "Stop \(stopping.map { model.state.displayName($0.id) } ?? "")?",
+            "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
@@ -117,7 +117,7 @@ struct ProjectView: View {
         let tasks = model.tasks?.count(in: project) ?? 0
         let schedules = model.schedules?.schedules.filter { $0.tmuxSession == project }.count ?? 0
         return HStack(spacing: 10) {
-            if model.state.personalHub {
+            if model.listing.personalHub {
                 shortcut("Tasks", count: tasks, symbol: "checklist") { model.show(.projectTasks(project)) }
             }
             shortcut("Schedules", count: schedules, symbol: "calendar.badge.clock") { model.show(.projectSchedules(project)) }

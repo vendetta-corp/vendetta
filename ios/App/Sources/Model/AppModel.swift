@@ -66,6 +66,79 @@ enum Route: Hashable {
     }
 }
 
+/// One chat's part of the state, observed on its own and field by field: a
+/// view redraws when what it reads of this chat changes, not whenever any
+/// chat does. Tool calls, which change all through a turn, are apart from
+/// the chat they belong to, for the one line that shows them.
+@MainActor
+@Observable
+final class ChatFeed {
+    let id: String?
+    /// The chat's messages, oldest first.
+    private(set) var messages: [Message]
+    /// The chat, without its tool calls; nil for the root chat or one that is gone.
+    private(set) var topic: Topic?
+    /// The tool calls the chat's running agent has in flight, as `Topic.tools`.
+    private(set) var tools: [ToolCall]
+    /// The newest message, as the chat's row previews it.
+    private(set) var latest: Message?
+    private(set) var unread: Int
+    private(set) var queue: MessageQueue?
+    private(set) var dropped: [MessageQueue.Item]?
+
+    /// Messages wait in the chat's queue, or a server restart dropped some.
+    var queued: Bool { queue != nil || dropped != nil }
+    /// The chat's name, as its header shows it.
+    var title: String { topic?.title ?? "Muxscope" }
+    /// The call in flight, as `Topic.currentTool` has it.
+    var currentTool: (call: ToolCall, others: Int)? {
+        guard var topic else { return nil }
+        topic.tools = tools
+        return topic.currentTool
+    }
+
+    /// The chat and its tool calls, apart.
+    private static func split(_ topic: Topic?) -> (Topic?, [ToolCall]) {
+        guard var topic else { return (nil, []) }
+        let tools = topic.tools
+        topic.tools = []
+        return (topic, tools)
+    }
+
+    init(topic id: String?, state: ChatState) {
+        self.id = id
+        messages = state.messages[ChatState.key(id)] ?? []
+        let summary = ChatSummary(state, topic: id)
+        (topic, tools) = Self.split(summary.topic)
+        latest = summary.latest
+        unread = summary.unread
+        queue = summary.queue
+        dropped = summary.dropped
+    }
+
+    /// Takes this chat's part of `state`, setting only what changed since
+    /// `old`, so views of other chats, and readers of other fields, stay as they are.
+    func update(_ state: ChatState, over old: ChatState?) {
+        let key = ChatState.key(id)
+        let list = state.messages[key]
+        let listChanged = old?.messages[key] != list
+        if listChanged, messages != list ?? [] { messages = list ?? [] }
+        if let old {
+            let changed = listChanged || id.map { old.topics[$0] != state.topics[$0] || old.queues[$0] != state.queues[$0]
+                || old.droppedQueues[$0] != state.droppedQueues[$0] } ?? (old.rootRead != state.rootRead)
+            guard changed else { return }
+        }
+        let summary = ChatSummary(state, topic: id)
+        let (chat, calls) = Self.split(summary.topic)
+        if topic != chat { topic = chat }
+        if tools != calls { tools = calls }
+        if latest != summary.latest { latest = summary.latest }
+        if unread != summary.unread { unread = summary.unread }
+        if queue != summary.queue { queue = summary.queue }
+        if dropped != summary.dropped { dropped = summary.dropped }
+    }
+}
+
 /// An attachment prepared for upload.
 struct OutgoingAttachment: Equatable {
     enum Kind: String { case photo, voice, document }
@@ -81,7 +154,19 @@ struct OutgoingAttachment: Equatable {
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var state = ChatState()
+    /// Everything Muxscope sent, merged into local history. A view that reads
+    /// it redraws on every change to any chat; lists and chats read
+    /// `listing` and `feed(_:)` instead, which change only with what they show.
+    private(set) var state = ChatState() {
+        didSet { project(over: oldValue) }
+    }
+    /// What the chat lists show, set only when it changes: not as an agent's
+    /// reply streams or its tool calls change.
+    private(set) var listing = Listing()
+    /// The first full state has arrived from Muxscope, now or on an earlier launch.
+    private(set) var synced = false
+    /// Each chat's part of the state, by chat key.
+    @ObservationIgnored private var feeds: [String: ChatFeed] = [:]
     private(set) var link: LinkState = .idle
     private(set) var server: URL?
     private(set) var hasCredentials = false
@@ -252,7 +337,37 @@ final class AppModel {
             server = credentials.server
             hasCredentials = true
         }
+        project(over: nil)
         prerenderRecent()
+    }
+
+    // MARK: Projections
+
+    /// A chat's part of the state, which its views read so they redraw only
+    /// when that chat changes.
+    func feed(_ topic: String?) -> ChatFeed {
+        let key = ChatState.key(topic)
+        if let feed = feeds[key] { return feed }
+        let feed = ChatFeed(topic: topic, state: state)
+        feeds[key] = feed
+        return feed
+    }
+
+    /// Brings the listing and every chat's feed up to the state, changing
+    /// only what differs from `old`, so only the views showing it redraw.
+    /// With no `old`, everything is checked.
+    private func project(over old: ChatState?) {
+        // Every chat has its feed before a view asks, so asking never reads the state.
+        for id in state.topics.keys where feeds[id] == nil { feeds[id] = ChatFeed(topic: id, state: state) }
+        if feeds[ChatState.rootKey] == nil { feeds[ChatState.rootKey] = ChatFeed(topic: nil, state: state) }
+        for feed in feeds.values { feed.update(state, over: old) }
+        if old == nil || old?.topics != state.topics || old?.groups != state.groups || old?.messages != state.messages
+            || old?.personalHub != state.personalHub
+        {
+            let next = Listing(state)
+            if next != listing { listing = next }
+        }
+        if synced != !state.epoch.isEmpty { synced = !state.epoch.isEmpty }
     }
 
     /// Renders the newest messages of the chats most likely opened next in the
@@ -704,7 +819,8 @@ final class AppModel {
     /// approval open, where Muxscope would refuse it.
     func canResend(_ message: Message) -> Bool {
         guard message.resendText != nil, isOnline else { return false }
-        let agent = message.topic.flatMap { state.topics[$0]?.state }
+        // Read from the chat's feed, so rows that ask redraw only with their chat.
+        let agent = message.topic.flatMap { feed($0).topic?.state }
         return !(agent?.needsAttention ?? false)
     }
 

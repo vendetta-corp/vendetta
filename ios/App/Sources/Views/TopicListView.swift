@@ -58,7 +58,7 @@ struct TopicListView: View {
                             selected: chosen,
                             newManager: {
                                 let members = chosen.map(\.id)
-                                newAgent = .init(project: chosen.first.map(model.state.projectName), manager: true, members: members)
+                                newAgent = .init(project: chosen.first.map(model.listing.projectName), manager: true, members: members)
                             },
                             addToManager: { choosingManager = true },
                             remove: { release(chosen.filter { $0.manager || $0.managedBy != nil }) })
@@ -99,7 +99,7 @@ struct TopicListView: View {
             titleVisibility: .visible
         ) {
             if let topics = releasing {
-                Button(topics.contains { model.state.topics[$0]?.manager == true } ? "Stop Managing" : "Remove from Manager", role: .destructive) {
+                Button(topics.contains { model.listing.topics[$0]?.manager == true } ? "Stop Managing" : "Remove from Manager", role: .destructive) {
                     Task {
                         if await model.release(topics) { withAnimation(.snappy) { selecting = false } }
                     }
@@ -110,7 +110,7 @@ struct TopicListView: View {
         }
         .sheet(isPresented: $editingPins) { PinsSheet() }
         .confirmationDialog(
-            "Stop \(stopping.map { model.state.displayName($0.id) } ?? "")?",
+            "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
@@ -133,7 +133,7 @@ struct TopicListView: View {
             // only this way; while connected, the server pushes task changes.
             guard model.isOnline else { return }
             model.refreshSchedules()
-            if model.state.personalHub { model.refreshTasks() }
+            if model.listing.personalHub { model.refreshTasks() }
         }
         .task(id: query.isEmpty) {
             // Searching also finds exited conversations, such as a paused coach.
@@ -143,11 +143,12 @@ struct TopicListView: View {
 
     @ViewBuilder
     private var rows: some View {
-        let state = model.state
+        // The listing, not the state: the list redraws only when it would look different.
+        let listing = model.listing
         let searching = ChatState.searchable(query)
         let titles = !searching || scope.findsTitles
         let tree = model.pins.arrange(
-            state.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
+            listing.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
         if searching && scope.findsMessages && !found.hits.isEmpty {
             Section("Messages") {
                 ForEach(found.hits) { hit in
@@ -215,7 +216,7 @@ struct TopicListView: View {
                             model.show(.project(section.title))
                         } label: {
                             ProjectHeader(
-                                section: section, state: state, chevron: false,
+                                section: section, chevron: false,
                                 pinned: model.pins.pinned(project: section.title))
                         }
                         .buttonStyle(.plain)
@@ -269,7 +270,7 @@ struct TopicListView: View {
                         Button { newAgent = .init(project: section.title) } label: {
                             Label("New Agent Here", systemImage: "plus.bubble")
                         }
-                        if state.personalHub {
+                        if listing.personalHub {
                             Button { model.show(.projectTasks(section.title)) } label: {
                                 Label("Project Tasks", systemImage: "checklist")
                             }
@@ -301,7 +302,7 @@ struct TopicListView: View {
                 }
             }
         }
-        let exitedCount = state.topics.values.filter {
+        let exitedCount = listing.topics.values.filter {
             $0.state == .exited && !$0.master && !model.resumingTopics.contains($0.id)
         }.count
         if titles && !searching && exitedCount > 0 {
@@ -334,7 +335,7 @@ struct TopicListView: View {
             }
         }
         if tree.master == nil && tree.sections.isEmpty && query.isEmpty {
-            if state.epoch.isEmpty && model.link != .online {
+            if !model.synced && model.link != .online {
                 // Before the first sync: placeholders, not a claim that nothing exists.
                 Section { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
             } else {
@@ -362,16 +363,16 @@ struct TopicListView: View {
 
     /// The chosen chats still listed, in the order chosen.
     private var chosen: [Topic] {
-        selected.compactMap { model.state.topics[$0] }.filter { !$0.master }
+        selected.compactMap { model.listing.topics[$0] }.filter { !$0.master }
     }
 
     private var releaseTitle: String {
-        let names = (releasing ?? []).compactMap { model.state.topics[$0] }.filter(\.manager).map(\.title)
+        let names = (releasing ?? []).compactMap { model.listing.topics[$0] }.filter(\.manager).map(\.title)
         return names.count == 1 ? "Stop managing \(names[0])'s team?" : "Stop managing \(names.count) teams?"
     }
 
     private var releaseMessage: String {
-        let topics = (releasing ?? []).compactMap { model.state.topics[$0] }
+        let topics = (releasing ?? []).compactMap { model.listing.topics[$0] }
         let managers = topics.filter(\.manager)
         let members = topics.count - managers.count
         var text = managers.count == 1
@@ -422,7 +423,7 @@ struct TopicListChrome: ViewModifier {
     var editPins: () -> Void
 
     func body(content: Content) -> some View {
-        let state = model.state
+        let listing = model.listing
         content
         .searchable(text: $query, isPresented: $searchActive, prompt: tab == .chats ? scope.prompt : "History")
         .searchScopes($scope) {
@@ -442,18 +443,18 @@ struct TopicListChrome: ViewModifier {
                     .accessibilityIdentifier("select-done")
                 }
             } else {
-                items(state)
+                items(listing)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .refreshable { model.reconnectNow() }
         // Agents moving animate; typing filters at once.
-        .animation(.snappy, value: state.tree())
+        .animation(.snappy, value: listing.tree())
         .animation(.snappy, value: model.pins)
     }
 
     @ToolbarContentBuilder
-    private func items(_ state: ChatState) -> some ToolbarContent {
+    private func items(_ listing: Listing) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             RouteLink(route: .settings) {
                 Image(systemName: "gearshape")
@@ -476,7 +477,7 @@ struct TopicListChrome: ViewModifier {
                 }
                 .accessibilityHint("Choose agents to put in a manager's team")
                 .accessibilityIdentifier("select-agents")
-                if state.personalHub {
+                if listing.personalHub {
                     Button {
                         // Tasks opens in its calendar view.
                         UserDefaults.standard.set(true, forKey: "tasksCalendar")
@@ -498,14 +499,14 @@ struct TopicListChrome: ViewModifier {
             Button {
                 Haptics.select()
                 // Talk to Master without leaving the screen you are on.
-                model.startVoiceMode(topic: state.tree(filter: "").master?.id)
+                model.startVoiceMode(topic: listing.tree(filter: "").master?.id)
             } label: {
                 Image(systemName: "waveform")
             }
             .accessibilityLabel("Talk to Master")
             .accessibilityIdentifier("voice-master")
         }
-        if state.personalHub {
+        if listing.personalHub {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Haptics.select()
@@ -535,9 +536,10 @@ struct ChatPreview: View {
     static let count = 12
 
     var body: some View {
-        let messages = Array((model.state.messages[ChatState.key(topic)] ?? []).suffix(Self.count))
+        let feed = model.feed(topic)
+        let messages = Array(feed.messages.suffix(Self.count))
         VStack(spacing: 0) {
-            Text(model.state.displayName(topic))
+            Text(feed.title)
                 .font(.headline)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
@@ -828,7 +830,7 @@ struct ChatActions: ViewModifier {
         let pinned = model.pins.pinned(chat: topic.id)
         return content
             .swipeActions(edge: .leading) {
-                if model.state.unread(topic.id) > 0 {
+                if model.feed(topic.id).unread > 0 {
                     Button {
                         model.markRead(topic.id)
                     } label: {
@@ -1115,7 +1117,6 @@ struct SkeletonRow: View {
 
 struct ProjectHeader: View {
     var section: TreeSection
-    var state: ChatState
     var collapsed = false
     /// Whether the header draws its own fold chevron.
     var chevron = true
@@ -1174,8 +1175,10 @@ struct TopicRow: View {
     }
 
     var body: some View {
-        let latest = model.state.latest(topic.id)
-        let unread = model.state.unread(topic.id)
+        // Its chat's feed: the row redraws when its chat changes, not when any does.
+        let feed = model.feed(topic.id)
+        let latest = feed.latest
+        let unread = feed.unread
         if typeSize.isAccessibilitySize {
             // Very large text: one item per line instead of truncating side by side.
             VStack(alignment: .leading, spacing: 6) {
