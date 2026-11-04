@@ -49,8 +49,10 @@ struct ChatView: View {
     static let toolsKey = "showTools"
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var info: Topic? { topic.flatMap { model.state.topics[$0] } }
-    private var messages: [Message] { model.state.messages[ChatState.key(topic)] ?? [] }
+    /// This chat's part of the state: the chat redraws when it changes, not when any chat does.
+    private var feed: ChatFeed { model.feed(topic) }
+    private var info: Topic? { feed.topic }
+    private var messages: [Message] { feed.messages }
     private var chatImages: [Blob] { messages.flatMap(\.images) }
 
     /// At the newest message, as the chat's UIKit scroll view has it; a chat
@@ -64,7 +66,7 @@ struct ChatView: View {
         // ready yet renders here first on every core.
         let _ = Prerender.now(all[start...])
         let running = info?.state == .running
-        let title = model.state.displayName(topic)
+        let title = feed.title
         let expanded = all[start...].flatMap(\.displayed).filter { showThinking || $0.isThinking != true }
         // A finished turn's empty status says nothing; a running one shows it is working.
         // A turn's working state and plan live in a bar above the composer, not in the list.
@@ -99,7 +101,7 @@ struct ChatView: View {
                     } else if messages.isEmpty, let info, model.shownState(info) == .starting {
                         ProgressView(AgentState.starting.label)
                             .padding(.top, 120)
-                    } else if messages.isEmpty && !model.isOnline && model.state.epoch.isEmpty {
+                    } else if messages.isEmpty && !model.isOnline && !model.synced {
                         // Before the first sync, an empty chat is one not loaded yet.
                         ProgressView("Loading messages")
                             .padding(.top, 120)
@@ -189,7 +191,7 @@ struct ChatView: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom {
-                    JumpButton(unread: model.state.unread(topic)) {
+                    JumpButton(unread: feed.unread) {
                         if puller.attached {
                             puller.follow(animated: true)
                         } else {
@@ -253,12 +255,13 @@ struct ChatView: View {
                         ListenBar(text: current.text)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    if let topic, model.state.queues[topic] != nil || model.state.droppedQueues[topic] != nil {
+                    if let topic, feed.queued {
                         QueueBar(topic: topic)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     if running {
-                        WorkingBar(status: status, tool: showTools ? info?.currentTool : nil) {
+                        // The bar reads the tool calls itself: they change all through a turn.
+                        WorkingBar(status: status, tool: { showTools ? feed.currentTool : nil }) {
                             if model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, queueMode: $queueMode, compact: true)
                             }
@@ -1074,8 +1077,9 @@ struct WorkingBar<Accessory: View>: View {
     var status: Message?
     /// The newest tool call in flight, and how many others are, or with none
     /// open the turn's last, done. It takes the place of the word and the
-    /// plan's progress, so the line keeps its height.
-    var tool: (call: ToolCall, others: Int)?
+    /// plan's progress, so the line keeps its height. Read as the bar is
+    /// drawn, so a new call redraws the bar, not the view around it.
+    var tool: () -> (call: ToolCall, others: Int)?
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("workingBarExpanded") private var expanded = false
@@ -1085,6 +1089,7 @@ struct WorkingBar<Accessory: View>: View {
         let footer = status?.footer
         let plan = summary != nil || footer != nil ? status : nil
         let items = summary?.phases.flatMap(\.items) ?? []
+        let tool = tool()
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
             Button {
@@ -1424,8 +1429,9 @@ struct QueueBar: View {
     @State private var open = false
 
     var body: some View {
-        let queue = model.state.queues[topic]
-        let dropped = model.state.droppedQueues[topic]?.count ?? 0
+        let chat = model.feed(topic)
+        let queue = chat.queue
+        let dropped = chat.dropped?.count ?? 0
         Button {
             Haptics.select()
             open = true

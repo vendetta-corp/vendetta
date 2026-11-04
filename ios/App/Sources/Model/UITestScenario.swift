@@ -31,10 +31,16 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     static let token = "mock-token"
     static let code = "ABCDEFGHJKLMNPQRSTUV"
 
-    func connect(_ url: URL) async throws -> SocketConnection { MockSocket() }
+    func connect(_ url: URL) async throws -> SocketConnection {
+        let socket = MockSocket()
+        MockSocket.live = socket
+        return socket
+    }
 }
 
 final class MockSocket: SocketConnection, @unchecked Sendable {
+    /// The newest connection, for tests that have the mock's agents act.
+    nonisolated(unsafe) static weak var live: MockSocket?
     private let lock = NSLock()
     private var outbox: [String] = []
     private var waiter: CheckedContinuation<String, Error>?
@@ -653,6 +659,30 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
 
     private func now() -> JSON { .number((Date().timeIntervalSince1970 * 1000).rounded()) }
+
+    /// A turn in `chat` streaming `count` updates as a working agent sends
+    /// them: each a progress edit with one more response, then the chat's
+    /// topic event with a new tool call in flight.
+    @MainActor
+    func streamTurn(in chat: String, updates count: Int, every interval: Double = 0.03) async {
+        let progress = next()
+        let started = now()
+        guard let topic = snapshot()["topics"].array?.first(where: { $0["id"].string == chat }),
+            case .object(var running) = topic
+        else { return }
+        running["state"] = "running"
+        var responses: [JSON] = []
+        for step in 0..<count {
+            responses.append(.string("Step \(step): checking the **retry** helper against the lease timer once more."))
+            event(["type": "edit", "message": [
+                "id": .string(progress), "topic": .string(chat), "from": "agent", "ts": started, "kind": "text",
+                "format": "progress", "text": "", "responses": .array(responses),
+            ]])
+            running["tools"] = [["name": "Bash", "detail": .string("cargo test step \(step)")]]
+            event(["type": "topic", "topic": .object(running)])
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1e9))
+        }
+    }
 
     /// Starting agents and managers and changing teams, with the worker's
     /// refusals. A new agent's chat appears a moment later (MUX_SLOW seconds
