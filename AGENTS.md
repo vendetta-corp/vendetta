@@ -134,7 +134,10 @@ messaging is explicitly configured.
   identity, ambiguity, and uncertain-delivery guards through final submission.
   Agent/topic deletion is authorized by either an owner-confirmed /delete in its
   bound topic or explicit Muxscope deletion confirmed locally with the affected
-  conversations and Telegram topics listed. Telegram /delete presents Yes/No
+  conversations and Telegram topics listed. The owner's enabled `[auto_delete]`
+  also authorizes deleting exited conversations' history entries, app chats,
+  Telegram topics, and Discord channels, through that same path; it never ends a
+  process or touches a file, and authorizes nothing else. Telegram /delete presents Yes/No
   controls bound to the exact owner, destination, conversation, and process.
   Acknowledge the selection and disable resolved controls; stale confirmations
   must never affect a replacement agent. Pin the process with pidfd, revalidate

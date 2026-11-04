@@ -1339,6 +1339,10 @@ impl Control {
         ))
     }
 
+    pub(crate) fn hosts(&self) -> &crate::host::Hosts {
+        &self.host
+    }
+
     /// The history's current record of `listed`'s exact process and
     /// conversation, which must have exited.
     fn exited_history(&mut self, listed: &history::Entry) -> Result<history::Entry> {

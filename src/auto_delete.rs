@@ -13,7 +13,7 @@ use std::{
     collections::HashSet,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 const MINUTE_MS: i64 = 60 * 1000;
@@ -26,6 +26,11 @@ const MIN_AFTER_MS: i64 = MINUTE_MS;
 const MAX_AFTER_MS: i64 = 6 * DAY_MS;
 /// The most conversations one pass deletes; the next pass takes the rest.
 const PER_PASS: usize = 16;
+/// The first pass after the worker starts, then one every `INTERVAL`.
+const FIRST_PASS: Duration = Duration::from_secs(20);
+const INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// How long after the configuration changes a pass runs.
+const SETTLE: Duration = Duration::from_secs(5);
 
 /// `[auto_delete]`.
 #[derive(Clone, Debug, Deserialize)]
@@ -153,9 +158,16 @@ pub(crate) fn stamp() -> Result<(Option<PathBuf>, Stamp), String> {
 }
 
 /// The policy the configuration sets now: `None` while auto-delete is off,
-/// an error when the configuration cannot be read. Reread when the file changes.
+/// an error when the configuration cannot be read.
 pub(crate) fn current() -> Result<Option<Arc<Policy>>, String> {
-    type Cache = Option<(Option<PathBuf>, Stamp, Result<Option<Arc<Policy>>, String>)>;
+    configured().map(|(enabled, policy)| enabled.then_some(policy))
+}
+
+/// Whether auto-delete is on, and the policy the configuration sets, on or
+/// off; an error when the configuration cannot be read. Reread when the file
+/// changes.
+pub(crate) fn configured() -> Result<(bool, Arc<Policy>), String> {
+    type Cache = Option<(Option<PathBuf>, Stamp, Result<(bool, Arc<Policy>), String>)>;
     static CACHE: Mutex<Cache> = Mutex::new(None);
     let (path, stamp) = stamp()?;
     let mut cache = CACHE
@@ -169,14 +181,8 @@ pub(crate) fn current() -> Result<Option<Arc<Policy>>, String> {
     }
     let policy = crate::config::Config::load(path.clone())
         .and_then(|config| {
-            if config.auto_delete.enabled {
-                config
-                    .auto_delete
-                    .policy()
-                    .map(|policy| Some(Arc::new(policy)))
-            } else {
-                Ok(None)
-            }
+            let policy = config.auto_delete.policy()?;
+            Ok((config.auto_delete.enabled, Arc::new(policy)))
         })
         .map_err(|error| format!("{error:#}"));
     *cache = Some((path, stamp, policy.clone()));
@@ -275,9 +281,11 @@ impl Judge {
     /// The judge for the current configuration, or `None` while auto-delete
     /// is off; an error when the configuration cannot be read.
     pub(crate) fn now(master: Option<&str>, live: HashSet<String>) -> Result<Option<Self>, String> {
-        let Some(policy) = current()? else {
-            return Ok(None);
-        };
+        Ok(current()?.map(|policy| Self::with(policy, master, live)))
+    }
+
+    /// The judge for `policy`, enabled or not.
+    fn with(policy: Arc<Policy>, master: Option<&str>, live: HashSet<String>) -> Self {
         let schedules = crate::scheduling::records()
             .map(|records| {
                 records
@@ -292,14 +300,14 @@ impl Judge {
                     .collect()
             })
             .map_err(|error| format!("Schedules: {error:#}"));
-        Ok(Some(Self {
+        Self {
             policy,
             kept: crate::kept::checked().map_err(|error| format!("Kept conversations: {error}")),
             teams: crate::teams::checked().map_err(|error| format!("Teams: {error}")),
             schedules,
             master: master.map(str::to_owned),
             live,
-        }))
+        }
     }
 
     /// When auto-delete deletes a stopped conversation, or why it never will.
@@ -391,7 +399,8 @@ pub(crate) fn mark(entries: &mut [Value], master: Option<&str>) {
 }
 
 /// What the next pass would do: the stopped conversations it deletes, and
-/// why each other one stays.
+/// why each other one stays. While auto-delete is off, what it would do
+/// once enabled, with `enabled: false`.
 pub(crate) fn plan(
     entries: &[crate::history::Entry],
     master: Option<&str>,
@@ -413,9 +422,8 @@ pub(crate) fn plan(
         .filter(|entry| !entry.exited)
         .map(|entry| keys(entry).0)
         .collect();
-    let judge = match Judge::now(master, live) {
-        Ok(Some(judge)) => judge,
-        Ok(None) => return Ok(json!({"enabled": false, "delete": [], "stay": []})),
+    let (enabled, judge) = match configured() {
+        Ok((enabled, policy)) => (enabled, Judge::with(policy, master, live)),
         Err(error) => {
             return Ok(json!({"enabled": false, "error": error, "delete": [], "stay": []}));
         }
@@ -454,11 +462,111 @@ pub(crate) fn plan(
         }
     }
     Ok(json!({
-        "enabled": true,
+        "enabled": enabled,
         "after": judge.policy.after,
         "delete": delete,
         "stay": stay,
     }))
+}
+
+/// One pass: deletes up to `PER_PASS` due conversations, each judged again
+/// from fresh state right before it goes. Returns the conversation keys it
+/// deleted.
+pub(crate) fn pass(
+    control: &mut crate::mcp_control::Control,
+    heartbeat: &muxscope_protocol::Heartbeat,
+) -> Result<Vec<String>> {
+    let mut deleted = Vec::new();
+    let mut failed: HashSet<String> = HashSet::new();
+    while deleted.len() < PER_PASS {
+        heartbeat.beat();
+        let (entries, master, server) = control.auto_delete_view()?;
+        let live = entries
+            .iter()
+            .filter(|entry| !entry.exited)
+            .map(crate::lifecycle::conversation)
+            .collect();
+        let Some(judge) = Judge::now(master, live).map_err(anyhow::Error::msg)? else {
+            break;
+        };
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let due = entries
+            .into_iter()
+            .filter(|entry| entry.exited)
+            .find(|entry| {
+                let conversation = crate::lifecycle::conversation(entry);
+                let process = crate::mcp_control::process_key(
+                    &entry.boot,
+                    &entry.provider,
+                    entry.pid,
+                    &entry.process_start,
+                );
+                !failed.contains(&conversation)
+                    && judge
+                        .verdict(&Candidate::of(entry, &conversation, &process))
+                        .is_ok_and(|at| at <= now_ms)
+            });
+        let Some(entry) = due else {
+            break;
+        };
+        let conversation = crate::lifecycle::conversation(&entry);
+        let result = crate::deletion::Deletion::exited(&server, entry).and_then(|plan| {
+            crate::deletion::Deletion::carry_out(&plan, control.hosts(), std::process::id())
+        });
+        match result {
+            Ok(()) => {
+                eprintln!("Auto-delete: deleted {conversation}");
+                deleted.push(conversation);
+            }
+            Err(error) => {
+                eprintln!("Auto-delete: left {conversation}: {error:#}");
+                failed.insert(conversation);
+            }
+        }
+    }
+    Ok(deleted)
+}
+
+/// Runs a pass soon after the worker starts, soon after `[auto_delete]`
+/// changes, and every ten minutes, on its own watched thread.
+pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("auto-delete".into())
+        .spawn(move || {
+            let heartbeat =
+                muxscope_protocol::Heartbeat::new("Auto-delete", Duration::from_secs(120));
+            let mut control: Option<crate::mcp_control::Control> = None;
+            let mut next = Instant::now() + FIRST_PASS;
+            let mut seen = stamp().ok();
+            loop {
+                heartbeat.beat();
+                let now = stamp().ok();
+                if now != seen {
+                    seen = now;
+                    next = next.min(Instant::now() + SETTLE);
+                }
+                if Instant::now() < next {
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+                next = Instant::now() + INTERVAL;
+                if !matches!(current(), Ok(Some(_))) {
+                    continue;
+                }
+                if control.is_none() {
+                    control = crate::host::open(Some(tmux_socket.clone()))
+                        .ok()
+                        .map(crate::mcp_control::Control::new);
+                }
+                let Some(control) = control.as_mut() else {
+                    continue;
+                };
+                if let Err(error) = pass(control, &heartbeat) {
+                    eprintln!("Auto-delete: pass stopped: {error:#}");
+                }
+            }
+        })
+        .map(drop)
 }
 
 #[cfg(test)]
