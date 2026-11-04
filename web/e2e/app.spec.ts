@@ -1448,8 +1448,17 @@ test("a strip appearing or going keeps what the reader sees in place when scroll
   await expect(strip).toBeVisible();
   const scroller = page.locator(".chat__scroll");
   await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
-  await page.waitForTimeout(300);
   const paragraph = page.locator(".md p", { hasText: "Paragraph 15:" });
+  // Late content (the page card, fonts) settles first: measure once the paragraph stays put.
+  let last = Number.NaN;
+  await expect
+    .poll(async () => {
+      const y = (await paragraph.boundingBox())!.y;
+      const still = y === last;
+      last = y;
+      return still;
+    }, { intervals: [150] })
+    .toBe(true);
   const before = (await paragraph.boundingBox())!;
   await strip.getByRole("button", { name: "Unpin Checklist" }).click();
   await expect(strip).toHaveCount(0);
