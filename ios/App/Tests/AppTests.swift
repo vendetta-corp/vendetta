@@ -203,6 +203,58 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.listing, Listing(model.state))
     }
 
+    /// Keeping a chat or a history entry goes through the worker; the chat's
+    /// topic event and the next history read bring it, and a kept stopped
+    /// conversation no longer counts down to its deletion.
+    func testKeepingAChatOrAHistoryEntryGoesThroughTheWorker() async throws {
+        let seeded = MockSocket.kept
+        defer { MockSocket.kept = seeded }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        // The stopped chat counts down; the live ones and the Master do not.
+        let docs = try XCTUnwrap(model.state.topics["t-docs"])
+        XCTAssertFalse(docs.kept)
+        XCTAssertEqual(deletesIn(docs.deletesMs), "Deletes in 1d")
+        XCTAssertNil(model.state.topics["t-running"]?.deletesMs)
+        XCTAssertNil(model.state.topics["t-master"]?.deletesMs)
+        XCTAssertTrue(ChatAction.menu(for: docs, interrupt: false, pinned: false).joined().contains(.keep))
+        XCTAssertFalse(ChatAction.menu(for: model.state.topics["t-master"]!, interrupt: false, pinned: false).joined().contains(.keep))
+
+        await model.setKept(topic: "t-docs", true)
+        let kept = await wait { model.state.topics["t-docs"]?.kept == true }
+        XCTAssertTrue(kept)
+        XCTAssertNil(model.state.topics["t-docs"]?.deletesMs)
+        XCTAssertEqual(model.feed("t-docs").topic?.kept, true)
+        XCTAssertEqual(model.listing.topics["t-docs"]?.kept, true)
+        XCTAssertEqual(model.toast?.text, "Keeping Docs pass")
+        XCTAssertTrue(model.keeping.isEmpty)
+
+        // History: the coach is kept already; an entry without a chat keeps by its key.
+        await model.refreshHistory()
+        let coach = try XCTUnwrap(model.history.first { $0.conversationKey == "conv-coach" })
+        XCTAssertTrue(coach.kept)
+        XCTAssertNil(coach.deletesMs)
+        let tesla = try XCTUnwrap(model.history.first { $0.conversationKey == "conv-tesla" })
+        XCTAssertEqual(deletesIn(model.shown(tesla).deletesMs), "Deletes soon")
+        await model.setKept(tesla, true)
+        XCTAssertEqual(model.toast?.text, "Keeping Tesla news research")
+        XCTAssertTrue(MockSocket.kept.contains("conv-tesla"))
+        let reread = await wait { model.history.first { $0.conversationKey == "conv-tesla" }?.kept == true }
+        XCTAssertTrue(reread)
+        await model.setKept(coach, false)
+        let unkept = await wait { model.history.first { $0.conversationKey == "conv-coach" }?.deletesMs != nil }
+        XCTAssertTrue(unkept)
+        XCTAssertEqual(model.toast?.text, "No longer keeping Personal coach")
+        // An entry with a chat here keeps through its chat, and shows its chat's newer state.
+        let docsEntry = try XCTUnwrap(model.history.first { $0.topic == "t-docs" })
+        XCTAssertTrue(model.shown(docsEntry).kept)
+        await model.setKept(docsEntry, false)
+        let back = await wait { model.state.topics["t-docs"]?.deletesMs != nil }
+        XCTAssertTrue(back)
+        XCTAssertFalse(model.shown(docsEntry).kept)
+    }
+
     func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {
         let model = model()
         model.send(text: "while offline", topic: "t-running")
@@ -974,7 +1026,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(menu.title, "Fix flaky tests")
         XCTAssertEqual(
             titles(menu),
-            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+            [["Interrupt"], ["Send Voice Note", "Pin", "Mute", "Keep", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
         XCTAssertFalse(try XCTUnwrap(action(menu, "Interrupt")).attributes.contains(.disabled))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Stop Agent")).attributes.contains(.destructive))
         XCTAssertTrue(try XCTUnwrap(action(menu, "Delete Agent…")).attributes.contains(.destructive))
@@ -992,7 +1044,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(
             titles(board),
             [["Open Chat", "Send Voice Note"], ["Interrupt"],
-             ["Pin", "Mute", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
+             ["Pin", "Mute", "Keep", "Check Status", "View Terminal", "Rename…", "Change Picture…", "Stop Agent", "Delete Agent…"]])
         var muted = running
         muted.muted = true
         XCTAssertNotNil(action(ChatAction.uiMenu(for: muted, title: "Fix flaky tests", interrupt: false, pinned: false, interrupting: false) { _ in }, "Unmute"))

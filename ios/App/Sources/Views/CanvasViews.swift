@@ -1398,7 +1398,9 @@ struct CanvasWindowView: View, Equatable {
     }
 
     private func titleBar(title: String, state: AgentState, bar: Double, topic: Topic?, menu: Bool) -> some View {
-        let busy = window.topic.map { model.stopping.contains($0) || model.interrupting.contains($0) || model.muting.contains($0) } ?? false
+        let busy = window.topic.map {
+            model.stopping.contains($0) || model.interrupting.contains($0) || model.muting.contains($0) || model.keeping.contains($0)
+        } ?? false
         return HStack(spacing: bar * 0.28) {
             AgentAvatar(
                 name: title, state: state, symbol: topic?.master == true ? "crown.fill" : nil,
@@ -1410,6 +1412,9 @@ struct CanvasWindowView: View, Equatable {
                 .lineLimit(1)
                 .foregroundStyle(.primary)
             if let topic { MutedMark(topic: topic, size: bar * 0.34) }
+            // Its chat's topic events are newer than the board's read.
+            let kept = topic?.kept ?? window.kept
+            KeptMark(kept: kept, size: bar * 0.34)
             if ended {
                 Text("Ended")
                     .font(.system(size: bar * 0.32, weight: .semibold))
@@ -1420,6 +1425,10 @@ struct CanvasWindowView: View, Equatable {
                     .lineLimit(1)
                     .fixedSize()
                     .accessibilityIdentifier("canvas-ended-\(window.key)")
+                // Only where the title keeps its room.
+                if !kept, rect.w > bar * 12 {
+                    DeletesIn(deletesMs: topic.map(\.deletesMs) ?? window.deletes_ms, font: .system(size: bar * 0.32))
+                }
             }
             if busy {
                 Spinner(color: .secondary, lineWidth: max(1, bar * 0.06))
@@ -2021,6 +2030,7 @@ struct CanvasPrompt: View {
                     HStack(spacing: 4) {
                         Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if let topic { MutedMark(topic: topic) }
+                        KeptMark(kept: topic?.kept ?? window.kept)
                     }
                     HStack(spacing: 4) {
                         Text([state.label, window.project].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1)

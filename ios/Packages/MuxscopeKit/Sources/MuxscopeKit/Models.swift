@@ -117,15 +117,21 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// The agent is muted: its chat still updates and counts unread, but
     /// nothing about it notifies the owner except its alerts.
     public var muted = false
+    /// The owner keeps the conversation: auto-delete never removes it.
+    public var kept = false
+    /// When auto-delete will remove this stopped conversation; only while it
+    /// is exited, not kept, and would be.
+    public var deletesMs: Int64?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins, muted
+        case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins, muted, kept, deletesMs
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managedBy: String? = nil, read: UInt64 = 0, createdMs: Int64 = 0,
-        picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false
+        picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
+        kept: Bool = false, deletesMs: Int64? = nil
     ) {
         self.id = id
         self.title = title
@@ -140,6 +146,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.tools = tools
         self.pins = pins
         self.muted = muted
+        self.kept = kept
+        self.deletesMs = state == .exited && !kept ? deletesMs : nil
     }
 
     public init(wire: WireTopic) {
@@ -148,7 +156,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             master: wire.master, manager: wire.manager, managedBy: wire.managed_by, read: UInt64(wire.read) ?? 0,
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
-            pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted)
+            pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept,
+            deletesMs: wire.deletes_ms)
     }
 
     /// Saved chats keep their pins and teams, so a resumed connection, which
@@ -166,7 +175,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             createdMs: try values.decode(Int64.self, forKey: .createdMs),
             picture: try values.decodeIfPresent(ChatPicture.self, forKey: .picture),
             pins: try values.decodeIfPresent([PagePin].self, forKey: .pins) ?? [],
-            muted: try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false)
+            muted: try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false,
+            kept: try values.decodeIfPresent(Bool.self, forKey: .kept) ?? false,
+            deletesMs: try values.decodeIfPresent(Int64.self, forKey: .deletesMs))
     }
 
     /// The newest call in flight while the agent runs, and how many others are;

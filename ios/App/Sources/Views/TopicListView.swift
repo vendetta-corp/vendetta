@@ -707,6 +707,8 @@ extension ChatAction {
         case .unpin: "Unpin"
         case .mute: "Mute"
         case .unmute: "Unmute"
+        case .keep: "Keep"
+        case .unkeep: "Don’t Keep"
         case .status: "Check Status"
         case .terminal: "View Terminal"
         case .rename: "Rename…"
@@ -727,6 +729,8 @@ extension ChatAction {
         case .unpin: "pin.slash"
         case .mute: "bell.slash"
         case .unmute: "bell"
+        case .keep: "bookmark"
+        case .unkeep: "bookmark.slash"
         case .status: "info.circle"
         case .terminal: "apple.terminal"
         case .rename: "pencil"
@@ -894,6 +898,7 @@ struct ChatActions: ViewModifier {
         case .voiceNote: recording = true
         case .pin, .unpin: model.updatePins { $0.toggle(chat: topic.id) }
         case .mute, .unmute: Task { await model.setMuted(topic: topic.id, action == .mute) }
+        case .keep, .unkeep: Task { await model.setKept(topic: topic.id, action == .keep) }
         case .status: model.inspect(.status, topic: topic.id)
         case .terminal: model.inspect(.terminal, topic: topic.id)
         case .rename: renaming = true
@@ -1190,7 +1195,9 @@ struct TopicRow: View {
                     Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
                     ManagerMark(topic: topic)
                     MutedMark(topic: topic)
+                    KeptMark(kept: topic.kept)
                 }
+                DeletesIn(deletesMs: topic.deletesMs)
                 if topic.state.needsAttention {
                     StateChip(state: topic.state)
                 } else if topic.state == .starting {
@@ -1222,9 +1229,13 @@ struct TopicRow: View {
                         .lineLimit(1)
                     ManagerMark(topic: topic)
                     MutedMark(topic: topic)
-                    if model.renaming.contains(topic.id) || model.muting.contains(topic.id) {
+                    KeptMark(kept: topic.kept)
+                    if let busy = model.renaming.contains(topic.id) ? "Renaming"
+                        : model.muting.contains(topic.id) ? "Muting"
+                        : model.keeping.contains(topic.id) ? (topic.kept ? "No longer keeping" : "Keeping") : nil
+                    {
                         Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
-                            .accessibilityLabel(model.renaming.contains(topic.id) ? "Renaming" : "Muting")
+                            .accessibilityLabel(busy)
                     }
                     Spacer(minLength: 4)
                     if let latest {
@@ -1247,6 +1258,7 @@ struct TopicRow: View {
                             .lineLimit(2)
                     }
                     Spacer(minLength: 4)
+                    DeletesIn(deletesMs: topic.deletesMs)
                     if pinned && unread == 0 {
                         Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
                             .accessibilityLabel("Pinned")
@@ -1277,6 +1289,46 @@ struct ManagerMark: View {
                 .font(.caption)
                 .foregroundStyle(.tint)
                 .accessibilityLabel("Manager")
+        }
+    }
+}
+
+/// The mark of a kept conversation, which auto-delete never removes: a
+/// bookmark, as the pin already means pinned to the top of the list.
+struct KeptMark: View {
+    var kept: Bool
+    var size: CGFloat? = nil
+
+    var body: some View {
+        if kept {
+            Image(systemName: "bookmark.fill")
+                .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Kept")
+                .accessibilityIdentifier("kept-mark")
+        }
+    }
+}
+
+/// When auto-delete removes a stopped conversation, such as "Deletes in 2d",
+/// counting down each minute; nothing for one it leaves alone.
+struct DeletesIn: View {
+    var deletesMs: Int64?
+    var font: Font = .caption
+
+    var body: some View {
+        if let deletesMs {
+            TimelineView(.everyMinute) { context in
+                if let text = MuxscopeKit.deletesIn(deletesMs, now: context.date) {
+                    Text(text)
+                        .font(font.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityLabel("\(text). Keep it to stop that.")
+                        .accessibilityIdentifier("deletes-in")
+                }
+            }
         }
     }
 }

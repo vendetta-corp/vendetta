@@ -261,6 +261,9 @@ final class AppModel {
     private(set) var interrupting: Set<String> = []
     /// Chats being muted or unmuted, until the server answers.
     private(set) var muting: Set<String> = []
+    /// Chats, or history entries without one by conversation key, being kept
+    /// or no longer, until the server answers.
+    private(set) var keeping: Set<String> = []
     /// A reply a reference link opened, for its chat to scroll to and
     /// highlight once.
     private(set) var referenceTarget: ReferenceTarget?
@@ -1560,6 +1563,42 @@ final class AppModel {
         }
     }
 
+    /// Keeps a chat's conversation from auto-delete, or no longer, for every
+    /// app. The chat's topic event brings the change; history is read again
+    /// for its entries. Never resent.
+    func setKept(topic: String, _ kept: Bool) async {
+        await keep(key: topic, args: ["topic": .string(topic), "kept": .bool(kept)], name: state.displayName(topic), kept, where: "the chat")
+    }
+
+    /// Keeps a history entry's conversation from auto-delete, or no longer: by
+    /// its chat when it has one here, otherwise by its conversation key.
+    func setKept(_ entry: HistoryEntry, _ kept: Bool) async {
+        if let topic = entry.topic, state.topics[topic] != nil { return await setKept(topic: topic, kept) }
+        guard !entry.conversationKey.isEmpty else { return }
+        await keep(
+            key: entry.conversationKey, args: ["conversation_key": .string(entry.conversationKey), "kept": .bool(kept)],
+            name: entry.title, kept, where: "History")
+    }
+
+    private func keep(key: String, args: [String: JSON], name: String, _ kept: Bool, where shown: String) async {
+        guard keeping.insert(key).inserted else { return }
+        let outcome = await request("agents", "keep", .object(args), timeout: 20)
+        keeping.remove(key)
+        switch outcome {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: kept ? "Keeping \(name)" : "No longer keeping \(name)")
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have changed; \(shown) shows which.", isError: true)
+        }
+        if case .failed = outcome { return }
+        if !history.isEmpty { await refreshHistory() }
+    }
+
     /// Gives a chat a picture for every app: an emoji, a square JPEG, or
     /// neither to remove it. The chat's topic event brings it back.
     @discardableResult
@@ -1716,6 +1755,18 @@ final class AppModel {
     /// A chat's state as this device shows it: one it just resumed is starting.
     func shownState(_ topic: Topic) -> AgentState {
         topic.state == .exited && resumingTopics.contains(topic.id) ? .starting : topic.state
+    }
+
+    /// A history entry as its chat's newer topic events and this device's
+    /// resuming show it: kept or not, and when auto-delete removes it.
+    func shown(_ entry: HistoryEntry) -> HistoryEntry {
+        entry.following(
+            entry.topic.flatMap { listing.topics[$0] }, resuming: resumingConversations.contains(entry.conversationKey))
+    }
+
+    /// What `keeping` holds while a history entry is being kept: its chat, or its conversation key.
+    func keepKey(_ entry: HistoryEntry) -> String {
+        entry.topic.flatMap { listing.topics[$0] != nil ? $0 : nil } ?? entry.conversationKey
     }
 
     func shownState(_ entry: HistoryEntry) -> AgentState {

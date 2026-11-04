@@ -99,6 +99,13 @@ struct HistoryList: View {
         return places + " The conversation's files stay on the computer."
     }
 
+    /// A conversation to keep: one with a key, or a chat here; never the Master's.
+    private func canKeep(_ entry: HistoryEntry) -> Bool {
+        let chat = entry.topic.flatMap { model.listing.topics[$0] }
+        if chat?.master == true { return false }
+        return chat != nil || !entry.conversationKey.isEmpty
+    }
+
     private func askToDelete(_ entry: HistoryEntry) {
         Task {
             if let plan = await model.planDeletion(entry) { deleting = plan }
@@ -137,6 +144,13 @@ struct HistoryList: View {
                 Button { resuming = entry } label: { Label("Resume", systemImage: "play.fill") }.tint(.green)
                 Button { askToDelete(entry) } label: { Label("Delete", systemImage: "trash") }.tint(.red)
             }
+            if canKeep(entry) {
+                let kept = model.shown(entry).kept
+                Button { Task { await model.setKept(entry, !kept) } } label: {
+                    kept ? Label("Don’t Keep", systemImage: "bookmark.slash") : Label("Keep", systemImage: "bookmark")
+                }
+                .tint(.indigo)
+            }
         }
         .contextMenu {
             if exited {
@@ -144,6 +158,14 @@ struct HistoryList: View {
             }
             if let topic = entry.topic, model.listing.topics[topic] != nil {
                 Button { model.show(.topic(topic)) } label: { Label("Open Chat", systemImage: "bubble.left") }
+            }
+            if canKeep(entry) {
+                let kept = model.shown(entry).kept
+                Button { Task { await model.setKept(entry, !kept) } } label: {
+                    kept ? Label("Don’t Keep", systemImage: "bookmark.slash") : Label("Keep", systemImage: "bookmark")
+                }
+                .disabled(model.keeping.contains(model.keepKey(entry)) || model.deletingHistory.contains(entry.id))
+                .accessibilityIdentifier("history-keep")
             }
             if exited {
                 Button(role: .destructive) { askToDelete(entry) } label: { Label("Delete…", systemImage: "trash") }
@@ -159,6 +181,7 @@ struct HistoryRow: View {
     var body: some View {
         let state = model.shownState(entry)
         let exited = state == .exited
+        let entry = model.shown(entry)
         HStack(spacing: 12) {
             AgentAvatar(
                 name: entry.title, state: state, picture: entry.topic.flatMap { model.listing.topics[$0]?.picture }, size: 44)
@@ -167,6 +190,11 @@ struct HistoryRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
                         .foregroundStyle(exited ? Color.secondary : Color.primary)
+                    KeptMark(kept: entry.kept)
+                    if model.keeping.contains(model.keepKey(entry)) {
+                        Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
+                            .accessibilityLabel(entry.kept ? "No longer keeping" : "Keeping")
+                    }
                     Spacer(minLength: 4)
                     // An agent still starting has no activity yet.
                     if entry.updated.timeIntervalSince1970 > 0 {
@@ -181,6 +209,7 @@ struct HistoryRow: View {
                         Text(entry.provider.capitalized)
                     }
                     Spacer(minLength: 4)
+                    DeletesIn(deletesMs: entry.deletesMs)
                     if model.deletingHistory.contains(entry.id) {
                         Spinner(color: .red, lineWidth: 1.8).frame(width: 14, height: 14)
                             .accessibilityLabel("Deleting")
@@ -743,6 +772,10 @@ struct OverviewLists: View {
         let state = restarting ? .starting : AgentState(agent.state)
         let exited = state == .exited
         let meta = [agent.project, agent.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
+        // Its chat's topic events are newer than the overview's read.
+        let chat = agent.topic.flatMap { model.listing.topics[$0] }
+        let kept = chat?.kept ?? agent.kept
+        let deletes = exited && !kept ? chat.map(\.deletesMs) ?? agent.deletes_ms : nil
         return Button {
             if let topic = agent.topic, model.listing.topics[topic] != nil, !exited {
                 model.push(.topic(topic))
@@ -750,8 +783,8 @@ struct OverviewLists: View {
                 resuming = HistoryEntry(
                     wire: WireHistoryEntry(
                         id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
-                        updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: false,
-                        deletes_ms: nil))
+                        updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept,
+                        deletes_ms: deletes))
             } else if let topic = agent.topic, model.listing.topics[topic] != nil {
                 model.push(.topic(topic))
             }
@@ -764,10 +797,12 @@ struct OverviewLists: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
-                        if let topic = agent.topic.flatMap({ model.listing.topics[$0] }) { MutedMark(topic: topic) }
+                        if let chat { MutedMark(topic: chat) }
+                        KeptMark(kept: kept)
                         Spacer(minLength: 4)
                         Text(Overview.ago(agent.updated_ms)).font(.caption).foregroundStyle(.secondary)
                     }
+                    DeletesIn(deletesMs: deletes)
                     if state == .starting {
                         StartingLabel()
                     }
