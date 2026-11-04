@@ -115,6 +115,48 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c"])
     }
 
+    /// Revisions are only compared: an event the copy is already at or past
+    /// changes nothing and asks for nothing; a copy older than the held one leaves it.
+    func testAnEventOrCopyNotAboveTheHeldRevisionChangesNothing() {
+        var state = state(turn(5, ["a", "b"]))
+        let before = state.find("t1", id: "102")
+        XCTAssertEqual(state.apply(delta(11, base: 4, rev: 5, from: 1, ["b"])), [])
+        XCTAssertEqual(state.apply(delta(12, base: 2, rev: 3, from: 1, ["x"])), [])
+        XCTAssertEqual(state.find("t1", id: "102"), before)
+        XCTAssertEqual(state.awaitingCopies, 0)
+        // Asked for, then overtaken by a newer full edit: the older copy leaves it.
+        XCTAssertEqual(state.apply(delta(13, base: 7, rev: 8, from: 2, ["c"])), [.getMessage(topic: "t1", id: "102")])
+        _ = state.apply(["type": "edit", "seq": 14, "message": turn(9, ["a", "b", "c", "d"])])
+        _ = state.apply(["type": "message_copy", "topic": "t1", "id": "102", "message": turn(8, ["a", "b", "c"])])
+        XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c", "d"])
+        XCTAssertEqual(state.awaitingCopies, 0)
+    }
+
+    /// A live batch may carry one delta per message; applied in order with the rest.
+    func testALiveBatchAppliesItsDeltas() {
+        var state = state(turn(1, ["a"]))
+        let effects = state.apply([
+            "type": "events", "seq": 13,
+            "events": [delta(11, base: 1, rev: 2, from: 1, ["b"]), ["type": "read", "seq": 12, "topic": "t1", "upto": "0"],
+                       delta(13, base: 9, rev: 10, from: 1, ["z"], fields: ["id": "103"])],
+        ])
+        XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b"])
+        XCTAssertEqual(state.seq, 13)
+        // A delta for a message not held asks for it, from inside the batch too.
+        XCTAssertEqual(effects, [.getMessage(topic: "t1", id: "103")])
+    }
+
+    /// A new connection forgets copies asked for on the last, after a snapshot as after a welcome.
+    func testASnapshotForgetsWhatWasAskedFor() {
+        var state = state(turn(1, ["a"]))
+        _ = state.apply(delta(12, base: 5, rev: 6, from: 1, ["b"]))
+        XCTAssertEqual(state.awaitingCopies, 1)
+        _ = state.apply(["type": "snapshot", "epoch": "e2", "seq": 3, "groups": [], "topics": [], "messages": [turn(6, ["a", "b"])], "root_read": "0", "queues": []])
+        XCTAssertEqual(state.awaitingCopies, 0)
+        _ = state.apply(delta(4, base: 6, rev: 7, from: 2, ["c"]))
+        XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c"])
+    }
+
     func testARevisionIsSavedWithItsMessage() throws {
         let state = state(turn(4, ["a"]))
         let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
