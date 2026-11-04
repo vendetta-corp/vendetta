@@ -26,6 +26,7 @@ pub enum Icon {
     Approval,
     Idle,
     Unknown,
+    Exited,
     Expanded,
     Collapsed,
     Pane,
@@ -44,7 +45,7 @@ pub enum Icon {
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 26] = [
+const GLYPHS: [(&str, &str); 27] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{f185}", "Claude"),   // nf-fa-sun_o
@@ -56,6 +57,7 @@ const GLYPHS: [(&str, &str); 26] = [
     ("\u{f0ecd}", "!"),       // nf-md-shield_alert_outline
     ("\u{f04c}", "○"),        // nf-fa-pause
     ("\u{f059}", "◇"),        // nf-fa-circle_question
+    ("\u{f011}", "×"),        // nf-fa-power_off
     ("\u{eab4}", "▾"),        // nf-cod-chevron_down
     ("\u{eab6}", "▸"),        // nf-cod-chevron_right
     ("\u{ea85}", "└"),        // nf-cod-terminal

@@ -334,13 +334,14 @@ jump_digits = '1234567890'
         print("PASS custom shortcuts, help, search, confirmation, cancellation, and reordered jump digits")
 
         # The default layout: the projects, the selected one's agents beneath
-        # them, history and the preview on the right.
+        # them, history on the right; the preview only over an agent, and these
+        # panes run none.
         start(layout="", history=True, width=200)  # Selects chooser-home, then Home.
         wait_for(lambda: "Projects  1/3" in screen() and "alpha · tabs / panes  0/5" in screen(),
                  "the first project's agents are not listed beneath the projects")
         lines = screen().splitlines()
         assert "Projects" in lines[3] and "Activity history" in lines[3], lines[3]
-        assert "Preview" in screen()
+        assert "Preview" not in screen()
         assert "editor" in screen() and "terminal" not in screen()
         key("Down")
         wait_for(lambda: "beta · tabs / panes  0/2" in screen() and "terminal" in screen()
@@ -363,7 +364,9 @@ jump_digits = '1234567890'
         key("0")
         selected_hint("0")
         assert "Projects  1/3" in screen()
-        key("Right")
+        key("Enter")
+        wait_for(lambda: "alpha · tabs / panes  1/5" in screen(), "Enter did not move into the project's agents")
+        assert "Preview" not in screen()
         key("End")
         wait_for(lambda: "alpha · tabs / panes  5/5" in screen(), "End did not reach the project's last row")
         key("Enter")
@@ -382,7 +385,7 @@ jump_digits = '1234567890'
         key("g")
         wait_for(lambda: "beta · tabs / panes  1/" in screen(), "g did not return to the agents")
         key("q")
-        print("PASS projects view: each project's agents beneath it, Right/Left, Tab, hints, search, Esc, g, open")
+        print("PASS projects view: each project's agents beneath it, Enter/Right/Left, Tab, hints, search, Esc, g, open")
 
         start(layout="", history=True, compact="always", width=60)
         key("Home")

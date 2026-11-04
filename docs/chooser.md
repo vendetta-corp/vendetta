@@ -8,12 +8,14 @@ Press **Alt+s** ([set it up](terminals.md)), or run `muxscope` in any terminal. 
 outside every host are listed too (see [Without a host](#without-a-host)). tmux is the
 server in [`[plugins.host-tmux]`](terminals.md#tmux).
 
-The projects are on the left, and the selected project's agents beneath them, by
-tab. Activity history is top right, and a live preview of the selected terminal
-below it. **→** moves into a project's agents and **←** back to the projects, where
-**→** returns to the agent you last selected there. The project you opened the
-chooser from is selected, and it stays listed even when it has no agents. The
-configured Master project is always first.
+The projects are on the left, each with how many of its agents are waiting, working,
+ready, and exited, and the selected project's agents beneath them, by tab. Activity
+history is top right, and a live preview of the selected agent below it; with no
+agent selected, history takes the whole column. **Enter** or **→** moves into a
+project's agents and **←** back to the projects, where **Enter** returns to the agent
+you last selected there. Enter on a project with nothing beneath it opens its
+session. The project you opened the chooser from is selected, and it stays listed
+even when it has no agents. The configured Master project is always first.
 
 [Arrange the panels](#layout) as you like, or list every project's agents in one
 tree.
@@ -27,6 +29,7 @@ tree.
 | `nf-md-shield_alert_outline` | ! | Red | Permission requested |
 | `nf-fa-pause` | ○ | Blue | Ready: for its first prompt, for the next one on Claude Code, or after an interrupt |
 | `nf-fa-circle_question` | ◇ | Gray | Found, but its state is unknown |
+| `nf-fa-power_off` | × | Gray | Exited, ready to restore (in a project's counts) |
 
 Project rows show one status icon per agent. Tabs and panes also show a provider
 badge:
@@ -71,7 +74,7 @@ not be told; the footer says why.
 | ←/→, h/l | Fold/unfold, move to parent/child; from the projects into a project's agents, and back |
 | PageUp/PageDown, Home, End/G | Move by a page, or to the first or last row |
 | Tab / Shift+Tab | Next / previous project |
-| Enter | Open the selection; restore an exited conversation |
+| Enter | Open the selection; restore an exited conversation; on a project, go into its agents |
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Explicit hint mode |
 | / | Search names, paths, commands, providers, states |
@@ -142,7 +145,7 @@ says why.
 ### Preview
 
 The preview mirrors the selected pane live, with colors, at 30 fps by
-default. It never resizes the source pane, and it hides on narrow terminals.
+default. In the projects view it shows only a live agent's terminal. It never resizes the source pane, and it hides on narrow terminals.
 **Shift+Enter** sends your keys, Ctrl+C, and pastes to that exact pane; press
 Shift+Enter or **Alt+q** to return. Typing stops if the pane closes or restarts.
 
