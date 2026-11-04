@@ -40,7 +40,7 @@ badge:
 
 A [muted](notifications.md) agent shows `nf-fa-bell_slash` (fallback ⊘) beside its
 status, in the tree, history, and the overview; **d** mutes or unmutes it. A
-[kept](#auto-delete) conversation shows `nf-md-pin` (fallback ⚲); **P** keeps it or
+[kept](#auto-delete) conversation shows `nf-md-bookmark` (fallback ※); **P** keeps it or
 stops keeping it.
 
 Titles come from the terminal title, so Codex conversation names and omp titles

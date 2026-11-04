@@ -70,7 +70,7 @@ const GLYPHS: [(&str, &str); 26] = [
     ("\u{f017}", "◷"),        // nf-fa-clock_o
     ("\u{f0e8}", "⚑"),        // nf-fa-sitemap
     ("\u{f1f6}", "⊘"),        // nf-fa-bell_slash
-    ("\u{f0403}", "⚲"),       // nf-md-pin
+    ("\u{f00c0}", "※"),       // nf-md-bookmark
 ];
 
 pub struct IconSet {

@@ -5256,17 +5256,18 @@ fn keep_agents(
     receiver
 }
 
-/// "deletes in 2d", to the nearest day or hour, or "deletes soon" once due.
+/// "deletes in 2d": whole days, hours under a day, minutes under an hour,
+/// rounded down as the apps show it; "deletes soon" under a minute or once due.
 fn deletes_in(at_ms: i64, now_ms: i64) -> String {
-    let seconds = (at_ms - now_ms) / 1000;
-    if seconds <= 0 {
+    let minutes = (at_ms - now_ms).div_euclid(60_000);
+    if minutes < 1 {
         "deletes soon".into()
-    } else if seconds < 3600 {
-        format!("deletes in {}m", (seconds + 59) / 60)
-    } else if seconds < 86400 - 1800 {
-        format!("deletes in {}h", (seconds + 1800) / 3600)
+    } else if minutes < 60 {
+        format!("deletes in {minutes}m")
+    } else if minutes < 1440 {
+        format!("deletes in {}h", minutes / 60)
     } else {
-        format!("deletes in {}d", (seconds + 43200) / 86400)
+        format!("deletes in {}d", minutes / 1440)
     }
 }
 
@@ -6972,7 +6973,7 @@ mod tests {
             tree.contains("unkeep"),
             "the footer names the key's effect:\n{tree}"
         );
-        // An exited conversation shows when auto-delete deletes it, and the pin once kept.
+        // An exited conversation shows when auto-delete deletes it, and the bookmark once kept.
         let mut entry = activity(&app.panes[2], State::Idle, 1);
         entry.title = "Gone soon".into();
         entry.session_id = "s-gone".into();
@@ -7012,13 +7013,17 @@ mod tests {
     }
 
     #[test]
-    fn deletion_times_read_as_the_largest_whole_unit() {
-        assert_eq!(deletes_in(5 * 86_400_000 + 1, 0), "deletes in 5d");
-        assert_eq!(deletes_in(47 * 3_600_000 + 50 * 60_000, 0), "deletes in 2d");
-        assert_eq!(deletes_in(23 * 3_600_000 + 40 * 60_000, 0), "deletes in 1d");
-        assert_eq!(deletes_in(3 * 3_600_000, 0), "deletes in 3h");
-        assert_eq!(deletes_in(90_000, 0), "deletes in 2m");
-        assert_eq!(deletes_in(0, 1), "deletes soon");
+    fn deletion_times_count_down_rounded_down_as_the_apps_do() {
+        // As the apps count down: rounded down.
+        let hour = 3_600_000;
+        assert_eq!(deletes_in(72 * hour, 0), "deletes in 3d");
+        assert_eq!(deletes_in(71 * hour, 0), "deletes in 2d");
+        assert_eq!(deletes_in(24 * hour, 0), "deletes in 1d");
+        assert_eq!(deletes_in(23 * hour + 54 * 60_000, 0), "deletes in 23h");
+        assert_eq!(deletes_in(hour, 0), "deletes in 1h");
+        assert_eq!(deletes_in(59 * 60_000, 0), "deletes in 59m");
+        assert_eq!(deletes_in(30_000, 0), "deletes soon");
+        assert_eq!(deletes_in(0, hour), "deletes soon");
     }
 
     #[test]
