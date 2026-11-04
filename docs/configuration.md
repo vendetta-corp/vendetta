@@ -37,6 +37,8 @@ columns = [
 ```
 
 `[layout]` places and sizes the chooser's panels; see [Layout](chooser.md#layout).
+`[auto_delete]` deletes stopped conversations after a while, except those you keep;
+see [Auto-delete](chooser.md#auto-delete).
 
 `icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when
 your terminal runs on another machine.
@@ -108,6 +110,7 @@ rename = ["R"]
 absorb = ["m"]
 release = ["M"]
 mute = ["d"]
+keep = ["P"]
 native = ["b"]
 schedule = ["s"]
 tasks = ["p"]

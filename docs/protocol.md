@@ -74,7 +74,7 @@ Agent tools, which `muxscope agent` calls (its `--help` describes their argument
 `send_message`, `interrupt_agent`, `close_agent`, `create_agent`,
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
 `wait_for_agent`, the team tools `team`, `assign_agents`, `release_agents`, and
-`mute_agents`, `notify_reply`, and
+`mute_agents`, `keep_agents`, `auto_delete_plan`, `notify_reply`, and
 the schedule tools: `list_schedules`, `create_schedule`,
 `update_schedule`, `delete_schedule`, `enable_schedule`, `disable_schedule`,
 `run_schedule`, `schedule_history`, `scheduler_status`, `start_scheduler`, and
@@ -126,7 +126,8 @@ conversation, then the conversation's) in the state directory's `teams.json`, an
 survive restarts and resumes. One level: a manager is never a member, and an agent is
 in at most one team. The Master neither manages a team nor joins one.
 `list_agents` and `list_history` entries carry `manager` (it manages a team),
-`managed_by` (its manager's conversation key, or `null`), and `muted`.
+`managed_by` (its manager's conversation key, or `null`), `muted`, and `kept`
+([Auto-delete](#auto-delete)).
 
 | Method | Notes |
 |---|---|
@@ -174,7 +175,30 @@ quiet turn alert as usual.
 |---|---|
 | `mute_agents {agents, muted}` | Mutes or unmutes agents named by conversation or process key: `{agents: [conversation_key], muted}`, then `agents` and `history`. The chooser, supervised plugins, and callers no agent runs may name any agent; an agent only members of its own team. Refuses, changing nothing, unknown keys. |
 
-Deleting a conversation from the history takes it out of its team and unmutes it.
+Deleting a conversation from the history takes it out of its team, unmutes it, and
+stops keeping it.
+
+## Auto-delete
+
+With `[auto_delete]` enabled, the worker deletes a stopped conversation once it has
+been stopped (its last recorded activity) longer than `after`, exactly as a confirmed
+`delete_history` does: its history entry, and a deletion request for each app chat,
+Telegram topic, and Discord channel bound to it. Conversation files stay. It never
+deletes a kept conversation, a live one, one a schedule reuses or targets by session,
+the Master, or a manager whose team has members, and deletes nothing while the kept,
+team, or schedule state cannot be read. A pass runs 20 s after the worker starts, 5 s
+after the configuration file changes, and every ten minutes; it deletes at most 16.
+
+Kept conversations are kept like mutes, in `kept.json`, by conversation key (the
+process key until the provider names one). `list_agents`, `list_history`, `team`,
+`overview`, and `canvas` entries carry `kept`, always present. Exited entries carry
+`deletes_ms`, when auto-delete will delete them (past means the next pass), while it
+is enabled and they are not excluded; absent otherwise.
+
+| Method | Notes |
+|---|---|
+| `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's alone: the chooser, supervised plugins, and callers no agent runs; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
+| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, deletes_ms?}`, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `live`, `master`, `manager`, `schedule`, `not_included`, `skipped`, `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
 
 Agents running in a terminal outside every tmux server are listed too, unless
 their environment names another Muxscope state directory (`XDG_STATE_HOME`), whose
@@ -254,7 +278,7 @@ the schedule tools and may acknowledge their uncertain runs.
 | `plan_history_deletion {id}` | What deleting an exited `list_history` entry deletes, for the owner to confirm: `{plan, title, provider, project, conversation_key, topics:[{platform, name}]}`, each topic's `platform` `telegram`, `discord`, or `app` and its `name` without status symbols. Refuses a live agent. |
 | `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
-| `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, projects, schedules, tasks}`. Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, muted}`; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `projects` are `{name, attention, running, ready}`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
+| `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, projects, schedules, tasks}`. Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, muted, kept}`, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `projects` are `{name, attention, running, ready}`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
 | `canvas {sizes?, exited?}` | The board the desktop clients draw, positions and sizes in terminal cells: `{as_of_ms, windows, frames, notes}`. `sizes: [{key, h}]` are the heights in rows a client draws windows at, kept to 8–400, at most 500; the rest are 24. Ended conversations that started a live window, and those that started them, are windows with `exited: true`, so every chain reaches what began it; `exited: true` adds every ended conversation in the newest 100 of history. `notes` are `{key, kind, id, title, detail, project, x, y, w, h}`, 80×6: `kind` `schedule` for each schedule that started or resumed a window's process, one in each project frame it started windows in, `id` and `title` the schedule's id, `detail` the first line of its prompt (or that it was removed); those windows' `parent` is its `key`. `windows` are every live agent as `overview` describes it, plus `{key, parent?, x, y, w, h}`: `key` its `conversation_key`, or its `process_key` until it has one; `parent` the `key` of the window whose agent launched it through `create_agent`, or else of the live agent its process runs under, or of the note for the schedule that started it; `peek` also for agents outside tmux. Windows are 80 columns wide. `frames` are `{project, state, color, parent?, x, y, w, h}`, one per project: its windows' bounds widened by 2 columns on each side, 3 rows above for the header, and 1 below; `state` is its most urgent window's, `attention` (a question or approval), `running` (or starting), `ready`, or `unknown`; `color` the project's own, 0 to 11 (hue `45 + 30 × color` degrees): a project keeps the color it was first given, the first in the order 0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11 that no other live project has, or the least used; `parent` the project of the frame above it. The worker lays the board out as a tree: the Master's project on top, each other project under the project of the live agent that launched one of its windows from elsewhere (its first such by title), or else under the Master's; a frame's children side by side by name, 16 columns apart, 10 rows below it, and centered under it. In a frame, a window sits above the windows its agent launched there, centered over them; windows and their branches go side by side, by title with the Master first, up to three windows wide to a row, 4 columns and 3 rows apart. Drags are kept as offsets from that layout, so the tree reflows around them as agents come and go. No two windows of a project come closer than 4 columns and 3 rows, and no two frames closer than 4 columns and 2 rows: one that would moves the least it can to clear those placed before it, windows and frames the owner dragged last moving last. The worker keeps the offsets and the colors, at most 500 of each, those of ended conversations and projects dropped first, and nothing else of the agents. |
 | `canvas_move {moves: [{key, x, y}], sizes?, exited?}` | Saves where windows and notes were dropped, on the board `canvas` with these `sizes` and `exited` showed, as offsets from the layout: when it moves every window of a project by the same amount, as that project's, which its later windows share. Publishes `canvas`. |
 | `canvas_tidy {exited?}` | Clears the offsets of the board's windows, notes, and projects, so it is its tree again. Publishes `canvas`. |

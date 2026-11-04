@@ -454,6 +454,16 @@ max_entries = 200
 # Keep only selected lifecycle activities in the list.
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
 
+[auto_delete]
+# The worker deletes a conversation stopped longer than `after` from Muxscope, as x
+# does: its history entry, Telegram topics, Discord channels, and app chats. Files stay.
+# Never kept ones (P), live ones, those a schedule reuses or targets, the Master, or
+# a manager with members. `muxscope agent auto-delete --dry-run` previews a pass.
+enabled = false
+after = "72h" # 1m to 6d, as 3d, 72h, 1d12h, or 90m; history keeps seven days
+projects = [] # regexes over project names; empty means every project
+skip_projects = [] # regexes; a match is never auto-deleted, whatever projects says
+
 [keys]
 # Omitted actions keep their defaults. [] unbinds an action.
 jump_digits = "0123456789"
@@ -504,6 +514,7 @@ rename = ["R"]
 absorb = ["m"] # the selected agent manages the tagged ones
 release = ["M"] # out of their team; on a manager, its team dissolves
 mute = ["d"] # mute or unmute the selected or tagged agents; the overview's window too
+keep = ["P"] # keep the selected or tagged conversations from auto-delete, or stop keeping them
 native = ["b"]
 schedule = ["s"] # new schedule for the selection; on a schedule row, the schedules screen
 tasks = ["p"] # personal hub tasks

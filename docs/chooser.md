@@ -39,7 +39,9 @@ badge:
 - Aider: green wrench
 
 A [muted](notifications.md) agent shows `nf-fa-bell_slash` (fallback ⊘) beside its
-status, in the tree, history, and the overview; **d** mutes or unmutes it.
+status, in the tree, history, and the overview; **d** mutes or unmutes it. A
+[kept](#auto-delete) conversation shows `nf-md-pin` (fallback ⚲); **P** keeps it or
+stops keeping it.
 
 Titles come from the terminal title, so Codex conversation names and omp titles
 stay live and searchable. `?` shows the legend.
@@ -93,6 +95,7 @@ not be told; the footer says why.
 | m | Make the selected agent the manager of the tagged agents |
 | M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
 | d | Mute the selected or tagged agents, or unmute them when all are muted: only their own alerts and timers reach you |
+| P | Keep the selected or tagged conversations, live or exited, from auto-delete, or stop keeping them when all are kept |
 | R | Rename the selected agent (an exited row, or a tab or pane showing one agent) for every client, or a session, tab, or pane title, starting from its current name; an agent saved with an empty name gets its own title back |
 | Ctrl+u | Clear the text being typed: search, rename, or a form field |
 | b | Open the terminal's own chooser |
@@ -212,3 +215,28 @@ events = ["started", "working", "input", "approval", "completed", "interrupted",
 Journals live in `~/.local/state/muxscope/history`, kept for seven days. They hold
 states and target metadata, never prompts, messages, or tool arguments. Delete the
 directory to clear history.
+
+### Auto-delete
+
+The worker can delete stopped conversations once they have been stopped a while,
+as **x** does: the history entry, its Telegram topics, Discord channels, and app
+chats. Conversation files stay. Exited rows it will delete say when ("deletes in
+2d"); **P** keeps a conversation, live or exited, so it is never deleted.
+
+```toml
+[auto_delete]
+enabled = false
+after = "72h"          # 1m to 6d: 3d, 72h, 1d12h, 90m
+projects = []          # regexes over project names; empty means every project
+skip_projects = []     # regexes; a match is never auto-deleted, whatever projects says
+```
+
+A pattern matches anywhere in the name unless anchored: `"^coach$"` is that project
+alone. Besides kept and skipped conversations, auto-delete leaves live agents, those a
+schedule reuses or targets by session, the Master, and a manager whose team has
+members. `after` stays under the history's seven days, which a pass needs to see a
+conversation; one that stays past them leaves the history as before, its topics and
+chats untouched. `muxscope agent auto-delete --dry-run` lists what the next pass
+would delete and why each other stopped conversation stays, even while auto-delete
+is off. The worker rereads the setting and runs a pass soon after it changes, then
+every ten minutes; `muxscope agent keep` and `unkeep` take conversation keys.

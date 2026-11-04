@@ -265,7 +265,7 @@ There is no App Store build of the iPhone app yet;
 | | |
 | --- | --- |
 | [Install](docs/install.md) | Requirements, provider integrations, upgrading, macOS, tmux setup |
-| [The chooser](docs/chooser.md) | Status icons, keys, preview, compact layout, agents outside tmux, history |
+| [The chooser](docs/chooser.md) | Status icons, keys, preview, compact layout, agents outside tmux, history, auto-delete |
 | [Overview](docs/overview.md) | The board, its keys, and the side panel |
 | [Managed agents](docs/agents.md) | The Agents tab, launch arguments, the idle timeout |
 | [iOS and web apps](docs/apps.md) | Pages, alerts and timers, connecting, the protocol |

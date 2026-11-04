@@ -48,7 +48,9 @@ messaging is explicitly configured.
 - `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
   new manager's brief; `src/mcp_control.rs` serves them as `teams`, `team`, `assign_agents`, and `release_agents`.
   `src/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/relay.rs` tells a manager of its muted
-  members' events.
+  members' events. `src/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
+- `src/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
+  (`auto_delete_plan`), and the worker's watched pass, through `src/deletion.rs`'s confirmed-deletion path.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
 - `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files.
@@ -437,6 +439,14 @@ messaging is explicitly configured.
   each change to the worker, which keeps the latest, ending included, until the
   plugin reports another or disconnects; the HUD shows it as its first card, only
   while a dictation runs and its ending briefly, and never controls it.
+- Auto-delete is off unless `[auto_delete] enabled`. A pass deletes a conversation
+  stopped longer than `after` (its last recorded activity, under the history's seven
+  days) in an included, unskipped project, through `Deletion::carry_out` as a confirmed
+  manual deletion, judging it afresh from current state right before it goes, at most
+  16 a pass, never replayed. Never a kept, live, schedule-remembered (`reuse` or exact
+  session), Master, or member-holding manager conversation, and nothing while the kept,
+  team, or schedule state cannot be read. Keeping is the owner's alone; agents are
+  refused. The dry run deletes nothing.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
   while live, resumed once exited, and replaced only after the owner deleted it or its
   provider no longer has it. Webhooks listen only on loopback, answer before the run,
@@ -474,6 +484,10 @@ Agent discovery or control changes also run `python3 tests/hostless_control.py`,
 controls an owned agent in a plain terminal outside every tmux server, and
 `python3 tests/tmux_control.py`, which controls harmless fixture agents on an owned
 tmux server through an owned worker.
+Auto-delete or keep changes also run `python3 tests/auto_delete.py`, which has an owned
+worker judge fixture conversations with backdated activity on an owned tmux server: the
+dry run, a pass deleting the due ones with their topic and chat requests, every exclusion
+staying, an agent refused keeping, and the chooser's keep key and "deletes in".
 Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns, and
 releases fixture agents through an owned worker on an owned tmux server, and
 `python3 tests/tmux_teams.py`, which checks the chooser nests, absorbs, and releases them.
