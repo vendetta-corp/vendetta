@@ -129,13 +129,17 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
     # Schedules and history are per user; keep the user's own out of the fixture.
     ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
     config = Path(temp) / "config.toml"
+    # Searches match pane directories too: keep the checkout's path out of them.
+    panes = Path(temp) / "panes"
+    panes.mkdir()
+    here = ("-c", str(panes))
     try:
-        tmux("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-n", "editor", "sleep 300")
+        tmux("-f", "/dev/null", "new-session", "-d", *here, "-s", "alpha", "-n", "editor", "sleep 300")
         first = tmux("display-message", "-p", "-t", "alpha:editor", "#{pane_id}")
-        second = tmux("split-window", "-h", "-t", first, "-P", "-F", "#{pane_id}", "sleep 300")
-        tmux("new-window", "-t", "alpha:", "-n", "server", "sleep 300")
-        tmux("new-session", "-d", "-s", "beta", "-n", "terminal", "sleep 300")
-        tmux("new-session", "-d", "-s", "chooser-home", "-n", "home", "sleep 300")
+        second = tmux("split-window", "-h", *here, "-t", first, "-P", "-F", "#{pane_id}", "sleep 300")
+        tmux("new-window", *here, "-t", "alpha:", "-n", "server", "sleep 300")
+        tmux("new-session", "-d", *here, "-s", "beta", "-n", "terminal", "sleep 300")
+        tmux("new-session", "-d", *here, "-s", "chooser-home", "-n", "home", "sleep 300")
         socket = tmux("display-message", "-p", "#{socket_path}")
         host = owned_worker.tmux_host(BINARY, socket, ENV, temp)
         host.__enter__()
