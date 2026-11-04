@@ -233,10 +233,10 @@ skip_projects = []     # regexes; a match is never auto-deleted, whatever projec
 
 A pattern matches anywhere in the name unless anchored: `"^coach$"` is that project
 alone. Besides kept and skipped conversations, auto-delete leaves live agents, those a
-schedule reuses or targets by session, the Master, and a manager whose team has
-members. `after` stays under the history's seven days, which a pass needs to see a
-conversation; one that stays past them leaves the history as before, its topics and
-chats untouched. `muxscope agent auto-delete --dry-run` lists what the next pass
+schedule reuses or targets by session, the Master, a manager whose team has
+members, and a member whose manager is running. `after` stays under the history's
+seven days, which a pass needs to see a conversation; one that stays past them leaves
+the history as before, its topics and chats untouched. `muxscope agent auto-delete --dry-run` lists what the next pass
 would delete and why each other stopped conversation stays, even while auto-delete
 is off. The worker rereads the setting and runs a pass soon after it changes, then
 every ten minutes; `muxscope agent keep` and `unkeep` take conversation keys.

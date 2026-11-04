@@ -199,6 +199,8 @@ pub(crate) enum Reason {
     Master,
     /// It manages a team that still has members.
     Manager,
+    /// Its manager runs: the manager may resume it, and links its replies.
+    Team,
     /// A schedule reuses it or targets it by session: the schedule's id.
     Schedule(String),
     /// `projects` is set and matches none of its project.
@@ -218,6 +220,7 @@ impl Reason {
             Self::Live => "live",
             Self::Master => "master",
             Self::Manager => "manager",
+            Self::Team => "team",
             Self::Schedule(_) => "schedule",
             Self::NotIncluded => "not_included",
             Self::Skipped(_) => "skipped",
@@ -232,6 +235,7 @@ impl Reason {
             Self::Live => "Its conversation is running again".into(),
             Self::Master => "The Master".into(),
             Self::Manager => "It manages a team that still has members".into(),
+            Self::Team => "Its manager is running".into(),
             Self::Schedule(id) => format!("Schedule {id} reuses or targets it"),
             Self::NotIncluded => "Its project matches none of auto_delete.projects".into(),
             Self::Skipped(pattern) => format!("Its project matches skip_projects {pattern:?}"),
@@ -364,6 +368,13 @@ impl Judge {
             .any(|key| !teams.members(key).is_empty())
         {
             return Err(Reason::Manager);
+        }
+        if [candidate.conversation, candidate.process]
+            .iter()
+            .filter_map(|key| teams.manager_of(key))
+            .any(|manager| self.live.contains(manager))
+        {
+            return Err(Reason::Team);
         }
         if !candidate.session_id.is_empty()
             && let Some((id, _, _)) = schedules.iter().find(|(_, provider, session)| {
@@ -680,6 +691,14 @@ mod tests {
         teams
             .managers
             .insert("lone-manager".into(), crate::teams::Team::default());
+        // A running manager's exited member.
+        teams.managers.insert(
+            "running".into(),
+            crate::teams::Team {
+                members: vec!["led".into()],
+                briefed: true,
+            },
+        );
         Judge {
             policy: Arc::new(policy),
             kept: Ok(Arc::new(crate::kept::Kept::from([
@@ -742,6 +761,11 @@ mod tests {
         );
         assert_eq!(at(candidate("plain", "master", "s1")), Err(Reason::Master));
         assert_eq!(at(candidate("manager", "work", "s1")), Err(Reason::Manager));
+        // A member stays while its manager runs; one whose manager stopped goes.
+        assert_eq!(at(candidate("led", "work", "s1")), Err(Reason::Team));
+        let mut by_process = candidate("unnamed-led", "work", "");
+        by_process.process = "led";
+        assert_eq!(at(by_process), Err(Reason::Team));
         assert_eq!(
             at(candidate("plain", "work", "remembered")),
             Err(Reason::Schedule("daily".into()))
