@@ -235,6 +235,60 @@ impl Entry {
     }
 }
 
+/// Journals as last parsed, by path, while their files are unchanged: every
+/// listing of the history loads the newest 256.
+struct Journals;
+
+type Journal = std::sync::Arc<Vec<Entry>>;
+
+/// A file's device, inode, length, and modification time.
+type Stamp = (u64, u64, u64, i64, i64);
+
+static JOURNALS: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, (Stamp, Journal)>>> =
+    std::sync::Mutex::new(None);
+
+impl Journals {
+    /// Each journal's entries, parsed again only when its file changed. A
+    /// journal that cannot be read or parsed is left out, as before.
+    fn read(files: impl Iterator<Item = (PathBuf, Stamp)>) -> Vec<Journal> {
+        let mut cache = JOURNALS.lock().unwrap_or_else(|poison| poison.into_inner());
+        let previous = cache.take().unwrap_or_default();
+        let mut current = std::collections::HashMap::new();
+        let mut journals = Vec::new();
+        for (path, stamp) in files {
+            let journal = match previous.get(&path) {
+                Some((cached, journal)) if *cached == stamp => journal.clone(),
+                _ => {
+                    let Some(entries) = fs::read(&path)
+                        .ok()
+                        .and_then(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
+                    else {
+                        continue;
+                    };
+                    std::sync::Arc::new(entries)
+                }
+            };
+            journals.push(journal.clone());
+            current.insert(path, (stamp, journal));
+        }
+        // Only the journals this load read stay: the cache stays as small
+        // as one history.
+        *cache = Some(current);
+        journals
+    }
+}
+
+fn stamp(metadata: &fs::Metadata) -> Stamp {
+    use std::os::unix::fs::MetadataExt;
+    (
+        metadata.dev(),
+        metadata.ino(),
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+    )
+}
+
 pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
     let current = crate::codex::process_start(pid);
     if current.is_empty() {
@@ -648,24 +702,28 @@ fn load(dir: &Path, now: i64) -> Vec<Entry> {
             if extension != "json" && extension != "lock" {
                 return None;
             }
-            let modified = file.metadata().ok()?.modified().ok()?;
+            let metadata = file.metadata().ok()?;
+            let modified = metadata.modified().ok()?;
             if expired(modified) {
                 if cleanup_lock.is_some() {
                     reclaim(&path);
                 }
                 return None;
             }
-            (extension == "json").then_some((modified, path))
+            (extension == "json").then(|| (modified, path, stamp(&metadata)))
         })
         .collect();
     drop(cleanup_lock);
     files.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let mut entries: Vec<_> = files
-        .into_iter()
-        .take(256)
-        .filter_map(|(_, path)| fs::read(path).ok())
-        .filter_map(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
-        .flat_map(|entries| entries.into_iter().rev())
+    let journals = Journals::read(
+        files
+            .into_iter()
+            .take(256)
+            .map(|(_, path, stamp)| (path, stamp)),
+    );
+    let mut entries: Vec<_> = journals
+        .iter()
+        .flat_map(|entries| entries.iter().rev().cloned())
         .filter(|entry| entry.updated_ms >= now - MAX_AGE_MS)
         .filter(|entry| !removed.contains(&entry.agent_key()))
         .collect();
