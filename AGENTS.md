@@ -293,8 +293,8 @@ messaging is explicitly configured.
   opens at once) and Right move into a project's agents and Left from their first
   level back, returning to the agent last selected there; Enter on a project with
   nothing beneath it opens its session. Tab, hints, search, Esc, and `g` act as in the
-  tree. Each project row counts its agents by state and its exited conversations, a
-  column a state, aligned across rows. The projects view previews only a live agent
+  tree. Each project row counts its agents by state and its exited conversations, each
+  count before its state's icon, a column a state, aligned across rows. The projects view previews only a live agent
   (in the agents list or history); otherwise history takes the preview's room. Compact
   mode shows one list at a time: the projects, or the selected project's agents.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
@@ -337,7 +337,8 @@ messaging is explicitly configured.
   labels. Retain archives across server/boot lifetimes on the same socket; never
   reuse old live tmux IDs. Include boot identity in live matching. Place gray
   archives at recorded project/window indices when empty or shell-only; a new
-  non-shell process takes precedence, with the archive retained in history.
+  non-shell process takes precedence, with the archive retained in history. The
+  projects view lists a project's archives after its live tabs, in that order.
   Enter restores and `x` deletes archives in either view, including with the history
   panel hidden. Immediate jump hints use the same opening path; preserve
   `confirm_jumps` and use the configured confirm key, not a separate restore action.
