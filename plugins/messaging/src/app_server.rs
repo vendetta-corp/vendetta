@@ -211,18 +211,21 @@ fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
-/// Teams are rechecked this often even without a core event: a manager's
+/// Chats are rechecked this often even without a core event: a manager's
 /// chat appears after its team does.
 const TEAM_RECHECK: Duration = Duration::from_secs(2);
 
 /// Keeps each chat's place in a team current: whether it manages one, and
-/// its manager's chat. The core announces team changes; chats bound since
-/// are caught by the recheck.
+/// its manager's chat. The core announces team changes, and the teams are
+/// read again only then or after subscribing; chats bound since are caught
+/// by the recheck of the app routers' state files.
 fn watch_teams(shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
         .name("app-teams".into())
         .spawn(move || {
             let mut events: Option<muxscope_protocol::Client> = None;
+            let mut teams: Option<Value> = None;
+            let mut stamp: Option<u64> = None;
             let mut checked: Option<Instant> = None;
             while !shared.stop.load(Ordering::Acquire) {
                 if events
@@ -239,35 +242,82 @@ fn watch_teams(shared: Arc<Shared>) -> Result<()> {
                         thread::sleep(Duration::from_secs(5));
                         continue;
                     }
+                    // A change while unsubscribed went unannounced.
+                    teams = None;
                 }
-                let changed = match events
+                match events
                     .as_ref()
                     .map(|client| client.next_event(Duration::from_millis(500)))
                 {
-                    Some(Ok(Some(_))) => true,
-                    Some(Ok(None)) => checked.is_none_or(|at| at.elapsed() >= TEAM_RECHECK),
+                    Some(Ok(Some(_))) => teams = None,
+                    Some(Ok(None))
+                        if teams.is_some()
+                            && checked.is_some_and(|at| at.elapsed() < TEAM_RECHECK) =>
+                    {
+                        continue;
+                    }
+                    Some(Ok(None)) => {}
                     _ => {
                         events = None;
                         continue;
                     }
-                };
-                if !changed {
-                    continue;
                 }
                 checked = Some(Instant::now());
-                let Some(Ok(teams)) = events
-                    .as_ref()
-                    .map(|client| client.call_timeout("teams", json!({}), CALL_TIMEOUT))
-                else {
-                    events = None;
+                let read = teams.is_none();
+                if read {
+                    let Some(Ok(listed)) = events
+                        .as_ref()
+                        .map(|client| client.call_timeout("teams", json!({}), CALL_TIMEOUT))
+                    else {
+                        events = None;
+                        continue;
+                    };
+                    teams = Some(listed);
+                }
+                let current = state_stamp(&shared);
+                if !read && stamp == Some(current) {
+                    continue;
+                }
+                stamp = Some(current);
+                let Some(teams) = &teams else {
                     continue;
                 };
-                let placements = placements(&bindings(&shared), &teams);
+                let placements = placements(&bindings(&shared), teams);
                 shared.hub.lock().set_teams(placements);
                 shared.hub.changed.notify_all();
             }
         })?;
     Ok(())
+}
+
+/// Names, sizes, and modification times of the app routers' state files,
+/// where [`bindings`] reads the chats.
+fn state_stamp(shared: &Shared) -> u64 {
+    use std::hash::{Hash, Hasher};
+    use std::os::unix::fs::MetadataExt;
+    let mut files: Vec<_> = std::fs::read_dir(&shared.directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("messaging-app-") && name.ends_with(".json")) {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            Some((
+                name,
+                meta.ino(),
+                meta.len(),
+                meta.mtime(),
+                meta.mtime_nsec(),
+            ))
+        })
+        .collect();
+    files.sort();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    files.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Each bound chat's place in the core's `teams`.
