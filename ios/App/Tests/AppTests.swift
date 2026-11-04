@@ -297,10 +297,12 @@ final class AppModelTests: XCTestCase {
         let updates = 12
         await MockSocket.live?.streamTurn(in: "t-running", updates: updates, missing: 5)
         let caught = await wait {
-            model.state.messages["t-running"]?.last { $0.format == .progress && $0.revision > 0 }?.revision == UInt64(updates)
+            model.state.messages["t-running"]?.last { $0.format == .progress && $0.revision > 0 }?.responses?.count == updates
         }
         XCTAssertTrue(caught)
         let turn = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.format == .progress && $0.revision > 0 })
+        // Where the server is: its revision, whatever clock value that is.
+        XCTAssertEqual(turn.revision, MockSocket.copies[turn.id]?["rev"].number.map { UInt64($0) })
         XCTAssertEqual(turn.responses?.count, updates)
         XCTAssertEqual(turn.same?.count, updates)
         XCTAssertEqual(MockSocket.copyRequests, [turn.id])
