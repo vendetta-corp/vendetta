@@ -1,0 +1,293 @@
+{
+  "description": "A running turn's `progress` events append responses, replace the newest, and change the plan; one that does not apply to the held revision makes the client send `get_message`, hold later events for that message, and apply them to the `message_copy` the server answers with.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "delivery": "queued",
+          "from": "owner",
+          "history": false,
+          "id": "101",
+          "text": "fix it"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "102",
+          "text": ""
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "running",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 1
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [
+        {
+          "format": "plain",
+          "from": "owner",
+          "id": "101",
+          "kind": "text",
+          "same": [
+            "6b8f4961ce7644cd"
+          ],
+          "text": "fix it",
+          "topic": "t1",
+          "ts": 1700000000101
+        },
+        {
+          "format": "progress",
+          "from": "agent",
+          "id": "102",
+          "kind": "text",
+          "responses": [
+            "Looking"
+          ],
+          "rev": 1,
+          "same": [
+            "6fd23223f8ec321f"
+          ],
+          "text": "",
+          "topic": "t1",
+          "ts": 1700000000102
+        }
+      ],
+      "queues": [],
+      "root_read": "0",
+      "seq": 10,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "state": "running",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "base": 1,
+      "edited": 1700000001011,
+      "from": 1,
+      "id": "102",
+      "plan_unchanged": true,
+      "responses": [
+        "Found it"
+      ],
+      "rev": 2,
+      "same": [
+        "61275bd02df591b5"
+      ],
+      "seq": 11,
+      "topic": "t1",
+      "type": "progress"
+    },
+    {
+      "base": 2,
+      "edited": 1700000001012,
+      "from": 1,
+      "id": "102",
+      "plan_unchanged": true,
+      "responses": [
+        "Found it in app.rs"
+      ],
+      "rev": 3,
+      "same": [
+        "6c738ab2b9fa4d37"
+      ],
+      "seq": 12,
+      "topic": "t1",
+      "type": "progress"
+    },
+    {
+      "base": 3,
+      "edited": 1700000001013,
+      "from": 2,
+      "id": "102",
+      "plan": {
+        "done": 1,
+        "phases": [
+          {
+            "items": [
+              {
+                "status": "done",
+                "text": "Find it"
+              },
+              {
+                "status": "active",
+                "text": "Fix it"
+              }
+            ],
+            "name": "Work"
+          }
+        ],
+        "title": "Fix it",
+        "total": 2
+      },
+      "responses": [
+        "Fixing"
+      ],
+      "rev": 4,
+      "same": [
+        "34aae3ca1554e6c5"
+      ],
+      "seq": 13,
+      "topic": "t1",
+      "type": "progress"
+    },
+    {
+      "base": 5,
+      "edited": 1700000001015,
+      "from": 4,
+      "id": "102",
+      "plan": {
+        "done": 2,
+        "phases": [
+          {
+            "items": [
+              {
+                "status": "done",
+                "text": "Find it"
+              },
+              {
+                "status": "done",
+                "text": "Fix it"
+              }
+            ],
+            "name": "Work"
+          }
+        ],
+        "title": "Fix it",
+        "total": 2
+      },
+      "responses": [
+        "Passed"
+      ],
+      "rev": 6,
+      "same": [
+        "553012359df2ca2e"
+      ],
+      "seq": 15,
+      "topic": "t1",
+      "type": "progress"
+    },
+    {
+      "base": 6,
+      "edited": 1700000001016,
+      "from": 5,
+      "id": "102",
+      "plan_unchanged": true,
+      "responses": [
+        "Done"
+      ],
+      "rev": 7,
+      "same": [
+        "6bbfee665c93a5f6"
+      ],
+      "seq": 16,
+      "topic": "t1",
+      "type": "progress"
+    },
+    {
+      "id": "102",
+      "message": {
+        "edited": 1700000001016,
+        "format": "progress",
+        "from": "agent",
+        "id": "102",
+        "kind": "text",
+        "plan": {
+          "done": 2,
+          "phases": [
+            {
+              "items": [
+                {
+                  "status": "done",
+                  "text": "Find it"
+                },
+                {
+                  "status": "done",
+                  "text": "Fix it"
+                }
+              ],
+              "name": "Work"
+            }
+          ],
+          "title": "Fix it",
+          "total": 2
+        },
+        "responses": [
+          "Looking",
+          "Found it in app.rs",
+          "Fixing",
+          "Testing",
+          "Passed"
+        ],
+        "rev": 6,
+        "same": [
+          "6fd23223f8ec321f",
+          "6c738ab2b9fa4d37",
+          "34aae3ca1554e6c5",
+          "6555c88b7f0dcc35",
+          "553012359df2ca2e"
+        ],
+        "text": "",
+        "topic": "t1",
+        "ts": 1700000000102
+      },
+      "topic": "t1",
+      "type": "message_copy"
+    }
+  ],
+  "progress": {
+    "t1": {
+      "102": {
+        "responses": [
+          "Looking",
+          "Found it in app.rs",
+          "Fixing",
+          "Testing",
+          "Passed",
+          "Done"
+        ],
+        "rev": 7
+      }
+    }
+  },
+  "requests": [
+    {
+      "id": "102",
+      "topic": "t1"
+    }
+  ]
+}

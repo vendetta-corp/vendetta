@@ -316,6 +316,79 @@ pub struct Message {
     /// owner sent it, or it is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// The message's revision: 0 when sent, one more with each change. A
+    /// `progress` event applies to the revision it names as its `base`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rev: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// A running turn's change that only touches its end, sent instead of a full
+/// `edit`: the responses from `from` on are replaced by `responses`, with
+/// their content keys in `same`. It applies to a held copy whose `rev` is
+/// `base` and makes it `rev`; any other copy asks for the message with
+/// `get_message`.
+#[cfg_attr(not(test), allow(dead_code))]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProgressDelta {
+    /// Absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub id: String,
+    pub base: u64,
+    pub rev: u64,
+    /// The index of the first response replaced; the count when only appending.
+    pub from: u32,
+    pub responses: Vec<String>,
+    /// The content keys of `responses`, one each.
+    pub same: Vec<String>,
+    /// Every response that is thinking, by index, ascending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking: Vec<u32>,
+    /// The plan and footer stay as they were; otherwise they are as given,
+    /// absent being none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_unchanged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer: Option<Styled>,
+    /// The message's web links and references after the change, in full.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<Ref>,
+    pub edited: Millis,
+}
+
+/// A client's request for a message's current copy, when a `progress` event
+/// does not apply to the copy it holds.
+#[allow(dead_code)]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetMessage {
+    /// Absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub id: String,
+}
+
+/// The reply to `get_message`, to that connection alone and without `seq`:
+/// the message as it is now, absent when the server no longer holds it.
+#[cfg_attr(not(test), allow(dead_code))]
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MessageCopy {
+    /// Absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<Message>,
 }
 
 /// Who sent an owner-side message in the owner's place.
@@ -1042,6 +1115,7 @@ impl Message {
             anchor: None,
             refs: Vec::new(),
             origin: None,
+            rev: 0,
         }
     }
 

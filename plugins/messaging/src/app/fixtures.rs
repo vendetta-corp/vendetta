@@ -6,6 +6,10 @@
 //! messages in order (`id`, `from`, `text`, `history`, owner `delivery`, and
 //! `receipt` where the server gave one), the
 //! queued item IDs per chat, and unread counts; the root chat's key is "".
+//! A fixture may also list, beside `expect`, `progress`: for chosen messages
+//! by chat and ID, the `rev` and `responses` they end with; and `requests`:
+//! the `get_message` requests (`{topic, id}`) the client sends while applying
+//! the frames, in order (none when absent).
 use super::*;
 use crate::app_wire::{self as wire, Features, Group, Message, Queue, QueueItem, Snapshot};
 use std::path::Path;
@@ -384,6 +388,209 @@ fn catch_up() -> Value {
     })
 }
 
+/// A running turn as the server sends it at revision `rev`.
+fn turn(rev: u64, responses: &[&str], plan: Option<wire::Plan>) -> Message {
+    let mut message = message("102", Some("t1"), Sender::Agent, "");
+    message.format = TextFormat::Progress;
+    message.responses = responses.iter().map(|text| text.to_string()).collect();
+    message.plan = plan;
+    message.rev = rev;
+    message.derive();
+    message
+}
+
+/// The `progress` event that takes `before` to `after`, replacing the
+/// responses from `from` on.
+fn delta(seq: u64, before: &Message, after: &Message, from: usize) -> Value {
+    let delta = wire::ProgressDelta {
+        topic: after.topic.clone(),
+        id: after.id.clone(),
+        base: before.rev,
+        rev: after.rev,
+        from: from as u32,
+        responses: after.responses[from..].to_vec(),
+        same: after.same[from..].to_vec(),
+        thinking: after.thinking.clone(),
+        plan_unchanged: before.plan == after.plan && before.footer == after.footer,
+        plan: (before.plan != after.plan || before.footer != after.footer)
+            .then(|| after.plan.clone())
+            .flatten(),
+        footer: (before.plan != after.plan || before.footer != after.footer)
+            .then(|| after.footer.clone())
+            .flatten(),
+        links: after.links.clone(),
+        refs: after.refs.clone(),
+        edited: 1_700_000_001_000 + seq as i64,
+    };
+    event(seq, wire::frame("progress", &delta))
+}
+
+fn plan(done: u32) -> wire::Plan {
+    wire::Plan {
+        title: "Fix it".into(),
+        done,
+        total: 2,
+        phases: vec![wire::PlanPhase {
+            name: "Work".into(),
+            items: ["Find it", "Fix it"]
+                .iter()
+                .enumerate()
+                .map(|(index, text)| wire::PlanItem {
+                    text: text.to_string(),
+                    status: if (index as u32) < done {
+                        wire::PlanStatus::Done
+                    } else {
+                        wire::PlanStatus::Active
+                    },
+                })
+                .collect(),
+        }],
+    }
+}
+
+/// A running turn's progress events: appending, replacing the newest
+/// response, a new plan, a missed event the client recovers with
+/// `get_message` while it holds the next one back, then the final reply.
+fn progress() -> Value {
+    let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
+    let revisions = [
+        turn(1, &["Looking"], None),
+        turn(2, &["Looking", "Found it"], None),
+        turn(3, &["Looking", "Found it in app.rs"], None),
+        turn(
+            4,
+            &["Looking", "Found it in app.rs", "Fixing"],
+            Some(plan(1)),
+        ),
+        turn(
+            5,
+            &["Looking", "Found it in app.rs", "Fixing", "Testing"],
+            Some(plan(1)),
+        ),
+        turn(
+            6,
+            &[
+                "Looking",
+                "Found it in app.rs",
+                "Fixing",
+                "Testing",
+                "Passed",
+            ],
+            Some(plan(2)),
+        ),
+        turn(
+            7,
+            &[
+                "Looking",
+                "Found it in app.rs",
+                "Fixing",
+                "Testing",
+                "Passed",
+                "Done",
+            ],
+            Some(plan(2)),
+        ),
+    ];
+    let mut copy = revisions[5].clone();
+    copy.edited = Some(1_700_000_001_016);
+    let frames = vec![
+        snapshot(
+            "a",
+            10,
+            vec![chat],
+            vec![
+                message("101", Some("t1"), Sender::Owner, "fix it"),
+                revisions[0].clone(),
+            ],
+        ),
+        delta(11, &revisions[0], &revisions[1], 1),
+        delta(12, &revisions[1], &revisions[2], 1),
+        delta(13, &revisions[2], &revisions[3], 2),
+        // The event from 4 to 5 never reached this client: the next one does
+        // not apply, and the client asks for the message.
+        delta(15, &revisions[4], &revisions[5], 4),
+        // Held back while the copy is on its way, then applied to it.
+        delta(16, &revisions[5], &revisions[6], 5),
+        wire::frame(
+            "message_copy",
+            &wire::MessageCopy {
+                topic: Some("t1".into()),
+                id: "102".into(),
+                message: Some(copy),
+            },
+        ),
+    ];
+    json!({
+        "description": "A running turn's `progress` events append responses, replace the newest, and change the plan; one that does not apply to the held revision makes the client send `get_message`, hold later events for that message, and apply them to the `message_copy` the server answers with.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "running", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "101", "from": "owner", "text": "fix it", "history": false, "delivery": "queued"},
+                    {"id": "102", "from": "agent", "text": "", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 1},
+        },
+        "progress": {"t1": {"102": {"rev": 7, "responses": revisions[6].responses}}},
+        "requests": [{"topic": "t1", "id": "102"}],
+    })
+}
+
+/// A device that missed `progress` events gets the message whole in the
+/// batch after its welcome; later events apply to that copy.
+fn progress_catch_up() -> Value {
+    let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
+    let first = turn(1, &["Looking"], None);
+    let caught = turn(4, &["Looking", "Found it", "Fixing"], Some(plan(1)));
+    let next = turn(
+        5,
+        &["Looking", "Found it", "Fixing", "Testing"],
+        Some(plan(1)),
+    );
+    let missed: Vec<Arc<String>> = [event(12, json!({"type": "edit", "message": caught}))]
+        .iter()
+        .map(|event| Arc::new(event.to_string()))
+        .collect();
+    let frames = vec![
+        snapshot(
+            "a",
+            10,
+            vec![chat],
+            vec![message("101", Some("t1"), Sender::Owner, "fix it"), first],
+        ),
+        wire::frame(
+            "welcome",
+            &wire::Welcome {
+                epoch: "a".into(),
+                seq: 14,
+                device: "d1".into(),
+                features: Features::default(),
+            },
+        ),
+        batch(&missed, 14),
+        delta(15, &caught, &next, 3),
+    ];
+    json!({
+        "description": "Missed `progress` events come back as one full `edit` of the message in the batch after the welcome, never as deltas to chain; the next `progress` event applies to that copy.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "running", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "101", "from": "owner", "text": "fix it", "history": false, "delivery": "queued"},
+                    {"id": "102", "from": "agent", "text": "", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 1},
+        },
+        "progress": {"t1": {"102": {"rev": 5, "responses": next.responses}}},
+    })
+}
+
 /// What clients read aloud from a message, as the server's own narration
 /// derives it: `fixtures/speakable.json` holds `[{text, spoken}]`.
 fn speakable() -> Value {
@@ -419,6 +626,8 @@ fn client_fixtures_are_current() {
         ("backfill", backfill()),
         ("catch-up", catch_up()),
         ("receipts", receipts()),
+        ("progress", progress()),
+        ("progress-catch-up", progress_catch_up()),
         ("../speakable", speakable()),
     ] {
         let path = directory.join(format!("{name}.json"));
