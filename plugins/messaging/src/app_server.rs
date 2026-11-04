@@ -937,6 +937,18 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     )?;
                     return Ok(None);
                 }
+                if kind == "agents" && action == "keep" {
+                    let arguments = keep_args(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| keep(worker, arguments),
+                    )?;
+                    return Ok(None);
+                }
                 if kind == "agents" && action == "screens" {
                     let wanted = screen_args(shared, &value["args"])?;
                     spawn_request(
@@ -1364,6 +1376,36 @@ fn mute(shared: &Shared, arguments: Value) -> Result<Value> {
         .to_owned();
     let muted = reply["muted"].as_bool().context("Invalid mute receipt")?;
     Ok(json!({"conversation_key": conversation, "muted": muted}))
+}
+
+/// The worker's `keep_agents` for the conversation behind a chat, or one
+/// `history` lists.
+fn keep_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let kept = args["kept"].as_bool().context("Missing kept")?;
+    let conversation = match args["topic"].as_str() {
+        Some(topic) => chat_binding(shared, topic)
+            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+            .context("That chat has no conversation to keep")?,
+        None => args["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .context("Missing chat")?
+            .to_owned(),
+    };
+    Ok(json!({"agents": [conversation], "kept": kept}))
+}
+
+/// Keeps a conversation from auto-delete, or no longer. The router hears of
+/// it from the worker, and every device gets the chat's `topic` event from
+/// there.
+fn keep(shared: &Shared, arguments: Value) -> Result<Value> {
+    let reply = client(shared)?.call_timeout("keep_agents", arguments, CALL_TIMEOUT)?;
+    let conversation = reply["agents"][0]
+        .as_str()
+        .context("Invalid keep receipt")?
+        .to_owned();
+    let kept = reply["kept"].as_bool().context("Invalid keep receipt")?;
+    Ok(json!({"conversation_key": conversation, "kept": kept}))
 }
 
 /// The conversations behind app chats, in order, for the team actions.

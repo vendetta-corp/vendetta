@@ -2285,6 +2285,8 @@ mod tests {
             destination: destination(),
             conversation_key: "conversation-a".into(),
             muted: true,
+            kept: false,
+            deletes_ms: None,
         }]);
         bot.send(&destination(), &text).unwrap();
         bot.request_reply(&destination(), "Which one?").unwrap();

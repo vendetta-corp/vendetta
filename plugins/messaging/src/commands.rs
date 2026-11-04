@@ -111,6 +111,20 @@ const COMMANDS: &[Command] = &[
         description: "let this agent's messages notify you again",
         app: App::Same,
     },
+    Command {
+        name: "keep",
+        aliases: &[],
+        argument: None,
+        description: "keep this conversation from auto-delete",
+        app: App::Same,
+    },
+    Command {
+        name: "unkeep",
+        aliases: &[],
+        argument: None,
+        description: "let auto-delete remove this conversation once it has been stopped long enough",
+        app: App::Same,
+    },
 ];
 
 pub(super) enum Parsed<'a> {
@@ -273,6 +287,7 @@ mod tests {
                 ("compact", "builtin"),
                 ("delete", "muxscope"),
                 ("help", "muxscope"),
+                ("keep", "muxscope"),
                 ("mute", "muxscope"),
                 ("new", "builtin"),
                 ("photo", "muxscope"),
@@ -281,6 +296,7 @@ mod tests {
                 ("stop", "muxscope"),
                 ("todo", "muxscope"),
                 ("transcribe", "muxscope"),
+                ("unkeep", "muxscope"),
                 ("unmute", "muxscope"),
             ]
         );

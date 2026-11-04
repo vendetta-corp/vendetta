@@ -762,6 +762,69 @@ fn mute_names_the_chats_conversation_to_the_worker() {
 }
 
 #[test]
+fn keep_names_a_chats_or_history_entrys_conversation_to_the_worker() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "keep_agents" => Some(Ok(json!({"agents":params["agents"],"kept":params["kept"]}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let thread = app.create("✓ omp / Worker", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-omp","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"k","action":"keep","args":{"topic":thread,"kept":true}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(
+        reply["value"],
+        json!({"conversation_key":"conv-omp","kept":true})
+    );
+    // A history entry without a chat names its conversation.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"h","action":"keep","args":{"conversation_key":"conv-old","kept":false}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(
+        reply["value"],
+        json!({"conversation_key":"conv-old","kept":false})
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            (
+                "keep_agents".to_owned(),
+                json!({"agents":["conv-omp"],"kept":true})
+            ),
+            (
+                "keep_agents".to_owned(),
+                json!({"agents":["conv-old"],"kept":false})
+            ),
+        ]
+    );
+    // A chat with no conversation behind it, or no flag, is refused before the worker.
+    for args in [json!({"topic":"t999","kept":true}), json!({"topic":thread})] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":"n","action":"keep","args":args}),
+        );
+        let refused = next_of(&mut socket, "error");
+        assert_eq!(refused["id"], "n");
+    }
+    assert_eq!(calls.lock().unwrap().len(), 2);
+}
+
+#[test]
 fn a_chats_commands_are_its_agents_and_the_routers_own() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
@@ -813,6 +876,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
             ("compact", "builtin"),
             ("delete", "muxscope"),
             ("help", "muxscope"),
+            ("keep", "muxscope"),
             ("mute", "muxscope"),
             ("new", "muxscope"),
             ("photo", "muxscope"),
@@ -823,6 +887,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
             ("stop", "muxscope"),
             ("todo", "muxscope"),
             ("transcribe", "muxscope"),
+            ("unkeep", "muxscope"),
             ("unmute", "muxscope"),
         ]
     );
