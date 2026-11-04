@@ -675,6 +675,10 @@ export class AppStore {
         case "resynced":
           for (const done of this.refreshing.splice(0)) done(true);
           break;
+        case "getMessage":
+          // A running turn's change that does not build on our copy: the server answers with the message.
+          this.sendFrame({ type: "get_message", topic: effect.topic ?? null, id: effect.id });
+          break;
         case "paired":
           if (this.server) {
             credentials.save({ server: this.server, token: effect.token, device: effect.device });

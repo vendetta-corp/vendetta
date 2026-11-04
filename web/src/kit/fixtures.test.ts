@@ -7,6 +7,10 @@ interface Fixture {
   description: string;
   frames: unknown[];
   expect: unknown;
+  /** Chosen messages' revision and responses at the end, by chat and ID. */
+  progress?: Record<string, Record<string, { rev: number; responses: string[] }>>;
+  /** The `get_message` requests the client sends, in order. */
+  requests?: { topic?: string; id: string }[];
 }
 
 const fixtures = import.meta.glob<Fixture>("../../../fixtures/app/*.json", { eager: true, import: "default" });
@@ -40,8 +44,20 @@ describe("server fixtures", () => {
   for (const [file, fixture] of Object.entries(fixtures)) {
     it(`${file.split("/").pop()}: ${fixture.description}`, () => {
       let state = emptyState();
-      for (const frame of fixture.frames) [state] = apply(state, frame);
+      const requests: { topic?: string; id: string }[] = [];
+      for (const frame of fixture.frames) {
+        const [next, effects] = apply(state, frame);
+        state = next;
+        for (const effect of effects) if (effect.type === "getMessage") requests.push({ ...(effect.topic ? { topic: effect.topic } : {}), id: effect.id });
+      }
       expect(projection(state)).toEqual(fixture.expect);
+      expect(requests).toEqual(fixture.requests ?? []);
+      for (const [topic, messages] of Object.entries(fixture.progress ?? {})) {
+        for (const [id, expected] of Object.entries(messages)) {
+          const message = state.messages[topic]?.find((m) => m.id === id);
+          expect({ rev: message?.rev ?? 0, responses: message?.responses ?? [] }).toEqual(expected);
+        }
+      }
     });
   }
 });

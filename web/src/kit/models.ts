@@ -269,6 +269,8 @@ export interface Message {
   transcript?: string;
   /** Web links in the text. */
   links?: string[];
+  /** The server's revision of the message, which `progress` events build on. */
+  rev?: number;
   /** Content keys: a history message sharing one with a live message is the same message. */
   same?: string[];
   /** An agent's alert, which sounds when it arrives live. */
@@ -361,6 +363,26 @@ export function fromWire(message: Wire.Message): Message {
     anchor: message.anchor || undefined,
     refs: parseRefs(message.refs),
     ...(origin ? { origin } : {}),
+    ...(message.rev ? { rev: message.rev } : {}),
+  };
+}
+
+/** A running turn's change at its end, applied to the copy at its `base`. */
+export function applyProgress(message: Message, delta: Wire.ProgressDelta): Message {
+  const keep = <T>(list: T[] | undefined, more: T[]) => [...(list ?? []).slice(0, delta.from), ...more];
+  const responses = keep(message.responses, delta.responses);
+  return {
+    ...message,
+    responses,
+    same: keep(message.same, delta.same),
+    thinking: delta.thinking?.length ? delta.thinking : undefined,
+    links: delta.links,
+    refs: parseRefs(delta.refs),
+    ...(delta.plan_unchanged
+      ? {}
+      : { plan: delta.plan, footer: delta.footer && { text: delta.footer.text, bold: delta.footer.bold ?? [] } }),
+    rev: delta.rev,
+    edited: delta.edited,
   };
 }
 
