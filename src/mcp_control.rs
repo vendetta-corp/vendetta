@@ -92,6 +92,7 @@ const MASTER: &str = "Master";
 /// A snapshot as it was taken.
 struct Scan {
     at: std::time::Instant,
+    server: String,
     panes: Vec<Pane>,
     /// The agents no pane holds.
     unplaced: Vec<Discovered>,
@@ -122,6 +123,8 @@ pub struct Control {
     unplaced: Vec<Discovered>,
     /// The last snapshot, for [`Self::resolve_recent`].
     recent: Option<Scan>,
+    /// Set by [`Self::one_scan`]: snapshots since then are reused.
+    scope: Option<std::time::Instant>,
     agents: HashMap<String, Identity>,
     tmux_sessions: HashMap<String, SessionIdentity>,
     archives: HashMap<String, history::Entry>,
@@ -679,6 +682,7 @@ impl Control {
             monitor: Monitor::default(),
             unplaced: Vec::new(),
             recent: None,
+            scope: None,
             agents: HashMap::new(),
             tmux_sessions: HashMap::new(),
             archives: HashMap::new(),
@@ -879,6 +883,14 @@ impl Control {
     }
 
     fn snapshot(&mut self) -> Result<(String, Vec<Pane>)> {
+        // Within one read that opened a scope, every listing it composes is
+        // of the same moment.
+        if let (Some(since), Some(scan)) = (self.scope, &self.recent)
+            && scan.at >= since
+        {
+            self.unplaced = scan.unplaced.clone();
+            return Ok((scan.server.clone(), scan.panes.clone()));
+        }
         let server = self.host.server_key()?;
         let mut panes = self.host.panes()?;
         self.unplaced = self.monitor.refresh(&mut panes);
@@ -892,6 +904,7 @@ impl Control {
         }
         self.recent = Some(Scan {
             at: std::time::Instant::now(),
+            server: server.clone(),
             panes: panes.clone(),
             unplaced: self.unplaced.clone(),
             processes: self.monitor.processes(),
@@ -1686,6 +1699,16 @@ impl Control {
         self.resolve_scan(id).map(|(pane, agent, _)| (pane, agent))
     }
 
+    /// Runs a read that composes several listings (the overview, the canvas)
+    /// on one scan of /proc and the hosts instead of one per listing. Never
+    /// for a write: its guards scan freshly.
+    fn one_scan<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.scope.replace(std::time::Instant::now());
+        let result = read(self);
+        self.scope = outer;
+        result
+    }
+
     /// [`Self::resolve`] for a read that checks the agent again with
     /// [`Self::still`] once it has read: the scan before it only picks the
     /// exact process to read, so one this connection took in the last
@@ -2378,6 +2401,10 @@ impl Control {
     /// `ended`; the notes for the schedules that started any; the layout's
     /// view of each; and the Master's project.
     fn canvas_windows(&mut self, ended: bool) -> Result<CanvasParts> {
+        self.one_scan(|this| this.canvas_windows_in(ended))
+    }
+
+    fn canvas_windows_in(&mut self, ended: bool) -> Result<CanvasParts> {
         let listing = self.call("list_agents", json!({}))?;
         let master = crate::personal_hub::load_config()
             .map(|config| config.master.project)
@@ -2387,7 +2414,13 @@ impl Control {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-        let processes = codex::processes();
+        // The table the listing's scan read.
+        let processes = match &self.recent {
+            Some(scan) if self.scope.is_some_and(|since| scan.at >= since) => {
+                scan.processes.clone()
+            }
+            _ => std::sync::Arc::new(codex::processes()),
+        };
         // A conversation names its window once its provider reports it.
         let mut keys: HashMap<String, String> = HashMap::new();
         let mut windows: Vec<(Value, crate::launch::Origin)> = Vec::new();
@@ -2917,8 +2950,12 @@ impl Control {
             "overview" => {
                 self.require_owner(name)?;
                 empty(&arguments)?;
-                let agents = self.call("list_agents", json!({}))?;
-                let history = self.call("list_history", json!({}))?;
+                let (agents, history) = self.one_scan(|this| {
+                    anyhow::Ok((
+                        this.call("list_agents", json!({}))?,
+                        this.call("list_history", json!({}))?,
+                    ))
+                })?;
                 let schedules = crate::scheduling::snapshot().ok();
                 let now = chrono::Utc::now();
                 let config = crate::personal_hub::load_config().ok();
