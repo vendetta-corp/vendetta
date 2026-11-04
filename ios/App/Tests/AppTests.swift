@@ -111,6 +111,9 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertTrue(read)
         XCTAssertEqual(changed.names, ["running"])
+        XCTAssertEqual(model.unreadCount, model.state.totalUnread)
+        model.markRead("t-question")
+        XCTAssertEqual(model.unreadCount, model.state.totalUnread)
         XCTAssertEqual(running.messages, model.state.messages["t-running"])
         XCTAssertEqual(model.listing, Listing(model.state))
     }
@@ -191,6 +194,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertGreaterThan(runningChat.count, 0)
         XCTAssertLessThanOrEqual(toolLine.count, 2 * updates)
         XCTAssertEqual(running.messages, model.state.messages["t-running"])
+        XCTAssertEqual(model.unreadCount, model.state.totalUnread)
         var topic = model.state.topics["t-running"]
         XCTAssertEqual(running.tools, topic?.tools)
         XCTAssertEqual(running.currentTool?.call, topic?.currentTool?.call)
