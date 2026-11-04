@@ -321,6 +321,12 @@ struct Mute {
     agents: Vec<String>,
     muted: bool,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Keep {
+    agents: Vec<String>,
+    kept: bool,
+}
 
 /// The longest request a new manager's brief carries.
 const MAX_TASK: usize = 32 * 1024;
@@ -380,8 +386,17 @@ fn place_in_teams(agents: &mut [Value]) {
     } else {
         mutes
     };
+    // A kept process key follows its conversation, but an ended one stays:
+    // it still keeps that exited conversation.
+    if named
+        .iter()
+        .any(|(process, _)| crate::kept::current().contains(process))
+    {
+        let _ = crate::kept::update(|kept| Ok(crate::kept::rename(kept, &named)));
+    }
+    let kept = crate::kept::current();
     for agent in agents {
-        place(&teams, &mutes, agent);
+        place(&teams, &mutes, &kept, agent);
     }
 }
 
@@ -445,17 +460,23 @@ fn conversation_of(key: &str, entries: &Value) -> Option<Result<String>> {
 }
 
 /// An agent's or a history entry's place in a team, by its conversation,
-/// and whether it is muted.
-fn place(teams: &crate::teams::Teams, mutes: &crate::mutes::Mutes, value: &mut Value) {
+/// and whether it is muted or kept.
+fn place(
+    teams: &crate::teams::Teams,
+    mutes: &crate::mutes::Mutes,
+    kept: &crate::kept::Kept,
+    value: &mut Value,
+) {
     let key = value["conversation_key"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let process = value["process_key"].as_str().unwrap_or_default();
-    let muted = crate::mutes::muted(mutes, &key, process);
+    let process = value["process_key"].as_str().unwrap_or_default().to_owned();
+    let muted = crate::mutes::muted(mutes, &key, &process);
     value["manager"] = json!(teams.is_manager(&key));
     value["managed_by"] = json!(teams.manager_of(&key));
     value["muted"] = json!(muted);
+    value["kept"] = json!(crate::kept::is_kept(kept, &key, &process));
 }
 
 /// The longest display name `create_agent` passes to Claude's `--name`.
@@ -1104,7 +1125,8 @@ impl Control {
                 .cloned()
                 .unwrap_or_else(|| {
                     json!({"conversation_key": key, "state": "unknown",
-                        "muted": crate::mutes::current().contains(key)})
+                        "muted": crate::mutes::current().contains(key),
+                        "kept": crate::kept::current().contains(key)})
                 })
         };
         Ok(json!({
@@ -1246,6 +1268,75 @@ impl Control {
         }
         crate::mutes::update(|mutes| crate::mutes::set(mutes, &conversations, muted))?;
         Ok(json!({"agents": conversations, "muted": muted}))
+    }
+
+    /// Keeps or stops keeping conversations named by conversation or process
+    /// key, so auto-delete never deletes them. The owner's alone: the chooser,
+    /// supervised plugins, and callers no agent runs. Refuses, changing
+    /// nothing, a key to keep that no live agent or recorded conversation
+    /// has; one to stop keeping may be any kept key.
+    fn keep(&mut self, keys: &[String], kept: bool) -> Result<Value> {
+        ensure!(!keys.is_empty(), "Name at least one agent");
+        ensure!(
+            keys.len() <= MAX_TEAM_CALL,
+            "At most {MAX_TEAM_CALL} agents at once"
+        );
+        ensure!(
+            self.is_owner() || self.launcher().is_none(),
+            "Only the owner keeps conversations; an agent may not"
+        );
+        let live = self.call("list_agents", json!({}))?;
+        let history = self.call("list_history", json!({"limit": 2000}))?;
+        let stored = crate::kept::current();
+        let mut conversations: Vec<String> = Vec::new();
+        for key in keys {
+            let conversation = match conversation_of(key, &live["agents"])
+                .or_else(|| conversation_of(key, &history["entries"]))
+                .transpose()?
+            {
+                Some(conversation) => conversation,
+                None if !kept && stored.contains(key) => key.clone(),
+                None => bail!("Unknown agent {key}"),
+            };
+            if !conversations.contains(&conversation) {
+                conversations.push(conversation);
+            }
+        }
+        crate::kept::update(|store| {
+            crate::kept::set(store, &conversations, kept)?;
+            if !kept {
+                // A process key kept before its provider named the
+                // conversation is the same conversation.
+                let processes: Vec<String> = live["agents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(history["entries"].as_array().into_iter().flatten())
+                    .filter(|value| {
+                        value["conversation_key"]
+                            .as_str()
+                            .is_some_and(|key| conversations.iter().any(|named| named == key))
+                    })
+                    .filter_map(|value| value["process_key"].as_str().map(str::to_owned))
+                    .collect();
+                crate::kept::set(store, &processes, false)?;
+            }
+            Ok(())
+        })?;
+        Ok(json!({"agents": conversations, "kept": kept}))
+    }
+
+    /// The history as auto-delete judges it, the Master's project, and the
+    /// host's server key.
+    pub(crate) fn auto_delete_view(
+        &mut self,
+    ) -> Result<(Vec<history::Entry>, Option<&'static str>, String)> {
+        let (server, panes) = self.snapshot()?;
+        Ok((
+            history::refresh(&panes, &self.unplaced, 2000),
+            self.master_project(),
+            server,
+        ))
     }
 
     /// The history's current record of `listed`'s exact process and
@@ -2215,11 +2306,19 @@ impl Control {
         // The ended agents that started those on the board, then the newest
         // ended ones when asked for.
         let (_, panes) = self.snapshot()?;
+        let refreshed = history::refresh(&panes, &self.unplaced, CANVAS_HISTORY);
+        let judge = crate::auto_delete::Judge::now(
+            self.master_project(),
+            refreshed
+                .iter()
+                .filter(|entry| !entry.exited)
+                .map(crate::lifecycle::conversation)
+                .collect(),
+        )
+        .ok()
+        .flatten();
         let mut history: Vec<history::Entry> =
-            history::refresh(&panes, &self.unplaced, CANVAS_HISTORY)
-                .into_iter()
-                .filter(|entry| entry.exited)
-                .collect();
+            refreshed.into_iter().filter(|entry| entry.exited).collect();
         history.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
         let conversation = |entry: &history::Entry| {
             conversation_key(
@@ -2263,11 +2362,27 @@ impl Control {
             let origin = crate::launch::origin(&entry.server, entry.pid, &entry.process_start);
             wanted.extend(origin.agent.clone());
             keys.insert(wanted_key.clone(), key.clone());
-            let window = json!({"key": key, "title": entry.shown_title(),
+            let process = process_key(
+                &entry.boot,
+                &entry.provider,
+                entry.pid,
+                &entry.process_start,
+            );
+            let mut window = json!({"key": key, "title": entry.shown_title(),
                 "provider": entry.provider, "project": entry.project, "state": "exited",
                 "detail": "", "updated_ms": entry.updated_ms, "pane": "",
                 "conversation_key": wanted_key, "exited": true,
-                "muted": crate::mutes::current().contains(&wanted_key)});
+                "muted": crate::mutes::current().contains(&wanted_key),
+                "kept": crate::kept::is_kept(&crate::kept::current(), &wanted_key, &process)});
+            if let Some(Ok(at)) = judge.as_ref().map(|judge| {
+                judge.verdict(&crate::auto_delete::Candidate::of(
+                    entry,
+                    &wanted_key,
+                    &process,
+                ))
+            }) {
+                window["deletes_ms"] = json!(at);
+            }
             windows.push((window, origin));
         }
         // A note for each schedule that started windows, in each of their projects.
@@ -3734,9 +3849,11 @@ impl Control {
                 }
                 let teams = crate::teams::current();
                 let mutes = crate::mutes::current();
+                let kept = crate::kept::current();
                 for value in &mut entries {
-                    place(&teams, &mutes, value);
+                    place(&teams, &mutes, &kept, value);
                 }
+                crate::auto_delete::mark(&mut entries, master);
                 Ok(json!({"entries":entries}))
             }
             "teams" => {
@@ -3809,6 +3926,17 @@ impl Control {
                     chrono::Utc::now().timestamp_millis(),
                 );
                 Ok(json!({ "prompt": id }))
+            }
+            "keep_agents" => {
+                let args: Keep = serde_json::from_value(arguments)?;
+                self.keep(&args.agents, args.kept)
+            }
+            // What the next auto-delete pass would delete, and why the rest
+            // stay; deletes nothing.
+            "auto_delete_plan" => {
+                empty(&arguments)?;
+                let (entries, master, _) = self.auto_delete_view()?;
+                crate::auto_delete::plan(&entries, master, chrono::Utc::now().timestamp_millis())
             }
             // A manager's quiet turn, the calling agent's, needs the owner after all.
             "notify_reply" => {
@@ -4044,13 +4172,16 @@ mod tests {
         let mut teams = crate::teams::Teams::default();
         teams.assign("c1", &["c2".to_owned()]).unwrap();
         let mutes = crate::mutes::Mutes::from(["p2".to_owned()]);
+        let kept = crate::kept::Kept::from(["c1".to_owned()]);
         let mut member = json!({"process_key": "p2", "conversation_key": "c2"});
-        place(&teams, &mutes, &mut member);
+        place(&teams, &mutes, &kept, &mut member);
         assert_eq!(member["muted"], true);
+        assert_eq!(member["kept"], false);
         assert_eq!(member["managed_by"], "c1");
         let mut manager = json!({"process_key": "p1", "conversation_key": "c1"});
-        place(&teams, &mutes, &mut manager);
+        place(&teams, &mutes, &kept, &mut manager);
         assert_eq!(manager["muted"], false);
+        assert_eq!(manager["kept"], true);
         assert_eq!(manager["manager"], true);
     }
 

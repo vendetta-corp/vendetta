@@ -1,5 +1,6 @@
 mod agent_cli;
 mod alerts;
+mod auto_delete;
 mod canvas;
 mod canvas_ui;
 mod chooser_layout;
@@ -18,6 +19,7 @@ mod host;
 mod hud_kitty;
 pub(crate) use muxscope_ui_common::icons;
 mod interactive;
+mod kept;
 mod keys;
 mod launch;
 mod launch_ui;

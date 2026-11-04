@@ -29,6 +29,8 @@ pub struct Config {
     /// The speech-to-text service the worker offers its plugins.
     pub transcription: Option<muxscope_transcription::Settings>,
     pub schedules: Schedules,
+    /// Deleting stopped conversations from Muxscope after a while.
+    pub auto_delete: crate::auto_delete::Settings,
     pub(crate) harnesses: crate::harnesses::Settings,
     pub(crate) launch: crate::terminal::Settings,
 }
@@ -245,6 +247,7 @@ impl Default for Config {
             personal_hub: crate::personal_hub::Settings::default(),
             transcription: None,
             schedules: Schedules::default(),
+            auto_delete: crate::auto_delete::Settings::default(),
             harnesses: crate::harnesses::Settings::default(),
             launch: crate::terminal::Settings::default(),
         }
@@ -339,6 +342,7 @@ impl Config {
             transcription.validate()?;
         }
         crate::terminal::validate(&config.launch)?;
+        crate::auto_delete::validate(&config.auto_delete)?;
         Ok(config)
     }
 }

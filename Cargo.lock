@@ -1935,6 +1935,7 @@ dependencies = [
  "muxscope-ui-common",
  "png",
  "ratatui",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

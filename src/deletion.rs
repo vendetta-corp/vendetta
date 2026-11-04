@@ -419,6 +419,24 @@ impl Deletion {
             crate::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
             Ok(())
         });
+        let processes: Vec<String> = fresh
+            .entries
+            .iter()
+            .map(|(entry, _)| {
+                crate::mcp_control::process_key(
+                    &entry.boot,
+                    &entry.provider,
+                    entry.pid,
+                    &entry.process_start,
+                )
+            })
+            .collect();
+        let _ = crate::kept::update(|kept| {
+            crate::kept::forget(kept, |key| {
+                gone.iter().chain(&processes).any(|deleted| deleted == key)
+            });
+            Ok(())
+        });
         Ok(())
     }
 }
