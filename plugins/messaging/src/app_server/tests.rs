@@ -1414,7 +1414,7 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
                 "state":"question","detail":"Which file?","updated_ms":4,"conversation_key":"conv-coach"}],
             "running": [], "ready": [],
             "ended": [{"id":"history-2","title":"","provider":"codex","project":"site","state":"exited",
-                "updated_ms":3,"conversation_key":"conv-old"}],
+                "updated_ms":3,"conversation_key":"conv-old","kept":false,"deletes_ms":99}],
             "projects": [{"name":"coach","attention":1,"running":0,"ready":0}],
             "schedules": {"available":true,"worker_running":false,"paused":2,
                 "next":[{"id":"daily","provider":"codex","project":"site","prompt":"Report","reminder":false,"next_ms":9}],
@@ -1455,6 +1455,9 @@ fn the_overview_reaches_the_app_with_clean_titles_and_chats() {
     assert_eq!(overview.ended[0].title, "Codex");
     assert_eq!(overview.ended[0].state, wire::TopicState::Exited);
     assert_eq!(overview.ended[0].topic, None);
+    assert_eq!(overview.ended[0].deletes_ms, Some(99));
+    assert!(!overview.attention[0].kept);
+    assert_eq!(overview.attention[0].deletes_ms, None);
     assert_eq!(overview.schedules.next[0].next_ms, Some(9));
     assert_eq!(overview.schedules.paused, 2);
     assert_eq!(
@@ -1476,7 +1479,7 @@ fn the_canvas_and_its_screens_reach_the_app_without_terminal_handles() {
             "windows": [
                 {"key":"conv-lead","id":"agent-1","title":"✳ Lead","provider":"claude","project":"coach",
                  "state":"running","detail":"","updated_ms":4,"conversation_key":"conv-lead",
-                 "pane":"%3","pid":7,"process_key":"p1","x":2,"y":3,"w":80,"h":24},
+                 "pane":"%3","pid":7,"process_key":"p1","x":2,"y":3,"w":80,"h":24,"kept":true},
                 {"key":"conv-out","id":"agent-2","title":"","provider":"omp","project":"coach",
                  "state":"idle","detail":"","updated_ms":3,"conversation_key":"conv-out","parent":"conv-lead",
                  "pane":"","pid":8,"process_key":"p2","x":86,"y":3,"w":80,"h":24,
@@ -1524,6 +1527,8 @@ fn the_canvas_and_its_screens_reach_the_app_without_terminal_handles() {
     assert_eq!(reply["ok"], true, "{reply}");
     let canvas: wire::Canvas = serde_json::from_value(reply["value"].clone()).unwrap();
     assert_eq!(canvas.windows[0].title, "Lead");
+    assert!(canvas.windows[0].kept);
+    assert!(!canvas.windows[1].kept);
     assert_eq!(canvas.windows[0].topic.as_deref(), Some(lead.as_str()));
     assert!(canvas.windows[0].terminal);
     assert_eq!(canvas.windows[1].title, "Omp");

@@ -603,6 +603,11 @@ pub struct OverviewAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     pub conversation_key: String,
+    /// The owner keeps the conversation: auto-delete never removes it.
+    pub kept: bool,
+    /// When auto-delete will remove this stopped conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_ms: Option<Millis>,
     /// A live agent's newest prompts, replies, and in-between text, oldest
     /// first, when it has a transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -765,6 +770,11 @@ pub struct CanvasWindow {
     /// the client asked for them.
     #[serde(default)]
     pub exited: bool,
+    /// The owner keeps the conversation: auto-delete never removes it.
+    pub kept: bool,
+    /// When auto-delete will remove this stopped conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_ms: Option<Millis>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peek: Vec<OverviewMessage>,
 }

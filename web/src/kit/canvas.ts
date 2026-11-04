@@ -70,6 +70,8 @@ function parseWindow(value: unknown): CanvasWindow | undefined {
     h,
     terminal: bool(v.terminal) === true,
     ...(bool(v.exited) === true && { exited: true }),
+    kept: bool(v.kept) === true,
+    deletes_ms: num(v.deletes_ms),
     peek: peek.length ? peek : undefined,
   };
 }

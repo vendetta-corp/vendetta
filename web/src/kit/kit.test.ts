@@ -568,7 +568,7 @@ describe("projects and mentions", () => {
 });
 
 describe("overview", () => {
-  const agent = (state: Wire.TopicState): Wire.OverviewAgent => ({ id: "a", title: "A", provider: "codex", project: "p", state, detail: "", updated_ms: 1, conversation_key: "k" });
+  const agent = (state: Wire.TopicState): Wire.OverviewAgent => ({ id: "a", title: "A", provider: "codex", project: "p", state, detail: "", updated_ms: 1, conversation_key: "k", kept: false });
   const overview = (attention: Wire.OverviewAgent[], running: Wire.OverviewAgent[]): Overview => ({
     as_of_ms: 0,
     attention,
