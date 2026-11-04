@@ -627,6 +627,8 @@ fn run(
         Some(_) => Some(Relay::start(config.tmux_socket())?),
         None => None,
     };
+    // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
+    crate::auto_delete::start(config.tmux_socket())?;
     let directory = history::directory();
     let heartbeat =
         muxscope_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
