@@ -208,9 +208,15 @@ pub fn stamp() -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Every team, reread only when the file changes. Unreadable is empty.
+/// Every team, reread only when the file changes. Unreadable is empty:
+/// for showing only; auto-delete reads `checked`.
 pub fn current() -> Arc<Teams> {
-    type Cache = Option<(Option<(SystemTime, u64)>, Arc<Teams>)>;
+    checked().unwrap_or_default()
+}
+
+/// Every team, or why the saved teams cannot be read.
+pub fn checked() -> Result<Arc<Teams>, String> {
+    type Cache = Option<(Option<(SystemTime, u64)>, Result<Arc<Teams>, String>)>;
     static CACHE: Mutex<Cache> = Mutex::new(None);
     let stamp = stamp();
     let mut cache = CACHE
@@ -221,7 +227,9 @@ pub fn current() -> Arc<Teams> {
     {
         return teams.clone();
     }
-    let teams = Arc::new(read(&directory()).unwrap_or_default());
+    let teams = read(&directory())
+        .map(Arc::new)
+        .map_err(|error| format!("{error:#}"));
     *cache = Some((stamp, teams.clone()));
     teams
 }

@@ -286,7 +286,7 @@ pub(crate) struct Record {
 impl Record {
     /// The exact conversation a run targets: the configured one, or the one a
     /// reusing schedule remembers.
-    fn target(&self) -> Option<&str> {
+    pub(crate) fn target(&self) -> Option<&str> {
         self.schedule.session_id.as_deref().or(self
             .conversation
             .as_ref()
@@ -316,6 +316,11 @@ pub(crate) struct Run {
 pub(crate) fn snapshot() -> Result<Snapshot> {
     let paths = Paths::new()?;
     snapshot_at(&paths)
+}
+
+/// Every schedule's record, without the scheduler's status.
+pub(crate) fn records() -> Result<Vec<Record>> {
+    Ok(Paths::new()?.state()?.records)
 }
 
 fn snapshot_at(paths: &Paths) -> Result<Snapshot> {

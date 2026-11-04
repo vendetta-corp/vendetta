@@ -216,6 +216,23 @@ pub(crate) enum Command {
         #[arg(required = true)]
         agents: Vec<String>,
     },
+    /// Keep conversations: auto-delete never deletes them. The owner's
+    /// alone; an agent may not.
+    Keep {
+        #[arg(required = true)]
+        agents: Vec<String>,
+    },
+    /// Stop keeping conversations, so auto-delete may delete them once stopped.
+    Unkeep {
+        #[arg(required = true)]
+        agents: Vec<String>,
+    },
+    /// What the next auto-delete pass would delete, and why each other
+    /// stopped conversation stays. Deletes nothing: the worker's pass does.
+    AutoDelete {
+        #[arg(long, required = true)]
+        dry_run: bool,
+    },
     /// Resume an exited conversation by its conversation_key or process_key
     /// from `history`, in its project's Agents window.
     Resume { conversation: String },
@@ -535,6 +552,9 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             "mute_agents",
             json!({"agents": conversations(client, &agents)?, "muted": false}),
         ),
+        Command::Keep { agents } => ("keep_agents", json!({"agents": agents, "kept": true})),
+        Command::Unkeep { agents } => ("keep_agents", json!({"agents": agents, "kept": false})),
+        Command::AutoDelete { dry_run: _ } => ("auto_delete_plan", json!({})),
         Command::Resume { conversation } => (
             "resume_agent",
             json!({"id": resolve(client, &conversation, Scope::Exited)?}),

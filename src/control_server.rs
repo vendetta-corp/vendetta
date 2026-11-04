@@ -946,6 +946,8 @@ struct Observed {
     names: Option<u64>,
     teams: Option<u64>,
     mutes: Option<u64>,
+    kept: Option<u64>,
+    config: Option<u64>,
     scanned: Option<Instant>,
 }
 
@@ -1068,10 +1070,18 @@ fn scan(
     }
     // So does muting.
     let mutes = changed(&mut observed.mutes, fingerprint(&crate::mutes::stamp()));
+    // And keeping.
+    let kept = changed(&mut observed.kept, fingerprint(&crate::kept::stamp()));
+    // A changed `[auto_delete]` dates exited conversations anew.
+    let config = changed(
+        &mut observed.config,
+        fingerprint(&crate::auto_delete::stamp().ok()),
+    );
     if statuses
         || names
         || teams
         || mutes
+        || kept
         || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN)
     {
         observed.scanned = Some(Instant::now());
@@ -1101,6 +1111,8 @@ fn scan(
     ) || names
         || teams
         || mutes
+        || kept
+        || config
     {
         events.push(Event::History);
     }
