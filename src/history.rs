@@ -851,8 +851,33 @@ fn session_file_from(
     }
     // Read the exact journal observation before refresh merges resumed
     // conversations or replaces an older session in the same process. Every
-    // journal is named for the one process it records, so only this
-    // process's journals are read, not the whole history.
+    // journal Muxscope writes is named for the one process it records, so
+    // those are read first; any other journal only when they have none.
+    let exact = |entry: &Entry| {
+        entry.boot == boot
+            && entry.provider == provider
+            && entry.pid == pid
+            && entry.process_start == process_start
+            && entry.session_id == session_id
+            && !entry.session_file.is_empty()
+    };
+    own_session_file(directory, provider, pid, process_start, now, &exact).or_else(|| {
+        load(directory, now)
+            .into_iter()
+            .find(|entry| exact(entry))
+            .map(|entry| PathBuf::from(entry.session_file))
+    })
+}
+
+/// The newest exact observation in the journals named for this process.
+fn own_session_file(
+    directory: &Path,
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+    now: i64,
+    exact: &dyn Fn(&Entry) -> bool,
+) -> Option<PathBuf> {
     let suffix = format!("-{provider}-{pid}-{process_start}.json");
     let removed: std::collections::HashSet<_> = deleted(directory)
         .ok()?
@@ -879,12 +904,7 @@ fn session_file_from(
         .filter(|entry| {
             entry.updated_ms >= now - MAX_AGE_MS
                 && !removed.contains(&entry.agent_key())
-                && entry.boot == boot
-                && entry.provider == provider
-                && entry.pid == pid
-                && entry.process_start == process_start
-                && entry.session_id == session_id
-                && !entry.session_file.is_empty()
+                && exact(entry)
         })
         .max_by_key(|entry| entry.updated_ms)
         .map(|entry| PathBuf::from(entry.session_file))
@@ -1564,6 +1584,27 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_hint_comes_from_the_journal_named_for_its_process() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut observed = entry();
+        observed.provider = "omp".into();
+        observed.session_file = "/transcripts/observed.jsonl".into();
+        append(dir.path(), "observed", &observed).unwrap();
+        assert_eq!(
+            session_file_from(
+                dir.path(),
+                &observed.boot,
+                "omp",
+                observed.pid,
+                &observed.process_start,
+                &observed.session_id,
+                observed.updated_ms
+            ),
+            Some(PathBuf::from("/transcripts/observed.jsonl"))
+        );
+    }
+
+    #[test]
     fn transcript_hint_requires_exact_observed_process_and_session() {
         let dir = crate::test_support::tempdir().unwrap();
         let mut exact = entry();
@@ -1591,13 +1632,8 @@ mod tests {
             }
             events.push(wrong);
         }
-        // A journal is named for its process; one holding others' entries too
-        // still yields only the exact observation.
         fs::write(
-            dir.path().join(format!(
-                "custom-omp-{}-{}.json",
-                exact.pid, exact.process_start
-            )),
+            dir.path().join("custom.json"),
             serde_json::to_vec(&events).unwrap(),
         )
         .unwrap();
