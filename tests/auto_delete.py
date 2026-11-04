@@ -82,6 +82,7 @@ def main():
             'reused': ('work', 4 * DAY, 'sched-reuse'),
             'master': ('hq', 4 * DAY, 'auto-master'),
             'manager': ('work', 4 * DAY, 'auto-manager'),
+            'blocked': ('work', 4 * DAY, 'auto-blocked'),
         }
         entries = {}
         for index, (name, (project, age, session)) in enumerate(fixtures.items()):
@@ -110,6 +111,11 @@ def main():
                 conversation_key=conversation['gone-topic'], process_key=process['gone-topic'],
                 destination=dict(channel='app', thread='chat-77'), name='Auto gone-topic',
                 deleted=False)]))
+        # An earlier deletion of one never finished: auto-delete leaves it.
+        private(notifications / 'lifecycle' / '1-1-0.json', dict(
+            id='1-1-0', entry=entries['blocked'], conversation_key=conversation['blocked'],
+            process_key=process['blocked'], topics=[], state='blocked'))
+        (notifications / 'lifecycle').chmod(0o700)
         # A manager whose team has a member; the member is a conversation that stays.
         private(hooks / 'teams.json', dict(managers={
             conversation['manager']: dict(members=[conversation['recent']], briefed=True)}))
@@ -138,8 +144,10 @@ def main():
         log = temp / 'worker.log'
 
         def requests():
+            """Every deletion request but the fixture's blocked one."""
             folder = notifications / 'lifecycle'
-            return [json.loads(path.read_text()) for path in folder.glob('*.json')] if folder.exists() else []
+            return [request for path in folder.glob('*.json')
+                    if (request := json.loads(path.read_text()))['id'] != '1-1-0']
 
         def cli(*arguments, check=True):
             done = subprocess.run([str(BINARY), 'agent', *arguments], env=env, capture_output=True,
@@ -206,7 +214,7 @@ def main():
                 reasons = {item['conversation_key']: item['reason'] for item in plan['stay']}
                 expected = {'recent': 'recent', 'kept': 'kept', 'coach': 'skipped', 'home': 'not_included',
                             'exact': 'schedule', 'reused': 'schedule', 'master': 'master',
-                            'manager': 'manager'}
+                            'manager': 'manager', 'blocked': 'requested'}
                 assert reasons == {conversation[name]: reason for name, reason in expected.items()}, reasons
                 recent = next(item for item in plan['stay'] if item['conversation_key'] == conversation['recent'])
                 assert recent['deletes_ms'] == entries['recent']['updated_ms'] + 72 * HOUR, recent
@@ -234,7 +242,7 @@ def main():
                     assert conversation[name] in survivors, (name, 'deleted')
                 assert survivors[conversation['recent']]['deletes_ms'] == \
                     entries['recent']['updated_ms'] + 72 * HOUR, survivors[conversation['recent']]
-                for name in ('kept', 'coach', 'home', 'exact', 'reused', 'master', 'manager'):
+                for name in ('kept', 'coach', 'home', 'exact', 'reused', 'master', 'manager', 'blocked'):
                     assert 'deletes_ms' not in survivors[conversation[name]], name
                 receipts = requests()
                 topics = sorted((request['conversation_key'], request['state'],
@@ -254,7 +262,7 @@ def main():
                 assert after['enabled'] is True and after['delete'] == [], after
                 print('PASS the pass deletes due conversations as a confirmed deletion does, files untouched')
 
-                # The chooser: exited rows say when they go; its key keeps them, with a pin.
+                # The chooser: exited rows say when they go; its key keeps them, with a bookmark.
                 chooser_config = temp / 'chooser.toml'
                 chooser_config.write_text('icons = "text"\nrefresh_ms = 250\nfocus = "history"\n'
                                           + owned_worker.tmux_table(socket))
@@ -272,9 +280,9 @@ def main():
                     return next((line for line in screen().splitlines()
                                  if title in line and '(exited)' in line), '')
 
-                wait_for(lambda: 'deletes in 2d' in row('Auto recent'),
+                wait_for(lambda: 'deletes in 1d' in row('Auto recent'),
                          lambda: 'The chooser did not show when the recent conversation goes:\n' + screen())
-                assert 'deletes' not in row('Auto home') and '⚲' not in row('Auto home'), screen()
+                assert 'deletes' not in row('Auto home') and '※' not in row('Auto home'), screen()
                 keys('/')
                 keys('-l', 'Auto recent')
                 keys('Enter')
@@ -289,7 +297,7 @@ def main():
 
                 wait_for(lambda: footer(' P\xa0keep'), lambda: 'The footer lacks the keep key:\n' + repr(footers))
                 keys('P')
-                wait_for(lambda: '⚲' in row('Auto recent') and 'deletes' not in row('Auto recent'),
+                wait_for(lambda: '※' in row('Auto recent') and 'deletes' not in row('Auto recent'),
                          lambda: 'The chooser did not keep the conversation:\n' + screen())
                 assert listed()[conversation['recent']]['kept'] is True
                 assert 'deletes_ms' not in listed()[conversation['recent']]
@@ -297,11 +305,11 @@ def main():
                 keys('j')  # A key clears the notice; the only row stays selected.
                 wait_for(lambda: footer(' P\xa0unkeep'), lambda: 'The footer did not offer unkeep:\n' + repr(footers))
                 keys('P')
-                wait_for(lambda: '⚲' not in row('Auto recent') and 'deletes in 2d' in row('Auto recent'),
+                wait_for(lambda: '※' not in row('Auto recent') and 'deletes in 1d' in row('Auto recent'),
                          lambda: 'The chooser did not stop keeping the conversation:\n' + screen())
                 assert listed()[conversation['recent']]['kept'] is False
                 keys('q')
-                print('PASS the chooser shows when exited conversations go and its key keeps them, with a pin')
+                print('PASS the chooser shows when exited conversations go and its key keeps them, with a bookmark')
 
                 # Unkept, the conversation goes in the pass a configuration change brings.
                 assert rpc.call('keep_agents', {'agents': [conversation['kept']], 'kept': False}) == {
