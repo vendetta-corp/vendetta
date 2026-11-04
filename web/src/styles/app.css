@@ -1756,6 +1756,49 @@ span.row__delete {
   color: var(--color-muted);
 }
 
+/* A prompt someone else sent in the owner's place: a compact card labeled with its sender, never the owner's band. */
+.bubble--origin {
+  display: grid;
+  gap: var(--space-3xs);
+  max-width: 640px;
+  padding: 8px var(--space-sm);
+  background: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+}
+.origin__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-muted);
+  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+}
+.origin__label svg {
+  flex: none;
+}
+.origin__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+a.origin__name {
+  text-decoration: underline;
+  text-decoration-color: var(--color-muted);
+  text-underline-offset: 0.18em;
+}
+/* About four lines until opened. */
+.origin__body.is-clamped {
+  max-height: calc(4em * var(--line));
+  overflow: hidden;
+}
+.origin__body.is-faded {
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
 .bubble--bare {
   padding: 0;
   background: transparent;
