@@ -425,11 +425,6 @@ impl Monitor {
             if uid.is_none() || muxscope_protocol::process::owner(pid) != uid {
                 continue;
             }
-            // Bounded: an environment larger than this is not ours.
-            let environment = muxscope_protocol::process::environment(pid).unwrap_or_default();
-            if internal(&environment) {
-                continue;
-            }
             let start = process_start(pid);
             if start.is_empty() {
                 continue;
@@ -462,6 +457,12 @@ impl Monitor {
                 continue;
             };
             if name != "omp" && provider == Provider::Omp && is_omp_service(&command_line) {
+                continue;
+            }
+            // Bounded: an environment larger than this is not ours. Read only
+            // for agents: most runtimes on a machine are not one.
+            let environment = muxscope_protocol::process::environment(pid).unwrap_or_default();
+            if internal(&environment) {
                 continue;
             }
             let mut best: Option<(String, Signal)> = None;
