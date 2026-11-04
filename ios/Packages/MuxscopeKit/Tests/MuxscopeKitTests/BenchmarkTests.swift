@@ -252,6 +252,16 @@ final class BenchmarkTests: XCTestCase {
         }
         let tree = state.tree()
         Bench.time("Tree == Tree (animation value)") { _ = tree == state.tree() }
+        // What AppModel adds to each change: the listing, rebuilt and compared,
+        // and each chat's summary where its chat changed.
+        let listing = Listing(state)
+        Bench.time("Listing(state) and compare") { _ = Listing(state) == listing }
+        Bench.time("ChatSummary for one chat") { _ = ChatSummary(state, topic: "t3") }
+        Bench.time("old != new messages, one chat edited") {
+            var other = state
+            other.messages["t3"]![5].text = "changed"
+            _ = other.messages != state.messages
+        }
         Bench.time("state == copy with one edit") {
             var other = state
             other.topics["t3"]?.title = "x"
