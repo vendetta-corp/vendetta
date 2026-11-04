@@ -118,6 +118,14 @@ struct Agent {
     /// reply and progress notify no one.
     #[serde(default)]
     quiet: bool,
+    /// Shown in a pane Muxscope launched; unknown counts as managed, for the
+    /// worker to decide.
+    #[serde(default = "unknown_is_managed")]
+    managed: bool,
+}
+
+fn unknown_is_managed() -> bool {
+    true
 }
 
 impl Agent {
