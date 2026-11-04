@@ -659,6 +659,22 @@ impl State {
         }
     }
 
+    /// Who sent a prompt in the owner's place, with the sending agent's chat.
+    fn wire_origin(&self, origin: &crate::PromptOrigin) -> wire::Origin {
+        wire::Origin {
+            kind: origin.kind,
+            name: origin.name.as_ref().map(|name| match origin.kind {
+                wire::OriginKind::Agent => wire::clean_title(name, None),
+                _ => name.clone(),
+            }),
+            topic: origin.conversation_key.as_ref().and_then(|key| {
+                self.chats
+                    .get(&muxscope_protocol::reference::conversation_hash(key))
+                    .cloned()
+            }),
+        }
+    }
+
     /// Points each reference at the app chat of its conversation.
     fn link_refs(&self, message: &mut wire::Message) {
         for reference in &mut message.refs {
@@ -2774,8 +2790,11 @@ impl Transport for App {
                 continue;
             }
             // Prompts Muxscope delivered show as the owner wrote them; a photo
-            // alone is already in the chat as the photo.
-            let (text, page) = if entry.owner {
+            // alone is already in the chat as the photo. One someone else
+            // sent in the owner's place shows as it was sent.
+            let (text, page) = if entry.owner && entry.origin.is_some() {
+                (entry.text.trim().to_owned(), None)
+            } else if entry.owner {
                 match owner_text(&entry.text) {
                     Some(text) => text,
                     None => continue,
@@ -2806,6 +2825,9 @@ impl Transport for App {
             } else if !entry.owner {
                 message.format = TextFormat::Markdown;
                 message.anchor = entry.anchor.clone().filter(|anchor| valid_anchor(anchor));
+            } else if let Some(origin) = &entry.origin {
+                message.format = TextFormat::Markdown;
+                message.origin = Some(state.wire_origin(origin));
             }
             message.history = true;
             message.derive();

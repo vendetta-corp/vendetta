@@ -216,6 +216,15 @@ def main():
             print('PASS muted members\' events reach their manager in one notice with links, '
                   'never the owner; a muted agent with no manager alerts nobody')
 
+            # The worker says Muxscope sent the brief and the notice, not the owner,
+            # by their text's hash alone.
+            prompts = [p for p in rpc.call('prompts')['prompts'] if p['conversation_key'] == key['manager']]
+            sent = {p['origin'].get('name') for p in prompts if p['origin']['kind'] == 'worker'}
+            assert {'Manager brief', 'Team update'} <= sent, prompts
+            assert all(len(p['text_hash']) == 64 and 'origin' in p for p in prompts), prompts
+            assert 'RELAY_REPLY_ONE' not in json.dumps(prompts), prompts
+            print('PASS the brief and the team update are listed as sent by Muxscope, not the owner')
+
             # A reply the manager read already is not relayed again.
             manager_pid = fixtures['manager'][1]
 
@@ -227,6 +236,17 @@ def main():
                 (temp / f'ran-{manager_pid}').unlink()
                 assert ran['code'] == 0, ran
                 return json.loads(ran['stdout'])
+
+            # What an agent sends another is the agent's, named by its title.
+            sent = run_as_manager('send', key['loud'], 'ORIGIN_CHECK from the manager')
+            assert sent['submitted'] is True, sent
+            prompt = wait_for(lambda: next((p for p in rpc.call('prompts')['prompts']
+                                            if p['conversation_key'] == key['loud']), None),
+                              'The agent\'s prompt was not listed')
+            assert prompt['origin']['kind'] == 'agent', prompt
+            assert prompt['origin']['conversation_key'] == key['manager'], prompt
+            assert prompt['text_hash'] == hashlib.sha256(b'ORIGIN_CHECK from the manager').hexdigest(), prompt
+            print('PASS a prompt an agent sends another is listed as that agent\'s')
 
             def quiet():
                 return agents()[manager_pid]['quiet']

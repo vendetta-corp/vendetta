@@ -189,7 +189,10 @@ pub(crate) struct Server {
 
 impl Server {
     pub(crate) fn start(tmux_socket: PathBuf, supervision: Supervision) -> Result<Self> {
-        Self::bind(muxscope_protocol::socket_path()?, tmux_socket, supervision)
+        let server = Self::bind(muxscope_protocol::socket_path()?, tmux_socket, supervision)?;
+        // The relay and schedules run here record their prompts with the rest.
+        crate::prompts::install(server.hub.lock().unwrap().prompts.clone());
+        Ok(server)
     }
 
     pub(crate) fn path(&self) -> &Path {

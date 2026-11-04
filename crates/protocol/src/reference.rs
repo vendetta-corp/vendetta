@@ -36,6 +36,13 @@ pub fn reply_anchor(text: &str) -> String {
     )
 }
 
+/// Lowercase hex SHA-256 over a prompt's trimmed text: how the worker's
+/// `prompts` listing names a prompt's text, so a router can tell which
+/// prompt a transcript shows without the text being kept.
+pub fn prompt_hash(text: &str) -> String {
+    hex(&Sha256::digest(text.trim().as_bytes()), 64)
+}
+
 /// The link to a conversation's chat, or to one final reply in it.
 pub fn link(hash: &str, anchor: Option<&str>) -> String {
     match anchor {

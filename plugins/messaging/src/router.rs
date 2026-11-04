@@ -6258,7 +6258,10 @@ impl Router {
                     value["messages"].clone(),
                 )?)
             })
-            .and_then(|entries| self.transport.show_history(destination, &entries));
+            .and_then(|mut entries| {
+                self.label_prompts(&agent.conversation_key, &mut entries);
+                self.transport.show_history(destination, &entries)
+            });
         if let Err(error) = result {
             eprintln!("Conversation history unavailable for an app topic: {error:#}");
         }
@@ -6284,7 +6287,8 @@ impl Router {
                 )?)
             })
             .and_then(|entries| {
-                let prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
+                let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
+                self.label_prompts(&agent.conversation_key, &mut prompts);
                 self.transport.show_history(destination, &prompts)
             });
         if let Err(error) = result {

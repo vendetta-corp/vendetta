@@ -668,6 +668,93 @@ fn app_chats_show_the_prompt_of_a_turn_too_short_to_be_seen_running() {
     );
 }
 
+#[test]
+fn prompts_others_sent_in_the_owners_place_say_who_sent_them_with_working_links() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let mut member = agent("idle");
+    member["id"] = json!("live-b");
+    member["conversation_key"] = json!("conversation-b");
+    member["process_key"] = json!("process-b");
+    member["session_id"] = json!("session-b");
+    member["title"] = json!("Member");
+    harness.lock().agents.push(member);
+    router.tick().unwrap();
+    let topics = hub.lock().snapshot_json()["topics"].clone();
+    let chat = |title: &str| {
+        topics
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|topic| topic["title"] == title)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (lead, member) = (chat("Worker"), chat("Member"));
+    let link = muxscope_protocol::reference::link(
+        &muxscope_protocol::reference::conversation_hash("conversation-b"),
+        None,
+    );
+    let update = format!("Muxscope team update\n\n- [Member finished]({link})");
+    let hash = muxscope_protocol::reference::prompt_hash;
+    {
+        let mut h = harness.lock();
+        h.transcript_history = vec![
+            json!({"owner":true,"text":update,"ts_ms":1_700_000_000_000_i64,"key":7}),
+            json!({"owner":true,"text":"Review the diff","ts_ms":1_700_000_001_000_i64,"key":8}),
+            json!({"owner":true,"text":"Typed in the terminal","ts_ms":1_700_000_002_000_i64,"key":9}),
+        ];
+        // The newest first, as the worker lists them; untracked ones have no delivery.
+        h.prompts = vec![
+            json!({"prompt":"p3","conversation_key":"conversation-a","changed_ms":3,
+                "origin":{"kind":"agent","conversation_key":"conversation-b","name":"✳ Member"},
+                "text_hash":hash("Review the diff")}),
+            json!({"prompt":"p2","conversation_key":"conversation-a","changed_ms":2,
+                "origin":{"kind":"worker","name":"Team update"},"text_hash":hash(&update),
+                "delivery":"read"}),
+            // Another chat's prompt with the same words is not this one.
+            json!({"prompt":"p1","conversation_key":"conversation-b","changed_ms":1,
+                "origin":{"kind":"schedule","name":"daily"},"text_hash":hash("Typed in the terminal")}),
+        ];
+        h.batches
+            .insert(Some("baseline".into()), batch("next", &[("m1", "Done")], false));
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let shown: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner" && message["topic"] == lead.as_str())
+        .collect();
+    let by_text = |text: &str| {
+        shown
+            .iter()
+            .find(|message| message["text"] == text)
+            .unwrap_or_else(|| panic!("{text}: {shown:?}"))
+            .clone()
+    };
+    let notice = by_text(&update);
+    assert_eq!(
+        notice["origin"],
+        json!({"kind":"worker","name":"Team update"})
+    );
+    assert_eq!(notice["format"], "markdown");
+    assert_eq!(
+        notice["refs"],
+        json!([{"link":link,"topic":member}]),
+        "its link opens the member's chat"
+    );
+    let sent = by_text("Review the diff");
+    assert_eq!(
+        sent["origin"],
+        json!({"kind":"agent","name":"Member","topic":member})
+    );
+    let typed = by_text("Typed in the terminal");
+    assert!(typed.get("origin").is_none(), "{typed}");
+    assert_eq!(typed["format"], "plain");
+}
+
 /// What the core sends for the app's progress content, which always selects
 /// reasoning: each thinking block a marked response of its own.
 fn thinking(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {

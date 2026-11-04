@@ -631,6 +631,7 @@ fn a_snapshot_leaves_out_history_the_device_already_holds() {
         response: false,
         thinking: false,
         anchor: None,
+        origin: None,
     };
     app.show_history(
         &destination,
@@ -677,6 +678,7 @@ fn history_arrives_as_one_frame() {
         response,
         thinking: false,
         anchor: None,
+        origin: None,
     };
     app.show_history(
         &destination,
@@ -1270,6 +1272,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
         response: false,
         thinking: false,
         anchor: None,
+        origin: None,
     };
     app.show_history(&destination, std::slice::from_ref(&entry))
         .unwrap();
