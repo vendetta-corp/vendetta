@@ -1260,7 +1260,7 @@ extension MockSocket {
             let key = entry["conversation_key"].string ?? ""
             var window: [String: JSON] = [
                 "key": .string(key), "title": entry["title"], "provider": entry["provider"], "project": entry["project"],
-                "state": "exited", "detail": "", "updated_ms": entry["updated_ms"], "conversation_key": .string(key),
+                "state": "exited", "detail": "", "updated_ms": entry["updated_ms"], "conversation_key": .string(key), "kept": false,
                 "terminal": false, "exited": true,
             ]
             if let topic = entry["topic"].string { window["topic"] = .string(topic) }
@@ -1325,7 +1325,7 @@ extension MockSocket {
                 "provider": .string(Self.providers[id] ?? "claude"),
                 "project": .string(Self.projects[topic["group"].string ?? ""] ?? ""), "state": topic["state"],
                 "detail": .string(topic["state"] == "question" ? "Which storage backend should the cache use?" : ""),
-                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string(key),
+                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string(key), "kept": false,
                 "terminal": .bool(!Self.outsideTmux.contains(id)),
             ]
             let peek = Self.peek(id, now: now)
@@ -1336,7 +1336,7 @@ extension MockSocket {
         // A process before its provider names a conversation: no chat, so no screen to read.
         windows.append([
             "key": "proc-b1-48211-7731", "title": "aider", "provider": "aider", "project": "dot", "state": "running",
-            "detail": "", "updated_ms": .number(now - 240_000), "conversation_key": "", "terminal": true,
+            "detail": "", "updated_ms": .number(now - 240_000), "conversation_key": "", "kept": false, "terminal": true,
             "parent": .string(Self.parents["proc-b1-48211-7731"] ?? ""),
         ])
         return windows + Self.endedWindows(windows, all: exited, now: now)
@@ -1720,7 +1720,7 @@ extension MockSocket {
                 "provider": .string(Self.providers[id] ?? "claude"),
                 "project": .string(Self.projects[topic["group"].string ?? ""] ?? ""), "state": topic["state"],
                 "detail": .string(topic["state"] == "question" ? "Which storage backend should the cache use?" : ""),
-                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string("conv-\(id)"),
+                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string("conv-\(id)"), "kept": false,
             ]
             let peek = Self.peek(id, now: now)
             if !peek.isEmpty { value["peek"] = .array(peek) }

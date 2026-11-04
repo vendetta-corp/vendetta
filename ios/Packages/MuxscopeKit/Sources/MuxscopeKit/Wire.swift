@@ -657,11 +657,15 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	/// Its app chat, when it has one.
 	public let topic: String?
 	public let conversation_key: String
+	/// The owner keeps the conversation: auto-delete never removes it.
+	public let kept: Bool
+	/// When auto-delete will remove this stopped conversation.
+	public let deletes_ms: Int64?
 	/// A live agent's newest prompts, replies, and in-between text, oldest
 	/// first, when it has a transcript.
 	public let peek: [WireOverviewMessage]?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, peek: [WireOverviewMessage]?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, peek: [WireOverviewMessage]?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -671,6 +675,8 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 		self.updated_ms = updated_ms
 		self.topic = topic
 		self.conversation_key = conversation_key
+		self.kept = kept
+		self.deletes_ms = deletes_ms
 		self.peek = peek
 	}
 }
@@ -829,9 +835,13 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 	/// An ended conversation: one that started a live window, or any, when
 	/// the client asked for them.
 	public let exited: Bool?
+	/// The owner keeps the conversation: auto-delete never removes it.
+	public let kept: Bool
+	/// When auto-delete will remove this stopped conversation.
+	public let deletes_ms: Int64?
 	public let peek: [WireOverviewMessage]?
 
-	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, peek: [WireOverviewMessage]?) {
+	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, kept: Bool, deletes_ms: Int64?, peek: [WireOverviewMessage]?) {
 		self.key = key
 		self.title = title
 		self.provider = provider
@@ -848,6 +858,8 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 		self.h = h
 		self.terminal = terminal
 		self.exited = exited
+		self.kept = kept
+		self.deletes_ms = deletes_ms
 		self.peek = peek
 	}
 }

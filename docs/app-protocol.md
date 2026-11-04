@@ -378,8 +378,8 @@ confirmation. Auto-delete removes a conversation the same way, with the same
 
 `overview` (the core's `overview`) replies with the dashboard every client
 shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
-`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,peek?}`,
-`peek` a live agent's newest prompts, replies, and in-between text, oldest first,
+`{id,title,provider,project,state,detail,updated_ms,topic?,conversation_key,kept,deletes_ms?,peek?}`,
+`kept` and `deletes_ms` as on a chat, `peek` a live agent's newest prompts, replies, and in-between text, oldest first,
 as `{owner,response,text,ts_ms}` with `text` one plain paragraph
 (questions and approvals the longest waiting first, the rest the newest first,
 `ended` those that exited in the last day, whose `id` `resume` takes);
@@ -393,7 +393,7 @@ the unfinished tasks overdue, due, or starting today. Clients reread it on
 `canvas` (the core's `canvas`) replies with the board the desktop clients
 draw: every live agent as a window, in one frame per project, positions and
 sizes in terminal cells. `{as_of_ms, windows, frames}`: windows
-`{key,title,provider,project,state,detail,updated_ms,topic?,conversation_key,parent?,x,y,w,h,terminal,peek?}`,
+`{key,title,provider,project,state,detail,updated_ms,topic?,conversation_key,parent?,x,y,w,h,terminal,exited?,kept,deletes_ms?,peek?}`,
 `parent` the `key` of the window whose agent launched this one, `terminal`
 whether `screens` has its screen, read by its `topic` (without either, show
 `peek`, as in the overview);

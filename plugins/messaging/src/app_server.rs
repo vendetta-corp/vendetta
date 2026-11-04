@@ -2062,6 +2062,8 @@ fn canvas(value: &Value) -> wire::Canvas {
                     h: size(&window["h"]),
                     terminal: !text(&window["pane"]).is_empty(),
                     exited: window["exited"].as_bool().unwrap_or_default(),
+                    kept: window["kept"].as_bool().unwrap_or_default(),
+                    deletes_ms: window["deletes_ms"].as_i64(),
                     peek: peek(&window["peek"]),
                 }
             })
@@ -2126,6 +2128,8 @@ fn overview(value: &Value) -> wire::Overview {
                     updated_ms: agent["updated_ms"].as_i64().unwrap_or_default(),
                     topic: agent["topic"].as_str().map(str::to_owned),
                     conversation_key: text(&agent["conversation_key"]),
+                    kept: agent["kept"].as_bool().unwrap_or_default(),
+                    deletes_ms: agent["deletes_ms"].as_i64(),
                     peek: peek(&agent["peek"]),
                 }
             })

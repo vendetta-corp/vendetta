@@ -385,6 +385,10 @@ export interface OverviewAgent {
 	/** Its app chat, when it has one. */
 	topic?: string;
 	conversation_key: string;
+	/** The owner keeps the conversation: auto-delete never removes it. */
+	kept: boolean;
+	/** When auto-delete will remove this stopped conversation. */
+	deletes_ms?: number;
 	/**
 	 * A live agent's newest prompts, replies, and in-between text, oldest
 	 * first, when it has a transcript.
@@ -498,6 +502,10 @@ export interface CanvasWindow {
 	 * the client asked for them.
 	 */
 	exited?: boolean;
+	/** The owner keeps the conversation: auto-delete never removes it. */
+	kept: boolean;
+	/** When auto-delete will remove this stopped conversation. */
+	deletes_ms?: number;
 	peek?: OverviewMessage[];
 }
 
