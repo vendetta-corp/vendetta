@@ -17,7 +17,8 @@ struct MessageRow: View, Equatable {
     /// A resolved question menu's thread: the pages of its question, shown as one.
     var thread: QuestionThread? = nil
 
-    var owner: Bool { message.from == .owner }
+    /// The owner's own message; one sent in their place shows as its sender's card.
+    var owner: Bool { message.isOwn }
 
     /// A row redraws when what it shows changes, not whenever its chat does;
     /// its actions belong to the chat and change nothing it shows.
@@ -44,7 +45,9 @@ struct MessageRow: View, Equatable {
                 if let target {
                     ReplyQuote(message: target)
                 }
-                if message.isThinking == true {
+                if let origin = message.origin {
+                    OriginCard(message: message, origin: origin, toggle: toggle ?? { model.toggleCollapsed(message.id) })
+                } else if message.isThinking == true {
                     ThinkingNote(text: message.text)
                 } else if let timer = message.timer, !owner {
                     TimerCard(message: message, timer: timer)
@@ -300,6 +303,109 @@ struct ReceiptMark: View {
         }
         .accessibilityElement(children: .combine)
     }
+}
+
+/// A prompt someone else sent in the owner's place: a card labeled with its
+/// sender, whose name opens the sender's chat, about four lines tall until
+/// opened. No delivery marks, receipts, or Resend: it is not the owner's.
+struct OriginCard: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+    let origin: WireOrigin
+    var toggle: () -> Void
+    /// The text's height laid out whole.
+    @State private var full: CGFloat = 0
+    @ScaledMetric(relativeTo: .body) private var clamp: CGFloat = 92
+
+    var body: some View {
+        // Cards start closed, so the collapsed list records those opened.
+        let open = model.isCollapsed(message.id)
+        // Until laid out, a long text is taken to need clamping, so the card does not jump.
+        let long = full > 0 ? full > clamp + 4 : message.text.count > 220
+        let clamped = !open && long
+        VStack(alignment: .leading, spacing: 6) {
+            label
+            if clamped {
+                // Its first lines: a still scroll view starts at the top, however
+                // tall the text is, and its links still take taps.
+                ScrollView(.vertical) { text.frame(maxWidth: .infinity, alignment: .leading) }
+                    // The chat's own scroll view keeps to its end; this one starts at the top.
+                    .defaultScrollAnchor(.top)
+                    .scrollDisabled(true)
+                    .frame(height: clamp)
+                    .mask {
+                        LinearGradient(
+                            stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.62), .init(color: .clear, location: 1)],
+                            startPoint: .top, endPoint: .bottom)
+                    }
+            } else {
+                text
+            }
+            if open ? long : clamped {
+                MoreButton(title: open ? "Show less" : "Show more", expand: !open, action: toggle)
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(origin.title)
+        .accessibilityIdentifier("origin-\(message.id)")
+    }
+
+    /// The text laid out whole, measured.
+    private var text: some View {
+        MessageContent(message: message, active: false)
+            .fixedSize(horizontal: false, vertical: true)
+            .background {
+                GeometryReader { proxy in Color.clear.preference(key: OriginHeight.self, value: proxy.size.height) }
+            }
+            // The tallest seen for this text: a clipped layout may report the clip.
+            .onPreferenceChange(OriginHeight.self) { full = max(full, $0) }
+            .onChange(of: message.text) { full = 0 }
+    }
+
+    private var label: some View {
+        let (lead, name) = origin.label
+        return HStack(spacing: 5) {
+            Image(systemName: Self.symbol(origin.kind))
+            Text(lead)
+            if let name {
+                if let topic = origin.topic, model.listing.topics[topic] != nil {
+                    Button {
+                        Haptics.select()
+                        model.push(.topic(topic))
+                    } label: {
+                        Text(name).fontWeight(.semibold).foregroundStyle(Color.app)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens its chat")
+                    .accessibilityIdentifier("origin-sender")
+                } else {
+                    Text(name).fontWeight(.semibold)
+                }
+            }
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    static func symbol(_ kind: WireOriginKind) -> String {
+        switch kind {
+        case .worker: "person.2.fill"
+        case .agent: "apple.terminal"
+        case .schedule: "calendar.badge.clock"
+        case .dictation: "mic.fill"
+        }
+    }
+}
+
+/// An origin card's text laid out whole.
+private struct OriginHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// Above an owner's message sent from an agent's page: which page.

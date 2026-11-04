@@ -999,6 +999,27 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let findingsLink = Self.link("conv-running", reply: Self.findingsAnchor)
         let docsLink = Self.link("conv-docs")
         let goneLink = Self.link("conv-running", reply: "00000000000000aa")
+        // Prompts the owner did not send: the relay's team update to the manager,
+        // the manager's brief to its member, a schedule's run, and a dictation.
+        let update = [
+            "**Fix flaky tests** finished a turn: the retry helper re-arms the lease timer before the last attempt released it; see [its findings](\(findingsLink)).",
+            "**Deploy** asks for approval to push the release.",
+            "**Docs pass** ended after starting the refactor ([its chat](\(docsLink))).",
+            "Nothing else changed since the last update. Reply here to tell either of them what to do next, or leave them be.",
+        ].joined(separator: "\n\n")
+        messages.append(message(
+            22, "t-lead", "owner", 2.2, update,
+            ["format": "markdown", "origin": ["kind": "worker", "name": "Team update"],
+             "refs": [["link": .string(findingsLink), "topic": "t-running", "anchor": .string(Self.findingsAnchor)], ["link": .string(docsLink)]]]))
+        messages.append(message(
+            23, "t-running", "owner", 1.5, "Find why the scheduler tests flake and fix it. Report back to me when it's green.",
+            ["format": "markdown", "origin": ["kind": "agent", "name": "Release lead", "topic": "t-lead"]]))
+        messages.append(message(
+            24, "t-coach", "owner", -1, "Plan today's session from the log.",
+            ["format": "markdown", "origin": ["kind": "schedule", "name": "morning-training"]]))
+        messages.append(message(
+            25, nil, "owner", 7.5, "What needs me this morning?",
+            ["format": "markdown", "origin": ["kind": "dictation"]]))
         messages.append(message(
             21, "t-lead", "agent", 2.5,
             "**Fix flaky tests** is on the retry race: [its findings](\(findingsLink)). **Deploy** waits for your approval to push the release.\n\n[Docs pass](\(docsLink)) started the refactor; [the first try](\(goneLink)) is gone.",

@@ -434,6 +434,13 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// The reference links in its text, in order and without repeats, each
     /// with the chat it names when the app has one.
     public var refs: [WireRef]?
+    /// Who sent an owner-side message in the owner's place: another agent,
+    /// Muxscope, a schedule, or dictation. Such a message is never the
+    /// owner's own, so it has no delivery, receipt, or Resend.
+    public var origin: WireOrigin?
+
+    /// Sent by the owner from this or another app, rather than in their place.
+    public var isOwn: Bool { from == .owner && origin == nil }
 
     public var isHistory: Bool { history == true }
 
@@ -621,6 +628,14 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         anchor = wire.anchor
         refs = wire.refs
         receipt = wire.receipt
+        if wire.from == .owner, let sender = wire.origin {
+            // A prompt someone else sent is not the owner's to track.
+            origin = WireOrigin(
+                kind: sender.kind, name: sender.name.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 },
+                topic: sender.topic.flatMap { $0.isEmpty ? nil : $0 })
+            self.delivery = nil
+            receipt = nil
+        }
     }
 
     /// What sending a dropped prompt again sends, as a new message: its text,
@@ -633,7 +648,15 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     /// A message frame's payload, when it is one.
     public init?(json: JSON) {
-        guard let wire = try? json.decode(WireMessage.self) else { return nil }
+        if let wire = try? json.decode(WireMessage.self) {
+            self.init(wire: wire)
+            return
+        }
+        // An origin of a kind this app does not know yet leaves the rest of the
+        // message, shown as the owner's.
+        guard case .object(var fields) = json, fields["origin"] != nil else { return nil }
+        fields["origin"] = nil
+        guard let wire = try? JSON.object(fields).decode(WireMessage.self) else { return nil }
         self.init(wire: wire)
     }
 
@@ -683,5 +706,25 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         kind == .text && Self.isSpace(text) && blobs.isEmpty
             && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty && timer == nil
             && alert == nil
+    }
+}
+
+extension WireOrigin {
+    /// A card's label: a lead, and the sender's name after it, which opens the
+    /// sender's chat when it has one: "Team update", "From Review agent",
+    /// "Schedule daily-seo", "Dictation".
+    public var label: (lead: String, name: String?) {
+        switch kind {
+        case .worker: return (name ?? "Muxscope", nil)
+        case .agent: return name.map { ("From", $0) } ?? ("From another agent", nil)
+        case .schedule: return ("Schedule", name)
+        case .dictation: return ("Dictation", nil)
+        }
+    }
+
+    /// The label as one line, for VoiceOver and quotes.
+    public var title: String {
+        let (lead, name) = label
+        return name.map { "\(lead) \($0)" } ?? lead
     }
 }
