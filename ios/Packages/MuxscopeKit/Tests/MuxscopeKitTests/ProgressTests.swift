@@ -1,0 +1,129 @@
+import Foundation
+import XCTest
+
+@testable import MuxscopeKit
+
+/// A running turn's `progress` events, against the full edits they stand for.
+final class ProgressTests: XCTestCase {
+    func turn(_ rev: Int, _ responses: [String], plan: JSON? = nil, links: [String] = [], thinking: [Int] = []) -> JSON {
+        var message: [String: JSON] = [
+            "id": "102", "topic": "t1", "from": "agent", "ts": 1_000, "kind": "text", "text": "", "format": "progress",
+            "responses": .array(responses.map(JSON.string)), "same": .array(responses.map { .string("k-\($0)") }),
+        ]
+        if rev > 0 { message["rev"] = .number(Double(rev)) }
+        if let plan { message["plan"] = plan }
+        if !links.isEmpty { message["links"] = .array(links.map(JSON.string)) }
+        if !thinking.isEmpty { message["thinking"] = .array(thinking.map { .number(Double($0)) }) }
+        return .object(message)
+    }
+
+    func delta(_ seq: Int, base: Int, rev: Int, from: Int, _ responses: [String], fields: [String: JSON] = [:]) -> JSON {
+        var event: [String: JSON] = [
+            "type": "progress", "seq": .number(Double(seq)), "topic": "t1", "id": "102", "base": .number(Double(base)),
+            "rev": .number(Double(rev)), "from": .number(Double(from)), "responses": .array(responses.map(JSON.string)),
+            "same": .array(responses.map { .string("k-\($0)") }), "edited": .number(Double(5_000 + seq)),
+            "plan_unchanged": true,
+        ]
+        for (key, value) in fields { event[key] = value }
+        return .object(event)
+    }
+
+    let plan: JSON = ["title": "Fix", "done": 1, "total": 2, "phases": [["name": "Work", "items": [["text": "Find", "status": "done"]]]]]
+
+    func state(_ message: JSON) -> ChatState {
+        var state = ChatState()
+        _ = state.apply(["type": "snapshot", "epoch": "e", "seq": 10, "groups": [], "topics": [], "messages": [message], "root_read": "0", "queues": []])
+        return state
+    }
+
+    /// What a full edit of the same message would leave.
+    func edited(_ message: JSON, edited: Int) -> Message {
+        var expected = Message(json: message)!
+        expected.edited = Int64(edited)
+        return expected
+    }
+
+    func testADeltaLeavesWhatAFullEditWould() {
+        var state = state(turn(1, ["Looking"]))
+        XCTAssertEqual(state.find("t1", id: "102")?.revision, 1)
+        // Append.
+        XCTAssertEqual(state.apply(delta(11, base: 1, rev: 2, from: 1, ["Found it"])), [])
+        XCTAssertEqual(state.find("t1", id: "102"), edited(turn(2, ["Looking", "Found it"]), edited: 5_011))
+        // Replace the newest, with a plan.
+        _ = state.apply(delta(12, base: 2, rev: 3, from: 1, ["Found it in app.rs"], fields: ["plan_unchanged": false, "plan": plan]))
+        XCTAssertEqual(
+            state.find("t1", id: "102"), edited(turn(3, ["Looking", "Found it in app.rs"], plan: plan), edited: 5_012))
+        // The plan stays unless the event changes it; thinking and links come whole.
+        _ = state.apply(delta(13, base: 3, rev: 4, from: 2, ["Thinking"], fields: ["thinking": [2], "links": ["https://x.dev"]]))
+        XCTAssertEqual(
+            state.find("t1", id: "102"),
+            edited(turn(4, ["Looking", "Found it in app.rs", "Thinking"], plan: plan, links: ["https://x.dev"], thinking: [2]), edited: 5_013))
+        // A plan the event leaves out is gone; so are links.
+        _ = state.apply(delta(14, base: 4, rev: 5, from: 3, ["Done"], fields: ["plan_unchanged": false]))
+        XCTAssertEqual(
+            state.find("t1", id: "102"),
+            edited(turn(5, ["Looking", "Found it in app.rs", "Thinking", "Done"]), edited: 5_014))
+        XCTAssertTrue(state.awaiting.isEmpty)
+    }
+
+    func testAnEventThatDoesNotApplyAsksOnceAndHoldsTheRest() {
+        var state = state(turn(1, ["Looking"]))
+        let before = state.find("t1", id: "102")
+        // Revision 2 never came.
+        XCTAssertEqual(state.apply(delta(12, base: 2, rev: 3, from: 1, ["b"])), [.getMessage(topic: "t1", id: "102")])
+        XCTAssertEqual(state.find("t1", id: "102"), before)
+        XCTAssertEqual(state.apply(delta(13, base: 3, rev: 4, from: 2, ["c"])), [])
+        XCTAssertEqual(state.apply(delta(14, base: 4, rev: 5, from: 3, ["d"])), [])
+        XCTAssertEqual(state.find("t1", id: "102"), before)
+        // The copy at 3: the held events from 3 on apply in order, the one before is dropped.
+        _ = state.apply(["type": "message_copy", "topic": "t1", "id": "102", "message": turn(3, ["a", "b"])])
+        XCTAssertEqual(state.find("t1", id: "102")?.revision, 5)
+        XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c", "d"])
+        XCTAssertTrue(state.awaiting.isEmpty)
+        // Events now apply as usual.
+        _ = state.apply(delta(15, base: 5, rev: 6, from: 4, ["e"]))
+        XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c", "d", "e"])
+    }
+
+    func testAMessageNotHeldOrOutOfRangeIsAskedFor() {
+        var state = state(turn(1, ["Looking"]))
+        XCTAssertEqual(state.apply(delta(11, base: 1, rev: 2, from: 3, ["x"])), [.getMessage(topic: "t1", id: "102")])
+        var empty = ChatState()
+        XCTAssertEqual(empty.apply(delta(11, base: 0, rev: 1, from: 0, ["x"])), [.getMessage(topic: "t1", id: "102")])
+        // A copy the server no longer has leaves nothing to apply to.
+        _ = empty.apply(["type": "message_copy", "topic": "t1", "id": "102"])
+        XCTAssertNil(empty.find("t1", id: "102"))
+        XCTAssertTrue(empty.awaiting.isEmpty)
+    }
+
+    func testAFullEditReplacesAndANewConnectionForgetsWhatWasAskedFor() {
+        var state = state(turn(1, ["Looking"]))
+        _ = state.apply(delta(12, base: 5, rev: 6, from: 1, ["b"]))
+        XCTAssertFalse(state.awaiting.isEmpty)
+        _ = state.apply(["type": "edit", "seq": 13, "message": turn(6, ["a", "b"])])
+        XCTAssertEqual(state.find("t1", id: "102")?.revision, 6)
+        XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b"])
+        // The copy asked for on a dropped connection never comes; the welcome forgets it.
+        _ = state.apply(["type": "welcome", "epoch": "e", "seq": "13", "device": "d", "features": ["personal_hub": false, "narration": false, "narration_rewrite": false]])
+        XCTAssertTrue(state.awaiting.isEmpty)
+        _ = state.apply(delta(14, base: 6, rev: 7, from: 2, ["c"]))
+        XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c"])
+    }
+
+    func testARevisionIsSavedWithItsMessage() throws {
+        let state = state(turn(4, ["a"]))
+        let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(saved.find("t1", id: "102")?.revision, 4)
+        XCTAssertTrue(saved.awaiting.isEmpty)
+    }
+
+    /// A live turn's keys retire the transcript's copies of the same responses, as a full edit's do.
+    func testADeltasKeysRetireHistoryCopiesAsAnEditsDo() {
+        var state = state(turn(1, ["Looking"]))
+        var copy = Message(id: "50", topic: "t1", from: .agent, ts: 900, text: "Found it", history: true)
+        copy.same = ["k-Found it"]
+        state.upsert(copy)
+        _ = state.apply(delta(11, base: 1, rev: 2, from: 1, ["Found it"]))
+        XCTAssertNil(state.find("t1", id: "50"))
+    }
+}

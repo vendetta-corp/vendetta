@@ -39,6 +39,10 @@ final class MockServer: SocketFactory, @unchecked Sendable {
 }
 
 final class MockSocket: SocketConnection, @unchecked Sendable {
+    /// Each streamed turn's message as it now is, by ID, for `get_message`.
+    nonisolated(unsafe) static var copies: [String: JSON] = [:]
+    /// The `get_message` requests the app sent, in order.
+    nonisolated(unsafe) static var copyRequests: [String] = []
     /// The newest connection, for tests that have the mock's agents act.
     nonisolated(unsafe) static weak var live: MockSocket?
     private let lock = NSLock()
@@ -572,6 +576,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             MockSocket.queues[topic] = items
             push(["type": "queue_result", "request": frame["request"], "ok": true])
             event(["type": "queue", "topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false])
+        case "get_message":
+            // As the server: the message as it is now, to this connection alone and without `seq`.
+            let id = frame["id"].string ?? ""
+            Self.copyRequests.append(id)
+            var copy: [String: JSON] = ["type": "message_copy", "topic": frame["topic"], "id": .string(id)]
+            if let message = Self.copies[id] { copy["message"] = message }
+            push(.object(copy))
         case "ping":
             push(["type": "pong"])
         default:
@@ -701,10 +712,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private func now() -> JSON { .number((Date().timeIntervalSince1970 * 1000).rounded()) }
 
     /// A turn in `chat` streaming `count` updates as a working agent sends
-    /// them: each a progress edit with one more response, then the chat's
-    /// topic event with a new tool call in flight.
+    /// them: the turn's first response as a message, then each further one as
+    /// a `progress` event on the revision before, each followed by the chat's
+    /// topic event with a new tool call in flight. The update at `missing`
+    /// never reaches the app, as an event lost on the way.
     @MainActor
-    func streamTurn(in chat: String, updates count: Int, every interval: Double = 0.03) async {
+    func streamTurn(in chat: String, updates count: Int, every interval: Double = 0.03, missing: Int? = nil) async {
         let progress = next()
         let started = now()
         guard let topic = snapshot()["topics"].array?.first(where: { $0["id"].string == chat }),
@@ -713,11 +726,26 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         running["state"] = "running"
         var responses: [JSON] = []
         for step in 0..<count {
-            responses.append(.string("Step \(step): checking the **retry** helper against the lease timer once more."))
-            event(["type": "edit", "message": [
+            let response = JSON.string("Step \(step): checking the **retry** helper against the lease timer once more.")
+            responses.append(response)
+            let rev = Double(step + 1)
+            let message: JSON = [
                 "id": .string(progress), "topic": .string(chat), "from": "agent", "ts": started, "kind": "text",
                 "format": "progress", "text": "", "responses": .array(responses),
-            ]])
+                "same": .array((0...step).map { .string("\(progress)-\($0)") }), "rev": .number(rev),
+            ]
+            Self.copies[progress] = message
+            if step == missing {
+                seq += 1
+            } else if step == 0 {
+                event(["type": "message", "message": message])
+            } else {
+                event([
+                    "type": "progress", "topic": .string(chat), "id": .string(progress), "base": .number(rev - 1),
+                    "rev": .number(rev), "from": .number(Double(step)), "responses": [response],
+                    "same": [.string("\(progress)-\(step)")], "plan_unchanged": true, "edited": now(),
+                ])
+            }
             running["tools"] = [["name": "Bash", "detail": .string("cargo test step \(step)")]]
             event(["type": "topic", "topic": .object(running)])
             try? await Task.sleep(nanoseconds: UInt64(interval * 1e9))

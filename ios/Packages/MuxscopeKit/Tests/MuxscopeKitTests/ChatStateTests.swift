@@ -684,8 +684,26 @@ final class FixtureTests: XCTestCase {
         for file in files {
             let fixture = try JSON.parse(String(contentsOf: file, encoding: .utf8))
             var state = ChatState()
-            for frame in fixture["frames"].array ?? [] { _ = state.apply(frame) }
-            XCTAssertEqual(projection(state), fixture["expect"], "\(file.lastPathComponent): \(fixture["description"].string ?? "")")
+            var requests: [JSON] = []
+            for frame in fixture["frames"].array ?? [] {
+                for case .getMessage(let topic, let id) in state.apply(frame) {
+                    requests.append(["topic": topic.map(JSON.string) ?? .null, "id": .string(id)])
+                }
+            }
+            let name = "\(file.lastPathComponent): \(fixture["description"].string ?? "")"
+            XCTAssertEqual(projection(state), fixture["expect"], name)
+            // The get_message requests sent, in order, and chosen messages' revisions and responses.
+            XCTAssertEqual(JSON.array(requests), fixture["requests"].array.map(JSON.array) ?? [], name)
+            if case .object(let chats) = fixture["progress"] {
+                for (chat, ids) in chats {
+                    guard case .object(let ids) = ids else { continue }
+                    for (id, expected) in ids {
+                        let message = state.find(chat, id: id)
+                        XCTAssertEqual(message.map { Double($0.revision) }, expected["rev"].number, "\(name) \(chat)/\(id) rev")
+                        XCTAssertEqual(message?.responses.map { JSON.array($0.map(JSON.string)) }, expected["responses"], "\(name) \(chat)/\(id) responses")
+                    }
+                }
+            }
         }
     }
 }

@@ -280,6 +280,37 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.state.messages["t-lead"]?.first { $0.id == update.id }?.receipt)
     }
 
+    /// A turn streams as `progress` events on the revision before; one lost on
+    /// the way makes the app ask for the message once, hold the next events,
+    /// and end where the server is, touching no other chat's feed.
+    func testAStreamedTurnRecoversALostUpdateWithOneRequest() async throws {
+        defer { MockSocket.copyRequests = [] }
+        MockSocket.copyRequests = []
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        let master = Redraws {
+            _ = model.feed("t-master").messages
+            _ = model.feed("t-master").latest
+        }
+        let list = Redraws { _ = model.listing }
+        let updates = 12
+        await MockSocket.live?.streamTurn(in: "t-running", updates: updates, missing: 5)
+        let caught = await wait {
+            model.state.messages["t-running"]?.last { $0.format == .progress && $0.revision > 0 }?.revision == UInt64(updates)
+        }
+        XCTAssertTrue(caught)
+        let turn = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.format == .progress && $0.revision > 0 })
+        XCTAssertEqual(turn.responses?.count, updates)
+        XCTAssertEqual(turn.same?.count, updates)
+        XCTAssertEqual(MockSocket.copyRequests, [turn.id])
+        XCTAssertEqual(model.state.awaitingCopies, 0)
+        XCTAssertEqual(model.feed("t-running").messages, model.state.messages["t-running"])
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(master.count, 0)
+        XCTAssertLessThanOrEqual(list.count, 1)
+    }
+
     func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {
         let model = model()
         model.send(text: "while offline", topic: "t-running")

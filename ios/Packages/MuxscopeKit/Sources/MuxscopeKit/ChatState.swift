@@ -20,6 +20,9 @@ public enum Effect: Equatable, Sendable {
     case narrationPart(request: String, index: Int, data: Data, length: Double?)
     case pushRegistered
     case resynced
+    /// A `progress` event did not apply to the copy held: ask for the
+    /// message's current copy, once, as `get_message`.
+    case getMessage(topic: String?, id: String)
 }
 
 /// The reply to a schedule or task request.
@@ -128,6 +131,11 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// Queued messages a server restart dropped before they were sent, kept so
     /// the owner can choose to queue them again.
     public var droppedQueues: [String: [MessageQueue.Item]] = [:]
+    /// Messages whose copy was asked for with `get_message`, by `awaitingKey`,
+    /// with the `progress` events held back meanwhile. Only for this connection.
+    var awaiting: [String: Awaiting] = [:]
+    /// How many messages' copies are still on their way.
+    public var awaitingCopies: Int { awaiting.count }
 
     /// The saved state's format; a state saved in another one starts over from the server.
     public static let format = 2
@@ -192,9 +200,15 @@ public struct ChatState: Codable, Equatable, Sendable {
             self.device = device
             return [.paired(device: device, token: token)]
         case "snapshot":
+            // A new connection: copies asked for on the last one never come.
+            awaiting = [:]
             applySnapshot(frame)
             return [.resynced]
+        case "message_copy":
+            applyMessageCopy(frame)
+            return []
         case "welcome":
+            awaiting = [:]
             guard let welcome = try? frame.decode(WireWelcome.self) else { return [] }
             epoch = welcome.epoch
             device = welcome.device
@@ -341,7 +355,8 @@ public struct ChatState: Codable, Equatable, Sendable {
         }
         self.topics = topics
         rootRead = max(rootRead, UInt64(frame["root_read"].string ?? "") ?? 0)
-        upsert(contentsOf: Self.each(frame["messages"], WireMessage.self).map(Message.init(wire:)))
+        // Read whole, revisions included.
+        upsert(contentsOf: (frame["messages"].array ?? []).compactMap(Message.init(json:)))
     }
 
     mutating func applyEvent(_ frame: JSON) -> [Effect] {
@@ -379,6 +394,8 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "messages":
             // A revived conversation's transcript, all at once; never incoming.
             upsert(contentsOf: (frame["messages"].array ?? []).compactMap(Message.init(json:)))
+        case "progress":
+            return applyProgress(frame)
         case "edit":
             guard let message = Message(json: frame["message"]) else { return [] }
             let previous = find(message.topic, id: message.id)
