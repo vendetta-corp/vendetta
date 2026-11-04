@@ -281,6 +281,8 @@ export interface Message {
   anchor?: string;
   /** The `muxscope://conversation/…` links in the text, with the chat each names. */
   refs?: Ref[];
+  /** Who sent an owner-side message in the owner's place: never the owner's own, so no delivery or receipt. */
+  origin?: Origin;
   /** What it reads aloud: the prose of its text, or of each response. */
   /** One response of a running turn, as `displayed` shows it. */
   step?: boolean;
@@ -323,6 +325,9 @@ export function parseAnswered(value: unknown): Answered | undefined {
 export function fromWire(message: Wire.Message): Message {
   const history = message.history === true;
   const answered = parseAnswered(message.answered);
+  const origin = message.from === "owner" ? parseOrigin(message.origin) : undefined;
+  // A prompt someone else sent is not the owner's to track.
+  const own = message.from === "owner" && !history && !origin;
   return {
     id: message.id,
     topic: message.topic,
@@ -344,8 +349,8 @@ export function fromWire(message: Wire.Message): Message {
     blobs: (message.blobs ?? []).map(fromWireBlob),
     clientId: message.client_id,
     edited: message.edited,
-    delivery: message.outcome ?? (message.from === "owner" && !history ? "queued" : undefined),
-    receipt: message.from === "owner" && !history ? message.receipt : undefined,
+    delivery: origin ? undefined : (message.outcome ?? (own ? "queued" : undefined)),
+    receipt: own ? message.receipt : undefined,
     history: history || undefined,
     transcript: message.transcript,
     links: message.links,
@@ -355,7 +360,54 @@ export function fromWire(message: Wire.Message): Message {
     timer: message.from === "agent" ? parseTimer(message.timer) : undefined,
     anchor: message.anchor || undefined,
     refs: parseRefs(message.refs),
+    ...(origin ? { origin } : {}),
   };
+}
+
+/** Who sent an owner-side message in the owner's place. */
+export interface Origin {
+  kind: Wire.OriginKind;
+  /** What to call the sender: "Team update", the sending agent's title, or the schedule's ID. */
+  name?: string;
+  /** The sending agent's chat, when it has one. */
+  topic?: string;
+}
+
+const ORIGIN_KINDS: readonly string[] = ["agent", "worker", "schedule", "dictation"] satisfies Wire.OriginKind[];
+
+function parseOrigin(value: unknown): Origin | undefined {
+  const fields = obj(value);
+  const kind = str(fields.kind);
+  if (!kind || !ORIGIN_KINDS.includes(kind)) return undefined;
+  const name = str(fields.name)?.trim();
+  const topic = str(fields.topic);
+  return { kind: kind as Wire.OriginKind, ...(name ? { name } : {}), ...(topic ? { topic } : {}) };
+}
+
+/**
+ * An origin card's label: a lead, and the sender's name after it, which links to
+ * the sender's chat when it has one. "Team update", "From Review agent", "Schedule daily-seo".
+ */
+export function originLabel(origin: Origin): { lead: string; name?: string } {
+  switch (origin.kind) {
+    case "worker":
+      return { lead: origin.name ?? "Muxscope" };
+    case "agent":
+      return origin.name ? { lead: "From", name: origin.name } : { lead: "From another agent" };
+    case "schedule":
+      return origin.name ? { lead: "Schedule", name: origin.name } : { lead: "Schedule" };
+    case "dictation":
+      return { lead: "Dictation" };
+  }
+}
+
+/** Who wrote a message, in a reply's quote. */
+export function senderName(message: Message): string {
+  if (message.origin) {
+    const { lead, name } = originLabel(message.origin);
+    return name && message.origin.kind === "agent" ? name : name ? `${lead} ${name}` : lead;
+  }
+  return message.from === "owner" ? "You" : "Agent";
 }
 
 export function numericId(message: Message): number {
@@ -541,6 +593,9 @@ export function isBlank(message: Message): boolean {
 export function sameRun(a: Message, b: Message): boolean {
   return (
     a.from === b.from &&
+    // A prompt someone else sent is its own run.
+    a.origin?.kind === b.origin?.kind &&
+    a.origin?.name === b.origin?.name &&
     Math.abs(b.ts - a.ts) < 5 * 60 * 1000 &&
     new Date(a.ts).toDateString() === new Date(b.ts).toDateString() &&
     a.format !== "progress" &&

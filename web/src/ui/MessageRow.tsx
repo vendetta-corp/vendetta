@@ -1,8 +1,8 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, AppWindow, BellRing, Brain, Clock, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
-import { memo, useState } from "react";
+import { AlertCircle, AppWindow, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, images, isFinal, resendText, spoken, takesInput } from "../kit/models";
+import { type Blob, type Message, type Origin, images, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
@@ -105,7 +105,7 @@ export function ReplyQuote({ message, onClick }: { message: Message; onClick?: (
   const short = spoken(message) || text || (message.kind === "voice" ? "Voice message" : message.kind === "image" || message.kind === "album" ? "Photo" : "Message");
   return (
     <button type="button" className="reply-quote" onClick={onClick} disabled={!onClick}>
-      <span className="reply-quote__who">{message.from === "owner" ? "You" : "Agent"}</span>
+      <span className="reply-quote__who">{senderName(message)}</span>
       <span className="reply-quote__text">{short}</span>
     </button>
   );
@@ -258,6 +258,55 @@ function AlertBubble({ message, sound, onLink, highlighted }: { message: Message
   );
 }
 
+const ORIGIN_ICONS: Record<Origin["kind"], typeof Bot> = { worker: UsersRound, agent: Bot, schedule: CalendarClock, dictation: Mic };
+
+/**
+ * A prompt someone else sent in the owner's place: a card labeled with its sender,
+ * whose name opens the sender's chat, a few lines tall until opened.
+ */
+function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: { message: Message; origin: Origin; onLink: LinkHandler; gallery: Blob[]; highlighted?: boolean; preview?: boolean }) {
+  // Origin cards start closed, so the collapsed list records those opened.
+  const open = useApp((s) => s.collapsed.includes(message.id));
+  const body = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [message.text, open]);
+  const { lead, name } = originLabel(origin);
+  const Icon = ORIGIN_ICONS[origin.kind];
+  const label = name ? `${lead} ${name}` : lead;
+  return (
+    <div className={cx("bubble bubble--origin", highlighted && "is-found")} role="group" aria-label={label}>
+      <span className="origin__label">
+        <Icon size={12} aria-hidden />
+        {lead}
+        {name &&
+          (origin.topic && !preview ? (
+            <a className="origin__name" href={`#/topic/${encodeURIComponent(origin.topic)}`}>
+              {name}
+            </a>
+          ) : (
+            <span className="origin__name">{name}</span>
+          ))}
+      </span>
+      <div ref={body} className={cx("origin__body", !open && "is-clamped", !open && overflows && "is-faded")}>
+        <MessageContent message={message} active={false} collapsed={false} gallery={gallery} onLink={onLink} />
+      </div>
+      {!preview && (open || overflows) && (
+        <MoreButton expand={!open} onClick={() => store.toggleCollapsed(message.id)}>
+          {open ? "Show less" : "Show more"}
+        </MoreButton>
+      )}
+    </div>
+  );
+}
+
 /** Copy Link for each web link: one entry, or a list when there are several. */
 function copyLinks(urls: string[]): MenuItem[] {
   const copy = (url: string) => {
@@ -304,7 +353,9 @@ export const MessageRow = memo(function MessageRow({
   const loading = useApp((s) => s.speaker.current?.id === message.id && s.speaker.loading);
   const paused = useApp((s) => s.speaker.paused);
   const menu = useMenu();
-  const owner = message.from === "owner";
+  // A prompt someone else sent is not the owner's: no band, delivery, receipt, or Resend.
+  const origin = message.from === "owner" ? message.origin : undefined;
+  const owner = message.from === "owner" && !origin;
   const card = message.format === "question" ? questionCard(message) : undefined;
   const imagesOnly = (message.kind === "image" || message.kind === "album") && !message.text && images(message).length === message.blobs.length;
   const canListen = !owner && !!spoken(message);
@@ -355,7 +406,8 @@ export const MessageRow = memo(function MessageRow({
   ];
 
   let bubble = null;
-  if (message.thought) bubble = <Thinking text={message.text} onLink={onLink} />;
+  if (origin) bubble = <OriginCard message={message} origin={origin} onLink={onLink} gallery={gallery} highlighted={highlighted} preview={preview} />;
+  else if (message.thought) bubble = <Thinking text={message.text} onLink={onLink} />;
   else if (message.timer && !owner) bubble = <TimerCard message={message} timer={message.timer} highlighted={highlighted} />;
   else if (message.alert && !owner) bubble = <AlertBubble message={message} sound={message.alert} onLink={onLink} highlighted={highlighted} />;
   // A question that takes no more answers is a quiet line, never its text; the answer the agent took, a card.
@@ -372,7 +424,7 @@ export const MessageRow = memo(function MessageRow({
 
   return (
     <div
-      className={cx("message", owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced")}
+      className={cx("message", origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced")}
       data-message={message.id}
       onContextMenu={(event) => {
         // A held or right-clicked link gets the browser's own menu for that link.
