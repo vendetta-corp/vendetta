@@ -1565,8 +1565,14 @@ fn spawn_call(
         } else if method == "agent_commands" {
             value = chat_commands(&value);
         } else if method == "overview" {
+            let chats = chats(worker);
             for key in ["attention", "running", "ready", "ended"] {
-                link_chats(worker, &mut value[key], |agent| &agent["conversation_key"]);
+                link_chats_of(
+                    worker,
+                    &chats,
+                    &mut value[key],
+                    |agent| &agent["conversation_key"],
+                );
             }
             value = json!(overview(&value));
         } else if method == "canvas" {
@@ -1889,12 +1895,27 @@ fn bindings(shared: &Shared) -> std::collections::HashMap<String, Value> {
 /// Adds `topic` to each item whose conversation has a chat in the app, from the
 /// app router's own bindings, so a schedule run or history entry opens its chat.
 fn link_chats(shared: &Shared, items: &mut Value, key: impl Fn(&Value) -> &Value) {
-    let chats: std::collections::HashMap<String, String> = bindings(shared)
+    link_chats_of(shared, &chats(shared), items, key);
+}
+
+/// Each app chat by the conversation it is bound to, from the app routers'
+/// state files: read once for every list a reply links.
+fn chats(shared: &Shared) -> std::collections::HashMap<String, String> {
+    bindings(shared)
         .into_iter()
         .filter_map(|(thread, topic)| {
             Some((topic["conversation_key"].as_str()?.to_owned(), thread))
         })
-        .collect();
+        .collect()
+}
+
+/// [`link_chats`] with the chats already read.
+fn link_chats_of(
+    shared: &Shared,
+    chats: &std::collections::HashMap<String, String>,
+    items: &mut Value,
+    key: impl Fn(&Value) -> &Value,
+) {
     let hub = shared.hub.lock();
     for item in items.as_array_mut().into_iter().flatten() {
         let chat = key(item)
