@@ -211,6 +211,8 @@ impl Transcript {
 pub struct Monitor {
     transcripts: HashMap<PathBuf, Transcript>,
     titles: HashMap<PathBuf, crate::titles::Titles>,
+    /// The process table of the last discovery.
+    processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
 }
 
 /// Parent and command name of every process, read from /proc in-process:
@@ -367,7 +369,8 @@ impl Monitor {
     /// Place discovered agents in `panes` and return those no pane holds,
     /// each titled with the name the owner gave its conversation, if any.
     pub fn refresh(&mut self, panes: &mut [Pane]) -> Vec<Discovered> {
-        let mut unplaced = place(self.discover(), panes);
+        let discovered = self.discover();
+        let mut unplaced = place(discovered, panes);
         for pane in panes.iter_mut() {
             // A conversation Muxscope resumed is known before its provider
             // reports it, from the launch that resumed it in this pane.
@@ -566,7 +569,13 @@ impl Monitor {
         }
         self.transcripts.retain(|path, _| used.contains(path));
         self.titles.retain(|path, _| used_indexes.contains(path));
+        self.processes = std::sync::Arc::new(processes);
         discovered
+    }
+
+    /// The process table the last discovery read.
+    pub fn processes(&self) -> std::sync::Arc<HashMap<u32, (u32, String)>> {
+        self.processes.clone()
     }
 }
 
