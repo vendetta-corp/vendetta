@@ -1,12 +1,12 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, Bell, BellOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, MutedMark, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, Empty, KeptMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -70,7 +70,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const all = useApp((s) => s.state.messages[topic ?? ""]);
   const synced = useApp((s) => !!s.state.epoch);
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
-  const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) ? "Stopping" : s.interrupting.has(topic) ? "Interrupting" : s.renaming.has(topic) ? "Renaming" : s.muting.has(topic) ? (s.state.topics[topic]?.muted ? "Unmuting" : "Muting") : undefined));
+  const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) ? "Stopping" : s.interrupting.has(topic) ? "Interrupting" : s.renaming.has(topic) ? "Renaming" : s.muting.has(topic) ? (s.state.topics[topic]?.muted ? "Unmuting" : "Muting") : s.keeping.has(topic) ? (s.state.topics[topic]?.kept ? "No longer keeping" : "Keeping") : undefined));
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
@@ -288,6 +288,17 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             disabled: busy === "Muting" || busy === "Unmuting",
             onSelect: () => void store.muteAgent(topic, !info?.muted),
           },
+          // Auto-delete never removes the Master.
+          ...(info?.master
+            ? []
+            : [
+                {
+                  label: info?.kept ? "Don’t keep" : "Keep",
+                  icon: info?.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />,
+                  disabled: busy === "Keeping" || busy === "No longer keeping",
+                  onSelect: () => void store.keepAgent({ topic }, !info?.kept),
+                },
+              ]),
           separator,
           {
             label: "Stop agent",
@@ -375,6 +386,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           <div className="chat__name">
             <h1>{name}</h1>
             {info?.muted && <MutedMark />}
+            {info?.kept && <KeptMark />}
             {busy && <Spinner size={13} label={busy} className="chat__busy" />}
           </div>
           <p>
@@ -382,6 +394,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
               <>
                 <StateDot state={info.state} size={8} />
                 <span>{stateLabel[info.state]}</span>
+                <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />
                 {project && <span className="chat__project">{project}</span>}
               </>
             ) : (

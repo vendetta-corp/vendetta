@@ -245,6 +245,8 @@ export class AppStore {
   interrupting: ReadonlySet<string> = new Set();
   /** Chats whose agents are being muted or unmuted, until Muxscope answers. */
   muting: ReadonlySet<string> = new Set();
+  /** Chats, or history entries without one by conversation key, being kept or no longer, until Muxscope answers. */
+  keeping: ReadonlySet<string> = new Set();
   /** Exited conversations whose deletion is being planned or carried out, by the key `resumeKey` gives. */
   deleting: ReadonlyMap<string, "planning" | "deleting"> = new Map();
   pairingError?: string;
@@ -1856,6 +1858,29 @@ export class AppStore {
     else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} It may have changed; the chat shows which.`, true);
     this.changed();
+    return outcome;
+  }
+
+  /**
+   * Keeps a conversation from auto-delete, or no longer, for every app: by its chat,
+   * or a history entry without one by its key. The chat's topic event brings the
+   * change; history is read again for the rest. Never resent.
+   */
+  async keepAgent(target: { topic: string } | { conversationKey: string; title: string }, kept: boolean): Promise<RequestOutcome> {
+    const key = "topic" in target ? target.topic : target.conversationKey;
+    this.keeping = new Set(this.keeping).add(key);
+    this.changed();
+    const args = "topic" in target ? { topic: target.topic, kept } : { conversation_key: target.conversationKey, kept };
+    const outcome = await this.call("agents", "keep", args, 20);
+    const keeping = new Set(this.keeping);
+    keeping.delete(key);
+    this.keeping = keeping;
+    const name = "topic" in target ? (this.state.topics[target.topic]?.master ? "Master" : displayName(this.state, target.topic)) : target.title;
+    if (outcome.kind === "done") this.showToast(kept ? `Keeping ${name}` : `No longer keeping ${name}`);
+    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} It may have changed; ${"topic" in target ? "the chat" : "History"} shows which.`, true);
+    this.changed();
+    if (this.history && outcome.kind !== "failed") void this.refreshHistory();
     return outcome;
   }
 

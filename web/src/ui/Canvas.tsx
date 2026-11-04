@@ -63,7 +63,7 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Empty, Menu, type MenuItem, MutedMark, Spinner, cx, mod, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, Menu, type MenuItem, MutedMark, Spinner, cx, mod, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
@@ -987,6 +987,10 @@ function WindowFrame({
   onRows,
 }: WindowProps & { topic?: Topic; more?: React.ReactNode }) {
   const busy = useApp((s) => !!w.topic && (s.stopping.has(w.topic) || s.interrupting.has(w.topic)));
+  // Keeping comes from its chat, else from history once read.
+  const entry = useApp((s) => (topic || !w.conversation_key ? undefined : s.history?.find((e) => e.conversationKey === w.conversation_key)));
+  const kept = topic ? topic.kept : !!entry?.kept;
+  const deletesMs = topic ? topic.deletesMs : entry?.deletesMs;
   const rows = useCallback((count: number) => onRows(w.key, count), [onRows, w.key]);
   const ended = !!w.exited;
   const state = topic && topic.state !== "exited" && !ended ? topic.state : w.state;
@@ -1016,7 +1020,9 @@ function WindowFrame({
         <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} />
         <span className="canvas-window__title">{title}</span>
         {topic?.muted && <MutedMark className="canvas-window__muted" />}
+        {kept && <KeptMark className="canvas-window__kept" />}
         {ended && <span className="canvas-window__ended">Ended</span>}
+        {(ended || state === "exited") && <DeletesIn deletesMs={deletesMs} className="canvas-window__deletes" />}
         {busy && <Spinner size={12} label={w.topic && store.stopping.has(w.topic) ? "Stopping" : "Interrupting"} />}
         <span className="canvas-window__provider">{PROVIDERS[w.provider] ?? w.provider}</span>
         {more && <span className="canvas-window__actions">{more}</span>}

@@ -85,6 +85,10 @@ export interface Topic {
   pins?: Pin[];
   /** Nothing about it notifies the owner, but for its alerts; its chat still counts unread. */
   muted: boolean;
+  /** The owner keeps the conversation: auto-delete never removes it. */
+  kept: boolean;
+  /** When auto-delete will remove this stopped conversation; only while it would. */
+  deletesMs?: number;
 }
 
 /** A page pinned to a chat, as its file now is. */
@@ -173,6 +177,8 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     read: Number(topic.read) || 0,
     createdMs: topic.created_ms,
     muted: topic.muted === true,
+    kept: topic.kept === true,
+    ...(topic.state === "exited" && !topic.kept && typeof topic.deletes_ms === "number" ? { deletesMs: topic.deletes_ms } : {}),
     ...(avatar ? { avatar } : {}),
     ...(tools.length ? { tools } : {}),
     ...(pins.length ? { pins } : {}),
