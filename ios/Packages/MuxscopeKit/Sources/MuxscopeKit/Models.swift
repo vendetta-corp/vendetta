@@ -439,6 +439,11 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// owner's own, so it has no delivery, receipt, or Resend.
     public var origin: WireOrigin?
 
+    /// The message's revision, one more with each change; absent is 0. A
+    /// `progress` event applies to the revision it names.
+    public var rev: UInt64?
+    public var revision: UInt64 { rev ?? 0 }
+
     /// Sent by the owner from this or another app, rather than in their place.
     public var isOwn: Bool { from == .owner && origin == nil }
 
@@ -650,6 +655,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public init?(json: JSON) {
         if let wire = try? json.decode(WireMessage.self) {
             self.init(wire: wire)
+            rev = ProgressDelta.count(json["rev"])
             return
         }
         // An origin of a kind this app does not know yet leaves the rest of the
@@ -658,6 +664,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         fields["origin"] = nil
         guard let wire = try? JSON.object(fields).decode(WireMessage.self) else { return nil }
         self.init(wire: wire)
+        rev = ProgressDelta.count(json["rev"])
     }
 
     public var numericId: UInt64 { UInt64(id) ?? 0 }

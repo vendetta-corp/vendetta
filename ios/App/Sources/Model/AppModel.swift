@@ -609,6 +609,9 @@ final class AppModel {
                 prerenderRecent()
             case .pushRegistered:
                 break
+            case .getMessage(let topic, let id):
+                // Its `message_copy` answers on this connection; a new one replays what was missed.
+                send(["type": "get_message", "topic": topic.map(JSON.string) ?? .null, "id": .string(id)])
             }
         }
         if let voiceMode, let topic = voiceMode.topic, let state = state.topics[topic]?.state {

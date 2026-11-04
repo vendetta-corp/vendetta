@@ -230,6 +230,64 @@ final class BenchmarkTests: XCTestCase {
         }
     }
 
+    /// One turn streaming 30 responses, as 29 full edits and as 29 progress
+    /// deltas: bytes on the wire, and the time to parse and apply them as
+    /// AppModel.handle does, over the held state.
+    func testBenchmarkProgressDeltas() throws {
+        var state = Bench.heldState()
+        let id = 7 * 10_000 + 199
+        var words = Bench.Words(seed: 3)
+        let parts = (0..<30).map { _ in words.sentence(55) }
+        func message(_ count: Int) -> JSON {
+            [
+                "id": .string(String(id)), "topic": "t7", "from": "agent", "ts": .number(1_800_000_000_000), "kind": "text",
+                "format": "progress", "text": "", "responses": .array(parts.prefix(count).map(JSON.string)),
+                "same": .array((0..<count).map { .string("p\($0)") }), "rev": .number(Double(count)),
+            ]
+        }
+        var seq = 5000
+        let edits = (2...30).map { count -> String in
+            seq += 1
+            return JSON.object(["type": "edit", "seq": .number(Double(seq)), "message": message(count)]).serialized()
+        }
+        let deltas = (2...30).map { count -> String in
+            seq += 1
+            let event: JSON = [
+                "type": "progress", "seq": .number(Double(seq)), "topic": "t7", "id": .string(String(id)),
+                "base": .number(Double(count - 1)), "rev": .number(Double(count)), "from": .number(Double(count - 1)),
+                "responses": [.string(parts[count - 1])], "same": [.string("p\(count - 1)")], "plan_unchanged": true,
+                "edited": .number(Double(1_800_000_000_000 + count)),
+            ]
+            return event.serialized()
+        }
+        print("benchmark 30-response turn bytes: full edits \(edits.reduce(0) { $0 + $1.utf8.count } / 1024) KiB, deltas \(deltas.reduce(0) { $0 + $1.utf8.count } / 1024) KiB")
+        func handle(_ text: String) {
+            let before = state
+            var next = state
+            _ = next.apply(try! JSON.parse(text))
+            if next != before { state = next }
+        }
+        // The turn starts from its first response, at revision 1; 29 updates follow.
+        let start = JSON.object(["type": "message", "seq": 1, "message": message(1)])
+        func begin() {
+            state.seq = 0
+            state.upsert(Message(json: start["message"])!)
+            state.seq = 2
+        }
+        Bench.time("30-response turn as full edits, parse+apply+compare", runs: 5) {
+            begin()
+            for edit in edits { handle(edit) }
+        }
+        XCTAssertEqual(state.find("t7", id: String(id))?.responses?.count, 30)
+        Bench.time("30-response turn as progress deltas, parse+apply+compare", runs: 5) {
+            begin()
+            state.seq = 2
+            for delta in deltas { handle(delta) }
+        }
+        XCTAssertEqual(state.find("t7", id: String(id))?.responses, parts)
+        XCTAssertTrue(state.awaiting.isEmpty)
+    }
+
     func testBenchmarkLists() throws {
         var state = Bench.heldState()
         Bench.time("totalUnread, nothing read") { _ = state.totalUnread }
