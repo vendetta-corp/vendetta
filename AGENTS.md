@@ -293,8 +293,8 @@ messaging is explicitly configured.
   opens at once) and Right move into a project's agents and Left from their first
   level back, returning to the agent last selected there; Enter on a project with
   nothing beneath it opens its session. Tab, hints, search, Esc, and `g` act as in the
-  tree. Each project row counts its agents by state and its exited conversations, each
-  count before its state's icon, a column a state, aligned across rows. The projects view previews only a live agent
+  tree. Each project row counts its agents by state and its exited conversations beside
+  its name, each count before its state's icon, only the states it has. The projects view previews only a live agent
   (in the agents list or history); otherwise history takes the preview's room. Compact
   mode shows one list at a time: the projects, or the selected project's agents.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.

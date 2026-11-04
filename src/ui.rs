@@ -4449,8 +4449,7 @@ impl App {
         }
         // The agents list starts a level down, beneath its project.
         let base = usize::from(panel == Panel::Agents);
-        // Each project's agents by state, a column a state, in the same
-        // place on every row; a state no project has takes no column.
+        // Each project's agents by state, beside its name.
         let counts: HashMap<usize, [usize; STATES.len() + 1]> = if panel == Panel::Projects {
             list.iter()
                 .map(|&index| (index, self.project_counts(index)))
@@ -4462,17 +4461,6 @@ impl App {
             .iter()
             .map(|state| (self.icons.state(*state), color(*state)))
             .chain([(self.icons.get(Icon::Exited), MUTED)])
-            .collect();
-        let count_widths: Vec<usize> = (0..count_icons.len())
-            .map(|column| {
-                counts
-                    .values()
-                    .map(|counts| counts[column])
-                    .filter(|count| *count > 0)
-                    .map(|count| Span::raw(format!("{count} {}", count_icons[column].0)).width())
-                    .max()
-                    .unwrap_or(0)
-            })
             .collect();
         for (visible, &index) in list
             .iter()
@@ -4591,53 +4579,37 @@ impl App {
                 rect,
             );
             if let Some(counts) = counts.get(&index) {
+                // The name, then each state it has: the count, then the
+                // state's icon, as the HUD colors it.
                 let mut cells = Vec::new();
-                for (column, width) in count_widths.iter().enumerate() {
-                    if *width == 0 {
-                        continue;
-                    }
-                    // The count, then its state's icon, as the HUD colors it;
-                    // counts right-aligned so the icons line up.
-                    let (icon, color) = count_icons[column];
-                    cells.push(Span::raw("  "));
-                    match counts[column] {
-                        0 => cells.push(Span::raw(" ".repeat(*width))),
-                        count => {
-                            let count = format!("{count} ");
-                            let pad = width.saturating_sub(
-                                Span::raw(&count).width() + Span::raw(icon).width(),
-                            );
-                            cells.push(Span::styled(format!("{}{count}", " ".repeat(pad)), FG));
-                            cells.push(Span::styled(icon, color));
-                        }
+                for (count, (icon, color)) in counts.iter().zip(&count_icons) {
+                    if *count > 0 {
+                        cells.push(Span::raw("  "));
+                        cells.push(Span::styled(format!("{count} "), FG));
+                        cells.push(Span::styled(*icon, *color));
                     }
                 }
-                let cells = Line::from(cells);
                 let label = clean(label);
-                let name = Span::raw(&label).width() as u16;
                 // The name keeps some room; the counts give up their end first.
-                let counts_width =
-                    (cells.width() as u16).min(available.saturating_sub(name.min(10)));
-                let x = rect.x + rect.width - available;
-                let name_width = available - counts_width;
+                let counts_width = Line::from(cells.clone()).width() as u16;
+                let name_width = (Span::raw(&label).width() as u16).min(
+                    available
+                        .saturating_sub(counts_width)
+                        .max(available.min(10)),
+                );
                 let live = counts[..STATES.len()].iter().any(|count| *count > 0);
                 let mut spans = vec![Span::styled(
                     fit(&label, name_width),
                     if live || p.is_some() { BLUE } else { MUTED },
                 )];
-                if let Some(tasks) =
-                    tasks.filter(|tasks| name + 2 + tasks.width() as u16 <= name_width)
-                {
+                spans.append(&mut cells);
+                if let Some(tasks) = tasks {
                     spans.push(Span::raw("  "));
                     spans.push(tasks);
                 }
                 frame.render_widget(
                     Paragraph::new(Line::from(spans)).style(style),
-                    Rect::new(x, rect.y, name_width, 1),
-                );
-                frame.render_widget(
-                    Paragraph::new(cells).style(style),
-                    Rect::new(x + name_width, rect.y, counts_width, 1),
+                    Rect::new(rect.x + rect.width - available, rect.y, available, 1),
                 );
                 continue;
             }
@@ -7883,7 +7855,7 @@ mod tests {
     }
 
     #[test]
-    fn projects_count_their_agents_by_state_in_aligned_columns() {
+    fn projects_count_their_agents_by_state_beside_their_names() {
         let mut app = projects_fixture();
         app.panes[2].agents[0].state = State::Running;
         app.server = "/tmp/muxscope-test,200,2000".into();
@@ -7905,12 +7877,12 @@ mod tests {
         let (alpha_line, beta_line) = (line("alpha"), line("beta"));
         // The count, then its state's icon.
         assert!(alpha_line.contains("1 ▶"), "{alpha_line}");
-        // Each state keeps its column: beta's waiting count under alpha's.
-        assert!(alpha_line.contains("2 ?") && beta_line.contains("1 ?"));
-        let column = |line: &str| line[..line.find(" ?").unwrap()].chars().count();
-        assert_eq!(column(&alpha_line), column(&beta_line));
-        assert!(!beta_line.contains('▶'), "{beta_line}");
-        assert!(alpha_line.contains("1 ×"), "{alpha_line}");
+        // Beside the name, only the states a project has.
+        assert!(
+            alpha_line.contains(" alpha  2 ?  1 ▶  1 × "),
+            "{alpha_line}"
+        );
+        assert!(beta_line.contains(" beta  1 ? "), "{beta_line}");
     }
 
     #[test]
