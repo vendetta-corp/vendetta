@@ -125,6 +125,9 @@ pub struct Control {
     relay: bool,
     /// Where accepted prompts are tracked until read or dropped.
     prompts: Option<std::sync::Arc<std::sync::Mutex<crate::prompts::Prompts>>>,
+    /// What Muxscope sends in its own name (a brief, a team change or
+    /// update), while it sends it.
+    sending_as: Option<crate::prompts::Origin>,
 }
 
 #[derive(Deserialize)]
@@ -226,6 +229,34 @@ struct Send {
     text: String,
     #[serde(default)]
     require_idle: bool,
+    /// A schedule or dictation sending for the owner; an agent's own sends
+    /// are always the agent's.
+    #[serde(default)]
+    origin: Option<crate::prompts::Origin>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordPrompt {
+    conversation_key: String,
+    text_hash: String,
+    origin: crate::prompts::Origin,
+}
+
+/// Who may say they sent a prompt in the owner's place, and what they may
+/// call themselves: a schedule or dictation, a short single-line name.
+fn claimed_origin(origin: &crate::prompts::Origin) -> Result<()> {
+    use crate::prompts::OriginKind;
+    ensure!(
+        matches!(origin.kind, OriginKind::Schedule | OriginKind::Dictation)
+            && origin.conversation_key.is_none()
+            && origin
+                .name
+                .as_ref()
+                .is_none_or(|name| name.len() <= 256 && !name.chars().any(char::is_control)),
+        "A prompt's origin is a schedule or dictation, with a short name"
+    );
+    Ok(())
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -623,7 +654,8 @@ impl Control {
             owner: None,
             peer: None,
             relay: false,
-            prompts: None,
+            prompts: crate::prompts::installed(),
+            sending_as: None,
         }
     }
 
@@ -678,9 +710,8 @@ impl Control {
         self
     }
 
-    /// The agent an accepted prompt went to, while prompts are tracked.
+    /// The agent an accepted prompt went to.
     fn prompt_target(&self, id: &str) -> Option<crate::prompts::Target> {
-        self.prompts.as_ref()?;
         let identity = self.agents.get(id)?;
         Some(crate::prompts::Target {
             boot: identity.boot.clone(),
@@ -698,28 +729,72 @@ impl Control {
         })
     }
 
-    /// Adds an accepted prompt's id and delivery to its receipt.
+    /// Records an accepted prompt and who sent it; one whose delivery is
+    /// followed adds its id and delivery to its receipt. A control with no
+    /// prompts of its own (the scheduler's) tells the worker who sent it.
     fn track_prompt(
         &self,
         receipt: &mut Value,
-        target: Option<crate::prompts::Target>,
+        sent: Option<(crate::prompts::Target, crate::prompts::Origin)>,
+        text: &str,
         delivery: crate::prompts::Delivery,
         watch: Option<crate::prompts::Watch>,
     ) {
-        let (Some(prompts), Some(target)) = (&self.prompts, target) else {
+        let Some((target, origin)) = sent else {
             return;
         };
-        if delivery == crate::prompts::Delivery::Waiting && watch.is_none() {
+        let Some(prompts) = &self.prompts else {
+            if origin.kind != crate::prompts::OriginKind::Owner {
+                crate::prompts::record_elsewhere(&target.conversation_key, text, &origin);
+            }
             return;
-        }
+        };
+        let followed = delivery != crate::prompts::Delivery::Waiting || watch.is_some();
         let id = prompts.lock().unwrap().track(
             target,
-            delivery,
+            followed.then_some(delivery),
             watch,
+            origin,
+            text,
             chrono::Utc::now().timestamp_millis(),
         );
-        receipt["prompt"] = json!(id);
-        receipt["delivery"] = json!(delivery);
+        if followed {
+            receipt["prompt"] = json!(id);
+            receipt["delivery"] = json!(delivery);
+        }
+    }
+
+    /// Who is sending a prompt: Muxscope in its own name, else an agent
+    /// asking for itself, else the schedule or dictation the caller says it
+    /// is, else the owner.
+    fn prompt_origin(&mut self, claimed: Option<crate::prompts::Origin>) -> crate::prompts::Origin {
+        use crate::prompts::{Origin, OriginKind};
+        if let Some(origin) = &self.sending_as {
+            return origin.clone();
+        }
+        // An in-process control's caller is the worker itself.
+        if self.peer.is_some()
+            && !self.is_owner()
+            && let Some(key) = self.launcher()
+        {
+            let name = self
+                .call("list_agents", json!({}))
+                .ok()
+                .and_then(|listing| {
+                    listing["agents"]
+                        .as_array()?
+                        .iter()
+                        .find(|agent| agent["conversation_key"] == key.as_str())
+                        .and_then(|agent| agent["title"].as_str().map(str::to_owned))
+                })
+                .filter(|title| !title.is_empty());
+            return Origin {
+                kind: OriginKind::Agent,
+                conversation_key: Some(key),
+                name,
+            };
+        }
+        claimed.unwrap_or_else(Origin::owner)
     }
 
     /// The process asking: the socket peer, or this process when in-process.
@@ -851,17 +926,26 @@ impl Control {
     /// Sends a manager `text` as a prompt through the usual guards. `None`
     /// when it took it; else why not. Never retried.
     pub(crate) fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, false)
+        self.tell(manager, text, false, "Team change")
+    }
+
+    /// [`tell_manager`] with a new manager's brief.
+    fn brief(&mut self, manager: &str, text: &str) -> Option<String> {
+        self.tell(manager, text, false, "Manager brief")
     }
 
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
     pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, true)
+        self.tell(manager, text, true, "Team update")
     }
 
-    fn tell(&mut self, manager: &str, text: &str, update: bool) -> Option<String> {
+    fn tell(&mut self, manager: &str, text: &str, update: bool, name: &str) -> Option<String> {
         let mut quiet = false;
+        self.sending_as = Some(crate::prompts::Origin::of(
+            crate::prompts::OriginKind::Worker,
+            Some(name.to_owned()),
+        ));
         let result = (|| -> Result<Option<String>> {
             let listing = self.call("list_agents", json!({}))?;
             let Some(agent) = listing["agents"]
@@ -889,6 +973,7 @@ impl Control {
                     .to_owned()
             }))
         })();
+        self.sending_as = None;
         let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
             crate::relay::end_quiet(manager);
@@ -979,7 +1064,7 @@ impl Control {
                         .map(|listed| crate::teams::brief(project, &listed, task));
                     let told = brief
                         .map_err(|error| format!("{error:#}"))
-                        .and_then(|brief| self.tell_manager(&key, &brief).map_or(Ok(()), Err));
+                        .and_then(|brief| self.brief(&key, &brief).map_or(Ok(()), Err));
                     if told.is_ok() {
                         let _ = crate::teams::update(|teams| {
                             teams.mark_briefed(&key);
@@ -1062,7 +1147,12 @@ impl Control {
             let project = self.known(&[manager.to_owned()]).remove(0).project;
             crate::teams::brief(&project, &self.known(&team), None)
         };
-        match self.tell_manager(manager, &text) {
+        let told = if change.briefed {
+            self.tell_manager(manager, &text)
+        } else {
+            self.brief(manager, &text)
+        };
+        match told {
             None => {
                 result["notified"] = json!(true);
                 if !change.briefed {
@@ -3162,6 +3252,9 @@ impl Control {
             }
             "send_message" => {
                 let args: Send = serde_json::from_value(arguments)?;
+                if let Some(origin) = &args.origin {
+                    claimed_origin(origin)?;
+                }
                 let valid_text = !args.text.trim().is_empty()
                     && args.text.len() <= 64 * 1024
                     && !args
@@ -3195,7 +3288,15 @@ impl Control {
                     .flatten();
                 let watch = tracked
                     .as_ref()
+                    .filter(|_| self.prompts.is_some())
                     .and_then(|target| crate::prompts::Watch::transcript(target, &args.text));
+                // Only a prompt someone records needs its sender found.
+                let tracked = match tracked {
+                    Some(target) if self.prompts.is_some() || args.origin.is_some() => {
+                        Some((target, self.prompt_origin(args.origin.clone())))
+                    }
+                    _ => None,
+                };
                 let Some(target) = target else {
                     let start = &self
                         .agents
@@ -3216,12 +3317,14 @@ impl Control {
                                 Some((command, delivery)) => self.track_prompt(
                                     &mut receipt,
                                     tracked,
+                                    &args.text,
                                     delivery,
                                     Some(crate::prompts::Watch::Claude { command }),
                                 ),
                                 None => self.track_prompt(
                                     &mut receipt,
                                     tracked,
+                                    &args.text,
                                     crate::prompts::Delivery::Waiting,
                                     watch,
                                 ),
@@ -3250,6 +3353,7 @@ impl Control {
                 self.track_prompt(
                     &mut receipt,
                     tracked,
+                    &args.text,
                     crate::prompts::Delivery::Waiting,
                     watch,
                 );
@@ -3676,6 +3780,36 @@ impl Control {
                 let args: Mute = serde_json::from_value(arguments)?;
                 self.mute(&args.agents, args.muted)
             }
+            // Who sent a prompt the scheduler submitted from its own process.
+            "record_prompt" => {
+                let args: RecordPrompt = serde_json::from_value(arguments)?;
+                claimed_origin(&args.origin)?;
+                ensure!(
+                    args.text_hash.len() == 64
+                        && args
+                            .text_hash
+                            .bytes()
+                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                        && !args.conversation_key.is_empty()
+                        && args.conversation_key.len() <= 512,
+                    "Invalid prompt record"
+                );
+                ensure!(
+                    self.is_owner() || self.launcher().is_none(),
+                    "An agent's prompts are its own"
+                );
+                let prompts = self
+                    .prompts
+                    .as_ref()
+                    .context("Prompts are not tracked here")?;
+                let id = prompts.lock().unwrap().record(
+                    args.conversation_key,
+                    args.text_hash,
+                    args.origin,
+                    chrono::Utc::now().timestamp_millis(),
+                );
+                Ok(json!({ "prompt": id }))
+            }
             // A manager's quiet turn, the calling agent's, needs the owner after all.
             "notify_reply" => {
                 empty(&arguments)?;
@@ -4012,6 +4146,56 @@ mod tests {
         let dir = crate::test_support::tempdir().unwrap();
         let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
         (dir, Control::new(host).supervised(move || supervised))
+    }
+
+    #[test]
+    fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
+        use crate::prompts::{Origin, OriginKind};
+        assert!(claimed_origin(&Origin::of(OriginKind::Schedule, Some("daily".into()))).is_ok());
+        assert!(claimed_origin(&Origin::of(OriginKind::Dictation, None)).is_ok());
+        for kind in [OriginKind::Owner, OriginKind::Agent, OriginKind::Worker] {
+            assert!(claimed_origin(&Origin::of(kind, None)).is_err(), "{kind:?}");
+        }
+        let mut posing = Origin::of(OriginKind::Schedule, None);
+        posing.conversation_key = Some("someone".into());
+        assert!(claimed_origin(&posing).is_err());
+        assert!(claimed_origin(&Origin::of(OriginKind::Schedule, Some("a\nb".into()))).is_err());
+        // send_message refuses a false claim before anything is sent.
+        let (_dir, mut control) = plugin_control(true);
+        let error = control
+            .call(
+                "send_message",
+                json!({"id":"agent-1","text":"hi","origin":{"kind":"worker"}}),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("origin"), "{error:#}");
+    }
+
+    #[test]
+    fn a_prompt_record_names_its_conversation_hash_and_origin() {
+        let (_dir, control) = plugin_control(true);
+        let prompts =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::prompts::Prompts::default()));
+        let mut control = control.prompts(prompts.clone());
+        let hash = muxscope_protocol::reference::prompt_hash("Daily run");
+        let origin = json!({"kind":"schedule","name":"daily"});
+        control
+            .call(
+                "record_prompt",
+                json!({"conversation_key":"conversation","text_hash":hash,"origin":origin}),
+            )
+            .unwrap();
+        let list = prompts.lock().unwrap().list();
+        assert_eq!(list[0]["origin"], origin);
+        assert_eq!(list[0]["text_hash"], hash);
+        for wrong in [
+            json!({"conversation_key":"conversation","text_hash":"abc","origin":origin}),
+            json!({"conversation_key":"","text_hash":hash,"origin":origin}),
+            json!({"conversation_key":"conversation","text_hash":hash,"origin":{"kind":"agent"}}),
+        ] {
+            assert!(control.call("record_prompt", wrong).is_err());
+        }
+        assert_eq!(prompts.lock().unwrap().list().len(), 1);
     }
 
     #[test]

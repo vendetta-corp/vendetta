@@ -34,7 +34,44 @@ struct Tracked {
 #[derive(Deserialize)]
 struct Listed {
     prompt: String,
-    delivery: Receipt,
+    /// Absent for a prompt whose delivery the worker does not follow.
+    #[serde(default)]
+    delivery: Option<Receipt>,
+    #[serde(default)]
+    conversation_key: String,
+    #[serde(default)]
+    origin: Option<ListedOrigin>,
+    #[serde(default)]
+    text_hash: String,
+}
+
+#[derive(Deserialize)]
+struct ListedOrigin {
+    kind: String,
+    #[serde(default)]
+    conversation_key: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+impl ListedOrigin {
+    /// Someone other than the owner; `None` for the owner, or a kind this
+    /// router does not know.
+    fn sender(&self) -> Option<crate::PromptOrigin> {
+        use crate::app_wire::OriginKind;
+        let kind = match self.kind.as_str() {
+            "agent" => OriginKind::Agent,
+            "worker" => OriginKind::Worker,
+            "schedule" => OriginKind::Schedule,
+            "dictation" => OriginKind::Dictation,
+            _ => return None,
+        };
+        Some(crate::PromptOrigin {
+            kind,
+            name: self.name.clone().filter(|name| !name.trim().is_empty()),
+            conversation_key: self.conversation_key.clone(),
+        })
+    }
 }
 
 impl Router {
@@ -104,7 +141,7 @@ impl Router {
         };
         let deliveries: HashMap<&str, Receipt> = listed
             .iter()
-            .map(|listed| (listed.prompt.as_str(), listed.delivery))
+            .filter_map(|listed| Some((listed.prompt.as_str(), listed.delivery?)))
             .collect();
         let mut settled: Vec<(u64, String, Option<Receipt>)> = self
             .receipts
@@ -134,6 +171,37 @@ impl Router {
                 }
                 let _ = self.notice(&tracked.destination, DROPPED);
             }
+        }
+    }
+
+    /// Marks the prompts in `entries` someone else sent in the owner's place
+    /// (another agent, Muxscope, a schedule, dictation), as the worker lists
+    /// them by conversation and the hash of their text. A prompt the worker
+    /// no longer lists, or a failed read, stays the owner's.
+    pub(super) fn label_prompts(
+        &mut self,
+        conversation_key: &str,
+        entries: &mut [crate::HistoryEntry],
+    ) {
+        if !entries.iter().any(|entry| entry.owner) {
+            return;
+        }
+        let Ok(listed) = self.call("prompts", json!({})).and_then(|value| {
+            Ok(serde_json::from_value::<Vec<Listed>>(
+                value["prompts"].clone(),
+            )?)
+        }) else {
+            return;
+        };
+        for entry in entries.iter_mut().filter(|entry| entry.owner) {
+            let hash = muxscope_protocol::reference::prompt_hash(&entry.text);
+            // The newest first: the latest prompt with this text says who sent it.
+            entry.origin = listed
+                .iter()
+                .find(|listed| {
+                    listed.conversation_key == conversation_key && listed.text_hash == hash
+                })
+                .and_then(|listed| listed.origin.as_ref()?.sender());
         }
     }
 }

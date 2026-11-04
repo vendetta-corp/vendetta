@@ -476,6 +476,19 @@ pub(crate) struct HistoryEntry {
     /// shortened it.
     #[serde(default)]
     pub anchor: Option<String>,
+    /// Who sent a prompt the owner did not, as the worker's prompts list it.
+    #[serde(skip)]
+    pub origin: Option<PromptOrigin>,
+}
+
+/// Who sent a prompt in the owner's place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PromptOrigin {
+    pub kind: crate::app_wire::OriginKind,
+    /// What to call the sender.
+    pub name: Option<String>,
+    /// The sending agent's conversation.
+    pub conversation_key: Option<String>,
 }
 
 /// One bound agent chat, as the router last read it.

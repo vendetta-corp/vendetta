@@ -284,7 +284,7 @@ impl Recipient for Target {
         // An unconfirmed submission stays `Uncertain`: it may have arrived.
         let reply = self.client.call_timeout(
             "send_message",
-            json!({"id": agent.id, "text": prompt(text)}),
+            json!({"id": agent.id, "text": prompt(text), "origin": {"kind": "dictation"}}),
             SUBMIT,
         );
         *self.handover.lock().unwrap() = Some(Handover {

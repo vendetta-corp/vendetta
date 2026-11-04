@@ -1,7 +1,7 @@
 //! What became of each prompt the worker accepted for an agent: waiting until
 //! it is in the agent's input, then read, or dropped when the agent will never
-//! read it. Kept in memory only, ids and states with no text: a hash stands in
-//! for a prompt a transcript must show.
+//! read it; and who sent it. Kept in memory only, ids, states, and origins
+//! with no text: a hash stands in for a prompt a transcript must show.
 
 use crate::codex::Agent;
 use anyhow::Result;
@@ -17,6 +17,8 @@ use std::path::PathBuf;
 const MAX_WAITING: usize = 256;
 /// Read and dropped prompts kept for a reread.
 const MAX_SETTLED: usize = 64;
+/// Prompts whose delivery is not followed, kept for their origin.
+const MAX_UNTRACKED: usize = 64;
 /// Transcript bytes read past a waiting prompt's offset in one pass.
 const MAX_READ: u64 = 4 * 1024 * 1024;
 
@@ -26,6 +28,83 @@ pub(crate) enum Delivery {
     Waiting,
     Read,
     Dropped,
+}
+
+/// Who sent a prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Origin {
+    pub kind: OriginKind,
+    /// The sending agent's conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    /// What to call the sender: the sending agent's title, the schedule's ID,
+    /// or what Muxscope sent ("Team update").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OriginKind {
+    /// The chooser, a supervised plugin for an owner message, an owner shell.
+    Owner,
+    /// Another agent's `muxscope agent send`.
+    Agent,
+    /// Muxscope itself: a manager's brief, team changes, the relay's updates.
+    Worker,
+    Schedule,
+    Dictation,
+}
+
+impl Origin {
+    pub(crate) fn owner() -> Self {
+        Self::of(OriginKind::Owner, None)
+    }
+
+    pub(crate) fn of(kind: OriginKind, name: Option<String>) -> Self {
+        Self {
+            kind,
+            conversation_key: None,
+            name,
+        }
+    }
+}
+
+/// This worker's prompts, for the in-process controls that send them (the
+/// relay, briefs, schedules run from the worker) as its connections do.
+static INSTALLED: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Prompts>>> =
+    std::sync::OnceLock::new();
+
+/// Makes `prompts` the worker's own; once per process.
+pub(crate) fn install(prompts: std::sync::Arc<std::sync::Mutex<Prompts>>) {
+    let _ = INSTALLED.set(prompts);
+}
+
+/// The worker's prompts, in the worker's process.
+pub(crate) fn installed() -> Option<std::sync::Arc<std::sync::Mutex<Prompts>>> {
+    INSTALLED.get().cloned()
+}
+
+/// Tells the worker who sent a prompt this process submitted outside it
+/// (the scheduler's runs), by its text's hash. Shown only: never retried.
+pub(crate) fn record_elsewhere(conversation_key: &str, text: &str, origin: &Origin) {
+    let result = (|| -> Result<()> {
+        let client = muxscope_protocol::Client::connect(
+            &muxscope_protocol::socket_path()?,
+            "muxscope-prompts",
+        )?;
+        client.call_timeout(
+            "record_prompt",
+            json!({"conversation_key": conversation_key,
+                "text_hash": muxscope_protocol::reference::prompt_hash(text), "origin": origin}),
+            std::time::Duration::from_secs(5),
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        eprintln!("Prompt origin not recorded: {error:#}");
+    }
 }
 
 /// The agent process a prompt went to.
@@ -97,10 +176,21 @@ fn digest(text: &str) -> u64 {
 
 struct Prompt {
     id: String,
-    target: Target,
-    delivery: Delivery,
+    conversation_key: String,
+    /// The process it went to, for a prompt whose delivery is followed.
+    target: Option<Target>,
+    /// None when its delivery is not followed.
+    delivery: Option<Delivery>,
     changed_ms: i64,
     watch: Option<Watch>,
+    origin: Origin,
+    text_hash: String,
+}
+
+impl Prompt {
+    fn waiting(&self) -> bool {
+        self.delivery == Some(Delivery::Waiting)
+    }
 }
 
 #[derive(Default)]
@@ -112,69 +202,108 @@ pub(crate) struct Prompts {
 }
 
 impl Prompts {
-    /// Starts tracking an accepted prompt; its id.
+    /// Records an accepted prompt, who sent it, and the hash of its text,
+    /// following its delivery when there is one; its id.
     pub(crate) fn track(
         &mut self,
         target: Target,
-        delivery: Delivery,
+        delivery: Option<Delivery>,
         watch: Option<Watch>,
+        origin: Origin,
+        text: &str,
         now: i64,
     ) -> String {
-        if self.epoch == 0 {
-            self.epoch = now;
-        }
-        self.next += 1;
-        let id = format!("{:x}-{}", self.epoch, self.next);
-        self.prompts.push_back(Prompt {
-            id: id.clone(),
-            target,
+        let id = self.add(Prompt {
+            id: String::new(),
+            conversation_key: target.conversation_key.clone(),
+            target: Some(target),
             delivery,
             changed_ms: now,
-            watch: (delivery == Delivery::Waiting).then_some(watch).flatten(),
+            watch: (delivery == Some(Delivery::Waiting))
+                .then_some(watch)
+                .flatten(),
+            origin,
+            text_hash: muxscope_protocol::reference::prompt_hash(text),
         });
         self.trim();
         id
     }
 
-    fn trim(&mut self) {
-        let waiting = |prompts: &VecDeque<Prompt>| {
-            prompts
-                .iter()
-                .filter(|p| p.delivery == Delivery::Waiting)
-                .count()
-        };
-        while waiting(&self.prompts) > MAX_WAITING {
-            let index = self
-                .prompts
-                .iter()
-                .position(|p| p.delivery == Delivery::Waiting)
-                .unwrap();
-            self.prompts.remove(index);
+    /// Records who sent a prompt another process submitted, by its text's
+    /// hash; its delivery is not followed. Its id.
+    pub(crate) fn record(
+        &mut self,
+        conversation_key: String,
+        text_hash: String,
+        origin: Origin,
+        now: i64,
+    ) -> String {
+        let id = self.add(Prompt {
+            id: String::new(),
+            conversation_key,
+            target: None,
+            delivery: None,
+            changed_ms: now,
+            watch: None,
+            origin,
+            text_hash,
+        });
+        self.trim();
+        id
+    }
+
+    fn add(&mut self, mut prompt: Prompt) -> String {
+        if self.epoch == 0 {
+            self.epoch = prompt.changed_ms;
         }
-        let mut settled = self.prompts.len() - waiting(&self.prompts);
-        while settled > MAX_SETTLED {
+        self.next += 1;
+        prompt.id = format!("{:x}-{}", self.epoch, self.next);
+        let id = prompt.id.clone();
+        self.prompts.push_back(prompt);
+        id
+    }
+
+    fn trim(&mut self) {
+        self.trim_where(Prompt::waiting, MAX_WAITING);
+        self.trim_where(
+            |p| matches!(p.delivery, Some(Delivery::Read | Delivery::Dropped)),
+            MAX_SETTLED,
+        );
+        self.trim_where(|p| p.delivery.is_none(), MAX_UNTRACKED);
+    }
+
+    /// Forgets the least recently changed of those `matches` past `limit`.
+    fn trim_where(&mut self, matches: impl Fn(&Prompt) -> bool, limit: usize) {
+        let mut count = self.prompts.iter().filter(|p| matches(p)).count();
+        while count > limit {
             let index = self
                 .prompts
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.delivery != Delivery::Waiting)
+                .filter(|(_, p)| matches(p))
                 .min_by_key(|(_, p)| p.changed_ms)
                 .map(|(index, _)| index)
                 .unwrap();
             self.prompts.remove(index);
-            settled -= 1;
+            count -= 1;
         }
     }
 
-    /// Every waiting prompt and the newest settled, the most recently changed first.
+    /// Every waiting prompt and the newest settled and untracked, the most
+    /// recently changed first.
     pub(crate) fn list(&self) -> Vec<Value> {
         let mut prompts: Vec<&Prompt> = self.prompts.iter().collect();
         prompts.sort_by_key(|p| std::cmp::Reverse(p.changed_ms));
         prompts
             .into_iter()
             .map(|p| {
-                json!({"prompt": p.id, "conversation_key": p.target.conversation_key,
-                    "delivery": p.delivery, "changed_ms": p.changed_ms})
+                let mut listed = json!({"prompt": p.id,
+                    "conversation_key": p.conversation_key,
+                    "changed_ms": p.changed_ms, "origin": p.origin, "text_hash": p.text_hash});
+                if let Some(delivery) = p.delivery {
+                    listed["delivery"] = json!(delivery);
+                }
+                listed
             })
             .collect()
     }
@@ -182,8 +311,8 @@ impl Prompts {
     fn waiting(&self) -> Vec<(String, Target, Option<Watch>)> {
         self.prompts
             .iter()
-            .filter(|p| p.delivery == Delivery::Waiting)
-            .map(|p| (p.id.clone(), p.target.clone(), p.watch.clone()))
+            .filter(|p| p.waiting())
+            .filter_map(|p| Some((p.id.clone(), p.target.clone()?, p.watch.clone())))
             .collect()
     }
 
@@ -194,7 +323,7 @@ impl Prompts {
             let Some(prompt) = self
                 .prompts
                 .iter_mut()
-                .find(|p| p.id == learned.id && p.delivery == Delivery::Waiting)
+                .find(|p| p.id == learned.id && p.waiting())
             else {
                 continue;
             };
@@ -211,7 +340,7 @@ impl Prompts {
                 *at = offset;
             }
             if let Some(delivery) = learned.delivery {
-                prompt.delivery = delivery;
+                prompt.delivery = Some(delivery);
                 prompt.changed_ms = now;
                 prompt.watch = None;
                 changed = true;
@@ -415,10 +544,14 @@ mod tests {
             offset,
             digest: digest("look again"),
         };
-        let id = prompts
-            .lock()
-            .unwrap()
-            .track(target, Delivery::Waiting, Some(watch), 1);
+        let id = prompts.lock().unwrap().track(
+            target,
+            Some(Delivery::Waiting),
+            Some(watch),
+            Origin::owner(),
+            "look again",
+            1,
+        );
         // The same words before the prompt was sent are not it.
         assert!(!refresh(&prompts));
         let mut file = std::fs::OpenOptions::new()
@@ -458,16 +591,20 @@ mod tests {
         let prompts = std::sync::Mutex::new(Prompts::default());
         let id = prompts.lock().unwrap().track(
             target(u32::MAX - 1, "1", Provider::Claude),
-            Delivery::Waiting,
+            Some(Delivery::Waiting),
             Some(Watch::Claude {
                 command: "a".repeat(32),
             }),
+            Origin::owner(),
+            "text",
             1,
         );
         let read = prompts.lock().unwrap().track(
             target(u32::MAX - 1, "1", Provider::Claude),
-            Delivery::Read,
+            Some(Delivery::Read),
             None,
+            Origin::owner(),
+            "text",
             2,
         );
         assert!(refresh(&prompts));
@@ -485,16 +622,20 @@ mod tests {
         for n in 0..300 {
             prompts.track(
                 target(pid, &start, Provider::Gemini),
-                Delivery::Waiting,
+                Some(Delivery::Waiting),
                 None,
+                Origin::owner(),
+                "text",
                 n,
             );
         }
         for n in 0..100 {
             prompts.track(
                 target(pid, &start, Provider::Gemini),
-                Delivery::Read,
+                Some(Delivery::Read),
                 None,
+                Origin::owner(),
+                "text",
                 1000 + n,
             );
         }
@@ -510,5 +651,74 @@ mod tests {
         assert_eq!(list[0]["changed_ms"], 1099);
         let ids: std::collections::HashSet<_> = list.iter().map(|p| p["prompt"].clone()).collect();
         assert_eq!(ids.len(), list.len());
+    }
+
+    #[test]
+    fn the_listing_says_who_sent_each_prompt_and_hashes_its_text() {
+        let mut prompts = Prompts::default();
+        let (pid, start) = own();
+        let followed = prompts.track(
+            target(pid, &start, Provider::Claude),
+            Some(Delivery::Waiting),
+            Some(Watch::Claude {
+                command: "a".repeat(32),
+            }),
+            Origin::of(OriginKind::Worker, Some("Team update".into())),
+            "  Muxscope team update\n",
+            1,
+        );
+        let untracked = prompts.track(
+            target(pid, &start, Provider::Gemini),
+            None,
+            None,
+            Origin {
+                kind: OriginKind::Agent,
+                conversation_key: Some("lead".into()),
+                name: Some("Lead".into()),
+            },
+            "Look at this",
+            2,
+        );
+        let recorded = prompts.record(
+            "conversation".into(),
+            muxscope_protocol::reference::prompt_hash("Daily run"),
+            Origin::of(OriginKind::Schedule, Some("daily-seo".into())),
+            3,
+        );
+        let list = prompts.list();
+        let listed = |id: &str| list.iter().find(|p| p["prompt"] == id).unwrap().clone();
+        assert_eq!(
+            listed(&followed)["origin"],
+            json!({"kind":"worker","name":"Team update"})
+        );
+        assert_eq!(listed(&followed)["delivery"], "waiting");
+        assert_eq!(
+            listed(&followed)["text_hash"],
+            muxscope_protocol::reference::prompt_hash("Muxscope team update")
+        );
+        assert_eq!(
+            listed(&untracked)["origin"],
+            json!({"kind":"agent","conversation_key":"lead","name":"Lead"})
+        );
+        assert!(listed(&untracked).get("delivery").is_none());
+        assert_eq!(listed(&recorded)["origin"]["kind"], "schedule");
+        assert_eq!(listed(&recorded)["conversation_key"], "conversation");
+        // No text is kept, only its hash.
+        assert!(
+            !serde_json::to_string(&list)
+                .unwrap()
+                .contains("Look at this")
+        );
+        // Untracked prompts never wait, and are bounded on their own.
+        for n in 0..100 {
+            prompts.record("c".into(), "0".repeat(64), Origin::owner(), 10 + n);
+        }
+        assert!(prompts.waiting().iter().all(|(id, _, _)| *id == followed));
+        let list = prompts.list();
+        assert_eq!(
+            list.iter().filter(|p| p.get("delivery").is_none()).count(),
+            MAX_UNTRACKED
+        );
+        assert!(list.iter().any(|p| p["prompt"] == followed.as_str()));
     }
 }

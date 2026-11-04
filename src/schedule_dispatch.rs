@@ -235,6 +235,7 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
             "send_message",
             json!({
                 "id": id, "text": schedule.prompt, "require_idle": false,
+                "origin": {"kind": "schedule", "name": schedule.id},
             }),
         )
         .map_err(|error| uncertain(error, result.clone()))?;
