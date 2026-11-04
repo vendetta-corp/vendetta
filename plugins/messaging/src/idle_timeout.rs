@@ -315,7 +315,14 @@ impl Router {
             .retain(|key, _| agents.iter().any(|agent| &agent.conversation_key == key));
         let timeout_ms = self.idle_timeout.timeout_secs as i64 * 1000;
         for agent in &agents {
-            if !unique(&agents, agent) || self.idle_exclusion(agent).is_some() {
+            // The worker refuses these too; asking would only rescan for each
+            // of them on every change while any agent runs.
+            if !unique(&agents, agent)
+                || self.idle_exclusion(agent).is_some()
+                || !matches!(agent.state, AgentState::Idle | AgentState::Input)
+                || agent.question_pending
+                || !agent.managed
+            {
                 self.state.idle_observations.remove(&agent.conversation_key);
                 continue;
             }
