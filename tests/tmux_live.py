@@ -249,6 +249,25 @@ for count in range(900):
         key("Tab")
         key("Right")
         key("End")
+        projects_view = "Projects  " in screen()
+        if projects_view:
+            # The projects view previews only agents, and the fixture is a plain
+            # terminal: history keeps the column. The tree previews any pane.
+            wait_for(lambda: re.search(r"tabs / panes\s+(\d+)/\1 ", screen()), "End did not reach the fixture")
+            assert "Preview" not in screen() and "ANSI COLOR FIXTURE" not in screen(), screen()
+            key("q")
+            preview_config = Path(temp) / "preview-config.toml"
+            preview_config.write_text('view = "all"\n' + owned_worker.TREE_LAYOUT)
+            chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "preview-chooser",
+                           str(BINARY), "--socket", SOCKET, "--client", client_name, "--config", str(preview_config))
+            tmux("switch-client", "-c", client_name, "-t", chooser)
+            wait_for(lambda: "MUXSCOPE" in screen(), "tree chooser did not render")
+            key("/")
+            tmux("send-keys", "-t", chooser, "-l", "--", f"{SESSION} {fixture}")
+            key("Enter")
+            key("Tab")
+            key("Right")
+            key("End")
         wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "terminal mirror missing live alternate-screen content")
         ansi = screen(True)
         assert "38;2;10;200;30" in ansi and "48;2;17;34;51" in ansi, "preview lost terminal colors"
@@ -396,11 +415,13 @@ for count in range(900):
         raw(b"/" + f"{SESSION} {fixture}".encode())
         raw(b"\r")
         # Tab to the only project, Right into its agents in the projects view, End
-        # to its last row: the fixture's pane, in either view.
+        # to its last row: the fixture's pane, in either view. Only the tree
+        # previews it; Enter, read after End, opens it in either.
         raw(b"\t")
         raw(b"\x1b[C")
         raw(b"\x1b[F")
-        wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
+        if not projects_view:
+            wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "popup fixture preview missing")
         raw(b"\r")
         try:
             wait_for(lambda: current() == fixture, "Alt+s popup did not navigate its originating client")
@@ -428,7 +449,8 @@ for count in range(900):
         raw(b"\t")
         raw(b"\x1b[C")
         raw(b"\x1b[F")
-        wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not return to the list from history focus")
+        if not projects_view:
+            wait_for(lambda: b"ANSI COLOR FIXTURE" in wire, "Alt+d did not return to the list from history focus")
         raw(b"\r")
         wait_for(lambda: current() == fixture, "Alt+d popup did not navigate its originating client")
         print("PASS installed Alt+d binding, initial history focus, and return to tree navigation")
