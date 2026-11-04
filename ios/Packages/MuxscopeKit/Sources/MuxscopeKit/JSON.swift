@@ -83,8 +83,13 @@ public enum JSON: Equatable, Sendable, Codable {
         }
     }
 
+    /// Parses JSON text as JSONDecoder does, in one pass over its bytes.
     public static func parse(_ text: String) throws -> JSON {
-        try JSONDecoder().decode(JSON.self, from: Data(text.utf8))
+        var text = text
+        return try text.withUTF8 { bytes in
+            var parser = JSONParser(bytes)
+            return try parser.document()
+        }
     }
 
     /// This value as one of the generated wire types, read from the value
@@ -316,5 +321,258 @@ struct JSONValueDecoder: Decoder {
         func decode(_ type: UInt32.Type) throws -> UInt32 { try JSONValueDecoder.scalar(value, type) }
         func decode(_ type: UInt64.Type) throws -> UInt64 { try JSONValueDecoder.scalar(value, type) }
         func decode<T: Decodable>(_ type: T.Type) throws -> T { try JSONValueDecoder(value).decode(type) }
+    }
+}
+
+/// RFC 8259 JSON text to `JSON`, byte by byte: what JSONDecoder accepts, a
+/// trailing comma included, and the same values, without its error per
+/// guess at each value's kind.
+struct JSONParser {
+    let bytes: UnsafeBufferPointer<UInt8>
+    var index = 0
+    var depth = 0
+    static let maxDepth = 512
+
+    init(_ bytes: UnsafeBufferPointer<UInt8>) { self.bytes = bytes }
+
+    struct Failure: Error, CustomStringConvertible {
+        var description: String
+    }
+
+    func fail(_ reason: String) -> Failure { Failure(description: "\(reason) at byte \(index)") }
+
+    mutating func document() throws -> JSON {
+        let value = try self.value()
+        skipSpace()
+        guard index == bytes.count else { throw fail("Unexpected text after the value") }
+        return value
+    }
+
+    mutating func skipSpace() {
+        while index < bytes.count {
+            switch bytes[index] {
+            case 0x20, 0x09, 0x0A, 0x0D: index += 1
+            default: return
+            }
+        }
+    }
+
+    mutating func value() throws -> JSON {
+        skipSpace()
+        guard index < bytes.count else { throw fail("Unexpected end") }
+        switch bytes[index] {
+        case UInt8(ascii: "{"): return try object()
+        case UInt8(ascii: "["): return try array()
+        case UInt8(ascii: "\""): return .string(try string())
+        case UInt8(ascii: "t"): return try literal("true", .bool(true))
+        case UInt8(ascii: "f"): return try literal("false", .bool(false))
+        case UInt8(ascii: "n"): return try literal("null", .null)
+        case UInt8(ascii: "-"), UInt8(ascii: "0")...UInt8(ascii: "9"): return .number(try number())
+        default: throw fail("Unexpected character")
+        }
+    }
+
+    mutating func literal(_ word: StaticString, _ value: JSON) throws -> JSON {
+        let count = word.utf8CodeUnitCount
+        guard index + count <= bytes.count else { throw fail("Unexpected end") }
+        for offset in 0..<count where bytes[index + offset] != word.utf8Start[offset] {
+            throw fail("Unexpected character")
+        }
+        index += count
+        return value
+    }
+
+    mutating func nest() throws {
+        depth += 1
+        if depth > Self.maxDepth { throw fail("Too deeply nested") }
+    }
+
+    mutating func object() throws -> JSON {
+        try nest()
+        index += 1
+        var object: [String: JSON] = [:]
+        skipSpace()
+        if index < bytes.count, bytes[index] == UInt8(ascii: "}") {
+            index += 1
+            depth -= 1
+            return .object(object)
+        }
+        while true {
+            skipSpace()
+            if !object.isEmpty, index < bytes.count, bytes[index] == UInt8(ascii: "}") {
+                index += 1
+                depth -= 1
+                return .object(object)
+            }
+            guard index < bytes.count, bytes[index] == UInt8(ascii: "\"") else { throw fail("Expected a key") }
+            let key = try string()
+            skipSpace()
+            guard index < bytes.count, bytes[index] == UInt8(ascii: ":") else { throw fail("Expected ':'") }
+            index += 1
+            object[key] = try value()
+            skipSpace()
+            guard index < bytes.count else { throw fail("Unexpected end") }
+            switch bytes[index] {
+            case UInt8(ascii: ","): index += 1
+            case UInt8(ascii: "}"):
+                index += 1
+                depth -= 1
+                return .object(object)
+            default: throw fail("Expected ',' or '}'")
+            }
+        }
+    }
+
+    mutating func array() throws -> JSON {
+        try nest()
+        index += 1
+        var array: [JSON] = []
+        skipSpace()
+        if index < bytes.count, bytes[index] == UInt8(ascii: "]") {
+            index += 1
+            depth -= 1
+            return .array(array)
+        }
+        while true {
+            skipSpace()
+            if !array.isEmpty, index < bytes.count, bytes[index] == UInt8(ascii: "]") {
+                index += 1
+                depth -= 1
+                return .array(array)
+            }
+            array.append(try value())
+            skipSpace()
+            guard index < bytes.count else { throw fail("Unexpected end") }
+            switch bytes[index] {
+            case UInt8(ascii: ","): index += 1
+            case UInt8(ascii: "]"):
+                index += 1
+                depth -= 1
+                return .array(array)
+            default: throw fail("Expected ',' or ']'")
+            }
+        }
+    }
+
+    /// A string from its opening quote; text without escapes is taken as it is.
+    mutating func string() throws -> String {
+        index += 1
+        let start = index
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte == UInt8(ascii: "\"") {
+                let text = String(decoding: UnsafeBufferPointer(rebasing: bytes[start..<index]), as: UTF8.self)
+                index += 1
+                return text
+            }
+            if byte == UInt8(ascii: "\\") { return try escaped(from: start) }
+            if byte < 0x20 { throw fail("Unescaped control character in a string") }
+            index += 1
+        }
+        throw fail("Unterminated string")
+    }
+
+    mutating func escaped(from start: Int) throws -> String {
+        var utf8 = Array(UnsafeBufferPointer(rebasing: bytes[start..<index]))
+        while index < bytes.count {
+            let byte = bytes[index]
+            switch byte {
+            case UInt8(ascii: "\""):
+                index += 1
+                return String(decoding: utf8, as: UTF8.self)
+            case UInt8(ascii: "\\"):
+                index += 1
+                guard index < bytes.count else { throw fail("Unterminated string") }
+                let code = bytes[index]
+                index += 1
+                switch code {
+                case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): utf8.append(code)
+                case UInt8(ascii: "b"): utf8.append(0x08)
+                case UInt8(ascii: "f"): utf8.append(0x0C)
+                case UInt8(ascii: "n"): utf8.append(0x0A)
+                case UInt8(ascii: "r"): utf8.append(0x0D)
+                case UInt8(ascii: "t"): utf8.append(0x09)
+                case UInt8(ascii: "u"):
+                    var scalar = try hex4()
+                    if 0xD800...0xDBFF ~= scalar {
+                        // A high surrogate needs its low one next.
+                        guard index + 1 < bytes.count, bytes[index] == UInt8(ascii: "\\"), bytes[index + 1] == UInt8(ascii: "u")
+                        else { throw fail("Unpaired surrogate") }
+                        index += 2
+                        let low = try hex4()
+                        guard 0xDC00...0xDFFF ~= low else { throw fail("Unpaired surrogate") }
+                        scalar = 0x10000 + ((scalar - 0xD800) << 10) + (low - 0xDC00)
+                    } else if 0xDC00...0xDFFF ~= scalar {
+                        throw fail("Unpaired surrogate")
+                    }
+                    guard let unicode = Unicode.Scalar(scalar) else { throw fail("Invalid escape") }
+                    utf8.append(contentsOf: UTF8.encode(unicode)!)
+                default: throw fail("Invalid escape")
+                }
+            default:
+                if byte < 0x20 { throw fail("Unescaped control character in a string") }
+                utf8.append(byte)
+                index += 1
+            }
+        }
+        throw fail("Unterminated string")
+    }
+
+    mutating func hex4() throws -> UInt32 {
+        guard index + 4 <= bytes.count else { throw fail("Unterminated escape") }
+        var value: UInt32 = 0
+        for _ in 0..<4 {
+            let byte = bytes[index]
+            let digit: UInt8
+            switch byte {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"): digit = byte - UInt8(ascii: "0")
+            case UInt8(ascii: "a")...UInt8(ascii: "f"): digit = byte - UInt8(ascii: "a") + 10
+            case UInt8(ascii: "A")...UInt8(ascii: "F"): digit = byte - UInt8(ascii: "A") + 10
+            default: throw fail("Invalid escape")
+            }
+            value = value << 4 | UInt32(digit)
+            index += 1
+        }
+        return value
+    }
+
+    /// A number as JSON writes it; whole numbers of up to 15 digits are read
+    /// exactly, others as Double reads their text.
+    mutating func number() throws -> Double {
+        let start = index
+        var negative = false
+        if bytes[index] == UInt8(ascii: "-") {
+            negative = true
+            index += 1
+        }
+        func digits() -> Int {
+            let from = index
+            while index < bytes.count, bytes[index] &- UInt8(ascii: "0") < 10 { index += 1 }
+            return index - from
+        }
+        let integerStart = index
+        let integer = digits()
+        guard integer > 0 else { throw fail("Expected a digit") }
+        if integer > 1, bytes[integerStart] == UInt8(ascii: "0") { throw fail("Leading zero") }
+        var whole = true
+        if index < bytes.count, bytes[index] == UInt8(ascii: ".") {
+            index += 1
+            guard digits() > 0 else { throw fail("Expected a digit") }
+            whole = false
+        }
+        if index < bytes.count, bytes[index] | 0x20 == UInt8(ascii: "e") {
+            index += 1
+            if index < bytes.count, bytes[index] == UInt8(ascii: "+") || bytes[index] == UInt8(ascii: "-") { index += 1 }
+            guard digits() > 0 else { throw fail("Expected a digit") }
+            whole = false
+        }
+        if whole && integer <= 15 {
+            var value: Int64 = 0
+            for offset in integerStart..<index { value = value * 10 + Int64(bytes[offset] - UInt8(ascii: "0")) }
+            return negative ? -Double(value) : Double(value)
+        }
+        let text = String(decoding: UnsafeBufferPointer(rebasing: bytes[start..<index]), as: UTF8.self)
+        guard let value = Double(text), value.isFinite else { throw fail("Number out of range") }
+        return value
     }
 }

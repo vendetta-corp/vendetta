@@ -104,6 +104,81 @@ final class DecodingTests: XCTestCase {
         for scalar in scalars { check(scalar) }
     }
 
+    /// JSONDecoder's reading of text as `JSON`, as `parse` once was.
+    func referenceParse(_ text: String) -> JSON? {
+        try? JSONDecoder().decode(JSON.self, from: Data(text.utf8))
+    }
+
+    func testParsingReadsWhatJSONDecoderReads() throws {
+        var texts = [
+            "{}", "[]", " { } ", "[ ]", "0", "-0", "12", "-12", "1.5", "-1.25e-3", "1e5", "1E+5", "2.5E-5",
+            "123456789012345", "1234567890123456", "12345678901234567890", "0.1", "3.14159e10", "1.7976931348623157e308",
+            "5e-324", "true", "false", "null", "\"\"", "\"a\"", "\"café \\u00e9 \\n\\t\\r\\b\\f\\/\\\\ \\\"q\\\"\"",
+            "\"\\ud83d\\ude80 🚀 日本 \\u0000 \\u001f\"", "[1,[2,[3,[4]]],{\"a\":{\"b\":[null,true,false]}}]", "[1,]", "[1 , ]", "{\"a\":1,}", "[[],{},]",
+            " \n\t\r[ 1 ,\n 2 ]\r\n", "{\"a\":1,\"b\":\"x\",\"c\":[],\"d\":{}}",
+        ]
+        for file in try FileManager.default.contentsOfDirectory(at: FixtureTests.directory, includingPropertiesForKeys: nil)
+        where file.pathExtension == "json" {
+            texts.append(try String(contentsOf: file, encoding: .utf8))
+        }
+        texts.append(Bench.snapshot(chats: 6, messages: 12))
+        texts.append(Bench.progressEdit(id: 3, topic: "t", responses: 6, seq: 4))
+        // Generated values with every kind of string and number, written with spacing.
+        var seed: UInt64 = 11
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33) % bound
+        }
+        let pieces = ["a", "é", "🚀", "日本", "\\n", "\\\"", "\\\\", "\\u00e9", "\\ud83d\\ude00", "\\/", " ", "\\t", "x y"]
+        let numbers = ["0", "-1", "42", "3.5", "-0.25", "1e3", "6.02E23", "1e-9", "9007199254740993", "100000000000000000000"]
+        func generate(_ depth: Int) -> String {
+            let space = [" ", "", "\n  ", "\t"][next(4)]
+            switch depth > 3 ? next(4) : next(6) {
+            case 0: return numbers[next(numbers.count)]
+            case 1: return "\"" + (0..<next(5)).map { _ in pieces[next(pieces.count)] }.joined() + "\""
+            case 2: return ["true", "false", "null"][next(3)]
+            case 3: return "\"plain\""
+            case 4: return "[" + space + (0..<next(4)).map { _ in generate(depth + 1) }.joined(separator: "," + space) + space + "]"
+            default:
+                return "{" + space + (0..<next(4)).map { index in "\"k\(index)\"" + space + ":" + space + generate(depth + 1) }
+                    .joined(separator: "," + space) + "}"
+            }
+        }
+        for _ in 0..<400 { texts.append(generate(0)) }
+        for text in texts {
+            let expected = referenceParse(text)
+            XCTAssertNotNil(expected, text)
+            XCTAssertEqual(try? JSON.parse(text), expected, String(text.prefix(300)))
+        }
+    }
+
+    func testParsingRefusesWhatJSONDecoderRefuses() {
+        let invalid = [
+            "", " ", "{", "}", "[", "[,]", "[1,,]", "{,}", "{\"a\":1,,}", "01", "-01", "1.", ".5", "+1", "--1", "1e", "1e+", "-",
+            "\"abc", "\"a\u{01}b\"", "\"a\nb\"", "\"\\x\"", "\"\\u12\"", "\"\\u12g4\"", "[1 2]", "{\"a\" 1}", "{a:1}",
+            "{\"a\":}", "tru", "nulll", "1 2", "[]]", "NaN", "Infinity", "[1,,2]", "{,}", "'a'", "\"\\ud800\"", "\"\\udc00\"",
+            "\"\\ud800\\u0041\"", String(repeating: "[", count: 600) + String(repeating: "]", count: 600),
+        ]
+        for text in invalid {
+            XCTAssertNil(referenceParse(text), "JSONDecoder read \(text.prefix(40))")
+            XCTAssertThrowsError(try JSON.parse(text), String(text.prefix(40)))
+        }
+    }
+
+    /// Times parsing a snapshot both ways. Set MUXSCOPE_BENCHMARK=1.
+    func testBenchmarkParsing() throws {
+        guard ProcessInfo.processInfo.environment["MUXSCOPE_BENCHMARK"] != nil else {
+            throw XCTSkip("set MUXSCOPE_BENCHMARK=1 to time parsing")
+        }
+        let text = Bench.snapshot()
+        print("benchmark snapshot: \(text.utf8.count / 1024) KiB")
+        Bench.time("snapshot, JSONDecoder", runs: 3) { _ = referenceParse(text) }
+        Bench.time("snapshot, JSON.parse", runs: 3) { _ = try? JSON.parse(text) }
+        let edit = Bench.progressEdit(id: 3, topic: "t", responses: 30, seq: 4)
+        Bench.time("100 edits of 11 KB, JSONDecoder") { for _ in 0..<100 { _ = referenceParse(edit) } }
+        Bench.time("100 edits of 11 KB, JSON.parse") { for _ in 0..<100 { _ = try? JSON.parse(edit) } }
+    }
+
     /// Times the two ways over a snapshot's messages. Set MUXSCOPE_BENCHMARK=1.
     func testBenchmarkDecoding() throws {
         guard ProcessInfo.processInfo.environment["MUXSCOPE_BENCHMARK"] != nil else {
