@@ -89,6 +89,16 @@ const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// The Master's name wherever Muxscope shows it, whatever its conversation's.
 const MASTER: &str = "Master";
 
+/// A snapshot as it was taken.
+struct Scan {
+    at: std::time::Instant,
+    panes: Vec<Pane>,
+    /// The agents no pane holds.
+    unplaced: Vec<Discovered>,
+    /// The process table it read.
+    processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
+}
+
 /// How old a scan [`Control::resolve_recent`] reuses may be.
 const RECENT_SCAN: std::time::Duration = std::time::Duration::from_millis(250);
 /// How much history the canvas looks through for ended agents, how many
@@ -111,7 +121,7 @@ pub struct Control {
     /// Agents of the last snapshot that no pane holds.
     unplaced: Vec<Discovered>,
     /// The last snapshot, for [`Self::resolve_recent`].
-    recent: Option<(std::time::Instant, Vec<Pane>, Vec<Discovered>)>,
+    recent: Option<Scan>,
     agents: HashMap<String, Identity>,
     tmux_sessions: HashMap<String, SessionIdentity>,
     archives: HashMap<String, history::Entry>,
@@ -880,11 +890,12 @@ impl Control {
                 }
             }
         }
-        self.recent = Some((
-            std::time::Instant::now(),
-            panes.clone(),
-            self.unplaced.clone(),
-        ));
+        self.recent = Some(Scan {
+            at: std::time::Instant::now(),
+            panes: panes.clone(),
+            unplaced: self.unplaced.clone(),
+            processes: self.monitor.processes(),
+        });
         Ok((server, panes))
     }
 
@@ -1685,9 +1696,9 @@ impl Control {
             .get(id)
             .context("Unknown agent handle; call list_agents first")?
             .clone();
-        if let Some((at, panes, unplaced)) = &self.recent
-            && at.elapsed() < RECENT_SCAN
-            && let Some((pane, agent)) = Self::find(&expected, panes, unplaced)?
+        if let Some(scan) = &self.recent
+            && scan.at.elapsed() < RECENT_SCAN
+            && let Some((pane, agent)) = Self::find(&expected, &scan.panes, &scan.unplaced)?
         {
             return Ok((pane, agent));
         }
@@ -1769,12 +1780,39 @@ impl Control {
 
     /// [`Self::controllable`], with the panes of the scan that found the agent.
     fn controllable_scan(&mut self, id: &str) -> Result<(Option<Pane>, Agent, Vec<Pane>)> {
-        let (pane, agent, panes) = self.resolve_scan(id)?;
+        self.controllable_from(id, false)
+    }
+
+    /// [`Self::controllable_scan`], from this connection's scan of the last
+    /// [`RECENT_SCAN`] and the process table it read when `recent`: only for
+    /// a status that every action then checks again freshly.
+    fn controllable_from(
+        &mut self,
+        id: &str,
+        recent: bool,
+    ) -> Result<(Option<Pane>, Agent, Vec<Pane>)> {
+        let reused = match &self.recent {
+            Some(scan) if recent && scan.at.elapsed() < RECENT_SCAN => {
+                let expected = self
+                    .agents
+                    .get(id)
+                    .context("Unknown agent handle; call list_agents first")?;
+                Self::find(expected, &scan.panes, &scan.unplaced)?
+                    .map(|(pane, agent)| (pane, agent, scan.panes.clone(), scan.processes.clone()))
+            }
+            _ => None,
+        };
+        let (pane, agent, panes, processes) = match reused {
+            Some(found) => found,
+            None => {
+                let (pane, agent, panes) = self.resolve_scan(id)?;
+                (pane, agent, panes, std::sync::Arc::new(codex::processes()))
+            }
+        };
         ensure!(
             pane.as_ref().is_none_or(|pane| pane.agents.len() == 1),
             InputBlockReason::AmbiguousPane
         );
-        let processes = codex::processes();
         ensure!(
             processes
                 .get(&agent.pid)
@@ -1929,8 +1967,11 @@ impl Control {
         Ok(json!({"id":id,"terminated":true}))
     }
 
-    fn idle_target(&mut self, id: &str) -> Result<(history::Entry, String)> {
-        let (pane, agent, panes) = self.controllable_scan(id)?;
+    /// Whether the agent may be stopped for inactivity, and its activity key.
+    /// `recent` reuses this connection's latest scan, for the status only:
+    /// a stop checks again freshly, twice.
+    fn idle_target(&mut self, id: &str, recent: bool) -> Result<(history::Entry, String)> {
+        let (pane, agent, panes) = self.controllable_from(id, recent)?;
         let pane = pane.context(InputBlockReason::NoTerminal)?;
         ensure!(pane.managed_project.is_some(), "unmanaged agent");
         ensure!(
@@ -2021,7 +2062,7 @@ impl Control {
     }
 
     fn idle_agent_status(&mut self, id: &str) -> Value {
-        match self.idle_target(id) {
+        match self.idle_target(id, true) {
             Ok((_, key)) => {
                 json!({"id":id,"eligible":true,"reason":"safely idle","activity_key":key})
             }
@@ -2034,7 +2075,7 @@ impl Control {
     fn close_idle_agent(&mut self, args: CloseIdle) -> Result<Value> {
         let id = &args.id;
         let rejected = || json!({"id":id,"terminated":false,"rejected":true});
-        let Ok((entry, key)) = self.idle_target(id) else {
+        let Ok((entry, key)) = self.idle_target(id, false) else {
             return Ok(rejected());
         };
         if key != args.activity_key {
@@ -2055,7 +2096,7 @@ impl Control {
         if history::save_before_idle_stop(&entry).is_err() {
             return Ok(rejected());
         }
-        let Ok((current, key)) = self.idle_target(id) else {
+        let Ok((current, key)) = self.idle_target(id, false) else {
             return Ok(rejected());
         };
         if key != args.activity_key || current.agent_key() != entry.agent_key() {
