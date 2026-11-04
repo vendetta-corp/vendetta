@@ -660,10 +660,16 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     public var hasChoices: Bool { !buttons.isEmpty }
 
+    /// Whether text is all whitespace and newlines, as trimming them would
+    /// leave nothing, checked up to its first other character, not copied.
+    static func isSpace(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy(CharacterSet.whitespacesAndNewlines.contains)
+    }
+
     /// A text message without text, media, or buttons; a timer or an alert
     /// shows without text.
     public var isBlank: Bool {
-        kind == .text && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && blobs.isEmpty
+        kind == .text && Self.isSpace(text) && blobs.isEmpty
             && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty && timer == nil
             && alert == nil
     }

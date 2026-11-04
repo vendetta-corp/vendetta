@@ -193,3 +193,17 @@ final class DecodingTests: XCTestCase {
         }
     }
 }
+
+final class BlankTests: XCTestCase {
+    /// Text counts as blank exactly when trimming whitespace and newlines leaves nothing.
+    func testBlankTextIsWhatTrimmingEmpties() {
+        let texts = [
+            "", " ", "\n", "\t \r\n", "\u{00A0}", "\u{2003}", "\u{2028}", "\u{3000}", "\u{200B}", "\u{FEFF}", "\u{85}",
+            "a", " a ", "\n\nx", ".", "\u{0301}", " \u{0301}", "🚀", String(repeating: " ", count: 5000) + "x",
+            String(repeating: "\n", count: 5000),
+        ]
+        for text in texts {
+            XCTAssertEqual(Message.isSpace(text), text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.debugDescription)
+        }
+    }
+}

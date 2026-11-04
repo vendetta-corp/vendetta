@@ -156,6 +156,16 @@ final class BenchmarkTests: XCTestCase {
             _ = state.apply(again)
         }
         Bench.time("knownKeys over held state") { _ = held.knownKeys() }
+        // Where a snapshot's apply goes.
+        var wires: [WireMessage] = []
+        Bench.time("  snapshot apply: decode messages", runs: 3) { wires = ChatState.each(frame["messages"], WireMessage.self) }
+        var models: [Message] = []
+        Bench.time("  snapshot apply: Message(wire:)", runs: 3) { models = wires.map(Message.init(wire:)) }
+        Bench.time("  snapshot apply: upsert into an empty state", runs: 3) {
+            var state = ChatState()
+            state.upsert(contentsOf: models)
+        }
+        Bench.time("  snapshot apply: decode topics", runs: 3) { _ = ChatState.each(frame["topics"], WireTopic.self) }
         let message = frame["messages"][1]
         Bench.time("Message(json:) x1000") {
             for _ in 0..<1000 { _ = Message(json: message) }
