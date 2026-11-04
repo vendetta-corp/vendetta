@@ -1927,12 +1927,17 @@ impl Router {
 
     fn target(&mut self, key: &str, root: bool) -> Result<Agent> {
         let agents = self.discover()?;
+        self.target_in(&agents, key, root)
+    }
+
+    /// [`Self::target`] in a listing already read.
+    fn target_in(&mut self, agents: &[Agent], key: &str, root: bool) -> Result<Agent> {
         let agent = agents
             .iter()
             .find(|agent| agent.conversation_key == key)
             .context("Selected agent is no longer live")?;
         ensure!(
-            unique(&agents, agent),
+            unique(agents, agent),
             "Selected agent identity is ambiguous; nothing was sent"
         );
         ensure!(
@@ -1945,7 +1950,7 @@ impl Router {
         );
         if root {
             ensure!(
-                self.master(&agents)
+                self.master(agents)
                     .is_some_and(|master| master.id == agent.id),
                 "Master is absent or ambiguous; nothing was sent"
             );
@@ -2553,7 +2558,11 @@ impl Router {
         } else {
             None
         };
-        let fresh = self.target(&agent.conversation_key, false)?;
+        // The worker read the exact process the handle names and checked it
+        // again after; the current listing confirms the binding without
+        // another scan.
+        let agents = self.discover_observed()?;
+        let fresh = self.target_in(&agents, &agent.conversation_key, false)?;
         ensure!(
             fresh.id == agent.id
                 && fresh.process_key == agent.process_key
@@ -2639,7 +2648,11 @@ impl Router {
                 "Native todo task limit exceeded"
             );
         }
-        let fresh = self.target(&agent.conversation_key, false)?;
+        // The worker read the exact process the handle names and checked it
+        // again after; the current listing confirms the binding without
+        // another scan.
+        let agents = self.discover_observed()?;
+        let fresh = self.target_in(&agents, &agent.conversation_key, false)?;
         ensure!(
             fresh.id == agent.id
                 && fresh.process_key == agent.process_key
