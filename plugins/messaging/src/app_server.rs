@@ -1174,6 +1174,7 @@ fn schedule_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
 fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
         "projects" => "list_tmux_sessions",
+        "options" => "launch_options",
         "history" => "list_history",
         "create" => "create_agent",
         "resume" => "resume_agent",
@@ -1592,6 +1593,11 @@ fn spawn_call(
             value = json!({"entries": history_entries(&value["entries"])});
         } else if method == "list_tmux_sessions" {
             value = json!({"sessions": projects(&value["sessions"])});
+        } else if method == "launch_options" {
+            value = json!(
+                serde_json::from_value::<wire::LaunchOptions>(value)
+                    .context("Invalid launch options")?
+            );
         } else if method == "plan_history_deletion" {
             value = deletion_plan(&value);
         } else if method == "agent_commands" {
@@ -2314,7 +2320,7 @@ fn projects(sessions: &Value) -> Vec<wire::Project> {
             });
         }
     }
-    projects.sort_by_key(|project| project.name.to_lowercase());
+    // The worker's order: most recently used first, as the chooser ranks them.
     projects
 }
 

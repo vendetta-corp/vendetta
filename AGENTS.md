@@ -139,7 +139,10 @@ messaging is explicitly configured.
   conversations and Telegram topics listed. The owner's enabled `[auto_delete]`
   also authorizes deleting exited conversations' history entries, app chats,
   Telegram topics, and Discord channels, through that same path; it never ends a
-  process or touches a file, and authorizes nothing else. Telegram /delete presents Yes/No
+  process or touches a file, and authorizes nothing else. A manager may delete a member
+  of its own team (`delete_member`), never a kept one or one working, asking, or awaiting
+  approval: one SIGTERM once idle, confirmed exit, then that same path; this authorizes
+  nothing else. Telegram /delete presents Yes/No
   controls bound to the exact owner, destination, conversation, and process.
   Acknowledge the selection and disable resolved controls; stale confirmations
   must never affect a replacement agent. Pin the process with pidfd, revalidate
@@ -272,7 +275,9 @@ messaging is explicitly configured.
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested
   prompts in approval, unsupported versions unknown, and session IDs empty.
 - A manager is an agent with a team; every client shows members beneath it, wherever
-  they run. One level: a manager never joins a team, an agent is in one team at most,
+  they run, and the apps collapse them under it. Its brief tells it to delete members it
+  no longer needs. Agents it creates take `[harnesses.PROVIDER] team`'s model and effort
+  unless it names them; the chooser and apps offer a model and effort at creation. One level: a manager never joins a team, an agent is in one team at most,
   and the Master does neither. Teams are kept by conversation key (process key until
   the provider names one) and follow resumes. A new manager is briefed once, as its
   first prompt, after it takes input; a manager that did not ask is told of team

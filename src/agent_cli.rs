@@ -165,6 +165,14 @@ pub(crate) enum Command {
         /// Claude only: the session's name from the start.
         #[arg(long)]
         name: Option<String>,
+        /// The provider's model, such as opus or gpt-5.5 (default: the
+        /// provider's, or for a manager's agent, [harnesses.PROVIDER] team's).
+        #[arg(long)]
+        model: Option<String>,
+        /// The provider's effort, such as high; `muxscope agent options` lists
+        /// each provider's (default: as --model).
+        #[arg(long)]
+        effort: Option<String>,
         /// An immutable OMP or Claude session profile, as JSON.
         #[arg(long)]
         profile: Option<String>,
@@ -248,8 +256,16 @@ pub(crate) enum Command {
         #[arg(long)]
         guard_state: bool,
     },
+    /// Delete a member of your team you no longer need, its task done: stops
+    /// it if live and idle, then deletes its conversation from Muxscope with
+    /// its chats and topics; its files stay. Refused for any other agent, a
+    /// kept one, or one working, asking, or waiting on an approval.
+    Delete { agent: String },
     /// A live or exited conversation's model, context, cost, and limits.
     Info { agent: String },
+    /// What `create` takes: each provider's suggested models and efforts,
+    /// and what a manager's agents run with by default.
+    Options,
     /// The slash commands `send` can run in a live or exited conversation.
     Commands { agent: String },
     /// Confirm the profile of an OMP or Claude agent `create` launched.
@@ -482,6 +498,8 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             placement,
             host,
             name,
+            model,
+            effort,
             profile,
             manager,
             members,
@@ -512,6 +530,8 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("placement", json!(placement)),
                     ("host", json!(host)),
                     ("name", json!(name)),
+                    ("model", json!(model)),
+                    ("effort", json!(effort)),
                     ("session_profile", json!(profile)),
                     ("manager", json!(manager.then_some(true))),
                     ("members", json!((!members.is_empty()).then_some(members))),
@@ -555,6 +575,11 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Keep { agents } => ("keep_agents", json!({"agents": agents, "kept": true})),
         Command::Unkeep { agents } => ("keep_agents", json!({"agents": agents, "kept": false})),
         Command::AutoDelete { dry_run: _ } => ("auto_delete_plan", json!({})),
+        Command::Delete { agent } => (
+            "delete_member",
+            json!({"agent": conversation(client, &agent)?}),
+        ),
+        Command::Options => ("launch_options", json!({})),
         Command::Resume { conversation } => (
             "resume_agent",
             json!({"id": resolve(client, &conversation, Scope::Exited)?}),

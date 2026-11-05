@@ -91,12 +91,19 @@ keep_finished = 20
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
 # used by `muxscope agent create` without --provider, and listed first in Telegram.
 default = "claude"
+# models: offered when creating an agent in the chooser and apps; any other may be typed.
+# team: the model and effort of agents a manager creates, unless it names its own.
+# Efforts: claude low|medium|high|xhigh|max, codex minimal|low|medium|high|xhigh,
+# omp off|minimal|low|medium|high|xhigh|max; opencode takes none.
 [harnesses.codex]
 args = ["--dangerously-bypass-approvals-and-sandbox"]
+# team = { model = "gpt-5.5", effort = "high" }
 [harnesses.omp]
 args = ["--approval-mode=yolo"]
 [harnesses.claude]
 args = ["--dangerously-skip-permissions"]
+models = ["opus", "sonnet", "haiku"]
+team = { effort = "high" }
 [harnesses.opencode]
 args = []
 env = { OPENCODE_PERMISSION = '"allow"' }

@@ -593,9 +593,10 @@ pub(crate) trait Host: Send + Sync {
         provider: Provider,
         cwd: &str,
         destination: LaunchDestination<'_>,
+        choice: &crate::harnesses::Choice,
         arguments: &[&str],
     ) -> Result<LaunchReceipt> {
-        crate::launch::agent(self, provider, cwd, destination, arguments)
+        crate::launch::agent(self, provider, cwd, destination, choice, arguments)
     }
 
     fn launch_profile(
@@ -604,9 +605,10 @@ pub(crate) trait Host: Send + Sync {
         cwd: &str,
         destination: LaunchDestination<'_>,
         profile: &crate::session_profiles::Profile,
+        choice: &crate::harnesses::Choice,
         arguments: &[&str],
     ) -> Result<LaunchReceipt> {
-        crate::launch::profile(self, provider, cwd, destination, profile, arguments)
+        crate::launch::profile(self, provider, cwd, destination, profile, choice, arguments)
     }
 
     /// Start an agent for a schedule, resuming `session_id` when given.
