@@ -49,7 +49,8 @@ and leaves the app badge and the browser tab's count; its alerts still sound. Ag
 a manager starts begin muted, and the manager relays what you need.
 
 **New Agent** starts an agent, or a manager with your request, in any project: most
-recently used first, or searched by name and folder. Choose its model and effort, or
+recently used first, or searched by name and folder; opened from a project, that
+project comes first, chosen, and Start starts it there. Choose its model and effort, or
 leave the provider's own. A new manager also takes its team's model and effort, what the
 agents it starts run on unless it picks others; change them later from the manager's
 chat. Left unset, they are `[harnesses.PROVIDER] team`'s. A manager's team folds under it (its team button on the

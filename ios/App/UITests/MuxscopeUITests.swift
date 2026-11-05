@@ -167,6 +167,22 @@ final class MuxscopeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Shop manager"].waitForExistence(timeout: 10))
     }
 
+    func testANewAgentInAProjectStartsThereWithStart() {
+        let app = launch()
+        let header = app.otherElements["project-peak-coach"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        header.press(forDuration: 1)
+        app.buttons["New Agent Here"].tap()
+        // The project is chosen, not searched for: every project stays listed.
+        let chosen = app.buttons["new-agent-project-peak-coach"]
+        XCTAssertTrue(chosen.waitForExistence(timeout: 5))
+        XCTAssertTrue(chosen.isSelected)
+        XCTAssertTrue(app.buttons["new-agent-project-shop"].exists)
+        screenshot(app, "new-agent-in-project")
+        app.buttons["start-agent"].tap()
+        XCTAssertTrue(app.staticTexts["New agent"].waitForExistence(timeout: 10))
+    }
+
     func testAManagersTeamModelAndEffortChangeFromItsChat() {
         let app = launch()
         XCTAssertTrue(app.buttons["topic-t-lead"].waitForExistence(timeout: 5))

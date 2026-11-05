@@ -359,18 +359,20 @@ struct NewAgentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                if managing {
+                // A manager always waits for Start; an agent does when its project was named.
+                if managing || project != nil {
                     ToolbarItem(placement: .confirmationAction) {
                         let session = model.projects.first { $0.name == chosen }
                         Button {
-                            if let session { startManager(session) }
+                            guard let session else { return }
+                            if managing { startManager(session) } else { start(session) }
                         } label: {
                             if starting != nil { ProgressView() } else { Text("Start") }
                         }
                         .fontWeight(.semibold)
                         .disabled(session == nil || starting != nil)
-                        .accessibilityLabel(session.map { "Start the manager in \($0.name)" } ?? "Start")
-                        .accessibilityIdentifier("start-manager")
+                        .accessibilityLabel(session.map { "Start the \(managing ? "manager" : "agent") in \($0.name)" } ?? "Start")
+                        .accessibilityIdentifier(managing ? "start-manager" : "start-agent")
                     }
                 }
             }
@@ -395,7 +397,6 @@ struct NewAgentSheet: View {
             .task {
                 // A manager starts where the first of its team runs, unless a project was named.
                 chosen = project ?? team.first.flatMap { model.state.topics[$0] }.map(model.state.projectName)
-                if let project, kind == .agent { query = project }
                 await model.refreshProjects()
             }
         }
@@ -468,15 +469,24 @@ struct NewAgentSheet: View {
     }
 
     /// The projects, best matches first while searching, else most recently
-    /// used first. An agent starts at a tap; a manager's project is chosen,
+    /// used first with a named project at the top. An agent starts at a tap,
+    /// or Start starts it in the named project; a manager's project is chosen,
     /// and Start starts it.
     @ViewBuilder
     private var projectSection: some View {
         let managing = kind == .manager
+        // A project is chosen for a manager, and for an agent whose project was named.
+        let picking = managing || project != nil
         let state = model.state
         let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
             .mapValues(\.count)
-        let found = ProjectSession.search(model.projects, query)
+        let found: [ProjectSession] = {
+            let found = ProjectSession.search(model.projects, query)
+            guard query.isEmpty, let project, let named = found.firstIndex(where: { $0.name == project }) else { return found }
+            var ordered = found
+            ordered.insert(ordered.remove(at: named), at: 0)
+            return ordered
+        }()
         // A manager's request and team follow, so its list starts short.
         let short = managing && query.isEmpty && !allProjects && found.count > Self.managerProjects + 1
         let shown: [ProjectSession] = {
@@ -519,14 +529,14 @@ struct NewAgentSheet: View {
                         }
                         if starting == session.name && !managing {
                             ProgressView()
-                        } else if managing && chosen == session.name {
+                        } else if picking && chosen == session.name {
                             Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
                         }
                     }
                     .contentShape(Rectangle())
                 }
                 .disabled(starting != nil)
-                .accessibilityAddTraits(managing && chosen == session.name ? .isSelected : [])
+                .accessibilityAddTraits(picking && chosen == session.name ? .isSelected : [])
                 .accessibilityHint(managing ? "Starts the manager in this project" : "Starts an agent in this project")
                 .accessibilityIdentifier("new-agent-project-\(session.name)")
             }
@@ -544,6 +554,8 @@ struct NewAgentSheet: View {
             let named = model.projects.first { $0.name == chosen }?.name
             if managing {
                 Text("Project · \(named ?? "choose one")")
+            } else if picking, let named {
+                Text(query.isEmpty ? "Project · \(named), or tap another" : "Project")
             } else {
                 Text(query.isEmpty ? "Project · tap to start" : "Project")
             }
