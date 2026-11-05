@@ -562,6 +562,23 @@ const LAUNCH_OPTIONS = {
   ],
 };
 
+/** What each manager's agents run on, by chat and provider; Fix the HUD resize runs Codex agents at xhigh. */
+const INITIAL_TEAM_CHOICES: Record<string, Record<string, J>> = { t2: { codex: { effort: "xhigh" } } };
+const teamChoices: Record<string, Record<string, J>> = structuredClone(INITIAL_TEAM_CHOICES);
+/** The `set_team_choice` requests the mock took, in order, as `/team-choices` lists them. */
+const teamChoiceSets: J[] = [];
+
+/** Why the worker would refuse a provider's model and effort, as it checks a launch's; nothing when it takes them. */
+function choiceRefusal(provider: string | undefined, choice: J): string | undefined {
+  const launching = LAUNCH_OPTIONS.providers.find((p) => p.provider === (provider ?? LAUNCH_OPTIONS.default_provider));
+  if (!launching) return `Unknown provider ${provider}`;
+  if (choice.model !== undefined && (typeof choice.model !== "string" || !/^[^\s-]\S{0,255}$/.test(choice.model))) return "model must be one word of at most 256 bytes, not starting with -";
+  if (choice.effort !== undefined && !launching.efforts.includes(choice.effort)) {
+    return launching.efforts.length ? `${launching.provider}'s effort is one of ${launching.efforts.join(", ")}` : `${launching.provider} takes no effort at launch`;
+  }
+  return undefined;
+}
+
 /** The `create` requests the mock took, in order, as `/launches` lists them. */
 const launches: J[] = [];
 
@@ -622,6 +639,9 @@ function scheduleFrom(args: J, previous?: J): J | string {
 const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts });
 function reset() {
   launches.length = 0;
+  teamChoiceSets.length = 0;
+  for (const k of Object.keys(teamChoices)) delete teamChoices[k];
+  Object.assign(teamChoices, structuredClone(INITIAL_TEAM_CHOICES));
   groups.splice(0, groups.length, ...structuredClone(initial.groups));
   for (const k of Object.keys(topics)) delete topics[k];
   Object.assign(topics, structuredClone(initial.topics));
@@ -2171,12 +2191,13 @@ function handle(ws: any, frame: J) {
         case "create": {
           const args = frame.args ?? {};
           const managing = args.manager === true;
-          if (!managing && (args.members !== undefined || args.task !== undefined)) return fail("members and task need manager");
-          // As the worker checks a launch's model and effort.
-          const launching = LAUNCH_OPTIONS.providers.find((p) => p.provider === (args.provider ?? LAUNCH_OPTIONS.default_provider));
-          if (args.model !== undefined && (typeof args.model !== "string" || !/^[^\s-]\S{0,255}$/.test(args.model))) return fail("model must be one word of at most 256 bytes, not starting with -");
-          if (args.effort !== undefined && !launching?.efforts.includes(args.effort)) {
-            return fail(launching?.efforts.length ? `${launching.provider}'s effort is one of ${launching.efforts.join(", ")}` : `${launching?.provider ?? "provider"} takes no effort at launch`);
+          if (!managing && (args.members !== undefined || args.task !== undefined || args.team !== undefined)) return fail("Only a manager takes members, a request, and its team's model and effort");
+          // As the worker checks a launch's model and effort, and its team's.
+          const refusedChoice = choiceRefusal(args.provider, { model: args.model, effort: args.effort });
+          if (refusedChoice) return fail(refusedChoice);
+          for (const [name, choice] of Object.entries((args.team ?? {}) as Record<string, J>)) {
+            const refusedTeam = choiceRefusal(name, choice);
+            if (refusedTeam) return fail(refusedTeam);
           }
           const team = managing ? chatsOf(args.members ?? []) : [];
           if (!team) return fail("A chosen chat has no agent conversation");
@@ -2194,6 +2215,7 @@ function handle(ws: any, frame: J) {
           const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
           later(() => {
             topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
+            if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
             emit({ type: "topic", topic: topics[topicId] });
             if (!managing) return later(() => topics[topicId] && setState(topicId, "idle"), 1500);
             // A manager's team is recorded at launch; Muxscope answers once it has taken its brief.
@@ -2220,6 +2242,27 @@ function handle(ws: any, frame: J) {
           const told = joined.length ? notice(manager, `These agents joined your team: ${joined.map((m) => m.title).join(", ")}.`) : { notified: true };
           return ok({ manager: conversationKey(manager), members: joined.map(conversationKey), ...told });
         }
+        case "team_choices": {
+          const manager = topics[frame.args?.topic];
+          if (!manager) return fail("That chat has no agent conversation");
+          if (!manager.manager) return fail("That agent manages no team");
+          return ok({ choices: teamChoices[manager.id] ?? {} });
+        }
+        case "set_team_choice": {
+          const args = frame.args ?? {};
+          const manager = topics[args.topic];
+          if (!manager) return fail("That chat has no agent conversation");
+          if (typeof args.provider !== "string") return fail("Missing provider");
+          const choice: J = { ...(args.model !== undefined ? { model: args.model } : {}), ...(args.effort !== undefined ? { effort: args.effort } : {}) };
+          const refused = choiceRefusal(args.provider, choice);
+          if (refused) return fail(refused);
+          if (!manager.manager) return fail("That agent manages no team");
+          teamChoiceSets.push(structuredClone(args));
+          const choices = (teamChoices[manager.id] ??= {});
+          if (Object.keys(choice).length) choices[args.provider] = choice;
+          else delete choices[args.provider];
+          return ok({ choices });
+        }
         case "release": {
           const chosen = chatsOf(frame.args?.topics);
           if (!chosen?.length) return fail("A chosen chat has no agent conversation");
@@ -2234,6 +2277,7 @@ function handle(ws: any, frame: J) {
                 released.push(conversationKey(member));
               }
               t.manager = false;
+              delete teamChoices[t.id];
               emit({ type: "topic", topic: t });
               dismissed.push(conversationKey(t));
               told.set(t.id, []);
@@ -2456,6 +2500,10 @@ Bun.serve({
     if (url.pathname === "/launches") {
       // The arguments of every agent the mock started, in order.
       return Response.json(launches);
+    }
+    if (url.pathname === "/team-choices") {
+      // The `set_team_choice` arguments the mock took, in order.
+      return Response.json(teamChoiceSets);
     }
     if (url.pathname === "/missed") {
       // A reply the client never received, as if its event were lost.

@@ -17,6 +17,7 @@ export type ChatAction =
   | "rename"
   | "picture"
   | "removeFromManager"
+  | "teamChoices"
   | "stopManaging"
   | "stop"
   | "delete";
@@ -37,14 +38,14 @@ export interface ChatMenuOptions {
   live?: boolean;
   /** In a manager's team, which it can leave. */
   member?: boolean;
-  /** Manages a team, which it can stop managing. */
+  /** Manages a team: what its agents run on can change, and it can stop managing. */
   manager?: boolean;
 }
 
 /** The chat's actions in its menu's order, with rules between their groups; each action once. */
 export function chatMenu({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
   // The Master is never in a team.
-  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member ? (["removeFromManager"] as const) : []), ...(manager ? (["stopManaging"] as const) : [])];
+  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member ? (["removeFromManager"] as const) : []), ...(manager ? (["teamChoices", "stopManaging"] as const) : [])];
   if (team.length) team.unshift(RULE);
   return [
     ...(window ? (["open", "voice", RULE] as const) : []),

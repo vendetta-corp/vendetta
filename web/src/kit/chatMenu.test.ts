@@ -13,6 +13,14 @@ describe("a chat's menu", () => {
     expect(new Set(actions).size).toBe(actions.length);
   });
 
+  test("a manager's changes what its agents run on and stops managing; a member's leaves its team", () => {
+    expect(chatMenu({ manager: true })).toEqual(["voice", "pin", "mute", "keep", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "teamChoices", "stopManaging", RULE, "stop", "delete"]);
+    expect(chatMenu({ member: true })).toContain("removeFromManager");
+    expect(chatMenu({ member: true })).not.toContain("teamChoices");
+    // The Master is never in a team.
+    expect(chatMenu({ master: true, manager: true })).not.toContain("teamChoices");
+  });
+
   test("Master's is never renamed, kept, or deleted, and an agent no longer there is not stopped", () => {
     expect(chatMenu({ window: true, interrupt: true, master: true, live: false })).toEqual(["open", "voice", RULE, "interrupt", RULE, "pin", "mute", RULE, "status", "usage", "terminal", "voiceMode", "picture", RULE]);
   });

@@ -4565,21 +4565,115 @@ test("starts an agent on a model and effort of its provider's, sending only what
   expect((await launched())[1]).toEqual({ project: "dot", cwd: "/home/me/projects/dot" });
 });
 
-test("starts a manager on a model and effort, and says what its own agents run on", async ({ page }) => {
+test("starts a manager on a model and effort, and its team's, sending only the team parts set", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "New agent" }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radiogroup", { name: "Team model" })).toHaveCount(0);
   await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
-  await expect(dialog).toContainText("Agents it starts run on sonnet, high effort unless it picks others.");
+  // Default is the config's team choice, named where it has one.
+  await expect(dialog.getByRole("radiogroup", { name: "Team model" })).toBeVisible();
+  expect(await segments(dialog, "Team model")).toEqual({ options: ["Default (sonnet)", "opus", "sonnet", "haiku", "Other…"], on: "Default (sonnet)" });
+  expect(await segments(dialog, "Team effort")).toEqual({ options: ["Default (high)", "low", "medium", "high", "xhigh", "max"], on: "Default (high)" });
   await dialog.getByRole("radio", { name: "Codex" }).click();
-  await expect(dialog).not.toContainText("Agents it starts run on");
+  expect(await segments(dialog, "Team model")).toEqual({ options: ["Default", "Other…"], on: "Default" });
+  expect((await segments(dialog, "Team effort")).options[0]).toBe("Default");
   await dialog.getByRole("radio", { name: "Claude" }).click();
-  await dialog.getByRole("radio", { name: "haiku" }).click();
-  await dialog.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "low" }).click();
+  await dialog.getByRole("radiogroup", { name: "Model", exact: true }).getByRole("radio", { name: "haiku" }).click();
+  await dialog.getByRole("radiogroup", { name: "Effort", exact: true }).getByRole("radio", { name: "low" }).click();
+  // Its team runs on a typed model, checked as its own is, and the config's effort.
+  await dialog.getByRole("radiogroup", { name: "Team model" }).getByRole("radio", { name: "Other…" }).click();
+  const teamModel = dialog.getByLabel("Team model name");
+  await expect(teamModel).toBeFocused();
+  await teamModel.fill("two words");
+  await expect(dialog.getByText("A model name is one word.")).toBeVisible();
   await dialog.getByRole("option", { name: /^dot/ }).click();
+  await expect(dialog.getByRole("button", { name: "Start manager" })).toBeDisabled();
+  await teamModel.fill("claude-opus-4-1");
   await dialog.getByRole("button", { name: "Start manager" }).click();
   await expect(page.locator(".toast")).toContainText("Started a manager in dot");
-  expect(await launched()).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "haiku", effort: "low", manager: true }]);
+  expect(await launched()).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "haiku", effort: "low", manager: true, team: { claude: { model: "claude-opus-4-1" } } }]);
+  // Its chat shows what its team runs on.
+  await row(page, "New claude manager").click();
+  await page.getByRole("main", { name: "New claude manager" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Team model & effort…" }).click();
+  const team = page.getByRole("dialog", { name: "Team model & effort" });
+  await expect(team.getByLabel("Claude model name")).toHaveValue("claude-opus-4-1");
+  expect((await segments(team, "Claude effort")).on).toBe("Default (high)");
+  await team.getByRole("button", { name: "Close" }).click();
+  // Left on the config's, it sends no team.
+  await page.getByRole("button", { name: "New agent" }).click();
+  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
+  await dialog.getByRole("radio", { name: "Codex" }).click();
+  await dialog.getByRole("radiogroup", { name: "Team effort" }).getByRole("radio", { name: "high", exact: true }).click();
+  await dialog.getByRole("radiogroup", { name: "Team effort" }).getByRole("radio", { name: "Default" }).click();
+  await dialog.getByRole("option", { name: /^dot/ }).click();
+  await dialog.getByRole("button", { name: "Start manager" }).click();
+  await expect.poll(async () => (await launched()).length).toBe(2);
+  expect((await launched())[1]).toEqual({ project: "dot", cwd: "/home/me/projects/dot", provider: "codex", manager: true });
+});
+
+/** The `set_team_choice` arguments the mock took, in order. */
+async function teamChoiceSets(): Promise<Record<string, unknown>[]> {
+  return (await fetch(`${MOCK}/team-choices`)).json();
+}
+
+test("changes what a manager's agents run on, provider by provider, keeping what was refused", async ({ page }) => {
+  await open(page);
+  await row(page, "Fix the HUD resize").click();
+  await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Team model & effort…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Team model & effort" });
+  await expect(dialog).toContainText("What agents Fix the HUD resize starts run on");
+  // Every launchable provider, prefilled: the config's defaults, and Codex at xhigh.
+  await expect(dialog.getByRole("region")).toHaveText([/^Claude/, /^Codex/, /^OMP/, /^OpenCode/]);
+  expect(await segments(dialog, "Claude model")).toEqual({ options: ["Default (sonnet)", "opus", "sonnet", "haiku", "Other…"], on: "Default (sonnet)" });
+  expect((await segments(dialog, "Claude effort")).on).toBe("Default (high)");
+  expect(await segments(dialog, "Codex model")).toEqual({ options: ["Default", "Other…"], on: "Default" });
+  expect((await segments(dialog, "Codex effort")).on).toBe("xhigh");
+  await expect(dialog.getByRole("radiogroup", { name: "OpenCode effort" })).toHaveCount(0);
+  // A pick sets that provider's whole pair at once.
+  await dialog.getByRole("radiogroup", { name: "Claude model" }).getByRole("radio", { name: "opus" }).click();
+  await expect.poll(teamChoiceSets).toEqual([{ topic: "t2", provider: "claude", model: "opus" }]);
+  await dialog.getByRole("radiogroup", { name: "Claude effort" }).getByRole("radio", { name: "max" }).click();
+  await expect.poll(async () => (await teamChoiceSets()).length).toBe(2);
+  expect((await teamChoiceSets())[1]).toEqual({ topic: "t2", provider: "claude", model: "opus", effort: "max" });
+  await expect(dialog.getByRole("radiogroup", { name: "Claude effort" }).getByRole("radio", { name: "max" })).toHaveAttribute("aria-checked", "true");
+  // Default leaves both parts to the config.
+  await dialog.getByRole("radiogroup", { name: "Codex effort" }).getByRole("radio", { name: "Default" }).click();
+  await expect.poll(async () => (await teamChoiceSets()).length).toBe(3);
+  expect((await teamChoiceSets())[2]).toEqual({ topic: "t2", provider: "codex" });
+  // A typed model is set with Enter or Set, once it is one word.
+  await dialog.getByRole("radiogroup", { name: "OMP model" }).getByRole("radio", { name: "Other…" }).click();
+  const omp = dialog.getByLabel("OMP model name");
+  await expect(omp).toBeFocused();
+  await omp.fill("two words");
+  await expect(dialog.getByRole("region", { name: "OMP" })).toContainText("A model name is one word.");
+  await expect(dialog.getByRole("region", { name: "OMP" }).getByRole("button", { name: "Set" })).toBeDisabled();
+  await omp.press("Enter");
+  await omp.fill("gpt-5.5");
+  await omp.press("Enter");
+  await expect.poll(async () => (await teamChoiceSets()).length).toBe(4);
+  expect((await teamChoiceSets())[3]).toEqual({ topic: "t2", provider: "omp", model: "gpt-5.5" });
+  await expect(omp).toHaveValue("gpt-5.5");
+  // Refused: the message shows, and the old values stay.
+  await fetch(`${MOCK}/fail?request=agents.set_team_choice&message=${encodeURIComponent("That agent manages no team")}`);
+  await dialog.getByRole("radiogroup", { name: "Claude effort" }).getByRole("radio", { name: "low" }).click();
+  await expect(dialog.getByRole("region", { name: "Claude" }).getByRole("alert")).toHaveText("That agent manages no team");
+  expect((await segments(dialog, "Claude effort")).on).toBe("max");
+  await fetch(`${MOCK}/fail?request=agents.set_team_choice&clear`);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  // From its row, the server's choices again.
+  await row(page, "Fix the HUD resize").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Team model & effort…" }).click();
+  expect((await segments(dialog, "Claude model")).on).toBe("opus");
+  expect((await segments(dialog, "Claude effort")).on).toBe("max");
+  expect((await segments(dialog, "Codex effort")).on).toBe("Default");
+  await expect(dialog.getByLabel("OMP model name")).toHaveValue("gpt-5.5");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  // Only a manager has one.
+  await row(page, "Checkout copy").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Team model & effort…" })).toHaveCount(0);
 });
 
 test("finds a project by name or folder from the keyboard, most recently used first", async ({ page }) => {

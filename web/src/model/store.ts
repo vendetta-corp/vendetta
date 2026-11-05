@@ -27,7 +27,7 @@ import {
 } from "../kit/support";
 import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
-import { type LaunchOptions, parseLaunchOptions } from "../kit/launch";
+import { type Choice as LaunchPick, type LaunchOptions, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../kit/launch";
 import { count, selectable, toggleFold } from "../kit/teams";
 import { type Overview, parseOverview } from "../kit/overview";
 import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, boardArgs, canvasMode, parseCanvas, sameSizes } from "../kit/canvas";
@@ -1724,7 +1724,7 @@ export class AppStore {
    * owner's request; Muxscope answers once it has its brief, which can take
    * minutes, so its row shows starting from the start.
    */
-  async createAgent(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string }): Promise<RequestOutcome> {
+  async createAgent(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice> }): Promise<RequestOutcome> {
     if (args.manager) return this.createManager(args);
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
     if (args.provider) payload.provider = args.provider;
@@ -1745,12 +1745,13 @@ export class AppStore {
     return outcome;
   }
 
-  private async createManager(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; members?: string[]; task?: string }): Promise<RequestOutcome> {
+  private async createManager(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice> }): Promise<RequestOutcome> {
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd, manager: true };
     if (args.provider) payload.provider = args.provider;
     if (args.model) payload.model = args.model;
     if (args.effort) payload.effort = args.effort;
     if (args.members?.length) payload.members = args.members;
+    if (args.team && Object.keys(args.team).length) payload.team = args.team;
     const task = args.task?.trim();
     if (task) payload.task = task;
     const since = Date.now();
@@ -1786,6 +1787,27 @@ export class AppStore {
     } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} The team may have changed; check the list before trying again.`, true);
     return outcome;
+  }
+
+  /** What the agents of the manager behind a chat run with, by provider. A read: the dialog shows a failure. */
+  async teamChoices(topic: string): Promise<{ choices: Record<string, Wire.LaunchChoice> } | { error: string }> {
+    const outcome = await this.call("agents", "team_choices", { topic }, 30);
+    const choices = outcome.kind === "done" ? parseTeamChoices(outcome.value) : undefined;
+    if (choices) return { choices };
+    return { error: outcome.kind === "done" ? "The server sent team choices this client cannot read" : outcome.message };
+  }
+
+  /**
+   * Replaces what the manager behind a chat runs one provider's agents with: the
+   * whole pair, a part left out going back to the config. Replies with every
+   * provider's choice; never retried, so an uncertain one says to check.
+   */
+  async setTeamChoice(topic: string, provider: string, choice: LaunchPick): Promise<{ choices: Record<string, Wire.LaunchChoice> } | { error: string }> {
+    const outcome = await this.call("agents", "set_team_choice", teamChoiceArgs(topic, provider, choice), 30);
+    const choices = outcome.kind === "done" ? parseTeamChoices(outcome.value) : undefined;
+    if (choices) return { choices };
+    if (outcome.kind === "done") return { error: "The server sent team choices this client cannot read; reopen this to check." };
+    return { error: outcome.kind === "uncertain" ? `${outcome.message} It may have changed; reopen this to check.` : outcome.message };
   }
 
   /** Takes chats out of their teams, and dissolves the teams of managers among them; their managers are told. Never retried. */

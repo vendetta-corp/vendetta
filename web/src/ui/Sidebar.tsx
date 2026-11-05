@@ -1,10 +1,10 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
-import { type Choice, choiceArgs, keepChoice, modelProblem, providerChoices, rankProjects, shortPath, teamDefaults } from "../kit/launch";
+import { type Choice, choiceArgs, keepChoice, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { type AgentState, type Topic, needsAttention, preview, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
@@ -18,6 +18,7 @@ import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, 
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
+import { ChoicePicker, TeamChoicesDialog, teamDefaults } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 
 type Tab = "chats" | "history";
@@ -166,6 +167,9 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   /** Reading the agent's usage and context. */
   const [usage, setUsage] = useState(false);
   const closeUsage = useCallback(() => setUsage(false), []);
+  /** Changing what a manager's agents run on. */
+  const [teamChoices, setTeamChoices] = useState(false);
+  const closeTeamChoices = useCallback(() => setTeamChoices(false), []);
   const item = (action: ChatAction): MenuItem => {
     switch (action) {
       case "open":
@@ -197,6 +201,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) };
       case "removeFromManager":
         return { label: "Remove from Manager", icon: <UserRoundMinus size={15} />, onSelect: () => void store.releaseAgents([topic.id]) };
+      case "teamChoices":
+        return { label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) };
       case "stopManaging":
         return { label: "Stop Managing", icon: <UsersRound size={15} />, onSelect: () => onConfirm(stopManagingConfirmation(topic)) };
       case "stop":
@@ -228,6 +234,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         {recording && <QuickVoiceNote topic={topic.id} title={title} onClose={closeRecording} />}
         {picture && <ChatPictureDialog topic={topic.id} onClose={closePicture} />}
         {usage && <UsageDialog topic={topic.id} onClose={closeUsage} />}
+        {teamChoices && <TeamChoicesDialog topic={topic.id} onClose={closeTeamChoices} />}
       </>
     ),
   };
@@ -728,9 +735,6 @@ function liveIn(state: chat.ChatState): Map<string, number> {
   return map;
 }
 
-/** The model choice that reveals a field for typing any other model. */
-const OTHER_MODEL = "\u0000other";
-
 /**
  * Starts an agent in any project, including ones without agents right now, or a
  * manager: with a team of chosen chats, and the owner's request for it. An agent
@@ -756,8 +760,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const [request, setRequest] = useState("");
   const [provider, setProvider] = useState<string>(() => readLocal("newAgentProvider", ""));
   const [choice, setChoice] = useState<Choice>({ model: "", effort: "" });
-  /** The owner types a model of their own. */
-  const [typing, setTyping] = useState(false);
+  /** What a manager's own agents run on, for the provider chosen. */
+  const [teamPick, setTeamPick] = useState<Choice>({ model: "", effort: "" });
   const [starting, setStarting] = useState<string | null>(null);
   /** The project Enter picks, moved with the arrow keys. */
   const [active, setActive] = useState(0);
@@ -780,26 +784,22 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const managing = kind === "manager";
   const chosenProject = projects?.find((p) => p.name === place);
   const choices = providerChoices(options, provider);
-  const problem = typing ? modelProblem(choice.model) : undefined;
-  const team = managing ? teamDefaults(choices?.team) : undefined;
+  // The model fields say what is wrong with them.
+  const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const changeProvider = (value: string) => {
     const next = providerChoices(options, value);
-    if (next?.provider !== choices?.provider) setTyping(false);
     setChoice(keepChoice(choice, choices, next));
+    setTeamPick(keepChoice(teamPick, choices, next));
     setProvider(value);
     writeLocal("newAgentProvider", value);
   };
-  const changeModel = (value: string) => {
-    const other = value === OTHER_MODEL;
-    setTyping(other);
-    setChoice({ ...choice, model: other ? "" : value });
-  };
+  /** Enter in a typed model's field moves on to the project. */
+  const toProject = () => projectField.current?.focus();
   const start = async (p: { name: string; cwd: string }) => {
-    // The model field says what is wrong with it.
     if (problem) return;
     setStarting(p.name);
     const launch = { project: p.name, cwd: p.cwd, provider: provider || undefined, ...choiceArgs(choice) };
-    const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request }) : await store.createAgent(launch);
+    const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
     // Whatever was chosen for its team is in it now, or the owner checks the list.
@@ -865,56 +865,18 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             title: p ? undefined : options?.default_provider ? `The server’s default: ${PROVIDER_NAMES[options.default_provider] ?? options.default_provider}` : "The server’s default",
           }))}
         />
-        {choices && (
-          <>
-            <span className="launch-choices__label" aria-hidden>
-              Model
-            </span>
-            <div className="launch-choices__model">
-              <Segmented
-                label="Model"
-                value={typing ? OTHER_MODEL : choice.model}
-                onChange={changeModel}
-                options={[
-                  { value: "", label: "Default", title: `${PROVIDER_NAMES[choices.provider] ?? choices.provider}’s own default` },
-                  ...choices.models.map((m) => ({ value: m, label: <span className="mono">{m}</span> })),
-                  { value: OTHER_MODEL, label: "Other…", title: "Type any model the provider takes" },
-                ]}
-              />
-              {typing && (
-                <input
-                  className="mono"
-                  value={choice.model}
-                  onChange={(e) => setChoice({ ...choice, model: e.target.value })}
-                  onKeyDown={(e) => {
-                    // Enter moves on to the project.
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      projectField.current?.focus();
-                    }
-                  }}
-                  placeholder="Model name"
-                  aria-label="Model name"
-                  aria-invalid={!!problem}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoComplete="off"
-                  autoFocus
-                />
-              )}
-              {problem && <span className="field__help is-error">{problem}</span>}
-            </div>
-          </>
+        {choices && <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={toProject} />}
+        {managing && choices && (
+          <ChoicePicker
+            key={`team-${choices.provider}`}
+            provider={choices}
+            choice={teamPick}
+            onChange={setTeamPick}
+            onModelEnter={toProject}
+            names={{ model: "Team model", effort: "Team effort" }}
+            defaults={teamDefaults(choices)}
+          />
         )}
-        {choices && choices.efforts.length > 0 && (
-          <>
-            <span className="launch-choices__label" aria-hidden>
-              Effort
-            </span>
-            <Segmented label="Effort" value={choice.effort} onChange={(effort) => setChoice({ ...choice, effort })} options={[{ value: "", label: "Default" }, ...choices.efforts.map((e) => ({ value: e, label: e }))]} />
-          </>
-        )}
-        {team && <p className="launch-choices__note muted small">Agents it starts run on {team} unless it picks others.</p>}
         {managing && (
           <>
             <span className="launch-choices__label" aria-hidden>
