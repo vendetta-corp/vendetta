@@ -184,11 +184,11 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Status { name, json } => status(&context, name.as_deref(), json),
         Command::Login { name } => {
             let machine = running(&context, &name)?;
-            interactive(&context, &machine, &["claude"])
+            interactive(&context, &machine, &[super::runtime::CLAUDE])
         }
         Command::Shell { name } => {
             let machine = running(&context, &name)?;
-            interactive(&context, &machine, &["bash"])
+            interactive(&context, &machine, &[super::runtime::BASH])
         }
         Command::Fetch { name } => {
             let machine = context.machine(&name)?;
@@ -281,7 +281,14 @@ fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
         ensure!(status.success(), "The image build failed");
         // A host glibc newer than the image's shows here, not in a machine.
         let check = context.runtime.output(
-            &strings(&["run", "--rm", "--entrypoint", "muxscope", &tag, "--version"]),
+            &strings(&[
+                "run",
+                "--rm",
+                "--entrypoint",
+                super::runtime::MUXSCOPE,
+                &tag,
+                "--version",
+            ]),
             Duration::from_secs(60),
         )?;
         if !check.status.success() {
@@ -529,7 +536,7 @@ fn update(context: &Machines, machine: &Machine, reference: Option<&str>) -> Res
             &machine.clone,
             false,
             &[
-                "git",
+                super::runtime::GIT,
                 "-C",
                 &clone,
                 "fetch",
@@ -682,6 +689,21 @@ mod tests {
                 .any(|line| line.contains("sudo"))
         );
         assert!(DOCKERFILE.contains("chmod ug-s"));
+        // Muxscope's and Claude's programs are root's, and nothing the agent
+        // owns is on PATH.
+        assert!(DOCKERFILE.contains(
+            "--chown=root:root --chmod=0755 muxscope muxscope-host-tmux /usr/local/bin/"
+        ));
+        assert!(
+            DOCKERFILE
+                .contains("install -o root -g root -m 0755 /tmp/claude /usr/local/bin/claude")
+        );
+        assert!(DOCKERFILE.contains("ENV PATH=/usr/local/bin:/usr/bin:/bin"));
+        assert!(
+            !ENTRYPOINT
+                .lines()
+                .any(|line| line.trim_start().starts_with("muxscope "))
+        );
         assert!(ENTRYPOINT.contains("MUXSCOPE_MACHINE"));
         assert!(ENTRYPOINT.contains("hud = false"));
     }

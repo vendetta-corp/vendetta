@@ -10,15 +10,23 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && find / -xdev -perm /6000 -type f -exec chmod ug-s {} + \
  && groupadd -g $GID agent && useradd -m -u $UID -g $GID -s /bin/bash agent
+# Claude Code, installed as the agent, then copied where only root can change it.
+USER agent
+RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_VERSION" \
+ && cp -L /home/agent/.local/bin/claude /tmp/claude
+USER root
+RUN install -o root -g root -m 0755 /tmp/claude /usr/local/bin/claude && rm /tmp/claude \
+ && rm -rf /home/agent/.local/bin /home/agent/.local/share/claude
+# Muxscope's own programs, root's: an agent cannot replace what the next start runs.
+COPY --chown=root:root --chmod=0755 muxscope muxscope-host-tmux /usr/local/bin/
+COPY --chown=root:root --chmod=0755 entrypoint.sh /usr/local/bin/muxscope-entrypoint
 USER agent
 WORKDIR /home/agent
-ENV PATH=/home/agent/.local/bin:$PATH \
+ENV PATH=/usr/local/bin:/usr/bin:/bin \
     LANG=C.UTF-8 \
     CLAUDE_CONFIG_DIR=/home/agent/.claude \
     XDG_STATE_HOME=/home/agent/.local/state \
     XDG_RUNTIME_DIR=/tmp/runtime-agent \
     DISABLE_AUTOUPDATER=1
-RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_VERSION" && claude --version
-COPY --chown=agent:agent muxscope muxscope-host-tmux /home/agent/.local/bin/
-COPY --chown=agent:agent entrypoint.sh /home/agent/entrypoint.sh
-CMD ["/home/agent/entrypoint.sh"]
+RUN /usr/local/bin/claude --version
+CMD ["/usr/local/bin/muxscope-entrypoint"]

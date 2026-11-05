@@ -79,8 +79,14 @@ shell prompt that shows git status is enough.
 ## The image
 
 Debian, tmux, git, a pinned Claude Code with its autoupdater off, and Muxscope's worker
-and tmux host. The worker runs inside with the Claude Mod. There is no sudo, so agents
-cannot become root inside. The container gets the clone, two volumes (Claude's config and
+and tmux host, all root's in `/usr/local/bin`. The worker runs inside with the Claude Mod.
+There is no sudo, so agents cannot become root inside.
+
+**There is no boundary inside a machine.** Every agent there runs as the same user, in
+bypass mode, with the login token readable: any one of them can act as any other, and as
+the machine's worker. The boundary is the container's edge. The host treats everything a
+machine says as untrusted, names only that machine's agents with its keys, and never opens
+a path of the machine's. The container gets the clone, two volumes (Claude's config and
 Muxscope's state), and nothing else of the host: no Docker socket, no runtime directory,
 no published ports. Its network reaches the internet.
 

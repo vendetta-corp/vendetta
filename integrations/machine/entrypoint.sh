@@ -14,7 +14,7 @@ socket = "$socket"
 [notifications]
 hud = false
 CONFIG
-python3 - <<'PY'
+/usr/bin/python3 - <<'PY'
 import json, os
 root = os.environ["CLAUDE_CONFIG_DIR"]
 def merge(name, update):
@@ -34,7 +34,7 @@ merge("settings.json", {"permissions": {"defaultMode": "bypassPermissions"},
                         "skipDangerousModePermissionPrompt": True})
 merge(".claude.json", {"hasCompletedOnboarding": True, "hasSeenAutoDefaultNudge": True})
 PY
-muxscope install-claude
-tmux -L muxscope has-session -t "=$MUXSCOPE_MACHINE" 2>/dev/null \
-    || tmux -L muxscope new-session -d -s "$MUXSCOPE_MACHINE" -c "$MUXSCOPE_PROJECT_DIR"
-exec muxscope notify run
+/usr/local/bin/muxscope install-claude
+/usr/bin/tmux -L muxscope has-session -t "=$MUXSCOPE_MACHINE" 2>/dev/null \
+    || /usr/bin/tmux -L muxscope new-session -d -s "$MUXSCOPE_MACHINE" -c "$MUXSCOPE_PROJECT_DIR"
+exec /usr/local/bin/muxscope notify run
