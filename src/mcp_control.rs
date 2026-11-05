@@ -4044,6 +4044,7 @@ impl Control {
             }
             "create_agent" => {
                 let mut args: Create = serde_json::from_value(arguments)?;
+                crate::machines::refuse_clone(&args.cwd)?;
                 let provider = args.provider.take().unwrap_or_else(|| {
                     args.session_profile.as_ref().map_or_else(
                         || crate::harnesses::default_provider().to_string(),
