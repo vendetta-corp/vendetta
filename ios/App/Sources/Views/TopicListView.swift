@@ -639,6 +639,11 @@ struct ChatListRow: View {
                 TeamFoldButton(team: team)
             }
             .listRowInsets(TopicRow.insets(nested: nested))
+            // On wide screens the whole row shows the selection, as a link's does.
+            .listRowBackground(
+                model.wide && choice == nil
+                    ? (model.selection == .topic(topic.id) ? Color.app.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground))
+                    : nil)
         } else {
             link(row).listRowInsets(TopicRow.insets(nested: nested))
         }
