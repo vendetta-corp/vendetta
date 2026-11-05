@@ -234,6 +234,26 @@ json.dump(data, open(path, "w"))
             assert any('hello machine' in m['text'] for m in history['messages'] if m['owner']), history
             print('PASS send_message and read_agent_messages through the link')
 
+            schedule = {'id': 'machine-run', 'on_demand': True, 'new': True, 'provider': 'claude',
+                        'cwd': str(repo), 'tmux_session': name, 'prompt': 'scheduled hello'}
+            owner.call('create_schedule', schedule)
+            outcomes = owner.call('run_schedule', {'id': 'machine-run'}, timeout=300)['outcomes']
+            assert outcomes and outcomes[0]['status'] not in ('failed', 'blocked_uncertain', 'uncertain'), outcomes
+
+            def scheduled():
+                for listed in machine_agents(client):
+                    if listed['process_key'] == agent['process_key']:
+                        continue
+                    history = client.call('read_agent_history', {'id': listed['id']})
+                    if any(m['owner'] and 'scheduled hello' in m['text'] for m in history['messages']):
+                        return listed
+                return None
+            ran = wait(scheduled, 'the scheduled prompt in a new machine agent', timeout=120)
+            owner.call('delete_schedule', {'id': 'machine-run'})
+            owner.call('close_agent', {'id': next(a['id'] for a in machine_agents(owner)
+                                                  if a['process_key'] == ran['process_key'])}, timeout=120)
+            print('PASS a schedule in a machine project runs a new agent inside')
+
             screen = owner.call('screen', {'id': next(a['id'] for a in machine_agents(owner)
                                                       if a['process_key'] == agent['process_key'])})
             assert screen['rows'] > 0 and screen['lines'], screen
