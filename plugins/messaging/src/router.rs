@@ -7452,10 +7452,11 @@ fn quote_excerpt(text: &str) -> String {
 
 fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> Result<Vec<Image>> {
     ensure!(message.images.len() <= 10, "Too many native images");
-    // A machine loads its agent's images itself; a path it names is never
-    // opened here.
+    // A machine loads its agent's images itself: the image files, artifact
+    // root, and working directory of its response name nothing here, and are
+    // never opened, whatever it sends.
     ensure!(
-        agent.machine.is_none() || (message.image_refs.is_empty() && local_root.is_none()),
+        agent.machine.is_none() || message.image_refs.is_empty(),
         "A machine reply named image files"
     );
     ensure!(
@@ -7475,6 +7476,9 @@ fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> 
             "Native image MIME does not match its bytes"
         );
         images.push(decoded);
+    }
+    if agent.machine.is_some() {
+        return Ok(images);
     }
     let linked = super::replies::load(&message.image_refs, cwd, local_root)?;
     ensure!(images.len() + linked.len() <= 10, "Too many reply images");
@@ -14140,6 +14144,7 @@ mod tests {
         harness.lock().batches.insert(
             Some("baseline".into()),
             json!({"cursor":"next","supported":true,"has_more":false,"reset":false,"untrusted":true,
+                "local_root":"/home/owner/Pictures",
             "messages":[
                 {"id":"r1","text":"Here it is.","images":[{"mime_type":"image/png","data":image}],
                  "final_reference":machine_reference()},
