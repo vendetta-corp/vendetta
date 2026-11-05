@@ -31,6 +31,8 @@ const groups = [
   { id: "g-mux", name: "muxscope" },
   { id: "g-shop", name: "acme-art.shop" },
   { id: "g-coach", name: "peak-coach" },
+  { id: "g-groceries", name: "groceries" },
+  { id: "g-garden", name: "garden" },
 ];
 
 const topics: Record<string, J> = {
@@ -49,7 +51,22 @@ const topics: Record<string, J> = {
   t7: { id: "t7", title: "Training coach", state: "idle", group: "g-coach", master: false, read: "0", created_ms: now - 60 * minute },
   // Ended, after starting Release notes: on the canvas so that chain is whole.
   t8: { id: "t8", title: "Health check", state: "exited", group: "g-mux", master: false, read: "0", created_ms: now - 6 * 60 * minute },
+  // In project machines: one running, whose screen the worker reads through it, and one stopped, its conversation exited.
+  t9: { id: "t9", title: "Pantry sync", state: "idle", group: "g-groceries", master: false, read: "0", created_ms: now - 70 * minute },
+  t10: { id: "t10", title: "Watering plan", state: "exited", group: "g-garden", master: false, read: "0", created_ms: now - 8 * 60 * minute },
 };
+
+/** The project machine each machine agent's chat runs in, as `machine {name, state}`; `/machine?name=&state=` changes one. */
+const machines: Record<string, J> = { t9: { name: "groceries", state: "running" }, t10: { name: "garden", state: "stopped" } };
+const machineOf = (topic?: string): J => (topic && machines[topic] ? { machine: { ...machines[topic] } } : {});
+/** The worker's sentence for a request about a machine that takes no input, with its reason. */
+function machineRefusal(topic?: string): { reason: string; message: string } | undefined {
+  const machine = topic ? machines[topic] : undefined;
+  if (!machine || machine.state === "running") return undefined;
+  if (machine.state === "stopped") return { reason: "machine_stopped", message: `The machine ${machine.name} is stopped. Resume the conversation to start it.` };
+  if (machine.state === "unreachable") return { reason: "machine_unreachable", message: `The machine ${machine.name} is out of reach; nothing was sent.` };
+  return { reason: "machine_unavailable", message: "The container runtime cannot be used; nothing was sent." };
+}
 
 /** Conversations resumed into new chats, by chat. */
 const resumed: Record<string, string> = {};
@@ -584,7 +601,7 @@ const launches: J[] = [];
 
 const delays: Record<string, number> = {};
 /** Test hook: requests refused with this message, by "<type>.<action>"; "narrate" fails after `after` pieces; "brief" and "notice" leave a new manager without its brief, or a manager untold of its team's change, for this reason. */
-const failures: Record<string, { message: string; after: number }> = {};
+const failures: Record<string, { message: string; after: number; reason?: string }> = {};
 /** Test hook: frames of these types close their connection instead of arriving, once each, as a connection that drops mid-upload. */
 const drops = new Set<string>();
 /** Conversations deleted from history, by conversation key. */
@@ -636,7 +653,7 @@ function scheduleFrom(args: J, previous?: J): J | string {
 }
 
 // Tests start each case from the same fixtures: GET /reset restores them and drops connections.
-const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts });
+const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts, machines });
 function reset() {
   launches.length = 0;
   teamChoiceSets.length = 0;
@@ -645,6 +662,8 @@ function reset() {
   groups.splice(0, groups.length, ...structuredClone(initial.groups));
   for (const k of Object.keys(topics)) delete topics[k];
   Object.assign(topics, structuredClone(initial.topics));
+  for (const k of Object.keys(machines)) delete machines[k];
+  Object.assign(machines, structuredClone(initial.machines));
   messages.splice(0, messages.length, ...structuredClone(initial.messages));
   for (const k of Object.keys(drafts)) delete drafts[k];
   Object.assign(drafts, structuredClone(initial.drafts));
@@ -675,7 +694,7 @@ function reset() {
 }
 
 /** The fixture chats' providers; others take turns. */
-const providers: Record<string, string> = { master: "claude", t1: "claude", t2: "codex", t3: "omp", t4: "claude", t5: "opencode", t6: "omp" };
+const providers: Record<string, string> = { master: "claude", t1: "claude", t2: "codex", t3: "omp", t4: "claude", t5: "opencode", t6: "omp", t9: "claude", t10: "claude" };
 
 /** Exited conversations in the demo world. */
 const demoEnded: J[] = [
@@ -700,7 +719,7 @@ const historyEntries = (): J[] => {
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
     .filter((e) => !deletedHistory.has(e.conversation_key))
-    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms) }));
+    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...machineOf(e.topic) }));
 };
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
@@ -849,7 +868,7 @@ function peekOf(e: J): J[] {
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 function overview(): J {
   const entries = historyEntries();
-  const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key });
+  const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key, ...machineOf(e.topic) });
   const peek = peekOf;
   const live = entries.filter((e) => e.state !== "exited");
   const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map((e) => ({ ...agent(e), peek: peek(e) }));
@@ -871,7 +890,7 @@ function overview(): J {
     attention: pick(["question", "approval"]).sort((a, b) => a.updated_ms - b.updated_ms),
     running: pick(["running", "starting"]),
     ready: pick(["idle", "unknown"]),
-    ended: entries.filter((e) => e.id === "history-coach" || e.id === "history-seed").map((e) => ({ ...agent(e), updated_ms: now - 3 * 3_600_000 })),
+    ended: entries.filter((e) => e.id === "history-coach" || e.id === "history-seed" || e.topic === "t10").map((e) => ({ ...agent(e), updated_ms: now - 3 * 3_600_000 })),
     projects: [...new Set(live.map((e) => e.project))].map((name) => ({ name, attention: count(name, ["question", "approval"]), running: count(name, ["running", "starting"]), ready: count(name, ["idle", "unknown"]) })),
     schedules: {
       available: true,
@@ -1005,7 +1024,9 @@ function canvasWindows(exited = false): J[] {
       updated_ms: entry?.updated_ms ?? now,
       topic: t.id,
       conversation_key: key,
-      terminal: !outsideTmux.has(t.id),
+      // A machine agent has no host pane: its screen shows while its machine runs.
+      terminal: machines[t.id] ? machines[t.id].state === "running" : !outsideTmux.has(t.id),
+      ...machineOf(t.id),
       peek: peek.length
         ? peek
         : [
@@ -1390,6 +1411,7 @@ function wireTopic(t: J): J {
     kept: kept.has(key),
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...(managed_by && topics[managed_by] ? { managed_by } : {}),
+    ...machineOf(t.id),
   };
 }
 
@@ -1758,7 +1780,10 @@ function handle(ws: any, frame: J) {
       if (topic && !topics[topic]) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));
       if (frame.page !== undefined && !pageNameOf(frame.page)) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "That page is no longer available" }));
       // `/fail?request=send` refuses sends, as the server does an attachment it cannot take.
-      if (failures.send) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: failures.send.message }));
+      if (failures.send) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: failures.send.message, ...(failures.send.reason && { reason: failures.send.reason }) }));
+      // The worker refuses a prompt for a machine that takes no input, before anything reaches it.
+      const refused = machineRefusal(topic ?? undefined);
+      if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
       const atts = frame.attachments ?? [];
       const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
       const owner = add({
@@ -2305,6 +2330,10 @@ function handle(ws: any, frame: J) {
           // A conversation with a chat resumes in it; one without gets a new chat.
           const existing = entry.topic && topics[entry.topic] ? entry.topic : undefined;
           const topicId = existing ?? "t" + newId();
+          // Resuming a stopped machine's conversation starts the machine; one out of reach refuses.
+          const refused = machineRefusal(existing);
+          if (refused && refused.reason !== "machine_stopped") return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, ...refused }));
+          if (existing && machines[existing]) machines[existing] = { ...machines[existing], state: "running" };
           later(() => {
             if (existing && !topics[existing]) return;
             topics[topicId] = existing ? { ...topics[existing], state: "starting" } : { id: topicId, title: entry.title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
@@ -2614,6 +2643,17 @@ Bun.serve({
       drops.add(url.searchParams.get("request") ?? "send");
       return new Response("dropping");
     }
+    if (url.pathname === "/machine") {
+      // A project machine changes state: each of its chats' topic events follows.
+      const name = url.searchParams.get("name") ?? "";
+      const state = url.searchParams.get("state") ?? "running";
+      const changed = Object.keys(machines).filter((topic) => machines[topic].name === name);
+      for (const topic of changed) {
+        machines[topic] = { name, state };
+        emit({ type: "topic", topic: topics[topic] });
+      }
+      return new Response(changed.length ? "changed" : "no such machine");
+    }
     if (url.pathname === "/fail") {
       // Refuses a request, as "<type>.<action>", with the given message; a narration ("narrate") first sends `after` pieces.
       const key = url.searchParams.get("request") ?? "";
@@ -2622,7 +2662,8 @@ Bun.serve({
         delete failures[key];
         return new Response("cleared");
       }
-      failures[key] = { message: url.searchParams.get("message") ?? "Refused", after: Number(url.searchParams.get("after") ?? 0) };
+      // `reason` refuses it as the worker does for a project machine (`machine_stopped`, …).
+      failures[key] = { message: url.searchParams.get("message") ?? "Refused", after: Number(url.searchParams.get("after") ?? 0), ...(url.searchParams.get("reason") && { reason: url.searchParams.get("reason")! }) };
       return new Response("failing");
     }
     if (new URL(request.url).pathname === "/hub-task") {
@@ -2678,7 +2719,7 @@ Bun.serve({
       if (drops.delete(frame.type)) return ws.close();
       const key = `${frame.type}.${frame.action}`;
       const respond = () =>
-        key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message })) : handle(ws, frame);
+        key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message, ...(failures[key].reason && { reason: failures[key].reason }) })) : handle(ws, frame);
       const lag = delays[key] ?? delays[frame.type] ?? 0;
       if (lag) return void later(respond, lag);
       respond();
