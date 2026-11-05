@@ -99,6 +99,8 @@ pub struct Entry {
     pub state: State,
     #[serde(default)]
     pub activity: Option<Activity>,
+    /// Absent from a stopped machine's entries, which the host keeps as metadata only.
+    #[serde(default)]
     pub detail: String,
     pub updated_ms: i64,
     pub title: String,

@@ -200,14 +200,13 @@ pub(crate) fn plan_deletion(tmux_socket: &std::path::Path, process_key: &str) ->
 }
 
 /// A machine agent's visible screen, from the worker's `screen`, for the
-/// read-only preview. `id` keeps its handle on the chooser's connection,
+/// read-only preview, on `server`. `id` keeps its handle on that connection,
 /// cleared when a call fails so the next one lists the agents again.
-pub(crate) fn screen(
-    tmux_socket: &std::path::Path,
+fn screen(
+    server: &crate::server::Server,
     process_key: &str,
     id: &mut Option<(String, String)>,
 ) -> Result<crate::preview::Preview> {
-    let server = crate::server::shared(tmux_socket)?;
     let handle = match id.as_ref().filter(|(key, _)| key == process_key) {
         Some((_, handle)) => handle.clone(),
         None => {
@@ -230,6 +229,114 @@ pub(crate) fn screen(
             *id = None;
             Err(error)
         }
+    }
+}
+
+#[derive(Default)]
+struct Feed {
+    /// The machine agent wanted, by process key, and how often.
+    want: Option<(String, std::time::Duration)>,
+    /// The newest screen, and whose.
+    latest: Option<(String, std::result::Result<crate::preview::Preview, String>)>,
+    stop: bool,
+}
+
+/// A machine agent's screen, captured on a thread and connection of its own:
+/// a machine that is slow to answer, or paused, never holds up the chooser's
+/// keys or its other calls.
+pub(crate) struct Screens {
+    shared: std::sync::Arc<(std::sync::Mutex<Feed>, std::sync::Condvar)>,
+}
+
+impl Screens {
+    pub(crate) fn new(
+        tmux_socket: &std::path::Path,
+        wake: std::sync::mpsc::SyncSender<()>,
+    ) -> Self {
+        let shared = std::sync::Arc::new((
+            std::sync::Mutex::new(Feed::default()),
+            std::sync::Condvar::new(),
+        ));
+        let (feed, socket) = (shared.clone(), tmux_socket.to_path_buf());
+        std::thread::spawn(move || {
+            let (lock, ready) = &*feed;
+            let mut server: Option<crate::server::Server> = None;
+            let mut id = None;
+            loop {
+                let (key, interval) = {
+                    let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    while state.want.is_none() && !state.stop {
+                        state = ready
+                            .wait(state)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    }
+                    if state.stop {
+                        return;
+                    }
+                    state.want.clone().unwrap_or_default()
+                };
+                if server.as_ref().is_none_or(crate::server::Server::closed) {
+                    id = None;
+                    server = crate::server::dedicated(&socket).ok();
+                }
+                let captured = match &server {
+                    Some(server) => screen(server, &key, &mut id),
+                    None => Err(anyhow::anyhow!("The worker is not answering")),
+                }
+                .map_err(|error| format!("{error:#}"));
+                {
+                    let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if state.stop {
+                        return;
+                    }
+                    state.latest = Some((key.clone(), captured));
+                }
+                let _ = wake.try_send(());
+                let state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                // Sooner when another agent is wanted.
+                let _ = ready.wait_timeout_while(state, interval, |state| {
+                    !state.stop && state.want.as_ref().map(|(want, _)| want) == Some(&key)
+                });
+            }
+        });
+        Self { shared }
+    }
+
+    /// Capture `process_key`'s screen every `interval`, or nothing.
+    pub(crate) fn want(&self, wanted: Option<(&str, std::time::Duration)>) {
+        let (lock, ready) = &*self.shared;
+        let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let wanted = wanted.map(|(key, interval)| (key.to_owned(), interval));
+        if state.want != wanted {
+            state.want = wanted;
+            ready.notify_all();
+        }
+    }
+
+    /// The newest screen of `process_key` not yet taken.
+    pub(crate) fn take(
+        &self,
+        process_key: &str,
+    ) -> Option<std::result::Result<crate::preview::Preview, String>> {
+        let mut state = self
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match state.latest.take() {
+            Some((key, captured)) if key == process_key => Some(captured),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for Screens {
+    fn drop(&mut self) {
+        let (lock, ready) = &*self.shared;
+        lock.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .stop = true;
+        ready.notify_all();
     }
 }
 

@@ -288,6 +288,28 @@ fn save_hide_exited(hide: bool) {
     remember("hide_exited", hide);
 }
 
+/// Each history entry with whether it exited: as the worker says, or, for a
+/// machine's, once its process is no longer among the listed agents, which the
+/// machine's history may say a few seconds later.
+fn machine_entries_exited<'a>(
+    recorded: &'a [serde_json::Value],
+    listed: &'a [serde_json::Value],
+) -> impl Iterator<Item = (&'a serde_json::Value, bool)> {
+    recorded.iter().map(move |value| {
+        let gone = value["machine"].is_object()
+            && !listed
+                .iter()
+                .any(|agent| agent["process_key"] == value["process_key"]);
+        (value, value["exited"] == true || gone)
+    })
+}
+
+/// Whether a history entry is a live agent in no host pane: one outside tmux,
+/// or a machine's, whose `server` names its machine.
+fn live_unplaced(entry: &crate::history::Entry) -> bool {
+    !entry.exited && (entry.server.is_empty() || crate::machines_ui::is_handle(entry.pid))
+}
+
 fn archive_location(
     entry: &crate::history::Entry,
     panes: &[Pane],
@@ -694,7 +716,8 @@ struct App {
     preview_area: Rect,
     preview_pane: Option<TerminalRef>,
     /// The previewed machine agent's handle on the chooser's connection.
-    machine_screen: Option<(String, String)>,
+    /// A machine agent's screen, captured off this thread.
+    machine_screens: Option<crate::machines_ui::Screens>,
     preview_time: Instant,
     /// The tree, or in the projects view the selected project's agents.
     tree_area: Rect,
@@ -1006,7 +1029,7 @@ impl App {
             preview_scroll: Scroll::default(),
             preview_area: Rect::default(),
             preview_pane: None,
-            machine_screen: None,
+            machine_screens: None,
             preview_time: Instant::now() - Duration::from_secs(10),
             tree_area: Rect::default(),
             projects_area: Rect::default(),
@@ -1307,7 +1330,7 @@ impl App {
             Focus::History => {
                 let entry = self
                     .selected_history()
-                    .filter(|entry| !entry.exited && entry.server.is_empty())?;
+                    .filter(|entry| live_unplaced(entry))?;
                 self.unplaced.iter().find(|found| {
                     found.agent.pid == entry.pid && found.agent.provider.as_str() == entry.provider
                 })
@@ -1339,7 +1362,7 @@ impl App {
                 .map(|index| self.unplaced[index].agent.pid),
             Focus::History => self
                 .selected_history()
-                .filter(|entry| !entry.exited && entry.server.is_empty())
+                .filter(|entry| live_unplaced(entry))
                 .map(|entry| entry.pid),
         };
         if let Some(machine) = hostless.and_then(|pid| self.machine(pid)) {
@@ -1536,27 +1559,8 @@ impl App {
         let Some(machine) = self.machine(entry.pid) else {
             return;
         };
-        let planned =
-            crate::machines_ui::plan_deletion(socket, &machine.process_key).and_then(|planned| {
-                let mut deletion: Deletion = serde_json::from_value(planned["plan"].clone())?;
-                anyhow::ensure!(
-                    deletion.only_one_conversation(),
-                    "The worker planned more than this conversation"
-                );
-                // Shown as the chooser lists it; the worker's own plan is what is sent.
-                deletion.entries[0].0 = entry.clone();
-                let places = planned["topics"].as_array().cloned().unwrap_or_default();
-                deletion.places = deletion.entries[0]
-                    .1
-                    .iter()
-                    .cloned()
-                    .zip(places.iter().map(|place| crate::lifecycle::Place {
-                        platform: place["platform"].as_str().unwrap_or_default().to_owned(),
-                        name: place["name"].as_str().unwrap_or_default().to_owned(),
-                    }))
-                    .collect();
-                Ok((deletion, planned["plan"].clone()))
-            });
+        let planned = crate::machines_ui::plan_deletion(socket, &machine.process_key)
+            .and_then(|planned| machine_deletion(&planned, entry));
         match planned {
             Ok((deletion, plan)) => {
                 self.help_scroll = 0;
@@ -1918,8 +1922,7 @@ impl App {
                 format!("{} / {}: {}", pane.project(), pane.window_index, title)
             }
         } else if let Some(found) = self.unplaced.iter().find(|found| {
-            !entry.exited
-                && entry.server.is_empty()
+            live_unplaced(entry)
                 && found.agent.pid == entry.pid
                 && found.agent.provider.as_str() == entry.provider
         }) {
@@ -5649,6 +5652,34 @@ fn worker_schedules(socket: &std::path::Path) -> Result<crate::scheduling::Snaps
 
 /// Restores an exited conversation through the worker's `resume_agent`, which
 /// revalidates the exact entry and claims it once before launching.
+/// What deleting a machine conversation shows, and the plan that goes back:
+/// the worker's `plan_history_deletion` answer is `{machine, inner, host}`,
+/// the machine's own plan with the host's topics and chats as a [`Deletion`].
+fn machine_deletion(
+    planned: &serde_json::Value,
+    entry: &crate::history::Entry,
+) -> Result<(Deletion, serde_json::Value)> {
+    let mut deletion: Deletion = serde_json::from_value(planned["plan"]["host"].clone())
+        .context("The worker's plan has no host part to confirm")?;
+    anyhow::ensure!(
+        deletion.only_one_conversation(),
+        "The worker planned more than this conversation"
+    );
+    // Shown as the chooser lists it; the worker's own plan is what is sent.
+    deletion.entries[0].0 = entry.clone();
+    let places = planned["topics"].as_array().cloned().unwrap_or_default();
+    deletion.places = deletion.entries[0]
+        .1
+        .iter()
+        .cloned()
+        .zip(places.iter().map(|place| crate::lifecycle::Place {
+            platform: place["platform"].as_str().unwrap_or_default().to_owned(),
+            name: place["name"].as_str().unwrap_or_default().to_owned(),
+        }))
+        .collect();
+    Ok((deletion, planned["plan"].clone()))
+}
+
 /// The worker call a confirmed deletion makes. A machine conversation goes
 /// only as the worker's own plan (`delete_history`), which deletes it inside
 /// its machine; `delete_selection` deletes only here, so it never carries one.
@@ -6016,6 +6047,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let (sender, receiver) = mpsc::sync_channel(1);
     let (wake_sender, wake_receiver) = mpsc::sync_channel(1);
     let worker_wake = wake_sender.clone();
+    let screens_wake = wake_sender.clone();
     let waker = std::task::Waker::from(std::sync::Arc::new(UiWake(wake_sender.clone())));
     let worker_hosts = hosts.clone();
     let history_config = config.history.clone();
@@ -6057,13 +6089,12 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     machines.extend(crate::machines_ui::assign(&mut recorded));
                     teams = Teams::listed(&listed, &recorded);
                     teams.machines = machines;
-                    history = recorded
-                        .iter()
-                        .filter_map(|value| {
+                    history = machine_entries_exited(&recorded, &listed)
+                        .filter_map(|(value, exited)| {
                             let mut entry: crate::history::Entry =
                                 serde_json::from_value(value.clone()).ok()?;
                             // Whether it exited is the worker's observation, not stored.
-                            entry.exited = value["exited"] == true;
+                            entry.exited = exited;
                             Some(entry)
                         })
                         .collect();
@@ -6453,7 +6484,41 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     })
                 })
                 .flatten();
-            if let Some(pane) = target
+            // A machine's screen is the worker's to give, on its own thread: a
+            // machine slow to answer never holds the keys up.
+            let machine_key = target
+                .as_ref()
+                .filter(|pane| pane.server == MACHINE_PREVIEW)
+                .map(|pane| pane.target.clone());
+            if let Some(key) = &machine_key {
+                let screens = app.machine_screens.get_or_insert_with(|| {
+                    crate::machines_ui::Screens::new(hosts.socket(), screens_wake.clone())
+                });
+                screens.want(Some((key, preview_interval)));
+                let pane = target
+                    .clone()
+                    .unwrap_or_else(|| TerminalRef::new(String::new(), String::new()));
+                if Some(&pane) != app.preview_pane.as_ref() {
+                    app.preview_scroll = Scroll::default();
+                    app.preview = None;
+                    app.preview_error.clear();
+                    app.preview_pane = Some(pane);
+                }
+                match screens.take(key) {
+                    Some(Ok(preview)) => {
+                        app.preview = Some(preview);
+                        app.preview_error.clear();
+                    }
+                    Some(Err(error)) => {
+                        app.preview = None;
+                        app.preview_error = error;
+                    }
+                    None => {}
+                }
+            } else if let Some(screens) = &app.machine_screens {
+                screens.want(None);
+            }
+            if let Some(pane) = target.filter(|_| machine_key.is_none())
                 && (Some(&pane) != app.preview_pane.as_ref()
                     || app.preview_time.elapsed() >= preview_interval)
             {
@@ -6463,16 +6528,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 if Some(&pane) != app.preview_pane.as_ref() {
                     app.preview_scroll = Scroll::default();
                 }
-                let captured = if pane.server == MACHINE_PREVIEW {
-                    crate::machines_ui::screen(
-                        hosts.socket(),
-                        &pane.target,
-                        &mut app.machine_screen,
-                    )
-                } else {
-                    crate::preview::capture(&hosts, &pane)
-                };
-                match captured {
+                match crate::preview::capture(&hosts, &pane) {
                     Ok(preview) => {
                         app.preview = Some(preview);
                         app.preview_error.clear();
@@ -10385,7 +10441,8 @@ mod tests {
         let mut recorded = vec![serde_json::json!({
             "id": "history-1", "boot": "", "server": "", "pane": "", "tmux_session": "",
             "provider": "claude", "pid": 0, "process_start": "", "session_id": "old",
-            "state": "idle", "detail": "", "updated_ms": 1, "title": "Ended in machine",
+            // A stopped machine's entries, from the host's copy, have no detail.
+            "state": "idle", "updated_ms": 1, "title": "Ended in machine",
             "project": "project", "tab": "0: Agents", "exited": true,
             "process_key": muxscope_protocol::machine_key(
                 "project",
@@ -10487,6 +10544,41 @@ mod tests {
             app.teams.machines[&app.history[0].pid].conversation_key
         );
 
+        // Gone from the listing, its entry is exited before the machine's history says so.
+        let exited: Vec<bool> = machine_entries_exited(&recorded, &listed)
+            .map(|(_, exited)| exited)
+            .collect();
+        assert_eq!(exited, [true]);
+        let mut still = recorded.clone();
+        still[0]["exited"] = false.into();
+        still[0]["process_key"] = listed[0]["process_key"].clone();
+        let exited: Vec<bool> = machine_entries_exited(&still, &listed)
+            .map(|(_, e)| e)
+            .collect();
+        assert_eq!(exited, [false]);
+        still[0]["machine"] = serde_json::Value::Null;
+        still[0]["process_key"] = "muxscope:process:v1/elsewhere".into();
+        let exited: Vec<bool> = machine_entries_exited(&still, &listed)
+            .map(|(_, e)| e)
+            .collect();
+        assert_eq!(
+            exited,
+            [false],
+            "a host entry is the worker's to call exited"
+        );
+
+        // A live machine agent's history entry names its machine as its server,
+        // and is still the live agent, never an exited one.
+        let mut live = app.history[0].clone();
+        live.exited = false;
+        live.pid = app.unplaced[0].agent.pid;
+        live.server = "muxscope-machine:project".into();
+        let label = app.history_label(&live, false);
+        assert!(
+            !label.contains("(exited)") && label.contains("Machine task 170"),
+            "{label}"
+        );
+
         // The preview names the machine; typing in it is not offered.
         app.selected = rows[0];
         let screen = rendered(&mut app, 160, 30);
@@ -10532,8 +10624,26 @@ mod tests {
         .unwrap();
         let refused = deletion_request(&deletion, None).unwrap_err().to_string();
         assert!(refused.contains("inside its machine"), "{refused}");
-        let plan = serde_json::json!({"machine": "project", "entries": []});
-        let (method, arguments) = deletion_request(&deletion, Some(&plan)).unwrap();
+        // The worker's plan, as it answers plan_history_deletion for a machine's.
+        let planned = serde_json::json!({
+            "plan": {"machine": "project", "inner": {"entries": [], "opaque": 1},
+                     "host": serde_json::to_value(&deletion).unwrap()},
+            "topics": [], "conversation_key": "k",
+        });
+        let (shown, plan) = machine_deletion(&planned, &app.history[0]).unwrap();
+        assert_eq!(shown.entries[0].0.pid, app.history[0].pid);
+        assert_eq!(
+            plan, planned["plan"],
+            "the plan goes back exactly as planned"
+        );
+        assert!(
+            machine_deletion(
+                &serde_json::json!({"plan": {"machine": "project"}}),
+                &app.history[0]
+            )
+            .is_err()
+        );
+        let (method, arguments) = deletion_request(&shown, Some(&plan)).unwrap();
         assert_eq!((method, &arguments["plan"]), ("delete_history", &plan));
     }
 
