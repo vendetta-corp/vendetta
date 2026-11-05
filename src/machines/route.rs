@@ -407,36 +407,44 @@ fn list_machines(links: &Links) -> Result<Value> {
     Ok(json!({"machines": machines}))
 }
 
-/// The host pane attached to a machine's tmux, if one is open: the pane
-/// whose process is the runtime's attach for that container.
-fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::host::Pane> {
-    let container = &link.machine.container;
-    let panes = control.host_panes().ok()?;
-    panes.into_iter().find(|pane| {
-        !pane.dead && {
+/// The host panes attached to a machine's tmux, each with its attach tag:
+/// panes whose process is the runtime's attach for that container.
+fn attach_panes(control: &mut Control, link: &Link) -> Vec<(crate::host::Pane, String)> {
+    let container = link.machine.container.as_bytes();
+    let marker = format!("--env={}=", super::ATTACH_ENV);
+    let Ok(panes) = control.host_panes() else {
+        return Vec::new();
+    };
+    panes
+        .into_iter()
+        .filter(|pane| !pane.dead)
+        .filter_map(|pane| {
             let command_line =
                 muxscope_protocol::process::command_line(pane.pid).unwrap_or_default();
             let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
-            let tag = format!("--env={}=", super::ATTACH_ENV);
-            arguments
+            let tag = arguments
                 .iter()
-                .any(|argument| argument.starts_with(tag.as_bytes()))
-                && arguments.contains(&container.as_bytes())
-                && arguments.contains(&b"attach-session".as_slice())
-        }
-    })
+                .find_map(|argument| argument.strip_prefix(marker.as_bytes()))?;
+            (arguments.contains(&container) && arguments.contains(&b"attach-session".as_slice()))
+                .then(|| (pane.clone(), String::from_utf8_lossy(tag).into_owned()))
+        })
+        .collect()
 }
 
-/// The live attach tags, so the machine detaches clients nobody shows.
+fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::host::Pane> {
+    attach_panes(control, link)
+        .into_iter()
+        .next()
+        .map(|(pane, _)| pane)
+}
+
+/// Detaches the machine's tmux clients no host pane shows any more.
 fn reap(control: &mut Control, link: &Link) {
-    let keep: Vec<String> = attach_pane(control, link)
-        .map(|pane| vec![tag(&pane)])
-        .unwrap_or_default();
+    let keep = attach_panes(control, link)
+        .into_iter()
+        .map(|(_, tag)| tag)
+        .collect();
     let _ = link.op(super::report::Op::Reap { keep });
-}
-
-fn tag(pane: &crate::host::Pane) -> String {
-    format!("{}:{}", pane.id, crate::codex::process_start(pane.pid))
 }
 
 /// Makes sure the host project's Agents window has an attach pane.
@@ -453,10 +461,16 @@ fn ensure_attach(
         session: name.clone(),
     })?;
     let runtime = links.runtime()?;
-    // The tag names the pane before it exists; the reaper keeps the pane's own.
-    let pending = format!("pending-{}", std::process::id());
-    let mut command = vec![runtime.program.display().to_string()];
-    command.extend(runtime.attach_arguments(&link.machine.container, &pending, &name));
+    // Unique, so the reaper tells this pane's client from a dead pane's.
+    let pending = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    let command = runtime.attach_command(&link.machine.container, &pending, &name);
     let arguments: Vec<&str> = command.iter().map(String::as_str).collect();
     let state = muxscope_protocol::state_directory();
     control.place_attach(&state.display().to_string(), &name, &arguments)?;
