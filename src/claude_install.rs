@@ -1,6 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::{fs, path::PathBuf, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const FILES: &[(&str, &str)] = &[
     (
@@ -47,7 +51,22 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn install() -> Result<()> {
-    let version = Command::new("claude")
+    let config = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".claude"),
+    };
+    let destination = install_into(Path::new("claude"), &config, &std::env::current_exe()?)?;
+    println!(
+        "Installed native Claude integration at {}. Restart Claude Code and resume your session to load it; existing native modules may reload automatically when their files change. Plugin enablement, trust, permissions, and authentication settings were not changed.",
+        destination.display()
+    );
+    Ok(())
+}
+
+/// Install the Mod into the Claude config directory `config`, checking the
+/// version of the `claude` executable and pointing the Mod at `executable`.
+pub(crate) fn install_into(claude: &Path, config: &Path, executable: &Path) -> Result<PathBuf> {
+    let version = Command::new(claude)
         .arg("--version")
         .output()
         .context("Claude Code 2.1.296 or newer is required")?;
@@ -66,10 +85,6 @@ pub(crate) fn install() -> Result<()> {
         parts.len() == 3 && parts.as_slice() >= [2, 1, 296].as_slice(),
         "Upgrade Claude Code to 2.1.296 or newer before installing the native integration"
     );
-    let config = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".claude"),
-    };
     let settings_path = config.join("settings.json");
     let settings = match fs::read_to_string(&settings_path) {
         Ok(raw) => Some(raw),
@@ -95,7 +110,6 @@ pub(crate) fn install() -> Result<()> {
             "Refusing to replace an unrelated Claude plugin"
         );
     }
-    let executable = std::env::current_exe()?;
     let executable = executable
         .to_str()
         .context("Muxscope executable path must be UTF-8")?;
@@ -118,11 +132,7 @@ pub(crate) fn install() -> Result<()> {
             ),
         )?;
     }
-    println!(
-        "Installed native Claude integration at {}. Restart Claude Code and resume your session to load it; existing native modules may reload automatically when their files change. Plugin enablement, trust, permissions, and authentication settings were not changed.",
-        destination.display()
-    );
-    Ok(())
+    Ok(destination)
 }
 
 fn owned_observer(command: &str) -> bool {
