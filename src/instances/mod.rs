@@ -1,0 +1,1661 @@
+//! `muxscope instance`: another person's full Muxscope under their own Linux
+//! user on this machine, added, updated, and removed by the owner.
+//!
+//! Every command is a list of steps, each a check and its commands. The real
+//! run observes, runs the first step not done, and observes again, so a rerun
+//! after a failure finishes the job; `--dry-run` prints one observation's plan.
+
+mod registry;
+pub(crate) mod setup;
+mod system;
+
+use anyhow::{Context, Result, bail, ensure};
+use clap::Subcommand;
+use registry::{Instance, Registry, State, Store};
+use setup::{INCOMING, STAMP, Stamp};
+use std::collections::HashSet;
+use std::io::{BufRead, IsTerminal};
+use std::path::PathBuf;
+use system::{
+    Artifacts, BINARIES, Cmd, Group, Passwd, Range, SERVICE, Serve, System, Wait, as_user,
+    user_systemctl,
+};
+
+const FIRST_PORT: u16 = 8744;
+const SUBIDS: u64 = 65536;
+const FORBIDDEN: &[&str] = &["wheel", "sudo", "docker", "kvm", "libvirt", "adm", "root"];
+
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    /// Add a full, isolated Muxscope for another person under a new Linux user.
+    Add {
+        name: String,
+        /// Their app port (default: the next free from 8744).
+        #[arg(long)]
+        port: Option<u16>,
+        /// The tailnet host (default: your own public_url's).
+        #[arg(long)]
+        tailnet_host: Option<String>,
+        /// Do not show a pairing code at the end.
+        #[arg(long)]
+        no_pair: bool,
+        /// Print every step and run nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Open their Claude Code in a session as them, to /login with their account.
+    Login { name: String },
+    /// Show a new pairing code for their app or browser.
+    Pair { name: String },
+    /// Each instance: port, worker, and Muxscope version.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bring instances to your installed version and restart their workers.
+    Update {
+        name: Option<String>,
+        /// Also copy your current Claude Code version.
+        #[arg(long)]
+        claude: bool,
+        /// Print every step and run nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove an instance: its user, home, serve port, and linger.
+    Remove {
+        name: String,
+        /// Keep the home, as /home/NAME.removed-DATE owned by root.
+        #[arg(long)]
+        keep_home: bool,
+        /// Confirm without a terminal, as typing NAME would.
+        #[arg(long, value_name = "NAME")]
+        confirm: Option<String>,
+        /// Print every step and run nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Run as the person: write their config, Mod, skills, and service.
+    #[command(hide = true)]
+    Setup {
+        #[arg(long)]
+        home: PathBuf,
+        #[arg(long)]
+        port: u16,
+        #[arg(long)]
+        public_url: String,
+    },
+    /// Run as the person: move the copied files into place.
+    #[command(hide = true)]
+    Place {
+        #[arg(long)]
+        home: PathBuf,
+        #[arg(long)]
+        stamp: String,
+    },
+}
+
+pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+    match command {
+        Command::Setup {
+            home,
+            port,
+            public_url,
+        } => return setup::setup(&home, port, &public_url),
+        Command::Place { home, stamp } => return setup::place(&home, &stamp),
+        _ => {}
+    }
+    let system = System::from_environment()?;
+    let directory = muxscope_protocol::state_directory();
+    if let Command::List { json } = command {
+        return list(&system, &directory, json);
+    }
+    let store = Store::open(&directory)?;
+    match command {
+        Command::Add {
+            name,
+            port,
+            tailnet_host,
+            no_pair,
+            dry_run,
+        } => add(
+            &system,
+            &store,
+            config,
+            &name,
+            port,
+            tailnet_host.as_deref(),
+            no_pair,
+            dry_run,
+        ),
+        Command::Login { name } => {
+            let (_, user) = registered(&system, &store, &name)?;
+            system.run(&Cmd::sudo([
+                "machinectl".to_owned(),
+                "shell".into(),
+                format!("{}@", user.name),
+                format!("/home/{}/.local/bin/claude", user.name),
+            ]))
+        }
+        Command::Pair { name } => {
+            let (_, user) = registered(&system, &store, &name)?;
+            system.validate_sudo()?;
+            system.run(&pair_command(&user.name, Some(user.uid)))
+        }
+        Command::Update {
+            name,
+            claude,
+            dry_run,
+        } => update(&system, &store, name.as_deref(), claude, dry_run),
+        Command::Remove {
+            name,
+            keep_home,
+            confirm,
+            dry_run,
+        } => remove(&system, &store, &name, keep_home, confirm, dry_run),
+        Command::List { .. } | Command::Setup { .. } | Command::Place { .. } => unreachable!(),
+    }
+}
+
+pub(crate) fn valid_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && name.len() <= 31
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        && name != "root"
+}
+
+/// A registry instance whose Linux user still has the recorded uid.
+fn registered(system: &System, store: &Store, name: &str) -> Result<(Instance, Passwd)> {
+    let registry = store.load()?;
+    let instance = registry
+        .get(name)
+        .with_context(|| format!("{name} is not an instance Muxscope added"))?
+        .clone();
+    let user = system
+        .passwd()?
+        .into_iter()
+        .find(|user| user.name == name)
+        .with_context(|| format!("The Linux user {name} does not exist"))?;
+    ensure!(
+        instance.uid == Some(user.uid),
+        "{name} now has uid {}, not the instance's {:?}; refusing",
+        user.uid,
+        instance.uid
+    );
+    Ok((instance, user))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Status {
+    Done,
+    Todo,
+    /// Depends on a step before it, or on a read the dry run does not make.
+    Unknown,
+    Blocked(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Internal {
+    Record,
+    RecordUid,
+    Ready,
+    Installed,
+    Removing,
+    Forget,
+}
+
+#[derive(Debug)]
+struct Step {
+    name: &'static str,
+    status: Status,
+    cmds: Vec<Cmd>,
+    internal: Option<Internal>,
+}
+
+impl Step {
+    fn new(name: &'static str, status: Status, cmds: Vec<Cmd>) -> Step {
+        Step {
+            name,
+            status,
+            cmds,
+            internal: None,
+        }
+    }
+
+    fn internal(mut self, internal: Internal) -> Step {
+        self.internal = Some(internal);
+        self
+    }
+}
+
+/// Everything a plan is made from, observed at once.
+#[derive(Debug, Default)]
+struct Seen {
+    entry: Option<Instance>,
+    user: Option<Passwd>,
+    groups: Vec<Group>,
+    subuid: Vec<Range>,
+    subgid: Vec<Range>,
+    linger: bool,
+    bus: bool,
+    /// The home's owner and mode.
+    home: Option<(u32, u32)>,
+    /// `None` when the dry run cannot read it.
+    stamp: Option<Stamp>,
+    active: Option<bool>,
+    endpoint: bool,
+    serve: Serve,
+    processes: usize,
+    mounts: Vec<String>,
+    temporary: Vec<String>,
+    archive_exists: bool,
+}
+
+fn observe(
+    system: &System,
+    store: &Store,
+    name: &str,
+    port: Option<u16>,
+    dry: bool,
+    archive: Option<&str>,
+) -> Result<Seen> {
+    let entry = store.load()?.get(name).cloned();
+    let user = system.passwd()?.into_iter().find(|user| user.name == name);
+    let uid = user
+        .as_ref()
+        .map(|user| user.uid)
+        .or(entry.as_ref().and_then(|e| e.uid));
+    let home = format!("/home/{name}");
+    let readable = !dry && user.is_some();
+    let stamp = if readable {
+        Some(
+            system
+                .sudo_read(&["cat".into(), format!("{home}/{STAMP}")])?
+                .map(|raw| serde_json::from_str(&raw).unwrap_or_default())
+                .unwrap_or_default(),
+        )
+    } else {
+        user.is_none().then(Stamp::default)
+    };
+    let active = if readable && uid.is_some_and(|uid| system.bus(uid)) {
+        Some(
+            system
+                .sudo_read(&user_systemctl(name, &["is-active", SERVICE]))?
+                .is_some_and(|out| out.trim() == "active"),
+        )
+    } else if user.is_none() || uid.is_some_and(|uid| !system.bus(uid)) {
+        Some(false)
+    } else {
+        None
+    };
+    Ok(Seen {
+        groups: system.groups()?,
+        subuid: system.subids("/etc/subuid")?,
+        subgid: system.subids("/etc/subgid")?,
+        linger: system.linger(name),
+        bus: uid.is_some_and(|uid| system.bus(uid)),
+        home: system.stat(&home),
+        stamp,
+        active,
+        endpoint: port.is_some_and(system::endpoint_up),
+        serve: system.serve_status()?,
+        processes: uid.map_or(0, |uid| system.processes(uid, None).len()),
+        mounts: system.mounts_under(&home),
+        temporary: uid.map_or(Vec::new(), |uid| system.temporary_files(uid)),
+        archive_exists: archive.is_some_and(|path| system.exists(path)),
+        entry,
+        user,
+    })
+}
+
+/// What `add`, `update`, and `remove` need besides the observation.
+struct Plan<'a> {
+    name: &'a str,
+    port: u16,
+    public_url: &'a str,
+    artifacts: Option<&'a Artifacts>,
+    source: PathBuf,
+    no_pair: bool,
+    claude: bool,
+    keep_home: Option<String>,
+}
+
+impl Plan<'_> {
+    fn home(&self) -> String {
+        format!("/home/{}", self.name)
+    }
+
+    fn user(&self, seen: &Seen, argv: &[String]) -> Cmd {
+        Cmd::Sudo {
+            args: as_user(self.name, seen.user.as_ref().map(|u| u.uid), argv),
+            tolerate: false,
+        }
+    }
+
+    fn copy(&self, seen: &Seen, ran: &HashSet<&str>) -> Step {
+        let artifacts = self.artifacts.expect("artifacts");
+        let current = |stamp: &Stamp| {
+            artifacts
+                .hashes
+                .iter()
+                .all(|(key, hash)| stamp.installed.get(key) == Some(hash))
+                && stamp.installed.contains_key("claude")
+        };
+        let status = match &seen.stamp {
+            _ if seen.user.is_none() => Status::Unknown,
+            _ if self.claude && !ran.contains("copy") => Status::Todo,
+            None => Status::Unknown,
+            Some(stamp) if current(stamp) => Status::Done,
+            Some(_) => Status::Todo,
+        };
+        let home = self.home();
+        let incoming = format!("{home}/{INCOMING}");
+        let mut files: Vec<String> = BINARIES.iter().map(|b| format!("bin/{b}")).collect();
+        files.push("share/muxscope/web".into());
+        let with_claude = self.claude
+            || !seen
+                .stamp
+                .as_ref()
+                .is_some_and(|s| s.installed.contains_key("claude"));
+        if with_claude {
+            files.push(format!("share/claude/versions/{}", artifacts.claude));
+        }
+        let mut tar = vec![
+            "-c".to_owned(),
+            "-C".into(),
+            self.source.display().to_string(),
+            "-f".into(),
+            "-".into(),
+        ];
+        tar.extend(files);
+        let stamp = serde_json::to_string(&artifacts.hashes).unwrap();
+        let cmds = vec![
+            self.user(seen, &["rm".into(), "-rf".into(), incoming.clone()]),
+            self.user(seen, &["mkdir".into(), "-p".into(), incoming.clone()]),
+            Cmd::Pipe {
+                tar,
+                sudo: as_user(
+                    self.name,
+                    seen.user.as_ref().map(|u| u.uid),
+                    &[
+                        "tar".into(),
+                        "-x".into(),
+                        "-C".into(),
+                        incoming.clone(),
+                        "-f".into(),
+                        "-".into(),
+                    ],
+                ),
+            },
+            self.user(
+                seen,
+                &[
+                    format!("{incoming}/bin/muxscope"),
+                    "instance".into(),
+                    "place".into(),
+                    "--home".into(),
+                    home,
+                    "--stamp".into(),
+                    stamp,
+                ],
+            ),
+        ];
+        Step::new("copy", status, cmds)
+    }
+
+    fn setup(&self, seen: &Seen, ran: &HashSet<&str>) -> Step {
+        let home = self.home();
+        Step::new(
+            "setup",
+            ran_once(ran, "setup"),
+            vec![self.user(
+                seen,
+                &[
+                    format!("{home}/.local/bin/muxscope"),
+                    "instance".into(),
+                    "setup".into(),
+                    "--home".into(),
+                    home,
+                    "--port".into(),
+                    self.port.to_string(),
+                    "--public-url".into(),
+                    self.public_url.into(),
+                ],
+            )],
+        )
+    }
+
+    fn add(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
+        let name = self.name;
+        let home = self.home();
+        let user = seen.user.as_ref();
+        let uid = user.map(|user| user.uid);
+        let mut steps = vec![
+            Step::new("record", done_if(seen.entry.is_some()), Vec::new())
+                .internal(Internal::Record),
+            Step::new(
+                "user",
+                done_if(user.is_some()),
+                vec![Cmd::sudo([
+                    "useradd",
+                    "--create-home",
+                    "--user-group",
+                    "--shell",
+                    "/bin/bash",
+                    name,
+                ])],
+            )
+            .internal(Internal::RecordUid),
+            Step::new("groups", groups_status(seen, name), Vec::new()),
+        ];
+        let home_status = match (user, seen.home) {
+            (None, _) => Status::Unknown,
+            (Some(user), _) if user.home != home => {
+                Status::Blocked(format!("{name}'s home is {}, not {home}", user.home))
+            }
+            (Some(_), None) => Status::Blocked(format!("{home} does not exist")),
+            (Some(user), Some((owner, _))) if owner != user.uid => {
+                Status::Blocked(format!("{home} is not owned by {name}"))
+            }
+            (Some(_), Some((_, mode))) => done_if(mode & 0o777 == 0o700),
+        };
+        steps.push(Step::new(
+            "home",
+            home_status,
+            vec![Cmd::sudo(["chmod", "0700", &home])],
+        ));
+        steps.push(subids_step(seen, name));
+        steps.push(Step::new(
+            "linger",
+            if user.is_none() {
+                Status::Unknown
+            } else {
+                done_if(seen.linger && seen.bus)
+            },
+            vec![
+                Cmd::sudo(["loginctl", "enable-linger", name]),
+                Cmd::Wait(Wait::Bus { uid }),
+            ],
+        ));
+        steps.push(self.copy(seen, ran));
+        // Set up once: a rerun after a later step failed leaves it be, unless
+        // this run copied new files.
+        let mut setup = self.setup(seen, ran);
+        if !ran.contains("copy")
+            && seen
+                .stamp
+                .as_ref()
+                .is_some_and(|stamp| !stamp.sections.is_empty())
+        {
+            setup.status = Status::Done;
+        }
+        steps.push(setup);
+        let worker = match seen.active {
+            None => Status::Unknown,
+            Some(active) => done_if(active && seen.endpoint),
+        };
+        steps.push(Step::new(
+            "worker",
+            worker,
+            vec![
+                Cmd::sudo(user_systemctl(name, &["daemon-reload"])),
+                Cmd::sudo(user_systemctl(name, &["enable", "--now", SERVICE])),
+                Cmd::Wait(Wait::Endpoint(self.port)),
+            ],
+        ));
+        steps.push(serve_step(&seen.serve, self.port));
+        steps.push(
+            Step::new(
+                "ready",
+                done_if(seen.entry.as_ref().is_some_and(|e| {
+                    e.state == State::Ready
+                        && self.artifacts.is_some_and(|a| {
+                            a.hashes.iter().all(|(k, v)| e.installed.get(k) == Some(v))
+                        })
+                })),
+                Vec::new(),
+            )
+            .internal(Internal::Ready),
+        );
+        steps.push(Step::new(
+            "pair",
+            if self.no_pair {
+                Status::Done
+            } else {
+                ran_once(ran, "pair")
+            },
+            vec![pair_command(name, uid)],
+        ));
+        steps
+    }
+
+    fn update(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
+        vec![
+            self.copy(seen, ran),
+            self.setup(seen, ran),
+            Step::new(
+                "restart",
+                ran_once(ran, "restart"),
+                vec![
+                    Cmd::sudo(user_systemctl(self.name, &["daemon-reload"])),
+                    Cmd::sudo(user_systemctl(self.name, &["restart", SERVICE])),
+                    Cmd::Wait(Wait::Endpoint(self.port)),
+                ],
+            ),
+            Step::new("installed", ran_once(ran, "installed"), Vec::new())
+                .internal(Internal::Installed),
+        ]
+    }
+
+    fn remove(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
+        let name = self.name;
+        let home = self.home();
+        let uid = seen
+            .user
+            .as_ref()
+            .map(|user| user.uid)
+            .or(seen.entry.as_ref().and_then(|e| e.uid));
+        let target = format!("http://127.0.0.1:{}", self.port);
+        let mut steps = vec![
+            Step::new(
+                "removing",
+                done_if(
+                    seen.entry
+                        .as_ref()
+                        .is_none_or(|e| e.state == State::Removing),
+                ),
+                Vec::new(),
+            )
+            .internal(Internal::Removing),
+            Step::new(
+                "serve",
+                done_if(seen.serve.proxies.get(&self.port) != Some(&target)),
+                vec![Cmd::Tailscale(vec![
+                    "serve".into(),
+                    format!("--https={}", self.port),
+                    "off".into(),
+                ])],
+            ),
+            Step::new(
+                "linger",
+                done_if(!seen.linger),
+                vec![Cmd::sudo(["loginctl", "disable-linger", name])],
+            ),
+        ];
+        if let Some(uid) = uid {
+            steps.push(Step::new(
+                "processes",
+                done_if(seen.processes == 0),
+                vec![
+                    Cmd::sudo([
+                        "systemctl".to_owned(),
+                        "stop".into(),
+                        format!("user@{uid}.service"),
+                    ])
+                    .tolerant(),
+                    Cmd::sudo(["loginctl", "terminate-user", name]).tolerant(),
+                    Cmd::Wait(Wait::Exit { uid }),
+                ],
+            ));
+        }
+        steps.push(Step::new(
+            "mounts",
+            if seen.mounts.is_empty() {
+                Status::Done
+            } else {
+                Status::Blocked(format!("still mounted: {}", seen.mounts.join(", ")))
+            },
+            Vec::new(),
+        ));
+        steps.push(Step::new(
+            "files",
+            done_if(seen.temporary.is_empty()),
+            seen.temporary
+                .iter()
+                .map(|path| Cmd::sudo(["rm", "-rf", "--one-file-system", path]))
+                .collect(),
+        ));
+        let own = |ranges: &[Range]| -> Vec<String> {
+            ranges
+                .iter()
+                .filter(|range| range.owner == name)
+                .map(Range::span)
+                .collect()
+        };
+        let (subuid, subgid) = (own(&seen.subuid), own(&seen.subgid));
+        let mut usermod = vec!["usermod".to_owned()];
+        for span in &subuid {
+            usermod.extend(["--del-subuids".to_owned(), span.clone()]);
+        }
+        for span in &subgid {
+            usermod.extend(["--del-subgids".to_owned(), span.clone()]);
+        }
+        usermod.push(name.into());
+        steps.push(Step::new(
+            "subids",
+            match () {
+                _ if subuid.is_empty() && subgid.is_empty() => Status::Done,
+                _ if seen.user.is_none() => Status::Blocked(format!(
+                    "/etc/subuid or /etc/subgid still lists {name}; remove those lines by hand"
+                )),
+                _ => Status::Todo,
+            },
+            vec![Cmd::sudo(usermod)],
+        ));
+        let exists = seen.home.is_some();
+        if let Some(archive) = &self.keep_home {
+            steps.push(Step::new(
+                "archive",
+                match () {
+                    _ if !exists => Status::Done,
+                    _ if seen.archive_exists => {
+                        Status::Blocked(format!("{archive} already exists"))
+                    }
+                    _ => Status::Todo,
+                },
+                vec![
+                    Cmd::sudo(["mv", "--no-target-directory", &home, archive]),
+                    Cmd::sudo(["chown", "-R", "root:root", archive]),
+                    Cmd::sudo(["chmod", "0700", archive]),
+                ],
+            ));
+            steps.push(Step::new(
+                "user",
+                done_if(seen.user.is_none()),
+                vec![Cmd::sudo(["userdel", name])],
+            ));
+        } else {
+            steps.push(Step::new(
+                "user",
+                done_if(seen.user.is_none()),
+                vec![Cmd::sudo(["userdel", "--remove", name])],
+            ));
+            steps.push(Step::new(
+                "home",
+                done_if(!exists),
+                vec![Cmd::sudo(["rm", "-rf", "--one-file-system", &home])],
+            ));
+        }
+        steps.push(
+            Step::new("forget", ran_once(ran, "forget"), Vec::new()).internal(Internal::Forget),
+        );
+        steps
+    }
+}
+
+fn done_if(done: bool) -> Status {
+    if done { Status::Done } else { Status::Todo }
+}
+
+fn ran_once(ran: &HashSet<&str>, name: &str) -> Status {
+    done_if(ran.contains(name))
+}
+
+fn pair_command(name: &str, uid: Option<u32>) -> Cmd {
+    Cmd::Sudo {
+        args: as_user(
+            name,
+            uid,
+            &[
+                format!("/home/{name}/.local/bin/muxscope-messaging"),
+                "app".into(),
+                "pair".into(),
+            ],
+        ),
+        tolerate: false,
+    }
+}
+
+fn groups_status(seen: &Seen, name: &str) -> Status {
+    let Some(user) = &seen.user else {
+        return Status::Unknown;
+    };
+    let primary = seen.groups.iter().find(|group| group.gid == user.gid);
+    let mut extra: Vec<&str> = seen
+        .groups
+        .iter()
+        .filter(|group| group.members.iter().any(|member| member == name))
+        .filter(|group| group.gid != user.gid)
+        .map(|group| group.name.as_str())
+        .collect();
+    if primary.is_none_or(|group| group.name != name) {
+        extra.push(primary.map_or("(missing primary group)", |group| group.name.as_str()));
+    }
+    if extra.is_empty() {
+        return Status::Done;
+    }
+    let forbidden = extra.iter().any(|group| FORBIDDEN.contains(group));
+    Status::Blocked(format!(
+        "{name} is in {}{}; an instance's user is in its own group only. Remove {name} from them \
+         (sudo gpasswd -d {name} GROUP) and rerun",
+        extra.join(", "),
+        if forbidden { " (root-equivalent)" } else { "" }
+    ))
+}
+
+fn subids_step(seen: &Seen, name: &str) -> Step {
+    if seen.user.is_none() {
+        return Step::new("subids", Status::Unknown, Vec::new());
+    }
+    let check = |ranges: &[Range], what: &str| -> Result<bool, String> {
+        let own: Vec<&Range> = ranges.iter().filter(|r| r.owner == name).collect();
+        match own.as_slice() {
+            [] => Ok(false),
+            [range] if range.count < SUBIDS => Err(format!(
+                "{name}'s {what} range has {} ids, fewer than {SUBIDS}",
+                range.count
+            )),
+            [range] => match ranges.iter().find(|r| r.owner != name && r.overlaps(range)) {
+                Some(other) => Err(format!(
+                    "{name}'s {what} range overlaps {}'s; fix /etc/{what} by hand",
+                    other.owner
+                )),
+                None => Ok(true),
+            },
+            _ => Err(format!(
+                "{name} has several {what} ranges; fix /etc/{what} by hand"
+            )),
+        }
+    };
+    let (uids, gids) = match (check(&seen.subuid, "subuid"), check(&seen.subgid, "subgid")) {
+        (Err(error), _) | (_, Err(error)) => {
+            return Step::new("subids", Status::Blocked(error), Vec::new());
+        }
+        (Ok(uids), Ok(gids)) => (uids, gids),
+    };
+    let start = seen
+        .subuid
+        .iter()
+        .chain(&seen.subgid)
+        .map(Range::end)
+        .max()
+        .unwrap_or(0)
+        .max(100_000);
+    let span = Range {
+        owner: name.into(),
+        start,
+        count: SUBIDS,
+    }
+    .span();
+    let mut usermod = vec!["usermod".to_owned()];
+    if !uids {
+        usermod.extend(["--add-subuids".to_owned(), span.clone()]);
+    }
+    if !gids {
+        usermod.extend(["--add-subgids".to_owned(), span]);
+    }
+    usermod.push(name.into());
+    Step::new("subids", done_if(uids && gids), vec![Cmd::sudo(usermod)])
+}
+
+fn serve_step(serve: &Serve, port: u16) -> Step {
+    let target = format!("http://127.0.0.1:{port}");
+    let status = match serve.proxies.get(&port) {
+        Some(proxy) if *proxy == target => Status::Done,
+        Some(proxy) => Status::Blocked(format!("https:{port} is already served to {proxy}")),
+        None if serve.ports.contains(&port) => {
+            Status::Blocked(format!("tailscale already serves port {port}"))
+        }
+        None => Status::Todo,
+    };
+    Step::new(
+        "serve",
+        status,
+        vec![Cmd::Tailscale(vec![
+            "serve".into(),
+            "--bg".into(),
+            format!("--https={port}"),
+            target,
+        ])],
+    )
+}
+
+/// The first port from 8744 that nothing uses, or `requested` if it is free.
+fn choose_port(requested: Option<u16>, recorded: Option<u16>, taken: &HashSet<u16>) -> Result<u16> {
+    if let Some(recorded) = recorded {
+        ensure!(
+            requested.is_none_or(|port| port == recorded),
+            "This instance already has port {recorded}"
+        );
+        return Ok(recorded);
+    }
+    if let Some(port) = requested {
+        ensure!(!taken.contains(&port), "Port {port} is in use");
+        return Ok(port);
+    }
+    (FIRST_PORT..=u16::MAX)
+        .find(|port| !taken.contains(port))
+        .context("No free port")
+}
+
+/// The owner's own `[plugins.messaging.app]`: its public_url and listen port.
+fn owner_app(config: Option<PathBuf>) -> Result<(Option<String>, Option<u16>)> {
+    let Some(path) = crate::config::path(config)? else {
+        return Ok((None, None));
+    };
+    let raw = std::fs::read_to_string(&path)?;
+    let table: toml::Table = toml::from_str(&raw).context("Your config.toml must parse")?;
+    let app = table
+        .get("plugins")
+        .and_then(|v| v.get("messaging"))
+        .and_then(|v| v.get("app"));
+    let field = |key: &str| app.and_then(|v| v.get(key)).and_then(toml::Value::as_str);
+    let port = field("listen")
+        .and_then(|listen| listen.rsplit(':').next())
+        .and_then(|port| port.parse().ok());
+    Ok((field("public_url").map(str::to_owned), port))
+}
+
+/// Run `plan` to the end: observe, run the first step not done, again. A step
+/// still not done after it ran stops the run.
+fn drive(
+    system: &System,
+    store: &Store,
+    name: &str,
+    mut observe: impl FnMut() -> Result<Seen>,
+    plan: impl Fn(&Seen, &HashSet<&str>) -> Vec<Step>,
+    mut internal: impl FnMut(Internal, &Seen) -> Result<()>,
+) -> Result<()> {
+    let mut ran: HashSet<&str> = HashSet::new();
+    loop {
+        let seen = observe()?;
+        let steps = plan(&seen, &ran);
+        let Some(step) = steps.into_iter().find(|step| step.status != Status::Done) else {
+            return Ok(());
+        };
+        let result = (|| {
+            if let Status::Blocked(reason) = &step.status {
+                bail!("{reason}");
+            }
+            ensure!(!ran.contains(step.name), "it did not take effect");
+            println!("== {name}: {}", step.name);
+            for cmd in &step.cmds {
+                system.run(cmd)?;
+            }
+            if let Some(action) = step.internal {
+                internal(action, &seen)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let failed = step.name.to_owned();
+            store.update(name, |entry| {
+                entry.failed_step = Some(failed);
+                true
+            })?;
+            return Err(error.context(format!("Step {} of {name} failed", step.name)));
+        }
+        ran.insert(step.name);
+    }
+}
+
+fn print_plan(name: &str, steps: &[Step]) {
+    println!("Plan for {name} (dry run: nothing runs):");
+    for step in steps {
+        let state = match &step.status {
+            Status::Done => "done".to_owned(),
+            Status::Todo => "would run".to_owned(),
+            Status::Unknown => "would check, then run if needed".to_owned(),
+            Status::Blocked(reason) => format!("blocked: {reason}"),
+        };
+        println!("  {:<10} {state}", step.name);
+        if matches!(step.status, Status::Todo | Status::Unknown) {
+            for cmd in &step.cmds {
+                println!("      $ {cmd}");
+            }
+            if let Some(internal) = step.internal {
+                println!("      ({})", describe(internal));
+            }
+        }
+    }
+}
+
+fn describe(internal: Internal) -> &'static str {
+    match internal {
+        Internal::Record => "record the instance in instances.json",
+        Internal::RecordUid => "record the new uid",
+        Internal::Ready => "mark the instance ready",
+        Internal::Installed => "record the installed version",
+        Internal::Removing => "mark the instance as being removed",
+        Internal::Forget => "drop the instance from instances.json",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add(
+    system: &System,
+    store: &Store,
+    config: Option<PathBuf>,
+    name: &str,
+    port: Option<u16>,
+    tailnet_host: Option<&str>,
+    no_pair: bool,
+    dry: bool,
+) -> Result<()> {
+    ensure!(
+        valid_name(name),
+        "An instance name is a lowercase Linux user name: a letter, then letters, digits, - or _"
+    );
+    let registry = store.load()?;
+    let entry = registry.get(name).cloned();
+    let existing = system.passwd()?.into_iter().find(|user| user.name == name);
+    if let Some(user) = &existing {
+        match &entry {
+            None => bail!("The Linux user {name} exists and is not an instance Muxscope added"),
+            Some(entry) if entry.uid.is_some_and(|uid| uid != user.uid) => {
+                bail!(
+                    "{name} now has uid {}, not the instance's; refusing",
+                    user.uid
+                )
+            }
+            Some(entry) if entry.state == State::Removing => {
+                bail!("{name} is being removed; finish with `muxscope instance remove {name}`")
+            }
+            _ => {}
+        }
+    }
+    let artifacts = Artifacts::find(&system.source)?;
+    let (owner_url, owner_port) = owner_app(config)?;
+    let serve = system.serve_status()?;
+    let mut taken = system.listening_ports();
+    taken.extend(&serve.ports);
+    taken.extend(registry.instances.iter().map(|i| i.port));
+    taken.extend(owner_port);
+    let port = choose_port(port, entry.as_ref().map(|e| e.port), &taken)?;
+    let public_url = match &entry {
+        Some(entry) => entry.public_url.clone(),
+        None => system::public_url(owner_url.as_deref(), tailnet_host, port)?,
+    };
+    let plan = Plan {
+        name,
+        port,
+        public_url: &public_url,
+        artifacts: Some(&artifacts),
+        source: system.source.clone(),
+        no_pair,
+        claude: false,
+        keep_home: None,
+    };
+    if dry {
+        let seen = observe(system, store, name, Some(port), true, None)?;
+        print_plan(name, &plan.add(&seen, &HashSet::new()));
+        return Ok(());
+    }
+    system.validate_sudo()?;
+    let result = drive(
+        system,
+        store,
+        name,
+        || observe(system, store, name, Some(port), false, None),
+        |seen, ran| plan.add(seen, ran),
+        |action, seen| match action {
+            Internal::Record => {
+                let mut registry = store.load()?;
+                registry.instances.push(Instance {
+                    name: name.into(),
+                    uid: None,
+                    port,
+                    public_url: public_url.clone(),
+                    state: State::Adding,
+                    failed_step: None,
+                    created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                    installed: Default::default(),
+                });
+                store.save(&registry)
+            }
+            Internal::RecordUid => {
+                let uid = system
+                    .passwd()?
+                    .into_iter()
+                    .find(|user| user.name == name)
+                    .map(|user| user.uid);
+                store.update(name, |entry| {
+                    entry.uid = uid;
+                    true
+                })
+            }
+            Internal::Ready => store.update(name, |entry| {
+                entry.state = State::Ready;
+                entry.failed_step = None;
+                entry.uid = seen.user.as_ref().map(|user| user.uid).or(entry.uid);
+                entry.installed = artifacts.hashes.clone();
+                true
+            }),
+            _ => Ok(()),
+        },
+    );
+    if let Err(error) = result {
+        eprintln!("Rerun `muxscope instance add {name}` to finish; done steps are skipped.");
+        return Err(error);
+    }
+    println!(
+        "\n{name} is ready: {}\n\
+         Their Claude login: muxscope instance login {name}\n\
+         Their phone needs tailnet access to this machine (invite them or share the machine).\n\
+         Note: local users can read /proc/*/cmdline unless /proc is mounted hidepid=2.",
+        system::web_url(&public_url)
+    );
+    Ok(())
+}
+
+fn update(
+    system: &System,
+    store: &Store,
+    only: Option<&str>,
+    claude: bool,
+    dry: bool,
+) -> Result<()> {
+    let artifacts = Artifacts::find(&system.source)?;
+    let registry: Registry = store.load()?;
+    let chosen: Vec<Instance> = match only {
+        Some(name) => vec![
+            registry
+                .get(name)
+                .with_context(|| format!("{name} is not an instance Muxscope added"))?
+                .clone(),
+        ],
+        None => registry
+            .instances
+            .iter()
+            .filter(|i| i.state == State::Ready)
+            .cloned()
+            .collect(),
+    };
+    if !dry && !chosen.is_empty() {
+        system.validate_sudo()?;
+    }
+    let mut failed = Vec::new();
+    for instance in chosen {
+        let name = instance.name.as_str();
+        let run = || -> Result<()> {
+            ensure!(
+                instance.state == State::Ready,
+                "{name} is not ready; finish it with `muxscope instance add {name}`"
+            );
+            registered(system, store, name)?;
+            let plan = Plan {
+                name,
+                port: instance.port,
+                public_url: &instance.public_url,
+                artifacts: Some(&artifacts),
+                source: system.source.clone(),
+                no_pair: true,
+                claude,
+                keep_home: None,
+            };
+            let seen = observe(system, store, name, Some(instance.port), dry, None)?;
+            if dry {
+                print_plan(name, &plan.update(&seen, &HashSet::new()));
+                return Ok(());
+            }
+            let current = plan.copy(&seen, &HashSet::new()).status == Status::Done;
+            if current && seen.active == Some(true) && seen.endpoint {
+                println!("{name} is current ({})", artifacts.build());
+                return Ok(());
+            }
+            drive(
+                system,
+                store,
+                name,
+                || observe(system, store, name, Some(instance.port), false, None),
+                |seen, ran| plan.update(seen, ran),
+                |action, _| match action {
+                    Internal::Installed => store.update(name, |entry| {
+                        entry.installed = artifacts.hashes.clone();
+                        entry.failed_step = None;
+                        true
+                    }),
+                    _ => Ok(()),
+                },
+            )?;
+            println!(
+                "{name} updated to {} ({})",
+                artifacts.version,
+                artifacts.build()
+            );
+            Ok(())
+        };
+        if let Err(error) = run() {
+            eprintln!("{name}: {error:#}");
+            failed.push(instance.name.clone());
+        }
+    }
+    ensure!(failed.is_empty(), "Not updated: {}", failed.join(", "));
+    Ok(())
+}
+
+fn remove(
+    system: &System,
+    store: &Store,
+    name: &str,
+    keep_home: bool,
+    confirm: Option<String>,
+    dry: bool,
+) -> Result<()> {
+    let entry = store
+        .load()?
+        .get(name)
+        .with_context(|| format!("{name} is not an instance Muxscope added"))?
+        .clone();
+    let user = system.passwd()?.into_iter().find(|user| user.name == name);
+    if let (Some(user), Some(uid)) = (&user, entry.uid) {
+        ensure!(
+            user.uid == uid,
+            "{name} now has uid {}, not the instance's {uid}; refusing",
+            user.uid
+        );
+    }
+    let archive = keep_home.then(|| {
+        format!(
+            "/home/{name}.removed-{}",
+            chrono::Local::now().format("%Y%m%d")
+        )
+    });
+    let plan = Plan {
+        name,
+        port: entry.port,
+        public_url: &entry.public_url,
+        artifacts: None,
+        source: system.source.clone(),
+        no_pair: true,
+        claude: false,
+        keep_home: archive.clone(),
+    };
+    let seen = observe(system, store, name, None, true, archive.as_deref())?;
+    if dry {
+        print_plan(name, &plan.remove(&seen, &HashSet::new()));
+        return Ok(());
+    }
+    if confirm.is_none() {
+        ensure!(
+            std::io::stdin().is_terminal(),
+            "Removing an instance needs a terminal to confirm, or --confirm {name}"
+        );
+    }
+    system.validate_sudo()?;
+    let uid = user.as_ref().map(|u| u.uid).or(entry.uid);
+    let home = format!("/home/{name}");
+    let size = if seen.home.is_some() {
+        system
+            .sudo_read(&["du".into(), "-sh".into(), home.clone()])?
+            .and_then(|out| out.split_whitespace().next().map(str::to_owned))
+            .unwrap_or_else(|| "size unknown".into())
+    } else {
+        "already gone".into()
+    };
+    let own = |ranges: &[Range]| {
+        ranges
+            .iter()
+            .filter(|r| r.owner == name)
+            .map(Range::span)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    println!("Removing instance {name}:");
+    match uid {
+        Some(uid) => {
+            println!("  Linux user {name} (uid {uid}), its processes, linger, and user services")
+        }
+        None => println!("  Linux user {name} (not created)"),
+    }
+    match &archive {
+        Some(archive) => println!("  {home} ({size}) kept as {archive}, owned by root"),
+        None => println!(
+            "  {home} ({size}): conversations, Claude login, Muxscope state, paired devices, containers"
+        ),
+    }
+    println!(
+        "  subuid {}, subgid {}",
+        none_if_empty(own(&seen.subuid)),
+        none_if_empty(own(&seen.subgid))
+    );
+    let target = format!("http://127.0.0.1:{}", entry.port);
+    if seen.serve.proxies.get(&entry.port) == Some(&target) {
+        println!("  tailscale serve https:{} → {target}", entry.port);
+    }
+    for path in &seen.temporary {
+        println!("  {path}");
+    }
+    match confirm {
+        Some(typed) => ensure!(typed == name, "--confirm must be {name}"),
+        None => {
+            print!("Type {name} to remove: ");
+            use std::io::Write;
+            std::io::stdout().flush()?;
+            let mut line = String::new();
+            std::io::stdin().lock().read_line(&mut line)?;
+            ensure!(line.trim() == name, "Not removed");
+        }
+    }
+    let result = drive(
+        system,
+        store,
+        name,
+        || observe(system, store, name, None, false, archive.as_deref()),
+        |seen, ran| plan.remove(seen, ran),
+        |action, _| match action {
+            Internal::Removing => store.update(name, |entry| {
+                entry.state = State::Removing;
+                true
+            }),
+            Internal::Forget => store.update(name, |_| false),
+            _ => Ok(()),
+        },
+    );
+    if let Err(error) = result {
+        eprintln!("Rerun `muxscope instance remove {name}` to finish; done steps are skipped.");
+        return Err(error);
+    }
+    match archive {
+        Some(archive) => println!("Removed {name}; the home is kept at {archive}."),
+        None => println!("Removed {name}."),
+    }
+    Ok(())
+}
+
+fn none_if_empty(text: String) -> String {
+    if text.is_empty() { "none".into() } else { text }
+}
+
+fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> {
+    let registry = Store::peek(directory)?;
+    let artifacts = Artifacts::find(&system.source).ok();
+    let passwd = system.passwd()?;
+    let mut rows = Vec::new();
+    for instance in &registry.instances {
+        let user = passwd.iter().find(|user| user.name == instance.name);
+        let state = match (instance.state, user) {
+            (_, Some(user)) if instance.uid.is_some_and(|uid| uid != user.uid) => {
+                "uid changed".to_owned()
+            }
+            (State::Ready, Some(_)) => "ready".into(),
+            (State::Ready, None) => "user missing".into(),
+            (State::Adding, _) => format!(
+                "incomplete: {}",
+                instance.failed_step.as_deref().unwrap_or("add")
+            ),
+            (State::Removing, _) => format!(
+                "removing: {}",
+                instance.failed_step.as_deref().unwrap_or("remove")
+            ),
+        };
+        let worker = user.is_some_and(|user| {
+            !system
+                .processes(user.uid, Some(&["schedule", "run"]))
+                .is_empty()
+        });
+        let endpoint = system::endpoint_up(instance.port);
+        let installed = instance.installed.get("muxscope").map(|h| system::short(h));
+        let version = match (&artifacts, &installed) {
+            (Some(artifacts), Some(build)) if instance.installed == artifacts.hashes => {
+                format!("{} ({build}, current)", artifacts.version)
+            }
+            (Some(_), Some(build)) => format!("{build}, behind"),
+            (None, Some(build)) => build.clone(),
+            (_, None) => "not installed".into(),
+        };
+        rows.push(serde_json::json!({
+            "name": instance.name,
+            "uid": instance.uid,
+            "port": instance.port,
+            "web": system::web_url(&instance.public_url),
+            "state": state,
+            "worker": if worker { "running" } else { "stopped" },
+            "endpoint": if endpoint { "up" } else { "down" },
+            "version": version,
+        }));
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    if rows.is_empty() {
+        println!("No instances. Add one with `muxscope instance add NAME`.");
+    }
+    for row in rows {
+        println!(
+            "{}  uid {}  port {}  {}  {}  worker {}, endpoint {}  {}",
+            row["name"].as_str().unwrap_or_default(),
+            row["uid"],
+            row["port"],
+            row["web"].as_str().unwrap_or_default(),
+            row["state"].as_str().unwrap_or_default(),
+            row["worker"].as_str().unwrap_or_default(),
+            row["endpoint"].as_str().unwrap_or_default(),
+            row["version"].as_str().unwrap_or_default(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn artifacts() -> Artifacts {
+        Artifacts {
+            hashes: BTreeMap::from([
+                ("muxscope".into(), "sha256:a".into()),
+                ("web".into(), "sha256:w".into()),
+            ]),
+            claude: "2.1.318".into(),
+            version: "muxscope 0.1.0".into(),
+        }
+    }
+
+    fn plan(artifacts: &Artifacts) -> Plan<'_> {
+        Plan {
+            name: "ana",
+            port: 8744,
+            public_url: "wss://h.ts.net:8744/v1",
+            artifacts: Some(artifacts),
+            source: PathBuf::from("/home/owner/.local"),
+            no_pair: false,
+            claude: false,
+            keep_home: None,
+        }
+    }
+
+    fn user() -> Passwd {
+        Passwd {
+            name: "ana".into(),
+            uid: 1001,
+            gid: 1001,
+            home: "/home/ana".into(),
+        }
+    }
+
+    fn entry() -> Instance {
+        Instance {
+            name: "ana".into(),
+            uid: Some(1001),
+            port: 8744,
+            public_url: "wss://h.ts.net:8744/v1".into(),
+            state: State::Adding,
+            failed_step: None,
+            created: String::new(),
+            installed: BTreeMap::new(),
+        }
+    }
+
+    fn made(artifacts: &Artifacts) -> Seen {
+        Seen {
+            entry: Some(entry()),
+            user: Some(user()),
+            groups: vec![Group {
+                name: "ana".into(),
+                gid: 1001,
+                members: vec![],
+            }],
+            subuid: vec![Range {
+                owner: "ana".into(),
+                start: 165536,
+                count: 65536,
+            }],
+            subgid: vec![Range {
+                owner: "ana".into(),
+                start: 165536,
+                count: 65536,
+            }],
+            linger: true,
+            bus: true,
+            home: Some((1001, 0o700)),
+            stamp: Some(Stamp {
+                installed: artifacts
+                    .hashes
+                    .clone()
+                    .into_iter()
+                    .chain([("claude".into(), "2.1.318".into())])
+                    .collect(),
+                sections: vec![],
+            }),
+            active: Some(true),
+            endpoint: true,
+            serve: Serve::parse(
+                r#"{"Web":{"h.ts.net:8744":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8744"}}}}}"#,
+            )
+            .unwrap(),
+            ..Seen::default()
+        }
+    }
+
+    #[test]
+    fn names_are_plain_user_names() {
+        assert!(valid_name("ana") && valid_name("a-b_2"));
+        for bad in ["", "Ana", "1a", "root", "a b", "a/b", &"a".repeat(32)] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ports_skip_what_is_taken_and_keep_a_recorded_one() {
+        let taken = HashSet::from([8743, 8744, 8746]);
+        assert_eq!(choose_port(None, None, &taken).unwrap(), 8745);
+        assert_eq!(choose_port(Some(9000), None, &taken).unwrap(), 9000);
+        assert!(choose_port(Some(8746), None, &taken).is_err());
+        assert_eq!(choose_port(None, Some(8744), &taken).unwrap(), 8744);
+        assert!(choose_port(Some(8750), Some(8744), &taken).is_err());
+    }
+
+    #[test]
+    fn a_fresh_add_plans_every_step_in_order() {
+        let artifacts = artifacts();
+        let steps = plan(&artifacts).add(
+            &Seen {
+                stamp: Some(Stamp::default()),
+                active: Some(false),
+                ..Seen::default()
+            },
+            &HashSet::new(),
+        );
+        let names: Vec<_> = steps.iter().map(|s| s.name).collect();
+        assert_eq!(
+            names,
+            [
+                "record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker",
+                "serve", "ready", "pair"
+            ]
+        );
+        assert_eq!(steps[0].status, Status::Todo);
+        assert_eq!(
+            steps[1].cmds[0].to_string(),
+            "sudo useradd --create-home --user-group --shell /bin/bash ana"
+        );
+        assert_eq!(steps[9].status, Status::Todo);
+        assert_eq!(
+            steps[9].cmds[0].to_string(),
+            "tailscale serve --bg --https=8744 http://127.0.0.1:8744"
+        );
+    }
+
+    #[test]
+    fn a_finished_add_runs_only_the_pairing_again() {
+        let artifacts = artifacts();
+        let mut seen = made(&artifacts);
+        seen.entry.as_mut().unwrap().state = State::Ready;
+        seen.entry.as_mut().unwrap().installed = artifacts.hashes.clone();
+        let steps = plan(&artifacts).add(&seen, &HashSet::from(["setup"]));
+        let todo: Vec<_> = steps
+            .iter()
+            .filter(|s| s.status != Status::Done)
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(todo, ["pair"]);
+    }
+
+    #[test]
+    fn a_half_made_user_resumes_where_it_stopped() {
+        let artifacts = artifacts();
+        let mut seen = made(&artifacts);
+        seen.linger = false;
+        seen.bus = false;
+        seen.home = Some((1001, 0o755));
+        seen.stamp = Some(Stamp::default());
+        seen.active = Some(false);
+        seen.endpoint = false;
+        seen.serve = Serve::default();
+        let steps = plan(&artifacts).add(&seen, &HashSet::new());
+        let first = steps.iter().find(|s| s.status != Status::Done).unwrap();
+        assert_eq!(first.name, "home");
+        assert_eq!(first.cmds[0].to_string(), "sudo chmod 0700 /home/ana");
+        let copy = steps.iter().find(|s| s.name == "copy").unwrap();
+        assert!(
+            copy.cmds[2]
+                .to_string()
+                .contains("share/claude/versions/2.1.318")
+        );
+    }
+
+    #[test]
+    fn extra_groups_and_bad_ranges_block() {
+        let artifacts = artifacts();
+        let mut seen = made(&artifacts);
+        seen.groups.push(Group {
+            name: "docker".into(),
+            gid: 958,
+            members: vec!["owner".into(), "ana".into()],
+        });
+        let groups = plan(&artifacts).add(&seen, &HashSet::new())[2]
+            .status
+            .clone();
+        assert!(
+            matches!(groups, Status::Blocked(reason) if reason.contains("docker") && reason.contains("root-equivalent"))
+        );
+        let mut seen = made(&artifacts);
+        seen.subuid.push(Range {
+            owner: "owner".into(),
+            start: 100000,
+            count: 70000,
+        });
+        let subids = plan(&artifacts).add(&seen, &HashSet::new())[4]
+            .status
+            .clone();
+        assert!(matches!(subids, Status::Blocked(reason) if reason.contains("overlaps owner")));
+    }
+
+    #[test]
+    fn missing_ranges_go_after_the_highest() {
+        let artifacts = artifacts();
+        let mut seen = made(&artifacts);
+        seen.subuid = vec![Range {
+            owner: "owner".into(),
+            start: 100000,
+            count: 65536,
+        }];
+        seen.subgid = seen.subuid.clone();
+        let step = subids_step(&seen, "ana");
+        assert_eq!(step.status, Status::Todo);
+        assert_eq!(
+            step.cmds[0].to_string(),
+            "sudo usermod --add-subuids 165536-231071 --add-subgids 165536-231071 ana"
+        );
+    }
+
+    #[test]
+    fn a_port_served_elsewhere_blocks() {
+        let serve =
+            Serve::parse(r#"{"Web":{"h:8744":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9"}}}}}"#)
+                .unwrap();
+        assert!(matches!(
+            serve_step(&serve, 8744).status,
+            Status::Blocked(_)
+        ));
+    }
+
+    #[test]
+    fn copy_is_current_only_with_every_hash_and_claude() {
+        let artifacts = artifacts();
+        let mut seen = made(&artifacts);
+        let plan = plan(&artifacts);
+        assert_eq!(plan.copy(&seen, &HashSet::new()).status, Status::Done);
+        seen.stamp.as_mut().unwrap().installed.remove("claude");
+        assert_eq!(plan.copy(&seen, &HashSet::new()).status, Status::Todo);
+        let mut seen = made(&artifacts);
+        seen.stamp
+            .as_mut()
+            .unwrap()
+            .installed
+            .insert("web".into(), "sha256:old".into());
+        let copy = plan.copy(&seen, &HashSet::new());
+        assert_eq!(copy.status, Status::Todo);
+        // Claude is current, so only Muxscope's files go.
+        assert!(!copy.cmds[2].to_string().contains("claude"));
+        seen.stamp = None;
+        assert_eq!(plan.copy(&seen, &HashSet::new()).status, Status::Unknown);
+    }
+
+    #[test]
+    fn update_restarts_without_touching_agents_and_records() {
+        let artifacts = artifacts();
+        let steps = plan(&artifacts).update(&made(&artifacts), &HashSet::new());
+        let names: Vec<_> = steps.iter().map(|s| s.name).collect();
+        assert_eq!(names, ["copy", "setup", "restart", "installed"]);
+        assert_eq!(
+            steps[2].cmds[1].to_string(),
+            "sudo systemctl --user -M ana@ restart muxscope-schedule.service"
+        );
+    }
+
+    #[test]
+    fn remove_takes_everything_in_order_and_keeps_a_home_as_root() {
+        let artifacts = artifacts();
+        let mut seen = made(&artifacts);
+        seen.processes = 3;
+        seen.temporary = vec!["/tmp/tmux-1001".into()];
+        let mut removal = plan(&artifacts);
+        let names = |steps: &[Step]| steps.iter().map(|s| s.name).collect::<Vec<_>>();
+        let steps = removal.remove(&seen, &HashSet::new());
+        assert_eq!(
+            names(&steps),
+            [
+                "removing",
+                "serve",
+                "linger",
+                "processes",
+                "mounts",
+                "files",
+                "subids",
+                "user",
+                "home",
+                "forget"
+            ]
+        );
+        assert_eq!(
+            steps[1].cmds[0].to_string(),
+            "tailscale serve --https=8744 off"
+        );
+        assert_eq!(
+            steps[6].cmds[0].to_string(),
+            "sudo usermod --del-subuids 165536-231071 --del-subgids 165536-231071 ana"
+        );
+        assert_eq!(steps[7].cmds[0].to_string(), "sudo userdel --remove ana");
+        removal.keep_home = Some("/home/ana.removed-20261105".into());
+        let steps = removal.remove(&seen, &HashSet::new());
+        let archive = steps.iter().find(|s| s.name == "archive").unwrap();
+        assert_eq!(
+            archive.cmds[1].to_string(),
+            "sudo chown -R root:root /home/ana.removed-20261105"
+        );
+        let user = steps.iter().find(|s| s.name == "user").unwrap();
+        assert_eq!(user.cmds[0].to_string(), "sudo userdel ana");
+        // A serve entry that is not this instance's stays.
+        seen.serve =
+            Serve::parse(r#"{"Web":{"h:8744":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9"}}}}}"#)
+                .unwrap();
+        assert_eq!(
+            removal.remove(&seen, &HashSet::new())[1].status,
+            Status::Done
+        );
+    }
+
+    #[test]
+    fn remove_while_mounted_blocks() {
+        let artifacts = artifacts();
+        let mut seen = made(&artifacts);
+        seen.mounts = vec!["/home/ana/x".into()];
+        let steps = plan(&artifacts).remove(&seen, &HashSet::new());
+        assert!(matches!(steps[4].status, Status::Blocked(_)));
+    }
+}
