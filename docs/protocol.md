@@ -323,8 +323,8 @@ letter or digit.
 
 ### Entries
 
-`list_agents`, `list_history`, `team`, `overview`, `canvas` windows, and `notifications`
-entries of a machine agent carry `machine`, absent for the host's own:
+`list_agents`, `list_history`, and `overview` entries of a machine agent carry `machine`,
+absent for the host's own:
 
 ```json
 "machine": {"name": "groceries", "state": "running", "pid": 170,
@@ -352,20 +352,27 @@ entries of a machine agent carry `machine`, absent for the host's own:
 
 Every agent method above works for a machine agent: the host forwards it to the
 machine, after its own caller checks, and the machine's worker applies the same guards
-as for its own agents. `list_agents`, `list_history`, `teams`, `prompts` (machine prompt
-ids are `NAME:<id>`), `alerts` (the host gives machine alerts ids of its own, so IDs keep
-increasing), `overview`, `canvas`, and `auto_delete_plan` merge the host's entries with
-each machine's.
+as for its own agents. `list_agents`, `list_history`, `teams`, `prompts` (a machine's
+prompt ids are strings, `NAME:<id>`), and `overview` merge the host's entries with each
+machine's. The `canvas`, `alerts`, and auto-delete cover the host's own agents only.
 
 - `create_agent` in a machine project starts the machine if it is stopped, starts the
   agent inside it on the machine's clone of the project (a `cwd` must be inside the
   clone), and opens the host attach pane if none is open. Its receipt is the machine's,
-  keys wrapped, with `machine`. Schedules in a machine project run there the same way.
-- `resume_agent` of a machine conversation starts the machine if it is stopped.
+  keys wrapped, with `machine`. A schedule in a machine project starts a new agent there
+  each run and prompts it, through the worker; `reuse` and exact-session schedules are
+  refused (`machine_unsupported`).
+- `resume_agent` of a machine conversation starts the machine if it is stopped. Its
+  receipt adds `machine`, `conversation_key`, and the resumed agent's `process_key`
+  (`null` if it was not listed within 20 s).
 - `read_agent_messages` for a machine agent never has `image_refs`: the machine loads
   every referenced image itself, under the same rules and bounds, and returns it in
-  `images`. A final reply's `final_reference` has `machine`; `read_final` reads it
+  `images`; when that fails, the message has `images_error`, why, and no images. A final reply's `final_reference` has `machine`; `read_final` reads it
   through that machine, and the host never opens its `path`.
+- `send_image` to a machine agent whose provider takes no native images (Claude) writes
+  each image as a private file inside the machine, kept 24 hours, and sends the prompt
+  naming them, as messaging does for a local agent. Messaging sends a machine agent's
+  photos with `send_image` whatever its provider; it never writes a file for one.
 - Deleting a machine conversation (`plan_history_deletion`, `delete_history`,
   `delete_member`, auto-delete) deletes its entry in the machine; the host settles its
   topics and chats as for its own.
@@ -399,7 +406,8 @@ sentence for people. Nothing was sent to the machine, so it is never uncertain:
 | `machine_stopped` | A write to an agent of a stopped machine (resume and create start it instead). |
 | `machine_unreachable` | Any call to a machine whose link is down. Nothing is queued. |
 | `machine_unavailable` | The container runtime cannot be used; nothing starts it. |
-| `machine_unsupported` | What machines do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the machine's image lacks; a team across the boundary (a host manager with machine members, or a machine manager with host or other machines' members: a manager runs inside the machine with members there); a key of one machine in a call about another; interactive preview input. |
+| `machine_unsupported` | What machines do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the machine's image lacks; a reusing or
+exact-session schedule; a team across the boundary (a host manager with machine members, or a machine manager with host or other machines' members: a manager runs inside the machine with members there); a key of one machine in a call about another; interactive preview input. |
 
 A request already written when a machine's link ends is **uncertain**, as for any
 connection, and is never repeated.

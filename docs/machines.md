@@ -93,7 +93,8 @@ no published ports. Its network reaches the internet.
 | Who controls machines | the `docker` group, which is root-equivalent | that user alone |
 | After a crash | restarted | restarted |
 | After a reboot | restarted by dockerd | restarted only with linger and `systemctl --user enable podman-restart.service` |
-| Memory limit | always | needs the memory controller delegated to the user; `create` refuses otherwise |
+| Memory limit | always | needs the memory controller delegated to the user (systemd's default) |
+| Runtime state | dockerd's | under `/run/user/UID`, whatever `XDG_RUNTIME_DIR` says |
 
 A second person's instance uses Podman and is never in the `docker` group, so it cannot
 reach your machines.
@@ -105,6 +106,11 @@ reach your machines.
 - No Master, no session profiles, and only providers the image has (Claude).
 - No terminal placement: machine agents always run in the machine's tmux.
 - The chooser's preview is read-only. Its interactive key opens the agent instead.
+- A schedule in a machine project starts a new agent each run; reusing schedules stay on
+  the host.
+- An agent's `muxscope alert` and `muxscope timer` stay inside its machine, the board
+  (`canvas`) shows the host's agents only, and `[auto_delete]` deletes the host's
+  conversations only.
 - A stopped machine's conversations show as exited. Resuming one, or starting an agent in
   the project, starts the machine.
 - When its link is down, its agents keep their last state, marked unreachable, and refuse

@@ -2363,6 +2363,12 @@ impl Control {
         if agent.question_pending || text.len() > 64 * 1024 {
             return Ok(json!({"id":id,"submitted":false,"rejected":true}));
         }
+        // In a machine, a provider with no native images gets them as files
+        // here, as messaging gives a local agent: the host has no path in it.
+        if crate::machines::inside::inside() && !agent.provider.has_native_images() {
+            let prompt = crate::machines::inside::photo_prompt(images, text)?;
+            return self.call("send_message", json!({"id": id, "text": prompt}));
+        }
         let start = &self
             .agents
             .get(id)
@@ -3579,6 +3585,36 @@ impl Control {
                 let local_root = Provider::parse(&provider)
                     .zip(result.path.as_deref())
                     .and_then(|(provider, path)| crate::providers::local_root(provider, path));
+                let mut messages = messages;
+                if crate::machines::inside::inside() {
+                    // In a machine, its own images go out as bytes: the host
+                    // never opens a path of the machine's.
+                    let cwd = self
+                        .resolve_recent(&args.id)
+                        .map(|(_, agent)| agent.cwd)
+                        .unwrap_or_default();
+                    for (value, message) in messages.iter_mut().zip(&result.messages) {
+                        if message.image_refs.is_empty() {
+                            continue;
+                        }
+                        if let Some(map) = value.as_object_mut() {
+                            map.remove("image_refs");
+                        }
+                        match crate::machines::inside::load_references(
+                            &message.image_refs,
+                            &message.images,
+                            &cwd,
+                            local_root.as_deref(),
+                        ) {
+                            Ok(loaded) => {
+                                let mut images = message.images.clone();
+                                images.extend(loaded);
+                                value["images"] = json!(images);
+                            }
+                            Err(error) => value["images_error"] = json!(format!("{error:#}")),
+                        }
+                    }
+                }
                 Ok(json!({
                     "id": args.id,
                     "cursor": result.cursor,
@@ -3589,6 +3625,30 @@ impl Control {
                     "untrusted": true,
                     "local_root": local_root,
                 }))
+            }
+            "read_agent_file_image" | "read_agent_page" => {
+                ensure!(
+                    crate::machines::inside::inside(),
+                    "{name} is for a machine agent"
+                );
+                let id = arguments["id"]
+                    .as_str()
+                    .context("Name the agent by its id")?
+                    .to_owned();
+                self.resolve_recent(&id)?;
+                self.still(&id)?;
+                if name == "read_agent_file_image" {
+                    let path = arguments["path"]
+                        .as_str()
+                        .context("Name the image's path")?;
+                    let image = crate::machines::inside::file_image(path)?;
+                    Ok(json!({"id": id, "image": image}))
+                } else {
+                    let page = arguments["page"].as_str().context("Name the page")?;
+                    Ok(
+                        json!({"id": id, "page": page, "data": crate::machines::inside::page(page)?}),
+                    )
+                }
             }
             "read_agent_progress" => {
                 let args: ReadProgress = serde_json::from_value(arguments)?;

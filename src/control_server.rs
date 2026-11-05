@@ -11,7 +11,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use muxscope_protocol::{Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 use muxscope_transcription::{Audio, Transcriber};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -625,7 +625,7 @@ struct SendImage {
     images: Vec<EncodedImage>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct EncodedImage {
     mime_type: String,
@@ -885,6 +885,13 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
             Ok(image)
         })
         .collect::<Result<Vec<_>>>()?;
+    // A machine's agent takes the same validated batch through its machine.
+    if control.machine_handles().get(&request.id).is_some() {
+        return control.call(
+            "send_image",
+            json!({"id": request.id, "text": request.text, "images": request.images}),
+        );
+    }
     control.send_image(&request.id, &images, &request.text)
 }
 
