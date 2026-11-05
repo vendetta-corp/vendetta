@@ -20,7 +20,7 @@ mod titles;
 mod watchdog;
 mod wire;
 
-pub use agent::{AgentInfo, Placement, State};
+pub use agent::{AgentInfo, Machine, MachineState, Placement, State};
 
 /// Marks a provider process Muxscope itself runs for a utility task, such as
 /// rewriting a reply for listening. Agent discovery skips such processes and
@@ -30,7 +30,10 @@ pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, config_path};
 pub use dictation::{Dictation, MAX_DICTATION_TEXT};
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
-pub use keys::{conversation_key, process_identity, process_key, serialized_key};
+pub use keys::{
+    conversation_key, key_provider, machine_identity, machine_key, process_identity, process_key,
+    serialized_key, valid_machine_name,
+};
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{
     FinalReference, InputBlockReason, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES,

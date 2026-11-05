@@ -62,6 +62,7 @@ what changed, never the new data; reread it through the methods below.
 | `teams` | A team changed: a manager, or who it manages; reread `teams`. `agents` and `history` follow. |
 | `actions` | The actions the worker and plugins offer for keys changed; reread `actions`. |
 | `prompts` | A prompt `send_message` accepted was read or dropped; reread `prompts`. |
+| `machines` | A [project machine](#project-machines) started, stopped, or its link or runtime changed; reread `list_machines`. `agents` and `history` follow. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -206,6 +207,9 @@ is enabled and they are not excluded; absent otherwise.
 | `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's alone: the chooser, supervised plugins, and callers no agent runs; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
 | `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, deletes_ms?}`, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `live`, `master`, `manager`, `team` (its manager is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
 
+Agents running in a [project machine](#project-machines) are listed too, under their
+own keys; see there for what differs.
+
 Agents running in a terminal outside every tmux server are listed too, unless
 their environment names another Muxscope state directory (`XDG_STATE_HOME`), whose
 worker they report to. Their tmux fields are empty, `sessions` is `[]`, and `project` is the name of their
@@ -291,3 +295,105 @@ the schedule tools and may acknowledge their uncertain runs.
 | `canvas_color {project, color}` | Gives a live project another of the 12 colors, 0 to 11, kept from then on. Publishes `canvas`. |
 | `screen {id}` | The agent's visible terminal screen: `{id, cols, rows, lines, hash}`, `lines` rows of runs `{t, fg?, bg?, b?, d?, i?, u?, v?}` (text; colors `"0"` to `"15"` from the client's palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), at most 300 columns and 120 rows; `hash` changes with the screen. Rejects agents outside tmux (`no_terminal`). Untrusted terminal output, never kept. |
 | `hub_task_mutate {id?, expected_hash?, mutation_id, patch}` | An owner's task edit: title, status, priority, `scheduled`, `deadline`, or `snoozed_until` alone. Edits need the task's current hash; a title comes with explicit dates. |
+
+## Project machines
+
+A project listed under `[machines.projects.NAME]` ([Machines](machines.md)) runs every
+agent in one container, the machine `NAME`, with a worker of its own. The host worker
+links each running machine and lists its agents and history beside its own; clients
+talk only to the host worker, with the methods above. Everything a machine reports is
+untrusted input from that machine.
+
+### Keys
+
+```
+muxscope:machine:v1/<len>:<NAME>/<len>:<inner key>
+```
+
+`<inner key>` is the machine worker's own process or conversation key. Every key the
+host reports for a machine agent is wrapped this way: `process_key`, `conversation_key`,
+`managed_by`, team members, `prompts` entries' `conversation_key`, alert owners, and
+`transcript` events' `process_key`. A machine agent's conversation key is never equal to
+a host conversation key, even for the same provider session. `muxscope-protocol` has
+`machine_key(name, inner)`, `machine_identity(key) -> (name, inner)`, `key_provider(key)`
+(the provider of any process, conversation, or machine key), and `valid_machine_name`.
+`process_identity` returns `None` for a machine key: its pid, boot, and start time
+describe nothing on the host. Names are 1 to 63 of `a-z 0-9 _ . -`, starting with a
+letter or digit.
+
+### Entries
+
+`list_agents`, `list_history`, `team`, `overview`, `canvas` windows, and `notifications`
+entries of a machine agent carry `machine`, absent for the host's own:
+
+```json
+"machine": {"name": "groceries", "state": "running", "pid": 170,
+            "pane": "%3", "window": "@1", "session": "$0", "host_pane": "%41"}
+```
+
+- `state`: `running`; `stopped` (its container is stopped: its conversations are
+  exited, and `list_history` shows them from the host's last copy); `unreachable` (the
+  container runs but its link is down: the entry shows the last reported state, and
+  writes are refused); `unavailable` (the container runtime cannot be used).
+- `pid`, `pane`, `window`, `session`: the machine's own process and tmux, meaningless
+  on the host. `host_pane`: the host tmux pane attached to the machine's tmux in the
+  project's `Agents` window, or `null` when none is open.
+- The entry's own `pid` is `0` and its host tmux fields (`pane`, `pane_index`, `window`,
+  `window_index`, `window_name`, `tmux_session_id`) are empty and `sessions` is `[]`, so
+  nothing that matches agents by pane or pid confuses a machine agent with a host one or
+  with another agent of the same machine. `project` is the host project. `muxscope-protocol`'s
+  `AgentInfo` has it as `machine: Option<Machine>`.
+
+| Method | Notes |
+|---|---|
+| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?}]}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `muxscope machine image build` made last; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`. Any client. |
+
+### Methods
+
+Every agent method above works for a machine agent: the host forwards it to the
+machine, after its own caller checks, and the machine's worker applies the same guards
+as for its own agents. `list_agents`, `list_history`, `teams`, `prompts` (machine prompt
+ids are `NAME:<id>`), `alerts` (the host gives machine alerts ids of its own, so IDs keep
+increasing), `overview`, `canvas`, and `auto_delete_plan` merge the host's entries with
+each machine's.
+
+- `create_agent` in a machine project starts the machine if it is stopped, starts the
+  agent inside it on the machine's clone of the project (a `cwd` must be inside the
+  clone), and opens the host attach pane if none is open. Its receipt is the machine's,
+  keys wrapped, with `machine`. Schedules in a machine project run there the same way.
+- `resume_agent` of a machine conversation starts the machine if it is stopped.
+- `read_agent_messages` for a machine agent never has `image_refs`: the machine loads
+  every referenced image itself, under the same rules and bounds, and returns it in
+  `images`. A final reply's `final_reference` has `machine`; `read_final` reads it
+  through that machine, and the host never opens its `path`.
+- Deleting a machine conversation (`plan_history_deletion`, `delete_history`,
+  `delete_member`, auto-delete) deletes its entry in the machine; the host settles its
+  topics and chats as for its own.
+
+| Method | Notes |
+|---|---|
+| `read_agent_file_image {id, path}` | For a machine agent: the image at `path`, an absolute path inside the machine, as `{id, image: {mime_type, data}}`, base64, validated as an image, at most 8 MiB. Messaging's `/photo PATH` uses it for machine agents; for a host agent it is refused, as messaging reads host files itself. Never retried. |
+| `read_agent_page {id, page}` | For a machine agent: the page `page` (its file name without `.html`, the name a `?page=` link or `file://` link to the machine's pages folder gives) as `{id, page, data}`, base64 HTML, at most the pages size limit, from the machine's own pages folder only. Messaging writes it to the host's pages folder as `NAME--<page>.html` and links that. |
+
+### Refused
+
+A refusal is an error response whose text starts with its reason code and `: `, then a
+sentence for people. Nothing was sent to the machine, so it is never uncertain:
+
+| Reason | When |
+|---|---|
+| `machine_stopped` | A write to an agent of a stopped machine (resume and create start it instead). |
+| `machine_unreachable` | Any call to a machine whose link is down. Nothing is queued. |
+| `machine_unavailable` | The container runtime cannot be used; nothing starts it. |
+| `machine_unsupported` | What machines do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the machine's image lacks; a team across the boundary (a host manager with machine members, or a machine manager with host or other machines' members: a manager runs inside the machine with members there); a key of one machine in a call about another; interactive preview input. |
+
+A request already written when a machine's link ends is **uncertain**, as for any
+connection, and is never repeated.
+
+### Events
+
+A machine's `agents`, `history`, `transcript`, `prompts`, `alerts`, and `teams` events
+reach subscribers as the host's own, `transcript` with its key wrapped; a machine's
+`resync`, or its link restarting, is `resync`. `machines` comes when a machine's state,
+link, or runtime changes, followed by `agents` and `history`. The host derives a machine
+agent's alerts from the merged list, as for its own, so mutes, holds, and the relay apply.

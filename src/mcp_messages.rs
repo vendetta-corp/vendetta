@@ -1674,6 +1674,7 @@ fn scan(
                     offset: result.offset,
                     device: cursor.device,
                     inode: cursor.inode,
+                    machine: None,
                 };
                 reference.digest = record_digest(&reference, &line);
                 Some(reference)
@@ -5796,6 +5797,7 @@ mod tests {
                 offset,
                 device: metadata.dev(),
                 inode: metadata.ino(),
+                machine: None,
             };
             reference.digest = record_digest(&reference, record.as_bytes());
             assert!(read_final(&reference).is_err());
