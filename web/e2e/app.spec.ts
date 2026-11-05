@@ -2356,11 +2356,11 @@ test("shows project task counts at once and follows task changes from elsewhere"
 test("hides exited agents until asked, and search still finds them", async ({ page }) => {
   await open(page);
   await expect(row(page, "Product photos")).toHaveCount(1);
-  // Health check has ended already.
-  await expect(page.getByRole("button", { name: "Show 1 exited agent" })).toBeVisible();
+  // Health check has ended already, and the stopped machine's Watering plan.
+  await expect(page.getByRole("button", { name: "Show 2 exited agents" })).toBeVisible();
   await fetch(`${MOCK}/exit?topic=t5`);
   await expect(row(page, "Product photos")).toHaveCount(0);
-  const toggle = page.getByRole("button", { name: "Show 2 exited agents" });
+  const toggle = page.getByRole("button", { name: "Show 3 exited agents" });
   await toggle.click();
   await expect(row(page, "Product photos")).toHaveCount(1);
   await page.getByRole("button", { name: "Hide exited agents" }).click();
@@ -2821,7 +2821,7 @@ test("shows a conversation resumed from the overview as starting until it runs",
   await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
   await expect(ended.getByRole("button", { name: "Resume Personal coach" })).toHaveCount(0);
   await expect(ended.locator(".overview__resuming .state-dot.is-starting")).toBeVisible();
-  await expect(ended.locator(".overview__aside")).toHaveText("Starting…");
+  await expect(ended.locator("li", { hasText: "Personal coach" }).locator(".overview__aside")).toHaveText("Starting…");
   await page.getByRole("radio", { name: "History" }).click();
   await expect(page.locator(".row--history", { hasText: "Personal coach" }).locator(".row__state")).toHaveText("Starting…");
   // Once it runs, it is no longer an ended conversation, and it has its chat.
@@ -3068,20 +3068,20 @@ const zoomText = (page: Page) => page.locator(".canvas__zoom");
 test("draws each project's frame in its color with its agents' windows, live screens, a tree under the Master's, and lines to the agents they launched", async ({ page }) => {
   await open(page, "#/", terminalView);
   const overview = page.getByRole("main", { name: "Overview" });
-  await expect(overview.locator(".canvas-frame")).toHaveCount(5);
-  for (const label of ["hub: Ready", "muxscope: Needs you", "acme-art.shop: Ready", "dot: Working", "peak-coach: Ready"]) await expect(overview.getByRole("group", { name: label })).toBeVisible();
+  await expect(overview.locator(".canvas-frame")).toHaveCount(6);
+  for (const label of ["hub: Ready", "muxscope: Needs you", "acme-art.shop: Ready", "dot: Working", "peak-coach: Ready", "groceries: Ready"]) await expect(overview.getByRole("group", { name: label })).toBeVisible();
   // Every live agent, and the ended one that started Release notes.
-  await expect(overview.locator(".canvas-window")).toHaveCount(10);
+  await expect(overview.locator(".canvas-window")).toHaveCount(11);
   // Each project has its own color; its state is the dot in its header.
   await expect(overview.getByRole("group", { name: "muxscope: Needs you" }).locator(".canvas-label__dot")).toHaveClass(/is-attention/);
   await expect(overview.getByRole("group", { name: "dot: Working" }).locator(".canvas-label__dot")).toHaveClass(/is-running/);
   const colors = await overview.locator(".canvas-frame").evaluateAll((frames) => frames.map((f) => getComputedStyle(f).borderTopColor));
-  expect(new Set(colors).size).toBe(5);
+  expect(new Set(colors).size).toBe(6);
   // The Master's project is on top, the others in a row beneath it, each joined to it by a line in its color.
   const hub = await frameBox(page, "hub");
-  const children = ["acme-art.shop", "dot", "muxscope", "peak-coach"];
+  const children = ["acme-art.shop", "dot", "groceries", "muxscope", "peak-coach"];
   for (const project of children) expect((await frameBox(page, project)).y).toBeGreaterThan(hub.y + hub.height);
-  await expect(overview.locator("[data-tree]")).toHaveCount(4);
+  await expect(overview.locator("[data-tree]")).toHaveCount(5);
   const hubColor = await overview.getByRole("group", { name: "hub: Ready" }).evaluate((pill) => getComputedStyle(pill).color);
   for (const project of children) await expect(overview.locator(`[data-tree="hub>${project}"]`)).toHaveCSS("stroke", hubColor);
   // Master's lines run to the agents it launched in other frames, and one from an agent to its own.
@@ -4717,4 +4717,59 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   await expect(dialog.getByRole("option", { name: /^router-firmware/ })).toHaveAttribute("aria-selected", "true");
   await expect(dialog).toBeVisible();
   expect(await launched()).toHaveLength(1);
+});
+
+test("a machine agent carries its machine's badge on its row, chat, history, overview, and canvas window, dimmed with its state while the machine takes no input", async ({ page }) => {
+  await open(page, "#/", terminalView);
+  const badge = (scope: ReturnType<Page["locator"]>, name: string) => scope.getByRole("img", { name, exact: true });
+  // Local agents have none.
+  await expect(row(page, "Checkout copy").locator(".machine-mark")).toHaveCount(0);
+  await expect(badge(row(page, "Pantry sync"), "Machine groceries")).toBeVisible();
+  // A running machine's agent has a screen, though it has no host pane.
+  const pantry = canvasWindow(page, "Pantry sync");
+  await expect(badge(pantry, "Machine groceries")).toBeVisible();
+  await expect(pantry.getByLabel("Terminal screen")).toBeVisible();
+  // A stopped machine's conversation is exited, its badge dimmed with the state.
+  const ended = page.getByRole("main", { name: "Overview" }).getByRole("region", { name: "Recently ended" });
+  await expect(badge(ended, "Machine garden, stopped")).toBeVisible();
+  await expect(badge(ended, "Machine garden, stopped")).toHaveClass(/is-down/);
+  await expect(badge(ended, "Machine garden, stopped")).toContainText("stopped");
+  await page.getByRole("radio", { name: "History" }).click();
+  const watering = page.locator(".sidebar .row--history", { hasText: "Watering plan" });
+  await expect(badge(watering, "Machine garden, stopped")).toBeVisible();
+  // Out of reach: its last state stays, dimmed, and its window shows what it last said instead of a screen.
+  await fetch(`${MOCK}/machine?name=groceries&state=unreachable`);
+  const history = page.locator(".sidebar .row--history", { hasText: "Pantry sync" });
+  await expect(badge(history, "Machine groceries, unreachable")).toBeVisible();
+  await expect(badge(pantry, "Machine groceries, unreachable")).toBeVisible();
+  await expect(pantry.getByText("Machine unreachable · latest messages")).toBeVisible();
+  await expect(pantry.getByLabel("Terminal screen")).toHaveCount(0);
+  await page.goto("/#/topic/t9");
+  const chat = page.getByRole("main", { name: "Pantry sync" });
+  await expect(badge(chat.locator(".chat__head"), "Machine groceries, unreachable")).toBeVisible();
+  await fetch(`${MOCK}/machine?name=groceries&state=running`);
+  await expect(badge(chat.locator(".chat__head"), "Machine groceries")).toBeVisible();
+});
+
+test("a machine refusal shows the worker's sentence where it was asked, never as something to retry", async ({ page }) => {
+  await open(page, "#/topic/t9");
+  await fetch(`${MOCK}/machine?name=groceries&state=stopped`);
+  const chat = page.getByRole("main", { name: "Pantry sync" });
+  await expect(chat.getByRole("img", { name: "Machine groceries, stopped" })).toBeVisible();
+  await page.getByLabel("Message", { exact: true }).fill("Restock the list");
+  await page.keyboard.press("Enter");
+  const mine = chat.locator(".message--owner", { hasText: "Restock the list" });
+  await expect(mine).toContainText("The machine groceries is stopped. Resume the conversation to start it.");
+  await expect(mine.getByText("Retry")).toHaveCount(0);
+  await expect(mine.getByRole("button", { name: "Send again" })).toHaveCount(0);
+  await mine.locator(".bubble").click({ button: "right", position: { x: 6, y: 6 } });
+  await expect(page.getByRole("menuitem", { name: "Send again" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Discard" }).click();
+  await expect(mine).toHaveCount(0);
+  // A menu action refused the same way says why, with nothing about it maybe having happened.
+  const sentence = "The machine groceries is out of reach; nothing was sent.";
+  await fetch(`${MOCK}/fail?request=agents.keep&reason=machine_unreachable&message=${encodeURIComponent(sentence)}`);
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
+  await expect(page.locator(".toast")).toHaveText(sentence);
 });

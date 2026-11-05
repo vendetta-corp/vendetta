@@ -87,14 +87,22 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const deletesMs = useApp((s) => (state === "exited" ? keptOf(s, agent).deletesMs : undefined));
   // Ready agents show only their last reply, so a long list stays short.
   const said = latest ? agent.peek?.slice(-1) : agent.peek;
-  const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
+  const provider = PROVIDERS[agent.provider] ?? agent.provider;
+  // A machine is named after its project: its badge stands where the project would.
+  const meta = machine ? (
+    <>
+      <MachineMark machine={machine} />
+      {provider && ` · ${provider}`}
+    </>
+  ) : (
+    [agent.project, provider].filter(Boolean).join(" · ")
+  );
   const body = (
     <>
       <Avatar name={agent.title} state={state} avatar={avatar} size={28} dim={state === "exited" || machineDown(machine)} />
       <span className="overview__text">
         <strong>
           {agent.title}
-          <MachineMark machine={machine} />
           {muted && <MutedMark />}
           {kept && <KeptMark />}
         </strong>

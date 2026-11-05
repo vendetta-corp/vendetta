@@ -522,7 +522,6 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
-            <MachineMark machine={entry.machine} className="row__machine" />
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
@@ -530,7 +529,8 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
           </span>
           <span className="row__bottom">
             <span className="row__subtitle">
-              {highlight(entry.project, query)}
+              {/* A machine is named after its project: its badge stands where the project would. */}
+              {entry.machine ? <MachineMark machine={entry.machine} /> : highlight(entry.project, query)}
               {entry.provider && <span className="row__provider">{PROVIDER_NAMES[entry.provider] ?? entry.provider}</span>}
             </span>
             {entry.exited && <DeletesIn deletesMs={entry.deletesMs} className="row__deletes" />}
