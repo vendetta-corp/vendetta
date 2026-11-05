@@ -543,7 +543,10 @@ owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
 Messaging changes for project machines also run `python3 tests/app_machine.py`, which runs
-the real plugin against a stand-in worker listing a machine agent.
+the real plugin against a stand-in worker listing a machine agent. With Docker, also run
+`python3 tests/app_machine_live.py`, which pairs a device with an owned worker linking an owned
+machine (as `tests/machines.py` builds it) and checks a chat, reply, image, `/photo`, page, and a
+refused and a resuming prompt.
 Mute or reference changes in messaging also run `python3 tests/app_mute_references.py`,
 which mutes real OMP through the CLI, the app, and `/mute`, and checks a long reply's
 anchor live and in history, with an isolated model configuration and loopback model.

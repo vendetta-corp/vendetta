@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic Anthropic Messages endpoint: every turn answers SYNTHETIC REPLY <n>,
-with an image reference when the prompt says "send image".
+with an image reference when the prompt says "send image", and a link to the
+machine's page `plan` when it says "send page".
 
 Usage: model.py [HOST] [PORT]   (default 127.0.0.1 8765). Logs one line per request.
 """
@@ -49,6 +50,8 @@ class Model(http.server.BaseHTTPRequestHandler):
             said = ''
         if 'send image' in said:
             text += '\n\n![plot](plot.png)'
+        if 'send page' in said:
+            text += '\n\n[The plan](file:///home/agent/.local/state/muxscope/pages/plan.html)'
         out = b''.join([
             event('message_start', {'type': 'message_start', 'message': {
                 'id': f'msg_{count}', 'type': 'message', 'role': 'assistant', 'model': 'claude-sonnet-4-5',
