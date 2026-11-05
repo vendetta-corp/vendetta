@@ -414,6 +414,11 @@ connection, and is never repeated. The host never answers it: it ends the caller
 connection, so `Client` returns `Uncertain`, as when the worker itself goes away. A
 failure before the request reached the machine is an error response.
 
+A paused machine reads `state: "unreachable"` with an `error` saying it is paused in
+`list_machines`, and calls about its agents are refused up front with
+`machine_unreachable`; a call written in the moment before the worker saw the pause
+(up to two seconds) is uncertain.
+
 ### Events
 
 A machine's `agents`, `history`, `transcript`, `prompts`, `alerts`, and `teams` events
