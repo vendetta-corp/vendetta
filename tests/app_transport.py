@@ -196,6 +196,13 @@ def delete_history(client, env, root, binary):
         return next((item for item in reply['value']['entries']
                      if item['conversation_key'] == conversation), None)
 
+    options = agents('options')
+    assert options['ok'], options
+    claude = next(p for p in options['value']['providers'] if p['provider'] == 'claude')
+    assert claude['models'] == ['opus', 'sonnet', 'haiku'] and claude['efforts'][-1] == 'max', claude
+    assert next(p for p in options['value']['providers'] if p['provider'] == 'opencode')['efforts'] == []
+    print('PASS agents options lists each provider\'s models and efforts')
+
     project = root / 'delete-project'
     (project / '.git').mkdir(parents=True)
     hooks = Path(env['XDG_STATE_HOME']) / 'muxscope'
