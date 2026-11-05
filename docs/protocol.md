@@ -345,6 +345,8 @@ absent for the host's own:
   `AgentInfo` has it as `machine: Option<Machine>`.
 - A machine agent's exit reaches `list_agents` and `list_history` together: once
   `list_agents` no longer lists it, its `list_history` entry reads `exited`.
+- `list_history` entries from the host's copy (a stopped machine's) have `detail: ""`,
+  as the host keeps no replies.
 
 | Method | Notes |
 |---|---|

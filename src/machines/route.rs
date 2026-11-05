@@ -641,6 +641,9 @@ fn machine_history(link: &Link, limit: usize) -> (MachineState, Vec<Value>) {
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .and_then(|value| value["entries"].as_array().cloned())
             .unwrap_or_default()
+            .into_iter()
+            .map(cached_entry)
+            .collect()
     };
     let (state, mut entries) = match link.known().state {
         Some(state @ (MachineState::Running | MachineState::Unreachable)) => {
@@ -678,6 +681,15 @@ fn history_metadata(entry: &Value) -> Value {
         }
     }
     Value::Object(kept)
+}
+
+/// A kept entry as `list_history` lists it: the fields the host never keeps
+/// read empty, so clients that need them keep the entry.
+fn cached_entry(mut entry: Value) -> Value {
+    if let Some(map) = entry.as_object_mut() {
+        map.entry("detail").or_insert_with(|| json!(""));
+    }
+    entry
 }
 
 fn write_cache(path: &std::path::Path, value: &Value) -> Result<()> {
@@ -1185,5 +1197,9 @@ mod tests {
             &json!({"id": "h1", "title": "t", "peek": [1], "detail": "x", "exited": true}),
         );
         assert_eq!(kept, json!({"title": "t", "exited": true}));
+        assert_eq!(
+            cached_entry(kept),
+            json!({"title": "t", "exited": true, "detail": ""})
+        );
     }
 }
