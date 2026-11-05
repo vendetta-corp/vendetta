@@ -67,7 +67,7 @@ its agents.
 ## Branches
 
 Agents commit on the clone, at
-`~/.local/state/muxscope/machines/NAME/<repo>`. `fetch` copies its branches into your
+`~/.local/state/muxscope/machines/NAME/NAME`. `fetch` copies its branches into your
 repo under `refs/remotes/machine/`, without tags. `update` hands the machine a bundle of
 your branch, and the machine fetches it from there.
 

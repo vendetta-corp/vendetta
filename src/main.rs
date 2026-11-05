@@ -178,6 +178,11 @@ enum Action {
         #[command(subcommand)]
         command: instances::Command,
     },
+    /// Project machines: containers that run a project's agents on a private clone.
+    Machine {
+        #[command(subcommand)]
+        command: machines::cli::Command,
+    },
     /// Run optional desktop/ntfy alerts and configured agent messaging.
     Notify {
         #[command(subcommand)]
@@ -272,6 +277,9 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Instance { command }) = cli.command {
         return instances::command(cli.config, command);
+    }
+    if let Some(Action::Machine { command }) = cli.command {
+        return machines::cli::command(cli.config, command);
     }
     if let Some(Action::Agent { command }) = cli.command {
         return agent_cli::command(command);
