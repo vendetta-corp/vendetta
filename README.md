@@ -107,6 +107,9 @@ your devices.
 Both talk to one private WebSocket that you publish yourself, for example on your
 tailnet, and pair each device once. [The apps](docs/apps.md)
 
+Someone else in the house can have their own, Master included, under their own Linux
+user: `muxscope instance add NAME`. [Instances](docs/instances.md)
+
 ### Telegram and Discord
 
 Each conversation gets its own topic or channel. Replies arrive formatted, with progress
