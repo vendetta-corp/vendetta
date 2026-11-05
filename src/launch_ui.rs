@@ -33,6 +33,64 @@ pub(crate) struct Launched {
     warning: Option<String>,
 }
 
+/// Where a `create_agent` receipt says the agent started. A machine agent's
+/// `server_key`, `target`, and `pane` are the machine's own, never a place
+/// here: it opens through `open_machine`, the worker's `focus_machine_agent`.
+fn launched(
+    value: &serde_json::Value,
+    open_machine: impl FnOnce(&str) -> anyhow::Result<crate::host::TerminalRef>,
+) -> anyhow::Result<Launched> {
+    let warning = (value["briefed"] == false).then(|| {
+        let reason = value["brief_error"].as_str().unwrap_or("no reason given");
+        format!(
+            "The manager started, but it did not take its brief: {reason}. Tell it what to do from its terminal or chat; nothing was retried."
+        )
+    });
+    if value["placement"] == "terminal" {
+        return Ok(Launched {
+            receipt: None,
+            warning,
+        });
+    }
+    if value["machine"].is_object() {
+        let key = value["process_key"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("Launch receipt has no process_key"))?;
+        // It started; only opening it failed, which is said, never a reason to launch again.
+        return Ok(match open_machine(key) {
+            Ok(opened) => Launched {
+                receipt: Some(LaunchReceipt {
+                    target: opened.target,
+                    server_key: opened.server,
+                    launch_token: None,
+                }),
+                warning,
+            },
+            Err(error) => Launched {
+                receipt: None,
+                warning: Some(format!(
+                    "It started in its machine, which could not be opened: {}",
+                    crate::machines_ui::refusal(&format!("{error:#}"))
+                )),
+            },
+        });
+    }
+    let field = |name: &str, missing: &str| {
+        value[name]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow::anyhow!("{missing}"))
+    };
+    Ok(Launched {
+        receipt: Some(LaunchReceipt {
+            target: field("target", "Launch receipt has no exact target")?,
+            server_key: field("server_key", "Launch receipt has no physical server")?,
+            launch_token: value["launch_token"].as_str().map(str::to_owned),
+        }),
+        warning,
+    })
+}
+
 /// The dialog's fields, in order; which are shown depends on the launch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Input {
@@ -148,6 +206,8 @@ pub struct Dialog {
     host: Option<String>,
     /// Start a manager, which gets a brief, instead of an ordinary agent.
     manager: bool,
+    /// The host tmux server the chooser shows, where a machine agent's attach pane opens.
+    server: String,
     /// The tagged agents the new manager manages; with any, it is a manager.
     members: Vec<Member>,
     /// The owner's request, which the new manager's brief carries.
@@ -175,6 +235,7 @@ impl Dialog {
             dispatched: false,
             terminal: false,
             host: None,
+            server: String::new(),
             manager: false,
             members: Vec::new(),
             task: String::new(),
@@ -187,6 +248,12 @@ impl Dialog {
     /// Launch in the host the chooser opened from.
     pub fn in_host(mut self, host: String) -> Self {
         self.host = Some(host);
+        self
+    }
+
+    /// Open what starts in a machine through its attach pane on `server`.
+    pub fn on_server(mut self, server: String) -> Self {
+        self.server = server;
         self
     }
 
@@ -391,10 +458,8 @@ impl Dialog {
         self.receiver = None;
         Some(match result {
             Ok(launched) => {
-                if let Some(reason) = launched.warning {
-                    self.warning = format!(
-                        "The manager started, but it did not take its brief: {reason}. Tell it what to do from its terminal or chat; nothing was retried."
-                    );
+                if let Some(warning) = launched.warning {
+                    self.warning = warning;
                 }
                 Ok(launched.receipt)
             }
@@ -452,6 +517,7 @@ impl Dialog {
                         let (sender, receiver) = mpsc::channel();
                         let hosts = hosts.clone();
                         let manager = self.manager;
+                        let server = self.server.clone();
                         self.dispatched = true;
                         self.receiver = Some(receiver);
                         std::thread::spawn(move || {
@@ -466,39 +532,8 @@ impl Dialog {
                             };
                             let result = value
                                 .and_then(|value| {
-                                    let warning = (value["briefed"] == false).then(|| {
-                                        value["brief_error"]
-                                            .as_str()
-                                            .unwrap_or("no reason given")
-                                            .to_owned()
-                                    });
-                                    if value["placement"] == "terminal" {
-                                        return Ok(Launched {
-                                            receipt: None,
-                                            warning,
-                                        });
-                                    }
-                                    let field = |name: &str, missing: &str| {
-                                        value[name]
-                                            .as_str()
-                                            .map(str::to_owned)
-                                            .ok_or_else(|| anyhow::anyhow!("{missing}"))
-                                    };
-                                    Ok(Launched {
-                                        receipt: Some(LaunchReceipt {
-                                            target: field(
-                                                "target",
-                                                "Launch receipt has no exact target",
-                                            )?,
-                                            server_key: field(
-                                                "server_key",
-                                                "Launch receipt has no physical server",
-                                            )?,
-                                            launch_token: value["launch_token"]
-                                                .as_str()
-                                                .map(str::to_owned),
-                                        }),
-                                        warning,
+                                    launched(&value, |key| {
+                                        crate::machines_ui::focus(hosts.socket(), &server, key)
                                     })
                                 })
                                 .map_err(|error| error.to_string());
@@ -1603,6 +1638,51 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
+        let receipt = serde_json::json!({
+            "machine": {"name": "g", "state": "running"},
+            "process_key": "muxscope:machine:v1/1:g/5:inner",
+            "server_key": "machine-tmux,9",
+            "target": "$9:@9.%9",
+            "pane": "%9",
+        });
+        let mut asked = None;
+        let opened = launched(&receipt, |key| {
+            asked = Some(key.to_owned());
+            Ok(crate::host::TerminalRef::new(
+                "host,1".into(),
+                "$1:@2.%3".into(),
+            ))
+        })
+        .unwrap();
+        assert_eq!(asked.as_deref(), Some("muxscope:machine:v1/1:g/5:inner"));
+        let receipt = opened.receipt.unwrap();
+        assert_eq!(
+            (receipt.server_key.as_str(), receipt.target.as_str()),
+            ("host,1", "$1:@2.%3")
+        );
+
+        // Opening refused, it says so and opens nothing; a host launch never asks the machine.
+        let refused = launched(
+            &serde_json::json!({"machine": {"name": "g"}, "process_key": "k"}),
+            |_| anyhow::bail!("machine_unreachable: The machine g is not answering."),
+        )
+        .unwrap();
+        assert!(refused.receipt.is_none());
+        let warning = refused.warning.unwrap();
+        assert!(
+            warning.ends_with(": The machine g is not answering."),
+            "{warning}"
+        );
+        let host = launched(
+            &serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"}),
+            |_| panic!("a host agent is never a machine's"),
+        )
+        .unwrap();
+        assert_eq!(host.receipt.unwrap().target, "$1:@1.%1");
+    }
+
+    #[test]
     fn a_manager_without_its_brief_says_so_and_never_launches_again() {
         let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]).managing(vec![]);
         let (sender, receiver) = mpsc::channel();
@@ -1614,7 +1694,10 @@ mod tests {
                     server_key: "test,1".into(),
                     launch_token: None,
                 }),
-                warning: Some("The manager is not running".into()),
+                warning: Some(
+                    "The manager started, but it did not take its brief: The manager is not running."
+                        .into(),
+                ),
             }))
             .unwrap();
         assert!(matches!(dialog.poll(), Some(Ok(Some(_)))));

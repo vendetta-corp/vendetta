@@ -1250,6 +1250,18 @@ impl App {
         }
     }
 
+    /// Where a new session starts: the selection's folder, unless that is a
+    /// machine's: a machine conversation's folder is inside it, and a host
+    /// pane may be in its clone, whose hooks and git config are the machine's.
+    fn session_cwd(&self) -> Option<String> {
+        self.selected_entry()
+            .filter(|entry| !crate::machines_ui::is_handle(entry.pid))
+            .map(|entry| entry.cwd.as_str())
+            .or_else(|| self.selected_pane().map(|pane| pane.cwd.as_str()))
+            .filter(|cwd| !cwd.is_empty() && crate::machines_ui::host_cwd(cwd).is_ok())
+            .map(str::to_owned)
+    }
+
     fn selected_pane(&self) -> Option<&Pane> {
         if let Some(target) = &self.interaction {
             return self.panes.iter().find(|p| target.matches(p));
@@ -5637,6 +5649,28 @@ fn worker_schedules(socket: &std::path::Path) -> Result<crate::scheduling::Snaps
 
 /// Restores an exited conversation through the worker's `resume_agent`, which
 /// revalidates the exact entry and claims it once before launching.
+/// The worker call a confirmed deletion makes. A machine conversation goes
+/// only as the worker's own plan (`delete_history`), which deletes it inside
+/// its machine; `delete_selection` deletes only here, so it never carries one.
+fn deletion_request(
+    deletion: &Deletion,
+    machine_plan: Option<&serde_json::Value>,
+) -> Result<(&'static str, serde_json::Value)> {
+    match machine_plan {
+        Some(plan) => Ok(("delete_history", serde_json::json!({ "plan": plan }))),
+        None => {
+            anyhow::ensure!(
+                !deletion
+                    .entries
+                    .iter()
+                    .any(|(entry, _)| crate::machines_ui::is_handle(entry.pid)),
+                "A machine's conversation is deleted on its own, inside its machine; select it alone."
+            );
+            Ok(("delete_selection", serde_json::json!({ "plan": deletion })))
+        }
+    }
+}
+
 fn restore(
     socket: &std::path::Path,
     server_key: &str,
@@ -5659,13 +5693,24 @@ fn restore(
         .context("This conversation is no longer in the worker's history")?
         .to_owned();
     let receipt = server.call("resume_agent", serde_json::json!({"id": id}))?;
-    // A machine conversation resumes inside its machine: open its attach pane.
+    restored(&receipt, |key| {
+        crate::machines_ui::focus(socket, server_key, key)
+    })
+}
+
+/// Where a `resume_agent` receipt says the conversation resumed. One resumed
+/// in its machine opens through `open_machine`, the worker's
+/// `focus_machine_agent`: the receipt's `server_key`, `target`, and `pane`
+/// are the machine's own, never a place here.
+fn restored(
+    receipt: &serde_json::Value,
+    open_machine: impl FnOnce(&str) -> Result<TerminalRef>,
+) -> Result<TerminalRef> {
     if receipt["machine"].is_object() {
         let key = receipt["process_key"]
             .as_str()
             .context("Restore receipt has no process_key")?;
-        let tmux = receipt["server_key"].as_str().map_or(server_key, |key| key);
-        return crate::machines_ui::focus(socket, tmux, key);
+        return open_machine(key);
     }
     let field = |key: &str| {
         receipt[key]
@@ -6948,20 +6993,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             // The worker rebuilds the plan from its own state and
                             // carries it out only if it is what was confirmed.
                             let deletion = deletion.clone();
-                            let machine_plan = machine_plan.clone();
-                            match crate::server::shared(hosts.socket()).and_then(|server| {
-                                match machine_plan {
-                                    // The worker deletes it in its machine, if its plan is unchanged.
-                                    Some(plan) => server.call(
-                                        "delete_history",
-                                        serde_json::json!({ "plan": plan }),
-                                    ),
-                                    None => server.call(
-                                        "delete_selection",
-                                        serde_json::json!({ "plan": deletion }),
-                                    ),
-                                }
-                            }) {
+                            match deletion_request(&deletion, machine_plan.as_ref()).and_then(
+                                |(method, arguments)| {
+                                    crate::server::shared(hosts.socket())?.call(method, arguments)
+                                },
+                            ) {
                                 Ok(_) => {
                                     for (entry, _) in &deletion.entries {
                                         app.remove_history(entry);
@@ -7175,14 +7211,16 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 Some(Action::ClearTags) => app.tags.clear(),
                 Some(Action::NewSession) => {
-                    let cwd = app
-                        .selected_entry()
-                        .map(|entry| entry.cwd.as_str())
-                        .or_else(|| app.selected_pane().map(|pane| pane.cwd.as_str()))
-                        .filter(|cwd| !cwd.is_empty())
-                        .map(str::to_owned);
-                    match cwd.map(Ok).unwrap_or_else(|| {
-                        std::env::current_dir().map(|path| path.to_string_lossy().into_owned())
+                    match app.session_cwd().map(Ok).unwrap_or_else(|| {
+                        std::env::current_dir()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .map(|cwd| {
+                                if crate::machines_ui::host_cwd(&cwd).is_ok() {
+                                    cwd
+                                } else {
+                                    std::env::var("HOME").unwrap_or_else(|_| "/".into())
+                                }
+                            })
                     }) {
                         Ok(cwd) => app.session_dialog = Some(crate::session_ui::Dialog::new(cwd)),
                         Err(error) => app.error = error.to_string(),
@@ -7215,7 +7253,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         project,
                         cwd,
                         app.config.master.sessions.profiles.clone(),
-                    );
+                    )
+                    .on_server(app.server.clone());
                     // Started from a plain terminal, new agents open beside it.
                     match &launch_host {
                         Some(host) => dialog = dialog.in_host(host.clone()),
@@ -10462,6 +10501,84 @@ mod tests {
             "{screen}"
         );
         assert!(!screen.contains("machine_stopped"), "{screen}");
+
+        // A new session never starts in a machine conversation's folder.
+        app.history[0].cwd = "/srv/project".into();
+        app.focus = Focus::History;
+        app.history_selected = app
+            .history_rows
+            .iter()
+            .position(|&index| index == 0)
+            .unwrap();
+        assert_eq!(
+            app.selected_entry().map(|entry| entry.pid),
+            Some(app.history[0].pid)
+        );
+        assert_eq!(app.session_cwd(), None);
+
+        // Deleting it goes only as the worker's plan, which deletes it in the machine.
+        let deletion = Deletion::new(
+            &app.server,
+            Vec::new(),
+            &app.panes,
+            vec![app.history[0].clone()],
+        )
+        .unwrap();
+        let refused = deletion_request(&deletion, None).unwrap_err().to_string();
+        assert!(refused.contains("inside its machine"), "{refused}");
+        let plan = serde_json::json!({"machine": "project", "entries": []});
+        let (method, arguments) = deletion_request(&deletion, Some(&plan)).unwrap();
+        assert_eq!((method, &arguments["plan"]), ("delete_history", &plan));
+    }
+
+    #[test]
+    fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place() {
+        let receipt = serde_json::json!({
+            "machine": {"name": "project", "state": "running"},
+            "process_key": "muxscope:machine:v1/7:project/5:inner",
+            "server_key": "inside,9", "target": "$9:@9.%9", "pane": "%9",
+        });
+        let mut asked = None;
+        let opened = restored(&receipt, |key| {
+            asked = Some(key.to_owned());
+            Ok(TerminalRef::new("host,1".into(), "$1:@2.%3".into()))
+        })
+        .unwrap();
+        assert_eq!(
+            asked.as_deref(),
+            Some("muxscope:machine:v1/7:project/5:inner")
+        );
+        assert_eq!(
+            (opened.server.as_str(), opened.target.as_str()),
+            ("host,1", "$1:@2.%3")
+        );
+        let host = restored(
+            &serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"}),
+            |_| panic!("a host conversation never opens through a machine"),
+        )
+        .unwrap();
+        assert_eq!(host.target, "$1:@1.%1");
+    }
+
+    #[test]
+    fn a_new_session_never_starts_in_a_machines_folder() {
+        let mut app = App::new(tree());
+        let mut panes = tracked_panes();
+        let state = muxscope_protocol::state_directory();
+        panes[0].cwd = state
+            .join("machines/project/project")
+            .to_string_lossy()
+            .into_owned();
+        app.panes = panes;
+        app.rebuild();
+        app.selected = app.rows.iter().position(|row| row.pane == Some(0)).unwrap();
+        assert!(
+            app.selected_pane()
+                .is_some_and(|pane| pane.cwd.contains("/machines/"))
+        );
+        assert_eq!(app.session_cwd(), None);
+        app.panes[0].cwd = "/srv/project".into();
+        assert_eq!(app.session_cwd().as_deref(), Some("/srv/project"));
     }
 
     #[test]

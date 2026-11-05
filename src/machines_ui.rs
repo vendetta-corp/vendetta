@@ -101,6 +101,56 @@ pub(crate) fn refusal(error: &str) -> &str {
     error
 }
 
+/// Refuses a host shell or agent in a machine's folder under the state
+/// directory: its clone's hooks and git config are the machine's to run, never
+/// the host's.
+pub(crate) fn host_cwd(cwd: &str) -> Result<()> {
+    anyhow::ensure!(
+        !inside_machines(
+            std::path::Path::new(cwd),
+            &muxscope_protocol::state_directory()
+        ),
+        "That folder is a project machine's; open its agents instead, or start in the project's own repository."
+    );
+    Ok(())
+}
+
+/// Whether `path`, symlinks resolved, is in `state`'s `machines` folder.
+fn inside_machines(path: &std::path::Path, state: &std::path::Path) -> bool {
+    use std::path::{Component, PathBuf};
+    // The deepest folder that exists, symlinks resolved, then the rest as written.
+    let resolved = |path: &std::path::Path| {
+        let mut lexical = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::ParentDir => {
+                    lexical.pop();
+                }
+                Component::CurDir => {}
+                other => lexical.push(other),
+            }
+        }
+        let mut base = lexical.as_path();
+        let mut rest = Vec::new();
+        loop {
+            if let Ok(real) = base.canonicalize() {
+                return rest.iter().rev().fold(real, |path, part| path.join(part));
+            }
+            match (base.parent(), base.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_owned());
+                    base = parent;
+                }
+                _ => return lexical,
+            }
+        }
+    };
+    let path = resolved(path);
+    [state.join("machines"), resolved(state).join("machines")]
+        .iter()
+        .any(|machines| path.starts_with(machines) || path.starts_with(resolved(machines)))
+}
+
 /// Opens a machine agent: the worker selects it inside its machine and makes
 /// sure the host pane attached to the machine's tmux exists; the chooser then
 /// navigates to that pane on the worker's tmux server `server`.
@@ -317,6 +367,31 @@ mod tests {
         assert_eq!(sgr("#12345", false), None);
         assert_eq!(sgr("16", false), None);
         assert_eq!(sgr("9", false).as_deref(), Some("91"));
+    }
+
+    #[test]
+    fn nothing_of_the_host_starts_in_a_machines_folder() {
+        let root =
+            std::env::temp_dir().join(format!("muxscope-machines-cwd-{}", std::process::id()));
+        let state = root.join("state");
+        let clone = state.join("machines/g/g");
+        std::fs::create_dir_all(clone.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("repo")).unwrap();
+        std::os::unix::fs::symlink(&clone, root.join("link")).unwrap();
+        assert!(inside_machines(&clone.join("src"), &state));
+        assert!(inside_machines(&state.join("machines"), &state));
+        assert!(
+            inside_machines(&root.join("link"), &state),
+            "through a symlink"
+        );
+        assert!(inside_machines(
+            &state.join("machines/../machines/g/missing"),
+            &state
+        ));
+        assert!(!inside_machines(&root.join("repo"), &state));
+        assert!(!inside_machines(&state.join("machines-other"), &state));
+        assert!(!inside_machines(&state, &state));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
