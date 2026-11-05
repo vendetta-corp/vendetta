@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
 use system::{
-    Artifacts, BINARIES, Cmd, Group, Passwd, Range, SERVICE, Safety, Serve, System, Wait, as_user,
+    Artifacts, BINARIES, Cmd, Group, Passwd, Range, SERVICES, Safety, Serve, System, Wait, as_user,
     user_systemctl,
 };
 
@@ -304,8 +304,8 @@ fn observe(
     let active = match bus {
         Some(true) => Some(
             system
-                .sudo_read(&user_systemctl(name, &["is-active", SERVICE]))?
-                .is_some_and(|out| out.trim() == "active"),
+                .sudo_read(&user_systemctl(name, &[&["is-active"], SERVICES].concat()))?
+                .is_some_and(|out| out.lines().all(|line| line.trim() == "active")),
         ),
         Some(false) => Some(false),
         None => None,
@@ -577,7 +577,10 @@ impl Plan<'_> {
             worker,
             vec![
                 Cmd::sudo(user_systemctl(name, &["daemon-reload"])),
-                Cmd::sudo(user_systemctl(name, &["enable", "--now", SERVICE])),
+                Cmd::sudo(user_systemctl(
+                    name,
+                    &[&["enable", "--now"], SERVICES].concat(),
+                )),
                 Cmd::Wait(Wait::Endpoint(self.port)),
             ],
         ));
@@ -616,7 +619,10 @@ impl Plan<'_> {
                 ran_once(ran, "restart"),
                 vec![
                     Cmd::sudo(user_systemctl(self.name, &["daemon-reload"])),
-                    Cmd::sudo(user_systemctl(self.name, &["restart", SERVICE])),
+                    Cmd::sudo(user_systemctl(
+                        self.name,
+                        &[&["restart"], SERVICES].concat(),
+                    )),
                     Cmd::Wait(Wait::Endpoint(self.port)),
                 ],
             ),
@@ -1784,7 +1790,7 @@ mod tests {
         assert_eq!(names, ["copy", "setup", "restart", "installed"]);
         assert_eq!(
             steps[2].cmds[1].to_string(),
-            "sudo systemctl --user -M ana@ restart muxscope-schedule.service"
+            "sudo systemctl --user -M ana@ restart muxscope-schedule.service muxscope-notify.service"
         );
     }
 

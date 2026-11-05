@@ -1,0 +1,17 @@
+[Unit]
+Description=Muxscope agent messaging worker
+
+[Service]
+Type=exec
+# Provider executables are found through PATH; set it to your login PATH, e.g.
+# with a drop-in from `systemctl --user edit muxscope-notify.service`.
+ExecStart=%h/.local/bin/muxscope notify run
+ExecStop=%h/.local/bin/muxscope notify stop
+Restart=always
+RestartSec=5
+# Restored tmux servers and agents must survive messaging-worker restarts.
+KillMode=process
+TimeoutStopSec=35
+
+[Install]
+WantedBy=default.target
