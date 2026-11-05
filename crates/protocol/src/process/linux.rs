@@ -189,10 +189,41 @@ pub fn owner(pid: u32) -> Option<u32> {
         .map(|meta| meta.uid())
 }
 
+/// How deep a process's PID namespace is: the fields of `NSpid` in its
+/// world-readable status, which a non-dumpable process keeps readable.
+fn pid_namespace_depth(status: &str) -> Option<usize> {
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("NSpid:"))?;
+    let depth = line.split_whitespace().count();
+    (depth > 0).then_some(depth)
+}
+
+/// Another PID namespace when `NSpid` is deeper or shallower than ours, or
+/// when both namespace links are readable and differ. A link a process
+/// hides, as a non-dumpable one does, proves nothing.
 pub fn same_pid_namespace(pid: u32) -> bool {
+    let depth = |path: String| {
+        fs::read_to_string(path)
+            .ok()
+            .as_deref()
+            .and_then(pid_namespace_depth)
+    };
+    if let (Some(ours), Some(theirs)) = (
+        depth("/proc/self/status".to_owned()),
+        depth(format!("/proc/{pid}/status")),
+    ) && ours != theirs
+    {
+        return false;
+    }
     let namespace = |path: String| fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
-    let ours = namespace("/proc/self/ns/pid".to_owned());
-    ours.is_some() && namespace(format!("/proc/{pid}/ns/pid")) == ours
+    match (
+        namespace("/proc/self/ns/pid".to_owned()),
+        namespace(format!("/proc/{pid}/ns/pid")),
+    ) {
+        (Some(ours), Some(theirs)) => ours == theirs,
+        _ => true,
+    }
 }
 
 /// Only absence proves death; a failed read for any other reason does not.
@@ -275,6 +306,58 @@ pub fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pid_namespace_depth_counts_nspid_fields() {
+        assert_eq!(
+            pid_namespace_depth("Name:\tx\nNSpid:\t3040994\t170\n"),
+            Some(2)
+        );
+        assert_eq!(pid_namespace_depth("NSpid:\t42\n"), Some(1));
+        assert_eq!(pid_namespace_depth("NSpid:\n"), None);
+        assert_eq!(pid_namespace_depth("Name:\tx\n"), None);
+    }
+
+    /// Not a test: a process that makes itself non-dumpable, as Codex's
+    /// release builds do, then idles until killed.
+    #[test]
+    #[ignore]
+    fn non_dumpable_until_killed() {
+        if std::env::var_os("MUXSCOPE_TEST_NON_DUMPABLE").is_some() {
+            // SAFETY: PR_SET_DUMPABLE takes integer arguments and reads no memory.
+            unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    }
+
+    #[test]
+    fn a_non_dumpable_process_shares_our_pid_namespace() {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "process::imp::tests::non_dumpable_until_killed",
+                "--ignored",
+            ])
+            .env("MUXSCOPE_TEST_NON_DUMPABLE", "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Its namespace link turns unreadable once it is non-dumpable.
+        while fs::metadata(format!("/proc/{pid}/ns/pid")).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "the child never became non-dumpable"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let same = same_pid_namespace(pid);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(same, "a non-dumpable process read as another PID namespace");
+    }
 
     #[test]
     fn process_names_are_their_first_word() {
