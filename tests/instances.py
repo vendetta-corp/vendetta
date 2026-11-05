@@ -94,7 +94,7 @@ class Fixture:
 
     def actions(self):
         """Logged commands that change something (reads left out)."""
-        reads = ('sudo cat ', 'sudo -v', 'sudo -n true', 'tailscale serve status', 'sudo du ',
+        reads = ('sudo cat ', 'sudo -v', 'sudo -n true', 'sudo test ', 'tailscale serve status', 'sudo du ',
                  'sudo systemctl --user -M ana@ is-active', 'sudo systemctl --user -M cat@ is-active')
         return [c for c in self.commands() if not c.startswith(reads)]
 
