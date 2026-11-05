@@ -1,0 +1,477 @@
+//! The person's side of an instance, run as them from their own copy of
+//! `muxscope`: `place` moves the owner's copied files into place, `setup`
+//! writes everything else from files embedded in the binary. Every path comes
+//! from `--home`, never from the environment.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+const MASTER_PROMPT: &str = include_str!("../../integrations/master-prompt.md");
+const MANAGER_PROMPT: &str = include_str!("../../integrations/manager-prompt.md");
+const CLAUDE_MASTER: &str = include_str!("../../integrations/claude-master");
+const SERVICE: &str = include_str!("../../integrations/muxscope-schedule.service");
+const SKILLS: &[(&str, &str)] = &[
+    (
+        "muxscope",
+        include_str!("../../integrations/skills/muxscope/SKILL.md"),
+    ),
+    (
+        "muxscope-pages",
+        include_str!("../../integrations/skills/muxscope-pages/SKILL.md"),
+    ),
+    (
+        "muxscope-alerts",
+        include_str!("../../integrations/skills/muxscope-alerts/SKILL.md"),
+    ),
+];
+
+/// Where the owner's tar stream lands before `place` moves it.
+pub(crate) const INCOMING: &str = ".local/.muxscope-incoming";
+/// What Muxscope installed and wrote for this instance.
+pub(crate) const STAMP: &str = ".local/share/muxscope/instance.json";
+
+/// The instance's own record, in its home.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Stamp {
+    /// Hashes of the copied artifacts, and the Claude version placed.
+    #[serde(default)]
+    pub(crate) installed: BTreeMap<String, String>,
+    /// Config sections Muxscope has written once; never written again, so
+    /// a section the person removed stays removed.
+    #[serde(default)]
+    pub(crate) sections: Vec<String>,
+}
+
+impl Stamp {
+    pub(crate) fn read(home: &Path) -> Result<Stamp> {
+        match fs::read(home.join(STAMP)) {
+            Ok(raw) => Ok(serde_json::from_slice(&raw).context("Read instance.json")?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Stamp::default()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn write(&self, home: &Path) -> Result<()> {
+        write_replacing(
+            &home.join(STAMP),
+            &format!("{}\n", serde_json::to_string_pretty(self)?),
+            0o600,
+        )
+    }
+}
+
+/// One config section: its id, the table whose presence means it is there,
+/// and its text.
+pub(crate) struct Section {
+    pub(crate) id: &'static str,
+    pub(crate) table: &'static [&'static str],
+    pub(crate) text: String,
+}
+
+pub(crate) fn sections(home: &Path, port: u16, public_url: &str) -> Vec<Section> {
+    let home = home.display();
+    vec![
+        Section {
+            id: "master",
+            table: &["master"],
+            text: format!(
+                "[master]\nproject = \"muxscope-master\"\n\n[master.start]\n\
+                 cwd = \"{home}/.local/share/muxscope/master\"\n\
+                 command = [\"{home}/.local/bin/claude-master\", \"--dangerously-skip-permissions\"]\n"
+            ),
+        },
+        Section {
+            id: "app",
+            table: &["plugins", "messaging", "app"],
+            text: format!(
+                "[plugins.messaging.app]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"{public_url}\"\n"
+            ),
+        },
+        Section {
+            id: "host-tmux",
+            table: &["plugins", "host-tmux"],
+            text: "[plugins.host-tmux]\n".to_owned(),
+        },
+    ]
+}
+
+/// The config with every section not yet written appended, and the ids
+/// appended. A section already present (written by hand) counts as written.
+/// Appending a table at the end is always valid TOML, so the rest of the file
+/// is kept byte for byte.
+pub(crate) fn config_with(
+    current: Option<&str>,
+    sections: &[Section],
+    written: &[String],
+) -> Result<(String, Vec<String>)> {
+    let parsed: toml::Table = match current {
+        Some(raw) => toml::from_str(raw).context("The instance's config.toml must parse")?,
+        None => toml::Table::new(),
+    };
+    let mut text = current.unwrap_or_default().to_owned();
+    let mut added = Vec::new();
+    for section in sections {
+        if written.iter().any(|id| id == section.id) {
+            continue;
+        }
+        let present = section
+            .table
+            .iter()
+            .try_fold(&parsed, |table, key| table.get(*key)?.as_table())
+            .is_some();
+        if !present {
+            if !text.is_empty() {
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push('\n');
+            }
+            text.push_str(&section.text);
+        }
+        added.push(section.id.to_owned());
+    }
+    Ok((text, added))
+}
+
+/// The worker's unit with the instance's PATH in place of the template's note.
+/// It keeps the template's `KillMode=process`, so a restart leaves agents running.
+pub(crate) fn service(home: &Path) -> String {
+    let path = format!(
+        "Environment=\"PATH={}/.local/bin:/usr/local/bin:/usr/bin:/bin\"",
+        home.display()
+    );
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in SERVICE.lines() {
+        if line.starts_with("# Provider executables") {
+            out.push_str(&path);
+            out.push('\n');
+            skipping = true;
+            continue;
+        }
+        if skipping && line.starts_with('#') {
+            continue;
+        }
+        skipping = false;
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+pub(crate) fn setup(home: &Path, port: u16, public_url: &str) -> Result<()> {
+    ensure!(home.is_absolute(), "--home must be absolute");
+    let config_dir = home.join(".config/muxscope");
+    fs::create_dir_all(&config_dir)?;
+    let mut stamp = Stamp::read(home)?;
+    let config_path = config_dir.join("config.toml");
+    let current = match fs::read_to_string(&config_path) {
+        Ok(raw) => Some(raw),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let (text, added) = config_with(
+        current.as_deref(),
+        &sections(home, port, public_url),
+        &stamp.sections,
+    )?;
+    if current.as_deref() != Some(text.as_str()) {
+        write_replacing(&config_path, &text, 0o644)?;
+    }
+    if let Some(current) = &current {
+        let parsed: toml::Table = toml::from_str(current)?;
+        let listen = parsed
+            .get("plugins")
+            .and_then(|value| value.get("messaging"))
+            .and_then(|value| value.get("app"))
+            .and_then(|value| value.get("listen"))
+            .and_then(toml::Value::as_str);
+        if let Some(listen) = listen
+            && listen != format!("127.0.0.1:{port}")
+        {
+            eprintln!("Note: config.toml listens on {listen}, not the instance's port {port}.");
+        }
+    }
+    for prompt in [
+        ("master-prompt.md", MASTER_PROMPT),
+        ("manager-prompt.md", MANAGER_PROMPT),
+    ] {
+        let path = config_dir.join(prompt.0);
+        if !path.exists() {
+            write_replacing(&path, prompt.1, 0o644)?;
+        }
+    }
+    write_replacing(&home.join(".local/bin/claude-master"), CLAUDE_MASTER, 0o755)?;
+    let master = home.join(".local/share/muxscope/master");
+    fs::create_dir_all(&master)?;
+    fs::set_permissions(&master, fs::Permissions::from_mode(0o700))?;
+    write_replacing(
+        &home.join(".config/systemd/user/muxscope-schedule.service"),
+        &service(home),
+        0o644,
+    )?;
+    // The Mod first: it makes ~/.claude/skills, where the other skills link.
+    crate::claude_install::install_into(
+        &home.join(".local/bin/claude"),
+        &home.join(".claude"),
+        &home.join(".local/bin/muxscope"),
+    )?;
+    for (name, text) in SKILLS {
+        install_skill(home, name, text)?;
+    }
+    stamp.sections.extend(added);
+    stamp.write(home)?;
+    println!("Set up Muxscope in {}", home.display());
+    Ok(())
+}
+
+/// As `install.sh`'s `install_skill`: the shared copy, linked for agents that
+/// read their own folder. Claude's muxscope skill is its Mod's folder.
+fn install_skill(home: &Path, name: &str, text: &str) -> Result<()> {
+    let shared = home.join(".agents/skills").join(name);
+    write_replacing(&shared.join("SKILL.md"), text, 0o644)?;
+    for folder in [".claude/skills", ".codex/skills"] {
+        let folder = home.join(folder);
+        if !folder.is_dir() || (name == "muxscope" && folder.ends_with(".claude/skills")) {
+            continue;
+        }
+        let link = folder.join(name);
+        if fs::symlink_metadata(&link).is_err() {
+            symlink(&shared, &link)?;
+        }
+    }
+    Ok(())
+}
+
+/// Move the owner's copied files from the incoming folder into place:
+/// binaries by rename (a running worker keeps its file), the web folder
+/// swapped whole, a Claude version beside the others with `claude` linked
+/// to it. Then record `stamp`, the owner's hashes, and drop the folder.
+pub(crate) fn place(home: &Path, stamp: &str) -> Result<()> {
+    ensure!(home.is_absolute(), "--home must be absolute");
+    let given: BTreeMap<String, String> =
+        serde_json::from_str(stamp).context("--stamp must be a JSON object of strings")?;
+    let incoming = home.join(INCOMING);
+    ensure!(
+        incoming.is_dir(),
+        "Nothing to place in {}",
+        incoming.display()
+    );
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin)?;
+    if let Ok(entries) = fs::read_dir(incoming.join("bin")) {
+        for entry in entries {
+            let entry = entry?;
+            fs::rename(entry.path(), bin.join(entry.file_name()))?;
+        }
+    }
+    let web = incoming.join("share/muxscope/web");
+    if web.is_dir() {
+        swap_directory(&web, &home.join(".local/share/muxscope/web"))?;
+    }
+    let mut installed = Stamp::read(home)?.installed;
+    let versions = incoming.join("share/claude/versions");
+    if let Ok(entries) = fs::read_dir(&versions) {
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let destination = home.join(".local/share/claude/versions").join(&name);
+            fs::create_dir_all(destination.parent().unwrap())?;
+            fs::rename(entry.path(), &destination)?;
+            let temporary = bin.join(".claude.link");
+            let _ = fs::remove_file(&temporary);
+            symlink(&destination, &temporary)?;
+            fs::rename(&temporary, bin.join("claude"))?;
+            installed.insert("claude".into(), name.to_string_lossy().into_owned());
+        }
+    }
+    for (key, value) in given {
+        if key != "claude" {
+            installed.insert(key, value);
+        }
+    }
+    fs::remove_dir_all(&incoming)?;
+    let mut stamp = Stamp::read(home)?;
+    stamp.installed = installed;
+    stamp.write(home)?;
+    Ok(())
+}
+
+fn swap_directory(source: &Path, destination: &Path) -> Result<()> {
+    let old = destination.with_extension("old");
+    fs::create_dir_all(destination.parent().context("No parent")?)?;
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+    }
+    if destination.is_dir() {
+        fs::rename(destination, &old)?;
+    } else if destination.exists() {
+        bail!("{} is not a directory", destination.display());
+    }
+    fs::rename(source, destination)?;
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+    }
+    Ok(())
+}
+
+/// Write a file through a temporary beside it, so readers see old or new.
+pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> {
+    let directory = path.parent().context("No parent")?;
+    fs::create_dir_all(directory)?;
+    let temporary: PathBuf = directory.join(format!(
+        ".{}.tmp",
+        path.file_name().unwrap().to_string_lossy()
+    ));
+    fs::write(&temporary, text)?;
+    fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_keeps_agents_across_restarts_and_names_the_instance_path() {
+        let unit = service(Path::new("/home/ana"));
+        assert!(unit.contains("KillMode=process\n"));
+        assert!(unit.contains("Restart=always\n"));
+        assert!(
+            unit.contains(
+                "Environment=\"PATH=/home/ana/.local/bin:/usr/local/bin:/usr/bin:/bin\"\n"
+            )
+        );
+        assert!(unit.contains("ExecStart=%h/.local/bin/muxscope schedule run\n"));
+        assert!(!unit.contains("# Provider executables"));
+        assert!(!unit.contains("systemctl --user edit"));
+    }
+
+    #[test]
+    fn config_appends_only_sections_never_written() {
+        let home = Path::new("/home/ana");
+        let all = sections(home, 8744, "wss://h.ts.net:8744/v1");
+        let (fresh, added) = config_with(None, &all, &[]).unwrap();
+        assert_eq!(added, ["master", "app", "host-tmux"]);
+        let parsed: toml::Table = toml::from_str(&fresh).unwrap();
+        assert_eq!(
+            parsed["plugins"]["messaging"]["app"]["listen"].as_str(),
+            Some("127.0.0.1:8744")
+        );
+        assert_eq!(
+            parsed["master"]["start"]["command"][0].as_str(),
+            Some("/home/ana/.local/bin/claude-master")
+        );
+        // Written once: an edit, even removing a section, stays.
+        let edited = "# mine\n[plugins.host-tmux]\nsocket = \"/tmp/x\"\n";
+        let (same, none) = config_with(Some(edited), &all, &added).unwrap();
+        assert_eq!(same, edited);
+        assert!(none.is_empty());
+        // A later section is appended without touching the rest.
+        let mut later = sections(home, 8744, "wss://h.ts.net:8744/v1");
+        later.push(Section {
+            id: "machines",
+            table: &["machines"],
+            text: "[machines]\nruntime = \"podman\"\n".into(),
+        });
+        let (grown, new) = config_with(Some(edited), &later, &added).unwrap();
+        assert_eq!(new, ["machines"]);
+        assert_eq!(
+            grown,
+            format!("{edited}\n[machines]\nruntime = \"podman\"\n")
+        );
+        // A hand-written config's present tables count as written.
+        let (kept, ids) = config_with(Some(edited), &all, &[]).unwrap();
+        assert!(kept.starts_with(edited) && kept.contains("[plugins.messaging.app]"));
+        assert_eq!(kept.matches("[plugins.host-tmux]").count(), 1);
+        assert_eq!(ids, ["master", "app", "host-tmux"]);
+    }
+
+    #[test]
+    fn setup_writes_the_instance_and_keeps_edits() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let home = directory.path();
+        let bin = home.join(".local/bin");
+        fs::create_dir_all(&bin).unwrap();
+        write_replacing(
+            &bin.join("claude"),
+            "#!/bin/sh\necho '2.1.318 (Claude Code)'\n",
+            0o755,
+        )
+        .unwrap();
+        setup(home, 8744, "wss://h.ts.net:8744/v1").unwrap();
+        let config = home.join(".config/muxscope/config.toml");
+        assert!(
+            fs::read_to_string(&config)
+                .unwrap()
+                .contains("listen = \"127.0.0.1:8744\"")
+        );
+        for file in [
+            ".config/muxscope/master-prompt.md",
+            ".config/muxscope/manager-prompt.md",
+            ".claude/skills/muxscope/.claude-plugin/plugin.json",
+            ".agents/skills/muxscope-alerts/SKILL.md",
+            ".config/systemd/user/muxscope-schedule.service",
+        ] {
+            assert!(home.join(file).is_file(), "{file}");
+        }
+        assert!(
+            fs::symlink_metadata(home.join(".claude/skills/muxscope-pages"))
+                .unwrap()
+                .is_symlink()
+        );
+        let master = fs::metadata(home.join(".local/bin/claude-master")).unwrap();
+        assert_eq!(master.permissions().mode() & 0o777, 0o755);
+        fs::write(&config, "[master]\nproject = \"mine\"\n").unwrap();
+        fs::write(home.join(".config/muxscope/master-prompt.md"), "mine").unwrap();
+        setup(home, 8744, "wss://h.ts.net:8744/v1").unwrap();
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "[master]\nproject = \"mine\"\n"
+        );
+        assert_eq!(
+            fs::read_to_string(home.join(".config/muxscope/master-prompt.md")).unwrap(),
+            "mine"
+        );
+        assert_eq!(
+            Stamp::read(home).unwrap().sections,
+            ["master", "app", "host-tmux"]
+        );
+    }
+
+    #[test]
+    fn place_moves_binaries_web_and_claude() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let home = directory.path();
+        let incoming = home.join(INCOMING);
+        for (file, text) in [
+            ("bin/muxscope", "new"),
+            ("share/muxscope/web/index.html", "web"),
+            ("share/claude/versions/2.1.318", "claude"),
+        ] {
+            fs::create_dir_all(incoming.join(file).parent().unwrap()).unwrap();
+            fs::write(incoming.join(file), text).unwrap();
+        }
+        fs::create_dir_all(home.join(".local/share/muxscope/web/old")).unwrap();
+        place(home, r#"{"muxscope":"sha256:1","web":"sha256:2"}"#).unwrap();
+        assert_eq!(
+            fs::read_to_string(home.join(".local/bin/muxscope")).unwrap(),
+            "new"
+        );
+        assert!(home.join(".local/share/muxscope/web/index.html").is_file());
+        assert!(!home.join(".local/share/muxscope/web/old").exists());
+        assert_eq!(
+            fs::read_link(home.join(".local/bin/claude")).unwrap(),
+            home.join(".local/share/claude/versions/2.1.318")
+        );
+        assert!(!incoming.exists());
+        let stamp = Stamp::read(home).unwrap();
+        assert_eq!(stamp.installed["claude"], "2.1.318");
+        assert_eq!(stamp.installed["muxscope"], "sha256:1");
+    }
+}

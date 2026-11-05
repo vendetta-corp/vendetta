@@ -17,6 +17,7 @@ mod history;
 mod hooks;
 mod host;
 mod hud_kitty;
+mod instances;
 pub(crate) use muxscope_ui_common::icons;
 mod interactive;
 mod kept;
@@ -171,6 +172,11 @@ enum Action {
         #[command(subcommand)]
         command: pages::Command,
     },
+    /// Add, update, and remove another person's Muxscope under their own Linux user.
+    Instance {
+        #[command(subcommand)]
+        command: instances::Command,
+    },
     /// Run optional desktop/ntfy alerts and configured agent messaging.
     Notify {
         #[command(subcommand)]
@@ -262,6 +268,9 @@ fn main() -> Result<()> {
             sound,
         };
         return alerts::command(&timer.into(), "Timer");
+    }
+    if let Some(Action::Instance { command }) = cli.command {
+        return instances::command(cli.config, command);
     }
     if let Some(Action::Agent { command }) = cli.command {
         return agent_cli::command(command);
