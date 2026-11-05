@@ -25,6 +25,8 @@ enum Cause {
     Connection,
     Io,
     Json,
+    /// The worker refused it for a project machine; nothing was sent.
+    Refused,
     Unclassified,
 }
 
@@ -33,6 +35,9 @@ impl Cause {
         for source in error.chain() {
             if let Some(control) = source.downcast_ref::<ControlFailure>() {
                 return control.cause;
+            }
+            if source.is::<super::machines::MachineRefused>() {
+                return Self::Refused;
             }
             if let Some(error) = source.downcast_ref::<std::io::Error>() {
                 return match error.kind() {

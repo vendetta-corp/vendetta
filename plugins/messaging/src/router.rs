@@ -61,6 +61,8 @@ mod events;
 mod fence_expiry;
 #[path = "idle_timeout.rs"]
 mod idle_timeout;
+#[path = "machines.rs"]
+mod machines;
 #[path = "recovery.rs"]
 pub mod recovery;
 #[path = "session_wizard.rs"]
@@ -132,6 +134,37 @@ fn unknown_is_managed() -> bool {
     true
 }
 
+/// Where a resume receipt says the conversation came back.
+enum Resumed {
+    /// A host terminal and its tmux server.
+    Host { target: String, server: String },
+    /// A machine, and its process once the machine listed it.
+    Machine {
+        name: String,
+        process: Option<String>,
+    },
+}
+
+impl Resumed {
+    fn matches(&self, agent: &Agent) -> bool {
+        match self {
+            Self::Host { target, server } => {
+                agent.machine.is_none()
+                    && agent.server_key.as_deref() == Some(server.as_str())
+                    && format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane)
+                        == *target
+            }
+            Self::Machine { name, process } => {
+                agent
+                    .machine
+                    .as_ref()
+                    .is_some_and(|machine| machine.name == *name)
+                    && process.as_ref().is_none_or(|key| *key == agent.process_key)
+            }
+        }
+    }
+}
+
 /// A listing's `machine`; one this plugin cannot read is a machine all the
 /// same, shown unreachable, so the agent is never taken for a host one.
 fn machine<'de, D: serde::Deserializer<'de>>(
@@ -160,6 +193,9 @@ struct Message {
     images: Vec<muxscope_protocol::MessageImage>,
     #[serde(default)]
     image_refs: Vec<String>,
+    /// Why a machine could not load the images its agent's reply names.
+    #[serde(default)]
+    images_error: Option<String>,
     #[serde(default)]
     final_reference: Option<muxscope_protocol::FinalReference>,
     #[serde(default)]
@@ -521,7 +557,7 @@ struct Topic {
     replies: Vec<chats::ReplyReceipt>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RetiredInput {
     process_key: String,
@@ -888,7 +924,8 @@ impl State {
                 reference.validate()?;
                 ensure!(
                     reference.provider == topic.provider
-                        && reference.conversation == topic.conversation_key,
+                        && machines::final_conversation(reference).as_deref()
+                            == Some(topic.conversation_key.as_str()),
                     "Invalid delivered final identity"
                 );
             }
@@ -1117,8 +1154,8 @@ impl State {
                         && bounded(session, 256)
                         && bounded(window, 256)
                         && bounded(pane, 256)
-                        && muxscope_protocol::process_identity(&topic.process_key)
-                            .is_some_and(|(_, provider, _, _)| provider == Provider::Omp)
+                        && muxscope_protocol::key_provider(&topic.process_key)
+                            == Some(Provider::Omp)
                         && candidate.as_deref().is_none_or(|key| {
                             bounded(key, 8192)
                                 && key != topic.conversation_key
@@ -1222,6 +1259,8 @@ enum SpeechJob {
 }
 
 pub(crate) struct Router {
+    /// Where machine agents' pages are copied to, the app's pages folder.
+    pages: PathBuf,
     store: StateFile,
     state: State,
     control: Backend,
@@ -1373,6 +1412,7 @@ impl Router {
             personal_master: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),
+            pages: crate::app::pages_directory(),
             reply_retry: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
             unknown_since: HashMap::new(),
@@ -1723,7 +1763,11 @@ impl Router {
         self.active()?;
         match self.control.call(name, args) {
             Ok(value) => Ok(value),
-            Err(error) => Err(delivery_diagnostics::ControlFailure::new(&error).into()),
+            // A refusal reached nothing: the owner reads why.
+            Err(error) => Err(match machines::MachineRefused::from_error(&error) {
+                Some(refused) => refused.into(),
+                None => delivery_diagnostics::ControlFailure::new(&error).into(),
+            }),
         }
     }
 
@@ -2093,6 +2137,10 @@ impl Router {
             .as_str()
             .filter(|id| bounded(id, 512))
             .context("Invalid history handle")?;
+        let before = (
+            self.state.topics[index].pending.clone(),
+            self.state.topics[index].retired_input.clone(),
+        );
         if let Some(Pending::Input { sequence: previous }) = self.state.topics[index].pending {
             ensure!(
                 previous < sequence && entry["process_key"] == self.state.topics[index].process_key,
@@ -2112,15 +2160,48 @@ impl Router {
         self.save()?;
         // Control repeats history/liveness checks immediately before Tmux::restore.
         // Even an error leaves the claim durable; never retry an uncertain launch.
-        let receipt = self.call("resume_agent", json!({"id":id}))?;
-        let target = receipt["target"]
-            .as_str()
-            .filter(|value| bounded(value, 512))
-            .context("Missing resumed terminal target")?;
-        let server = receipt["server_key"]
-            .as_str()
-            .filter(|value| bounded(value, 4096))
-            .context("Missing resumed physical server identity")?;
+        // A machine refusal reached nothing, so the topic is as it was.
+        let receipt = match self.call("resume_agent", json!({"id":id})) {
+            Err(error) if machines::refused(&error).is_some() => {
+                (
+                    self.state.topics[index].pending,
+                    self.state.topics[index].retired_input,
+                ) = before;
+                self.save()?;
+                return Err(error);
+            }
+            receipt => receipt?,
+        };
+        // A machine's terminal is its own: its agent is known by its machine
+        // and the process the receipt names, never by a host pane.
+        let machine = muxscope_protocol::machine_identity(&key).map(|(name, _)| name.to_owned());
+        let resumed = match &machine {
+            Some(name) => {
+                ensure!(
+                    receipt["machine"]["name"] == name.as_str(),
+                    "Resumed machine differs from the conversation's"
+                );
+                Resumed::Machine {
+                    name: name.clone(),
+                    process: receipt["process_key"]
+                        .as_str()
+                        .filter(|value| bounded(value, 8192))
+                        .map(str::to_owned),
+                }
+            }
+            None => Resumed::Host {
+                target: receipt["target"]
+                    .as_str()
+                    .filter(|value| bounded(value, 512))
+                    .context("Missing resumed terminal target")?
+                    .to_owned(),
+                server: receipt["server_key"]
+                    .as_str()
+                    .filter(|value| bounded(value, 4096))
+                    .context("Missing resumed physical server identity")?
+                    .to_owned(),
+            },
+        };
         let deadline = Instant::now() + timeout;
         loop {
             self.active()?;
@@ -2131,9 +2212,7 @@ impl Router {
                     "Resumed identity is ambiguous; inspect the terminal"
                 );
                 ensure!(
-                    agent.server_key.as_deref() == Some(server)
-                        && format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane)
-                            == target,
+                    resumed.matches(agent),
                     "Resumed terminal differs from its exact launch receipt"
                 );
                 ensure!(
@@ -2161,9 +2240,7 @@ impl Router {
                     ensure!(
                         fresh.id == agent.id
                             && fresh.process_key == agent.process_key
-                            && fresh.server_key.as_deref() == Some(server)
-                            && format!("{}:{}.{}", fresh.tmux_session_id, fresh.window, fresh.pane)
-                                == target
+                            && resumed.matches(&fresh)
                             && !fresh.question_pending
                             && matches!(
                                 fresh.state,
@@ -3309,8 +3386,16 @@ impl Router {
             }
             if let Err(error) = self.handle(&update) {
                 delivery_event(DeliveryEvent::HandlerFailed, &update, Some(&error));
-                failed = true;
                 self.active()?;
+                // A machine refusal reached nothing: what this update claimed
+                // is released, and the owner reads why.
+                if machines::refused(&error).is_some() {
+                    self.release_refused(&update, &error)?;
+                    self.state.update = None;
+                    self.save()?;
+                    continue;
+                }
+                failed = true;
                 // A separate notice intent never replaces an unresolved topic mutation.
                 if !self.notice_pending(&update.destination)
                     && !self.state.topics.iter().any(|topic| {
@@ -4500,7 +4585,11 @@ impl Router {
                 );
                 current.cwd.join(path)
             };
-            let image = Image::read(&path)?;
+            let image = if current.machine.is_some() {
+                self.machine_photo(&current, &path)?
+            } else {
+                Image::read(&path)?
+            };
             self.state.notices.push(NoticeIntent {
                 destination: update.destination.clone(),
                 chunk: 0,
@@ -4723,6 +4812,12 @@ impl Router {
                         )
                 })
         {
+            if current.machine.is_some() {
+                return self.rejected_input(
+                    update,
+                    "Documents cannot reach an agent in a project machine yet. Nothing was submitted.",
+                );
+            }
             if documents.len() >= 10 {
                 return self.rejected_input(
                     update,
@@ -4840,7 +4935,20 @@ impl Router {
             {
                 return self.rejected_input(update, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
-            if current.provider().is_some_and(Provider::has_native_images) {
+            if current.machine.is_some() {
+                // A machine agent's photos go as bytes; its worker writes them
+                // inside the machine when its provider takes no native images.
+                // Nothing is written here for an agent that cannot read it.
+                let inspection = self.question_state(&fresh);
+                let inspection = self.input_preflight(update, inspection)?;
+                if inspection.question.is_some() {
+                    return self.rejected_input(
+                        update,
+                        "A question is active. Answer it first; the photo was not submitted.",
+                    );
+                }
+                images.push(image);
+            } else if current.provider().is_some_and(Provider::has_native_images) {
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
@@ -4926,9 +5034,25 @@ impl Router {
         let receipt = if !images.is_empty() {
             self.control
                 .send_image(&current.id, &images, &prompt)
-                .map_err(|_| anyhow::anyhow!("Native photo input outcome is uncertain"))?
+                .map_err(|error| match machines::MachineRefused::from_error(&error) {
+                    Some(refused) => refused.into(),
+                    None => anyhow::anyhow!("Native photo input outcome is uncertain"),
+                })
         } else {
-            self.call("send_message", json!({"id": current.id, "text": prompt}))?
+            self.call("send_message", json!({"id": current.id, "text": prompt}))
+        };
+        // A machine refusal reached nothing: the prompt is rejected, never
+        // uncertain, and the topic stays open for the next one.
+        let receipt = match receipt {
+            Err(error) if machines::refused(&error).is_some() => {
+                self.state.topics[index].pending = None;
+                self.input_outcome(update, InputOutcome::Rejected)?;
+                return self.notice(
+                    &update.destination,
+                    &format!("Nothing was submitted. {error}"),
+                );
+            }
+            receipt => receipt?,
         };
         if receipt["id"] == current.id
             && receipt["submitted"] == false
@@ -5119,6 +5243,29 @@ impl Router {
         Ok(())
     }
 
+    /// Releases the operation this update claimed before the worker refused
+    /// it for a project machine, and tells the owner the worker's reason.
+    fn release_refused(&mut self, update: &Incoming, error: &anyhow::Error) -> Result<()> {
+        let mut input = false;
+        for topic in &mut self.state.topics {
+            if topic.destination.as_ref() != Some(&update.destination) {
+                continue;
+            }
+            match topic.pending {
+                Some(Pending::Input { sequence }) if sequence == update.sequence => input = true,
+                Some(Pending::Interrupt { sequence } | Pending::Terminate { sequence })
+                    if sequence == update.sequence => {}
+                _ => continue,
+            }
+            topic.pending = None;
+        }
+        if input {
+            self.input_outcome(update, InputOutcome::Rejected)?;
+        }
+        self.save()?;
+        self.notice(&update.destination, &format!("Nothing was sent. {error}"))
+    }
+
     fn rejected_input(&mut self, update: &Incoming, message: &str) -> Result<()> {
         self.input_outcome(update, InputOutcome::Rejected)?;
         self.notice(&update.destination, message)
@@ -5174,8 +5321,11 @@ impl Router {
                     && bounded(&agent.tmux_session_id, 256)
                     && bounded(&agent.window, 256)
                     && bounded(&agent.pane, 256)
-                    && muxscope_protocol::process_identity(&agent.process_key)
-                        .is_some_and(|(_, provider, _, _)| provider == Provider::Omp)
+                    && muxscope_protocol::key_provider(&agent.process_key) == Some(Provider::Omp)
+                    // A reset reopens the agent's own host pane; a machine
+                    // agent has none.
+                    && agent.machine.is_none()
+                    && !agent.pane.is_empty()
                     && self
                         .state
                         .offset
@@ -5916,7 +6066,8 @@ impl Router {
             matches!(&topic.pending, Some(Pending::ConversationReset { project, session, window, pane, .. })
                 if (project == &self.master_project && agent.project == *project)
                     || agent.process_key == topic.process_key
-                    || (agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane
+                    || (agent.machine.is_none() && !agent.pane.is_empty()
+                        && agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane
                         && muxscope_protocol::process_identity(&topic.process_key)
                             .zip(muxscope_protocol::process_identity(&agent.process_key))
                             .is_some_and(|(old, current)| old.0 == current.0)))
@@ -6612,6 +6763,7 @@ impl Router {
                     let text = self
                         .outbound_references(strip_reminder_marker(&message.text, reminder))
                         .into_owned();
+                    let text = self.machine_pages(agent, &text);
                     self.outbound_finals.insert(key.clone(), text);
                 }
                 let mut parts = self
@@ -6625,7 +6777,7 @@ impl Router {
                     }
                     parts.extend(self.transport.render_styled(&self.personal_finals[&key])?);
                 }
-                let images = match reply_images(message, &agent.cwd, batch.local_root.as_deref()) {
+                let images = match reply_images(message, agent, batch.local_root.as_deref()) {
                     Ok(images) => images,
                     Err(_) => {
                         parts.extend(self.transport.render("Image attachments could not be safely loaded. This reply's text is preserved; no images from it were sent. Use /photo with an exact local image path to request a file explicitly.", Format::Plain)?);
@@ -6764,9 +6916,7 @@ impl Router {
                     {
                         reference.validate()?;
                         ensure!(
-                            reference.provider == agent.provider
-                                && reference.conversation == agent.conversation_key
-                                && reference.session_id == agent.session_id,
+                            machines::final_belongs(reference, agent),
                             "Final reference identity mismatch"
                         );
                         self.state.topics[index].final_reference = Some(reference.clone());
@@ -7300,8 +7450,19 @@ fn quote_excerpt(text: &str) -> String {
     format!("{}…", head[..cut].trim_end())
 }
 
-fn reply_images(message: &Message, cwd: &Path, local_root: Option<&Path>) -> Result<Vec<Image>> {
+fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> Result<Vec<Image>> {
     ensure!(message.images.len() <= 10, "Too many native images");
+    // A machine loads its agent's images itself; a path it names is never
+    // opened here.
+    ensure!(
+        agent.machine.is_none() || (message.image_refs.is_empty() && local_root.is_none()),
+        "A machine reply named image files"
+    );
+    ensure!(
+        message.images_error.is_none(),
+        "The machine could not load the reply's images"
+    );
+    let cwd = &agent.cwd;
     let mut images = Vec::new();
     for image in &message.images {
         ensure!(
@@ -8321,6 +8482,13 @@ mod tests {
 
     #[derive(Default)]
     struct Harness {
+        /// The worker refuses every mutation with this text, for a machine.
+        machine_refusal: Option<String>,
+        /// Pages a machine serves by name, and image files by path inside it.
+        machine_pages: HashMap<String, Vec<u8>>,
+        machine_files: HashMap<String, Vec<u8>>,
+        /// The receipt `resume_agent` gives instead of a host terminal's.
+        resume_receipt: Option<Value>,
         /// The worker's fired alerts, newest first.
         alerts: Vec<Value>,
         /// The worker's tracked prompts, as `prompts` lists them.
@@ -10815,7 +10983,35 @@ mod tests {
         let backend = Backend::script(move |name, args| {
             let mut harness = control_harness.lock();
             harness.calls.push((name.into(), args.clone()));
+            if let Some(refusal) = &harness.machine_refusal
+                && matches!(
+                    name,
+                    "send_message"
+                        | "send_image"
+                        | "interrupt_agent"
+                        | "close_agent"
+                        | "resume_agent"
+                        | "create_agent"
+                )
+            {
+                bail!("{refusal}");
+            }
             match name {
+                "read_agent_page" => {
+                    let page = args["page"].as_str().unwrap_or_default();
+                    let data = harness
+                        .machine_pages
+                        .get(page)
+                        .context("machine_unsupported: No such page in the machine.")?;
+                    Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
+                }
+                "read_agent_file_image" => {
+                    let path = args["path"].as_str().unwrap_or_default();
+                    let data = harness.machine_files.get(path).context("No such image")?;
+                    Ok(
+                        json!({"id":args["id"],"image":{"mime_type":"image/png","data":STANDARD.encode(data)}}),
+                    )
+                }
                 "start_master" => {
                     if let Some(path) = &harness.master_start_state {
                         let state: State = serde_json::from_slice(&fs::read(path)?)?;
@@ -10928,6 +11124,9 @@ mod tests {
                         harness.agents = agents;
                     }
                     ensure!(!harness.fail_resume, "Lost restore receipt");
+                    if let Some(receipt) = &harness.resume_receipt {
+                        return Ok(receipt.clone());
+                    }
                     Ok(json!({"target":"$1:@1.%1","server_key":"server-exact"}))
                 }
                 "read_agent" => {
@@ -13786,6 +13985,261 @@ mod tests {
             .filter(|value| value["markdown"] == true)
             .map(|value| value["text"].as_str().unwrap().into())
             .collect()
+    }
+
+    /// An agent in the project machine `groceries`, as the host worker lists
+    /// it: wrapped keys, pid 0, no host tmux fields, and `machine`.
+    fn machine_agent(state: &str, pid: u32) -> Value {
+        let process = muxscope_protocol::process_key("boot", "claude", pid, "9");
+        let conversation =
+            muxscope_protocol::conversation_key("boot", "claude", 170, "9", "session-m");
+        json!({"id":format!("machine-{pid}"),"provider":"claude",
+            "conversation_key":muxscope_protocol::machine_key("groceries", &conversation).unwrap(),
+            "process_key":muxscope_protocol::machine_key("groceries", &process).unwrap(),
+            "session_id":"session-m","project":"groceries","title":"Shopping","state":state,
+            "pid":0,"server_key":"","tmux_session_id":"","window":"","pane":"","sessions":[],
+            "cwd":"/state/machines/groceries/groceries",
+            "machine":{"name":"groceries","state":"running","pid":pid,"pane":"%3","window":"@1",
+                "session":"$0","host_pane":null}})
+    }
+
+    fn machine_fixture(state: &str, telegram: bool) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+        let (directory, harness, mut router) = platform_fixture(state, telegram);
+        harness.lock().agents = vec![machine_agent(state, 170)];
+        router.pages = directory.path().join("pages");
+        router.tick().unwrap();
+        (directory, harness, router)
+    }
+
+    const REFUSAL: &str = "machine_unreachable: The machine groceries cannot be reached.";
+
+    #[test]
+    fn a_machine_agents_chat_carries_its_machine() {
+        let (_directory, harness, router) = machine_fixture("idle", false);
+        assert_eq!(router.state.topics.len(), 1);
+        let chats = harness.lock().chats.clone().unwrap();
+        assert_eq!(
+            chats[0].machine,
+            Some(crate::app_wire::AgentMachine {
+                name: "groceries".into(),
+                state: crate::app_wire::MachineState::Running,
+            })
+        );
+        // A listing whose machine this plugin cannot read is not a host agent.
+        let mut odd = machine_agent("idle", 170);
+        odd["machine"]["name"] = json!("Not A Name");
+        assert!(serde_json::from_value::<Agent>(odd).is_err());
+    }
+
+    #[test]
+    fn a_refused_prompt_is_rejected_with_its_reason_and_the_next_one_goes() {
+        let (_directory, harness, mut router) = machine_fixture("idle", false);
+        harness.lock().machine_refusal = Some(REFUSAL.into());
+        update(&mut router, &harness, 1, "first", false);
+        router.tick().unwrap();
+        assert!(
+            sent_texts(&harness)
+                .iter()
+                .any(|text| text
+                    == "Nothing was submitted. The machine groceries cannot be reached."),
+            "{:?}",
+            sent_texts(&harness)
+        );
+        assert!(router.state.topics[0].pending.is_none());
+        harness.lock().machine_refusal = None;
+        update(&mut router, &harness, 2, "second", false);
+        router.tick().unwrap();
+        let sent = mutations(&harness);
+        assert_eq!(sent.last().unwrap().1["text"], "second");
+        assert_eq!(sent.last().unwrap().1["id"], "machine-170");
+    }
+
+    #[test]
+    fn a_refused_stop_releases_its_claim_and_says_why() {
+        let (_directory, harness, mut router) = machine_fixture("running", false);
+        harness.lock().machine_refusal =
+            Some("machine_stopped: The machine groceries is stopped.".into());
+        update(&mut router, &harness, 1, "/stop", false);
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        assert!(
+            sent_texts(&harness)
+                .iter()
+                .any(|text| text == "Nothing was sent. The machine groceries is stopped."),
+            "{:?}",
+            sent_texts(&harness)
+        );
+    }
+
+    #[test]
+    fn a_machine_agents_photos_go_as_bytes_and_no_file_is_written_here() {
+        let (directory, harness, mut router) = machine_fixture("idle", false);
+        harness.lock().photos.insert("image".into(), image_bytes());
+        let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+        incoming.text = Some("Look".into());
+        incoming.photo = Some(super::super::RemotePhoto {
+            id: "image".into(),
+            unique_id: "unique".into(),
+            size: Some(image_bytes().len() as u64),
+        });
+        harness.lock().rich_updates.push(incoming);
+        router.tick().unwrap();
+        let sent: Vec<(String, Value)> = harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| matches!(name.as_str(), "send_message" | "send_image"))
+            .cloned()
+            .collect();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].0, "send_image");
+        assert_eq!(sent[0].1["text"], "Look");
+        assert!(!directory.path().join("state.media").exists());
+    }
+
+    #[test]
+    fn photo_reads_a_machine_agents_file_inside_its_machine() {
+        let (directory, harness, mut router) = machine_fixture("idle", false);
+        // A host file at the same path is never opened.
+        let path = directory.path().join("shot.png");
+        fs::write(&path, b"not an image").unwrap();
+        harness
+            .lock()
+            .machine_files
+            .insert(path.display().to_string(), image_bytes());
+        update(
+            &mut router,
+            &harness,
+            1,
+            &format!("/photo {}", path.display()),
+            false,
+        );
+        router.tick().unwrap();
+        assert_eq!(harness.lock().sent_images[0].1, image_bytes());
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(name, args)| name == "read_agent_file_image"
+                    && args["path"] == path.display().to_string())
+        );
+    }
+
+    fn machine_reference() -> Value {
+        json!({"provider":"claude","session_id":"session-m",
+            "conversation":muxscope_protocol::conversation_key("boot", "claude", 170, "9", "session-m"),
+            "path":"/agent/.claude/projects/x/session-m.jsonl","record_id":"r1",
+            "digest":"a".repeat(64),"offset":0,"device":1,"inode":2,"machine":"groceries"})
+    }
+
+    #[test]
+    fn a_machine_reply_brings_its_images_and_never_names_a_file_here() {
+        let (_directory, harness, mut router) = machine_fixture("idle", false);
+        let image = STANDARD.encode(image_bytes());
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            json!({"cursor":"next","supported":true,"has_more":false,"reset":false,"untrusted":true,
+            "messages":[
+                {"id":"r1","text":"Here it is.","images":[{"mime_type":"image/png","data":image}],
+                 "final_reference":machine_reference()},
+                {"id":"r2","text":"Named a file.","image_refs":["/etc/passwd.png"]},
+                {"id":"r3","text":"Could not load.","images_error":"too large"},
+            ]}),
+        );
+        router.tick().unwrap();
+        assert_eq!(
+            replies(&harness),
+            ["Here it is.", "Named a file.", "Could not load."]
+        );
+        assert_eq!(harness.lock().sent_images.len(), 1);
+        assert_eq!(harness.lock().sent_images[0].1, image_bytes());
+        let loaded = sent_texts(&harness)
+            .iter()
+            .filter(|text| text.starts_with("Image attachments could not be safely loaded"))
+            .count();
+        assert_eq!(loaded, 2);
+        let reference = router.state.topics[0].final_reference.clone().unwrap();
+        assert_eq!(reference.machine.as_deref(), Some("groceries"));
+        // A machine reference that names another machine is not this agent's.
+        let mut other: muxscope_protocol::FinalReference =
+            serde_json::from_value(machine_reference()).unwrap();
+        other.machine = Some("other".into());
+        let agent: Agent = serde_json::from_value(machine_agent("idle", 170)).unwrap();
+        assert!(machines::final_belongs(&reference, &agent));
+        assert!(!machines::final_belongs(&other, &agent));
+    }
+
+    #[test]
+    fn a_machine_replys_pages_are_copied_here_under_its_name() {
+        let (directory, harness, mut router) = machine_fixture("idle", false);
+        harness
+            .lock()
+            .machine_pages
+            .insert("plan".into(), b"<html>plan</html>".to_vec());
+        let host_page = directory.path().join("pages").join("plan.html");
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch(
+                "next",
+                &[(
+                    "r1",
+                    &format!(
+                        "See [the plan](file:///agent/.local/state/muxscope/pages/plan.html), \
+                         [mine](file://{}) and [gone](file:///p/missing.html).",
+                        host_page.display()
+                    ),
+                )],
+                false,
+            ),
+        );
+        router.tick().unwrap();
+        let copied = directory.path().join("pages").join("groceries--plan.html");
+        assert_eq!(fs::read(&copied).unwrap(), b"<html>plan</html>");
+        let reply = replies(&harness).remove(0);
+        assert_eq!(
+            reply,
+            format!(
+                "See [the plan](file://{0}), [mine](file://{0}) and gone.",
+                copied.display()
+            )
+        );
+        assert!(!reply.contains("missing"));
+    }
+
+    #[test]
+    fn a_machine_conversation_resumes_by_its_machine_and_a_refusal_leaves_it_open() {
+        let (_directory, harness, mut router) = machine_fixture("idle", true);
+        update(&mut router, &harness, 1, "/stop", false);
+        router.tick().unwrap();
+        harness.lock().history[0]["id"] = json!("archive-m");
+        harness.lock().history[0]["cwd"] = json!("/state/machines/groceries/groceries");
+        // Refused: nothing started, and the topic takes the next prompt.
+        harness.lock().machine_refusal = Some(REFUSAL.into());
+        update(&mut router, &harness, 2, "continue", false);
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        assert!(
+            sent_texts(&harness)
+                .iter()
+                .any(|text| text.ends_with("The machine groceries cannot be reached.")),
+            "{:?}",
+            sent_texts(&harness)
+        );
+        let resumed = machine_agent("idle", 171);
+        {
+            let mut h = harness.lock();
+            h.machine_refusal = None;
+            h.resume_receipt = Some(json!({"machine":{"name":"groceries","state":"running"},
+                "process_key":resumed["process_key"],"conversation_key":resumed["conversation_key"],
+                "target":"$0:@1.%3","server_key":"inner-server"}));
+            h.resumed_agents = Some(vec![resumed]);
+        }
+        update(&mut router, &harness, 3, "continue again", false);
+        router.tick().unwrap();
+        assert!(harness.lock().calls.iter().any(|(name, args)| {
+            name == "send_message" && args == &json!({"id":"machine-171","text":"continue again"})
+        }));
     }
 
     #[test]

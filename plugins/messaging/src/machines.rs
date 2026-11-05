@@ -1,0 +1,370 @@
+//! Agents in project machines (docs/machines.md): the worker's refusals, which
+//! say nothing reached the machine, the pages a machine agent links, copied to
+//! this computer's pages folder, and `/photo PATH`, read inside the machine.
+//! Nothing here opens a path a machine agent names on this computer.
+
+use super::{Agent, Router};
+use crate::app_wire::Refusal;
+use anyhow::{Context, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use muxscope_media::Image;
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use serde_json::json;
+use std::{fmt, io::Write, ops::Range, os::unix::fs::OpenOptionsExt, path::Path};
+
+/// The largest page a machine hands over, as the app's own pages.
+const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
+/// The most pages one reply carries.
+const MAX_PAGES: usize = 3;
+
+/// The worker refused a request about a machine before it reached it: never
+/// uncertain, and its sentence is for the owner.
+#[derive(Debug)]
+pub(super) struct MachineRefused {
+    sentence: String,
+}
+
+impl MachineRefused {
+    /// The refusal a worker error is, from its text.
+    pub(super) fn from_error(error: &anyhow::Error) -> Option<Self> {
+        let text = error.to_string();
+        let (_, sentence) = Refusal::parse(&text)?;
+        Some(Self {
+            sentence: sentence
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .take(300)
+                .collect(),
+        })
+    }
+}
+
+impl fmt::Display for MachineRefused {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.sentence)
+    }
+}
+
+impl std::error::Error for MachineRefused {}
+
+/// The machine refusal anywhere in an error's chain.
+pub(super) fn refused(error: &anyhow::Error) -> Option<&MachineRefused> {
+    error.chain().find_map(|source| source.downcast_ref())
+}
+
+/// The conversation a final reference names, as this computer keys it: a
+/// machine's reference carries the machine's own key and the machine's name.
+pub(super) fn final_conversation(reference: &muxscope_protocol::FinalReference) -> Option<String> {
+    match &reference.machine {
+        Some(name) => muxscope_protocol::machine_key(name, &reference.conversation),
+        None => Some(reference.conversation.clone()),
+    }
+}
+
+/// Whether a final reference belongs to this agent: the same conversation,
+/// session, and provider, and read through the same machine, or none.
+pub(super) fn final_belongs(reference: &muxscope_protocol::FinalReference, agent: &Agent) -> bool {
+    reference.provider == agent.provider
+        && reference.session_id == agent.session_id
+        && reference.machine.as_deref() == agent.machine.as_ref().map(|m| m.name.as_str())
+        && final_conversation(reference).as_deref() == Some(agent.conversation_key.as_str())
+}
+
+/// A page link in a machine agent's reply: where its target is written, and
+/// the page it names, its file name without `.html`.
+#[derive(Debug, PartialEq, Eq)]
+struct PageLink {
+    target: Range<usize>,
+    /// The whole link and its label's source, for a link whose page
+    /// cannot be copied: it shows as its label.
+    link: Option<(Range<usize>, Range<usize>)>,
+    page: String,
+}
+
+/// The page a link target names: a `.html` file (`file://` or a path), or a
+/// web client link `…/?page=NAME`.
+fn linked_page(target: &str) -> Option<String> {
+    let lower = target.to_ascii_lowercase();
+    let name = if lower.starts_with("http://") || lower.starts_with("https://") {
+        let (_, query) = target.split_once("/?page=")?;
+        decode(query.split(['&', '#']).next()?)?
+    } else {
+        let path = target.strip_prefix("file://").unwrap_or(target);
+        let path = decode(path)?;
+        let file = Path::new(&path).file_name()?.to_str()?;
+        file.strip_suffix(".html")?.to_owned()
+    };
+    (!name.is_empty()
+        && name.len() <= 150
+        && !name.starts_with('.')
+        && !name.chars().any(|ch| ch == '/' || ch.is_control()))
+    .then_some(name)
+}
+
+fn decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Each page link in Markdown, outside code: link targets, and bare web
+/// links in text, which pages also attach.
+fn page_links(text: &str) -> Vec<PageLink> {
+    let mut found = Vec::new();
+    let mut code = 0usize;
+    let mut links = 0usize;
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => code += 1,
+            Event::End(TagEnd::CodeBlock) => code = code.saturating_sub(1),
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                links += 1;
+                if code > 0 {
+                    continue;
+                }
+                let Some(page) = linked_page(&dest_url) else {
+                    continue;
+                };
+                let source = &text[range.clone()];
+                let Some(at) = source.rfind(dest_url.as_ref()) else {
+                    continue;
+                };
+                let label = source[..at].rfind("](").and_then(|close| {
+                    source
+                        .starts_with('[')
+                        .then(|| range.start + 1..range.start + close)
+                });
+                found.push(PageLink {
+                    target: range.start + at..range.start + at + dest_url.len(),
+                    link: label.map(|label| (range.clone(), label)),
+                    page,
+                });
+            }
+            Event::End(TagEnd::Link) => links = links.saturating_sub(1),
+            Event::Text(_) if code == 0 && links == 0 => {
+                let source = &text[range.clone()];
+                let lower = source.to_ascii_lowercase();
+                let mut from = 0;
+                while let Some(at) = ["http://", "https://"]
+                    .iter()
+                    .filter_map(|scheme| lower[from..].find(scheme))
+                    .min()
+                    .map(|at| from + at)
+                {
+                    let tail = &source[at..];
+                    let end = tail
+                        .find(|c: char| c.is_whitespace() || "<>()[]\"'`".contains(c))
+                        .unwrap_or(tail.len());
+                    let token = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+                    if let Some(page) = linked_page(token) {
+                        found.push(PageLink {
+                            target: range.start + at..range.start + at + token.len(),
+                            link: None,
+                            page,
+                        });
+                    }
+                    from = at + end.max(1);
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The file name a machine's page takes in this computer's pages folder.
+pub(super) fn host_page(machine: &str, page: &str) -> String {
+    format!("{machine}--{page}")
+}
+
+/// Writes a page into the pages folder, privately and whole.
+fn write_page(directory: &Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf> {
+    std::fs::create_dir_all(directory)?;
+    let path = directory.join(format!("{name}.html"));
+    let temporary = directory.join(format!(".{name}.{}.tmp", std::process::id()));
+    let result = (|| -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, &path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result.map(|()| path)
+}
+
+impl Router {
+    /// A machine agent's reply with each page it links copied from the
+    /// machine into this computer's pages folder as `NAME--page`, and the
+    /// link pointed there. A page that cannot be copied keeps only its
+    /// label, so no link of a machine's reply ever names a file here.
+    pub(super) fn machine_pages(&mut self, agent: &Agent, text: &str) -> String {
+        let Some(machine) = &agent.machine else {
+            return text.to_owned();
+        };
+        let directory = self.pages.clone();
+        let mut copied: Vec<(String, Option<std::path::PathBuf>)> = Vec::new();
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        for link in page_links(text) {
+            let known = copied.iter().find(|(page, _)| *page == link.page).cloned();
+            let path = match known {
+                Some((_, path)) => path,
+                None => {
+                    let path = (copied.len() < MAX_PAGES)
+                        .then(|| self.copy_page(agent, &machine.name, &link.page, &directory))
+                        .and_then(|copied| {
+                            copied
+                                .map_err(|error| {
+                                    eprintln!(
+                                        "Machine page was not copied ({})",
+                                        crate::diagnostic(&error)
+                                    )
+                                })
+                                .ok()
+                        });
+                    copied.push((link.page.clone(), path.clone()));
+                    path
+                }
+            };
+            match (path, link.link) {
+                (Some(path), _) => edits.push((
+                    link.target,
+                    format!("file://{}", path.display()).replace(' ', "%20"),
+                )),
+                (None, Some((whole, label))) => edits.push((whole, text[label].to_owned())),
+                (None, None) => edits.push((link.target, format!("page {}", link.page))),
+            }
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (range, replacement) in edits {
+            if range.start < at {
+                continue;
+            }
+            out.push_str(&text[at..range.start]);
+            out.push_str(&replacement);
+            at = range.end;
+        }
+        out.push_str(&text[at..]);
+        out
+    }
+
+    fn copy_page(
+        &mut self,
+        agent: &Agent,
+        machine: &str,
+        page: &str,
+        directory: &Path,
+    ) -> Result<std::path::PathBuf> {
+        let reply = self.call("read_agent_page", json!({"id": agent.id, "page": page}))?;
+        ensure!(
+            reply["id"] == agent.id.as_str() && reply["page"] == page,
+            "Invalid page response"
+        );
+        let data = reply["data"].as_str().context("Missing page data")?;
+        ensure!(
+            data.len() <= MAX_PAGE_BYTES.div_ceil(3) * 4,
+            "Page exceeds bounds"
+        );
+        let bytes = STANDARD.decode(data)?;
+        ensure!(bytes.len() <= MAX_PAGE_BYTES, "Page exceeds bounds");
+        write_page(directory, &host_page(machine, page), &bytes)
+    }
+
+    /// `/photo PATH` for a machine agent: the image at PATH inside its
+    /// machine, read and validated there and checked again here.
+    pub(super) fn machine_photo(&mut self, agent: &Agent, path: &Path) -> Result<Image> {
+        let path = path.to_str().context("Invalid photo path")?;
+        let reply = self.call(
+            "read_agent_file_image",
+            json!({"id": agent.id, "path": path}),
+        )?;
+        ensure!(reply["id"] == agent.id.as_str(), "Invalid photo response");
+        let data = reply["image"]["data"].as_str().context("Missing photo")?;
+        ensure!(
+            data.len() <= muxscope_media::MAX_IMAGE_BYTES.div_ceil(3) * 4,
+            "Photo exceeds bounds"
+        );
+        let image = Image::from_bytes(STANDARD.decode(data)?)?;
+        ensure!(
+            reply["image"]["mime_type"] == image.mime(),
+            "Photo type does not match its bytes"
+        );
+        Ok(image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusals_are_told_apart_from_other_errors_by_their_code() {
+        let error =
+            anyhow::anyhow!("machine_unreachable: The machine groceries cannot be reached.");
+        let refusal = MachineRefused::from_error(&error).unwrap();
+        assert_eq!(
+            refusal.to_string(),
+            "The machine groceries cannot be reached."
+        );
+        let wrapped = anyhow::Error::new(refusal).context("While sending");
+        assert!(refused(&wrapped).is_some());
+        assert!(MachineRefused::from_error(&anyhow::anyhow!("No live agent")).is_none());
+    }
+
+    #[test]
+    fn page_links_are_found_in_link_targets_and_bare_web_links_never_in_code() {
+        let text = "See [the plan](file:///home/a/.local/state/muxscope/pages/plan.html), \
+                    [web](https://host:8743/?page=my%20board) and https://x.ts.net/?page=list.\n\n\
+                    `file:///p/skip.html` [site](https://example.com/page)\n\n\
+                    ```\n[code](file:///p/code.html)\n```\n";
+        let found = page_links(text);
+        let pages: Vec<&str> = found.iter().map(|link| link.page.as_str()).collect();
+        assert_eq!(pages, ["plan", "my board", "list"]);
+        assert_eq!(
+            &text[found[0].target.clone()],
+            "file:///home/a/.local/state/muxscope/pages/plan.html"
+        );
+        assert_eq!(
+            &text[found[2].target.clone()],
+            "https://x.ts.net/?page=list"
+        );
+        assert_eq!(linked_page("/x/.hidden.html"), None);
+        assert_eq!(linked_page("file:///x/notes.txt"), None);
+    }
+
+    #[test]
+    fn pages_are_written_privately_under_a_machine_prefixed_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = write_page(
+            directory.path(),
+            &host_page("groceries", "plan"),
+            b"<html></html>",
+        )
+        .unwrap();
+        assert_eq!(path, directory.path().join("groceries--plan.html"));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
