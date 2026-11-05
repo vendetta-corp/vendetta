@@ -24,6 +24,8 @@ struct TopicListView: View {
     @State private var releasing: [String]?
     /// Collapsed project names, one per line, remembered across launches.
     @AppStorage("collapsedProjects") private var collapsedRaw = ""
+    /// Managers whose teams are folded, one per line, remembered across launches.
+    @AppStorage(FoldedTeams.storageKey) private var foldedRaw = ""
     /// Chats of exited agents show too; searching always finds them.
     @AppStorage(TopicListView.showExitedKey) private var showExited = false
     static let showExitedKey = "showExited"
@@ -180,9 +182,13 @@ struct TopicListView: View {
                     if !folded {
                         // A team counts as one: its members show with their manager.
                         let limit = searching || projectLimit <= 0 ? section.rows.count : projectLimit
+                        // Folded teams unfold while the titles filter the list, so matches show.
+                        let folds = FoldedTeams(foldedRaw)
+                        let filtered = !query.trimmingCharacters(in: .whitespaces).isEmpty
                         ForEach(section.rows.prefix(limit)) { row in
-                            chatRow(row.topic)
-                            ForEach(row.members) { chatRow($0, nested: true) }
+                            let folded = folds.contains(row.id)
+                            chatRow(row.topic, team: filtered ? nil : TeamFold(row: row, folded: folded) { fold(row.id) })
+                            ForEach(row.shownMembers(folded: folded, searching: filtered)) { chatRow($0, nested: true) }
                         }
                         ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
                         if section.rows.count > limit {
@@ -351,14 +357,14 @@ struct TopicListView: View {
         }
     }
 
-    private func chatRow(_ topic: Topic, nested: Bool = false) -> some View {
+    private func chatRow(_ topic: Topic, nested: Bool = false, team: TeamFold? = nil) -> some View {
         let choice = selecting
             ? ChatListRow.Choice(selected: selected.contains(topic.id)) {
                 Haptics.select()
                 if let index = selected.firstIndex(of: topic.id) { selected.remove(at: index) } else { selected.append(topic.id) }
             }
             : nil
-        return ChatListRow(topic: topic, title: topic.title, nested: nested, choice: choice) { stopping = $0 }
+        return ChatListRow(topic: topic, title: topic.title, nested: nested, team: team, choice: choice) { stopping = $0 }
     }
 
     /// The chosen chats still listed, in the order chosen.
@@ -401,6 +407,13 @@ struct TopicListView: View {
 
     private var collapsed: Set<String> {
         Set(collapsedRaw.split(separator: "\n").map(String.init))
+    }
+
+    private func fold(_ manager: String) {
+        Haptics.select()
+        var folds = FoldedTeams(foldedRaw)
+        folds.toggle(manager)
+        withAnimation(.snappy) { foldedRaw = folds.raw }
     }
 
     private func toggle(_ project: String) {
@@ -601,11 +614,40 @@ struct ChatListRow: View {
     var topic: Topic
     var title: String
     var nested = false
+    /// A manager's team, which the row folds and unfolds.
+    var team: TeamFold? = nil
     var choice: Choice? = nil
     var stop: (Topic) -> Void
 
     var body: some View {
-        let row = TopicRow(topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id), nested: nested)
+        let row = TopicRow(topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id), nested: nested, team: team)
+            .modifier(TeamFoldActions(team: team))
+        if choice == nil {
+            content(row).modifier(ChatActions(topic: topic, title: title, stop: stop))
+        } else {
+            content(row)
+        }
+    }
+
+    /// The row; a manager's team control sits beside the row's own, never
+    /// over it, so each takes its own taps.
+    @ViewBuilder
+    private func content(_ row: some View) -> some View {
+        if let team {
+            HStack(spacing: 6) {
+                link(row)
+                TeamFoldButton(team: team)
+            }
+            .listRowInsets(TopicRow.insets(nested: nested))
+        } else {
+            link(row).listRowInsets(TopicRow.insets(nested: nested))
+        }
+    }
+
+    /// Opens the chat, or while choosing, chooses it. Beside a team's
+    /// control, a button rather than a link.
+    @ViewBuilder
+    private func link(_ row: some View) -> some View {
         if let choice {
             Button(action: choice.toggle) {
                 HStack(spacing: 12) {
@@ -618,14 +660,11 @@ struct ChatListRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowInsets(TopicRow.insets(nested: nested))
             .accessibilityAddTraits(choice.selected ? .isSelected : [])
             .accessibilityIdentifier("topic-\(topic.id)")
         } else {
-            RouteLink(route: .topic(topic.id)) { row }
-                .listRowInsets(TopicRow.insets(nested: nested))
+            RouteLink(route: .topic(topic.id), button: team != nil) { row }
                 .accessibilityIdentifier("topic-\(topic.id)")
-                .modifier(ChatActions(topic: topic, title: title, stop: stop))
         }
     }
 }
@@ -1072,10 +1111,24 @@ struct RouteLink<Label: View>: View {
     @Environment(AppModel.self) private var model
     let route: Route
     var highlight = true
+    /// A button that pushes the route rather than a link, so a control
+    /// beside it in the row takes its own taps.
+    var button = false
     @ViewBuilder var label: Label
 
     var body: some View {
-        if model.wide {
+        if button && !model.wide {
+            Button {
+                Haptics.select()
+                model.push(route)
+            } label: {
+                label
+                .foregroundStyle(Color.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else if model.wide {
             let selected = model.selection == route
             Button {
                 Haptics.select()
@@ -1170,6 +1223,8 @@ struct TopicRow: View {
     var pinned = false
     /// A member under its manager: indented, with a smaller avatar.
     var nested = false
+    /// A manager's team, whose control beside the row stands for the manager's mark.
+    var team: TeamFold? = nil
     /// Close to Telegram's rows: the avatar nearly fills the row's height.
     static let insets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
 
@@ -1193,7 +1248,7 @@ struct TopicRow: View {
                 }
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
-                    ManagerMark(topic: topic)
+                    if team == nil { ManagerMark(topic: topic) }
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
                 }
@@ -1227,7 +1282,7 @@ struct TopicRow: View {
                     Text(title)
                         .font(.body.weight(unread > 0 ? .semibold : .medium))
                         .lineLimit(1)
-                    ManagerMark(topic: topic)
+                    if team == nil { ManagerMark(topic: topic) }
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
                     if let busy = model.renaming.contains(topic.id) ? "Renaming"
@@ -1276,6 +1331,90 @@ struct TopicRow: View {
     func subtitle(_ latest: Message?) -> String {
         if topic.state.needsAttention { return topic.state.label }
         return latest?.preview ?? topic.state.label
+    }
+}
+
+extension FoldedTeams {
+    /// Where this device keeps them, shared by the chat list and project screens.
+    static let storageKey = "foldedTeams"
+}
+
+/// A manager's team in a list, folded or not: what the row's control shows
+/// and what it does.
+struct TeamFold {
+    var count: Int
+    var folded: Bool
+    /// What folding keeps out of the list, nil while unfolded.
+    var hidden: HiddenTeam?
+    var toggle: () -> Void
+
+    /// Nil for a chat with no members shown beneath it.
+    init?(row: TreeRow, folded: Bool, toggle: @escaping () -> Void) {
+        guard !row.members.isEmpty else { return nil }
+        count = row.members.count
+        self.folded = folded
+        hidden = row.hidden(folded: folded, searching: false)
+        self.toggle = toggle
+    }
+
+    var actionName: String { folded ? "Expand team" : "Collapse team" }
+
+    /// How many members it has, and when folded, which of them need the owner.
+    var summary: String {
+        let members = count == 1 ? "1 member" : "\(count) members"
+        guard let hidden else { return members }
+        return hidden.waiting > 0 ? "\(members) hidden, \(hidden.waiting) need\(hidden.waiting == 1 ? "s" : "") you" : "\(members) hidden"
+    }
+}
+
+/// A manager's team control, at the end of its row: how many members, and
+/// while folded, the state of any that waits on the owner. As tall as the
+/// row, for a finger.
+struct TeamFoldButton: View {
+    var team: TeamFold
+
+    var body: some View {
+        let attention = team.hidden?.attention
+        Button(action: team.toggle) {
+            HStack(spacing: 3) {
+                Image(systemName: "person.2.fill")
+                Text("\(team.count)").monospacedDigit()
+                if let attention {
+                    Image(systemName: attention.symbol).foregroundStyle(attention.color)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .rotationEffect(.degrees(team.folded ? -90 : 0))
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background((attention?.color ?? Color.accentColor).opacity(team.folded ? 0.16 : 0.1), in: Capsule())
+            .fixedSize()
+            .frame(minWidth: 44, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(team.actionName)
+        .accessibilityValue(team.summary)
+        .accessibilityIdentifier("team-fold")
+    }
+}
+
+/// VoiceOver reads a row as one element, so its team's control is also one
+/// of the row's actions.
+struct TeamFoldActions: ViewModifier {
+    var team: TeamFold?
+
+    func body(content: Content) -> some View {
+        if let team {
+            content
+                .accessibilityAction(named: team.actionName, team.toggle)
+                .accessibilityHint(team.summary)
+        } else {
+            content
+        }
     }
 }
 

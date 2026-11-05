@@ -65,3 +65,47 @@ public struct ChatSummary: Equatable, Sendable {
         dropped = id.flatMap { state.droppedQueues[$0] }
     }
 }
+
+/// The managers whose teams this device shows folded under them, one chat
+/// per line as it keeps them. Teams start unfolded.
+public struct FoldedTeams: Equatable, Sendable {
+    public private(set) var managers: Set<String>
+
+    public init(_ raw: String = "") {
+        managers = Set(raw.split(separator: "\n").map(String.init))
+    }
+
+    public var raw: String { managers.sorted().joined(separator: "\n") }
+
+    public func contains(_ manager: String) -> Bool { managers.contains(manager) }
+
+    public mutating func toggle(_ manager: String) {
+        if managers.remove(manager) == nil { managers.insert(manager) }
+    }
+}
+
+/// What a folded team keeps out of the list: how many members, and whether
+/// any of them needs the owner, so nothing urgent disappears with them.
+public struct HiddenTeam: Equatable, Sendable {
+    public var count: Int
+    /// Hidden members with a question or an approval waiting.
+    public var waiting: Int
+    /// The most urgent of their states: an approval before a question.
+    public var attention: AgentState?
+}
+
+extension TreeRow {
+    /// The members a list shows beneath the manager: none while its team is
+    /// folded, unless the list is searching, which shows every match.
+    public func shownMembers(folded: Bool, searching: Bool) -> [Topic] {
+        folded && !searching ? [] : members
+    }
+
+    /// What folding keeps out of the list, or nil when it hides nothing.
+    public func hidden(folded: Bool, searching: Bool) -> HiddenTeam? {
+        guard folded, !searching, !members.isEmpty else { return nil }
+        let waiting = members.map(\.state).filter(\.needsAttention)
+        return HiddenTeam(
+            count: members.count, waiting: waiting.count, attention: waiting.min { ChatState.priority($0) < ChatState.priority($1) })
+    }
+}
