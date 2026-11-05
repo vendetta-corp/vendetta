@@ -5,7 +5,9 @@ An owned worker lists harmless fixture agents. A manager's team, assigned
 through the worker, shows beneath it in the tree, the member from another
 project named with it; the chooser's keys then release a member, give the
 manager a tagged agent, offer a new manager for tagged agents, and dissolve
-the team. Nothing reaches a real provider or a user's session.
+the team. A manager started from the chooser takes its team's model and effort,
+and E changes them through the worker. Nothing reaches a real provider or a
+user's session.
 """
 import contextlib
 import fcntl
@@ -44,6 +46,28 @@ with open(received, "ab", buffering=0) as log:
         log.write(data)
 '''
 
+# A fake omp a manager starts as: idle with a conversation, so it takes its
+# brief, which it logs with whatever else it is typed.
+FAKE_OMP = '''#!{python}
+import ctypes, json, os, pathlib, time, tty
+ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
+pid = os.getpid()
+start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
+hook = dict(provider="omp", pid=pid, process_start=start, session_id="manager-" + str(pid),
+            state="idle", detail="Fixture ready", updated_ms=int(time.time() * 1000))
+path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
+path.with_suffix(".tmp").write_text(json.dumps(hook))
+path.with_suffix(".tmp").replace(path)
+tty.setraw(0)
+with open({log!r}, "ab", buffering=0) as log:
+    os.write(1, b"\\x1b[2J\\x1b[?2004h\\x1b[HMANAGER FIXTURE READY")
+    while True:
+        data = os.read(0, 4096)
+        if not data:
+            break
+        log.write(data)
+'''
+
 
 def process_start(pid):
     return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
@@ -66,6 +90,17 @@ def main():
         ENV['XDG_STATE_HOME'] = str(state)
         fixture = temp / 'fixture.py'
         fixture.write_text(FIXTURE)
+        ENV['XDG_CONFIG_HOME'] = str(temp / 'config')
+        bin_dir = temp / 'bin'
+        bin_dir.mkdir()
+        (bin_dir / 'omp').write_text(FAKE_OMP.format(python=sys.executable, hooks=str(hooks),
+                                                     log=str(temp / 'manager.log')))
+        (bin_dir / 'omp').chmod(0o755)
+        ENV['PATH'] = str(bin_dir) + os.pathsep + ENV['PATH']
+        workdir = temp / 'work'
+        workdir.mkdir()
+        # What a manager's omp agents run on when its team chose nothing.
+        harness = '[harnesses.omp]\nteam = { effort = "high" }\n'
 
         def tmux(*args):
             return subprocess.check_output(['tmux', '-S', socket, *args], env=ENV, text=True,
@@ -157,7 +192,7 @@ def main():
             client_name = wait_for(lambda: tmux('list-clients', '-F', '#{client_name}'), 'no owned client')
 
             worker_config = temp / 'worker.toml'
-            worker_config.write_text(owned_worker.tmux_table(socket))
+            worker_config.write_text(harness + owned_worker.tmux_table(socket))
             stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / 'worker.log'))
             control = owned_worker.Control(ENV, 'teams-test', drain)
 
@@ -184,7 +219,7 @@ def main():
 
             config = temp / 'chooser.toml'
             config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n[history]\nenabled = false\n'
-                              + owned_worker.TREE_LAYOUT)
+                              + harness + owned_worker.TREE_LAYOUT)
             chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser',
                            'env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
                            '--client', client_name, '--config', str(config))
@@ -276,6 +311,90 @@ def main():
             wait_for(lambda: not muted('one') and '⊘' not in (line('Worker one') or ''),
                      'd did not unmute the muted agent')
             print('PASS d mutes and unmutes the selected agent, marked beside its status')
+
+            # E works only on a manager.
+            key('E')
+            wait_for(lambda: "E sets a manager's team model and effort; select a manager." in screen(),
+                     'E on an agent did not say it needs a manager')
+
+            # A new manager takes its team's model and effort from the new-agent dialog.
+            def field(label, value):
+                return re.search(rf'{label}\s+‹?\s*{re.escape(value)}', screen())
+
+            key('n')
+            wait_for(lambda: field('Provider', 'Claude Code'), 'n did not open the new-agent dialog')
+            assert 'Team model' not in screen(), 'an agent was asked for a team'
+            key('Left')
+            wait_for(lambda: field('Provider', 'omp'), 'the provider did not change')
+            key('Tab', 'Tab', 'C-u')
+            key('-l', str(workdir))
+            key('Tab', 'Tab', 'Tab', 'Tab', 'Right')
+            wait_for(lambda: field('Type', 'Manager') and field('Team model', 'Default')
+                     and field('Team effort', 'Default (high)'),
+                     'a manager was not asked for its team model and effort, the effort labelled '
+                     "with the configuration's")
+            key('Tab')
+            key('-l', 'team-model')
+            key('Tab', 'Right', 'Right', 'Right')
+            wait_for(lambda: field('Team model', 'team-model') and field('Team effort', 'low'),
+                     'the team model and effort were not chosen')
+            key('Enter')
+            wait_for(lambda: 'Launch this manager?' in screen(), 'the manager launch was not reviewed')
+            key('Enter')
+            launched = wait_for(
+                lambda: next((entry for entry in control.call('teams')['teams']
+                              if entry['manager'] != key_of['lead']), None),
+                'the new manager was not listed among the teams', timeout=45)
+            assert launched['choices'] == {'omp': {'model': 'team-model', 'effort': 'low'}}, launched
+            manager = launched['manager']
+            assert control.call('team', {'manager': manager})['choices'] == launched['choices']
+            wait_for(lambda: 'The new manager has its brief.' in screen(), 'the manager was not briefed',
+                     timeout=45)
+            print('PASS a new manager starts with the team model and effort chosen in its dialog')
+
+            # E on the manager changes them, provider by provider, through the worker.
+            def manager_row():
+                return next((row for row in screen().splitlines() if '⚑' in row.split('││')[0]), None)
+
+            row = wait_for(manager_row, 'the new manager was not marked in the tree')
+            if row[1] != '›':
+                key('-l', row[3:5].strip())
+                wait_for(lambda: (manager_row() or '  ')[1] == '›', 'the manager was not selected')
+            key('E')
+            wait_for(lambda: 'Team model & effort' in screen() and field('Provider', 'Claude Code')
+                     and field('Model', 'Default'),
+                     'E did not open the team dialog on the default provider')
+            key('Left')
+            wait_for(lambda: field('Provider', 'omp') and field('Model', 'team-model')
+                     and field('Effort', 'low'),
+                     "the dialog did not show the team's omp choice")
+            # The worker's refusal shows in the dialog, which keeps the values.
+            key('Tab')
+            key('-l', 'x' * 300)
+            key('Enter')
+            wait_for(lambda: 'Not saved' in screen() and 'at most 256 bytes' in screen(),
+                     "the worker's refusal was not shown")
+            assert control.call('team', {'manager': manager})['choices'] == launched['choices']
+            key('C-u')
+            key('-l', 'other-model')
+            key('Tab', 'Right')
+            wait_for(lambda: field('Model', 'other-model') and field('Effort', 'medium'),
+                     'the model and effort were not changed')
+            key('Enter')
+            wait_for(lambda: 'Team model & effort' not in screen()
+                     and 'new omp agents run on model other-model, effort medium.' in screen(),
+                     'the save did not close the dialog and say what changed')
+            assert control.call('team', {'manager': manager})['choices'] == {
+                'omp': {'model': 'other-model', 'effort': 'medium'}}
+            # Esc leaves them as they are.
+            key('E')
+            wait_for(lambda: 'Team model & effort' in screen(), 'E did not open the dialog again')
+            key('Left', 'Tab', 'C-u', 'Escape')
+            wait_for(lambda: 'Team model & effort' not in screen(), 'Esc did not close the dialog')
+            assert control.call('team', {'manager': manager})['choices'] == {
+                'omp': {'model': 'other-model', 'effort': 'medium'}}
+            print("PASS E on a manager shows its team's choice per provider and saves it; the "
+                  "worker's refusals show, and Esc changes nothing")
             for name in ('one', 'two', 'remote'):
                 assert (temp / f'{name}.log').read_bytes() == b'', f'{name} was sent input'
         finally:
