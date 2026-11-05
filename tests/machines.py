@@ -323,9 +323,9 @@ json.dump(data, open(path, "w"))
                 return None
             ran = wait(scheduled, 'the scheduled prompt in a new machine agent', timeout=120)
             owner.call('delete_schedule', {'id': 'machine-run'})
-            owner.call('close_agent', {'id': next(a['id'] for a in machine_agents(owner)
-                                                  if a['process_key'] == ran['process_key'])}, timeout=120)
-            # Once list_agents drops it, its history already reads exited.
+            # It dies, so no hook of its journals the end: once
+            # list_agents drops it, its history already reads exited.
+            run([*inside, 'kill', '-KILL', str(ran['machine']['pid'])])
             def gone():
                 agents = owner.call('list_agents')['agents']
                 history = owner.call('list_history')['entries']
