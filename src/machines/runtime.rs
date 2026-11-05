@@ -130,6 +130,39 @@ impl Runtime {
     pub fn command(&self, arguments: &[String]) -> Command {
         let mut command = Command::new(&self.program);
         command.args(arguments);
+        if let Some(directory) = self.session_runtime() {
+            command.env("XDG_RUNTIME_DIR", directory);
+        }
+        command
+    }
+
+    /// Rootless Podman keeps its containers' state (runc's included) under
+    /// `XDG_RUNTIME_DIR`: always the login session's, whatever the caller's
+    /// says, or a container started from one environment is lost to another.
+    fn session_runtime(&self) -> Option<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        if self.kind != Kind::Podman {
+            return None;
+        }
+        // SAFETY: getuid has no failure mode and reads no memory.
+        let uid = unsafe { libc::getuid() };
+        let directory = PathBuf::from(format!("/run/user/{uid}"));
+        std::fs::metadata(&directory)
+            .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid)
+            .then_some(directory)
+    }
+
+    /// The whole argv of an attach pane, which runs in a host terminal.
+    pub fn attach_command(&self, container: &str, tag: &str, session: &str) -> Vec<String> {
+        let mut command = Vec::new();
+        if let Some(directory) = self.session_runtime() {
+            command.extend([
+                "/usr/bin/env".to_owned(),
+                format!("XDG_RUNTIME_DIR={}", directory.display()),
+            ]);
+        }
+        command.push(self.program.display().to_string());
+        command.extend(self.attach_arguments(container, tag, session));
         command
     }
 

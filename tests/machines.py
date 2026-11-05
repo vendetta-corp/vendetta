@@ -150,6 +150,9 @@ listen = "{relay_socket}"
 ''')
     cli = [str(BINARY), '--config', str(config), 'machine']
     tag = None
+    # The image's base, removed again if this run is what pulled it.
+    base = 'docker.io/library/debian:trixie-slim'
+    had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     try:
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
@@ -249,7 +252,74 @@ json.dump(data, open(path, "w"))
             run(['pkill', '-f', f'exec --interactive {container} muxscope machine-report'], check=False)
             wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'running'
                  and machine_agents(owner), 'the link to come back', timeout=60)
-            print('PASS a link that ends is restarted')
+            # The killed link's reporter saw its end of input and exited: one runs, the new link's.
+            wait(lambda: run([*inside, 'pgrep', '-c', '-f', 'muxscope machine-report'],
+                             check=False).stdout.strip() == '1'
+                 and owner.call('list_machines')['machines'][0]['state'] == 'running',
+                 'exactly one reporter inside', timeout=60)
+            print('PASS a link that ends is restarted, and its reporter ended with it')
+
+            limit = run([*inside, 'cat', '/sys/fs/cgroup/memory.max']).stdout.strip()
+            assert limit == str(1 << 30), f'memory.max is {limit}'
+            print('PASS the machine runs under its memory limit')
+
+            with sockets.socket() as listener:
+                listener.bind(('127.0.0.1', 0))
+                listener.listen(1)
+                port = listener.getsockname()[1]
+                probe = run([*inside, 'python3', '-c', f'''
+import socket
+gateway = None
+for line in open("/proc/net/route").read().splitlines()[1:]:
+    fields = line.split()
+    if fields[1] == "00000000":
+        gateway = socket.inet_ntoa(bytes.fromhex(fields[2])[::-1])
+reached = []
+for host in ("host.containers.internal", "host.docker.internal", gateway, "127.0.0.1"):
+    if not host:
+        continue
+    try:
+        socket.create_connection((host, {port}), timeout=2).close()
+        reached.append(host)
+    except OSError:
+        pass
+print(",".join(reached))
+''']).stdout.strip()
+                assert probe == '', f'the machine reached a host loopback port through {probe}'
+            print('PASS host loopback ports are unreachable from the machine')
+
+            # The attach pane's runtime flags must let Ctrl+P through to the machine.
+            pane_pid = run(['tmux', '-S', str(tmux_socket), 'display-message', '-p', '-t', focus['host_pane'],
+                            '#{pane_pid}'], env=env).stdout.strip()
+            start = Path(f'/proc/{pane_pid}/cmdline').read_bytes().decode().split('\0')
+            flags = [part for part in start if part.startswith('--detach-keys')]
+            # As the attach pane does: rootless Podman's state is the login session's.
+            launcher = runtime if runtime == 'docker' else f'env XDG_RUNTIME_DIR=/run/user/{os.getuid()} podman'
+            assert len(flags) == 1, start
+            run(['tmux', '-S', str(tmux_socket), 'new-window', '-d', '-t', name, '-n', 'keys',
+                 f"{launcher} exec -it '{flags[0]}' {container} sh -c 'stty -ixon; cat -v'"], env=env)
+            time.sleep(2)
+            run(['tmux', '-S', str(tmux_socket), 'send-keys', '-t', f'{name}:keys', 'C-p', 'C-q', 'x', 'Enter'],
+                env=env)
+            screen_text = lambda: run(['tmux', '-S', str(tmux_socket), 'capture-pane', '-p', '-t',
+                                       f'{name}:keys'], env=env, check=False).stdout
+            try:
+                wait(lambda: '^P^Qx' in screen_text(), 'Ctrl+P Ctrl+Q to reach the machine', timeout=10)
+            except AssertionError:
+                raise AssertionError('Ctrl+P Ctrl+Q did not reach the machine:\n' + screen_text())
+            run(['tmux', '-S', str(tmux_socket), 'kill-window', '-t', f'{name}:keys'], env=env)
+            print('PASS Ctrl+P and Ctrl+Q reach the machine through the attach pane\'s runtime')
+
+            # A killed attach pane leaves a ghost client inside; the next focus reaps it.
+            assert run(['tmux', '-S', str(tmux_socket), 'list-panes', '-t', focus['host_pane']],
+                       env=env, check=False).returncode == 0, 'focus reaped its own attach pane'
+            run(['tmux', '-S', str(tmux_socket), 'kill-pane', '-t', focus['host_pane']], env=env)
+            again = owner.call('focus_machine_agent', {'process_key': agent['process_key']})
+            assert again['created'] and again['host_pane'] != focus['host_pane'], again
+            clients = wait(lambda: (lambda lines: len(lines) == 1 and lines)(
+                run([*inside, 'tmux', '-L', 'muxscope', 'list-clients'], check=False).stdout.splitlines()),
+                'one machine tmux client', timeout=15)
+            print('PASS a killed attach pane is reopened and its ghost client reaped')
 
             run([*cli, 'stop', name], env=env)
             wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped', 'stopped')
@@ -304,6 +374,8 @@ json.dump(data, open(path, "w"))
             run([runtime, 'volume', 'rm', volume], check=False)
         if tag:
             run([runtime, 'image', 'rm', tag], check=False)
+        if not had_base:
+            run([runtime, 'image', 'rm', base], check=False)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
