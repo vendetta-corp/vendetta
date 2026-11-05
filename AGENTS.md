@@ -542,6 +542,8 @@ supervises the real `muxscope-messaging` binary and the example in `docs/plugins
 owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+Messaging changes for project machines also run `python3 tests/app_machine.py`, which runs
+the real plugin against a stand-in worker listing a machine agent.
 Mute or reference changes in messaging also run `python3 tests/app_mute_references.py`,
 which mutes real OMP through the CLI, the app, and `/mute`, and checks a long reply's
 anchor live and in history, with an isolated model configuration and loopback model.
