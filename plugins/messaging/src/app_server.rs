@@ -824,7 +824,9 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 Ok(Some(match outcome {
                     Ok(id) => json!({"type":"sent","client_id":client_id,"id":id}),
                     Err(error) => {
-                        json!({"type":"send_failed","client_id":client_id,"message":error.to_string()})
+                        let mut failed = json!({"type":"send_failed","client_id":client_id});
+                        explain(&mut failed, &error);
+                        failed
                     }
                 }))
             }
@@ -976,7 +978,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     }
                     Err(error) => {
                         reply["ok"] = json!(false);
-                        reply["message"] = json!(error.to_string());
+                        explain(&mut reply, &error);
                     }
                 }
                 Ok(Some(reply))
@@ -1372,7 +1374,7 @@ fn screens(worker: &Shared, wanted: &[Wanted]) -> Result<Value> {
                 continue;
             }
         };
-        if agent["pane"].as_str().unwrap_or_default().is_empty() {
+        if !has_terminal(agent) {
             screen.unavailable = Some("no_terminal".into());
             screens.push(screen);
             continue;
@@ -1685,11 +1687,24 @@ fn spawn_request(
                 }
                 payload["ok"] = json!(false);
                 payload["uncertain"] = json!(uncertain);
-                payload["message"] = json!(error.to_string());
+                explain(&mut payload, &error);
             }
         }
         payload
     })
+}
+
+/// A failure's `message`, and for a machine refusal its `reason` with the
+/// worker's sentence as the message.
+fn explain(payload: &mut Value, error: &anyhow::Error) {
+    let text = error.to_string();
+    match wire::Refusal::parse(&text) {
+        Some((reason, sentence)) => {
+            payload["reason"] = json!(reason);
+            payload["message"] = json!(sentence);
+        }
+        None => payload["message"] = json!(text),
+    }
 }
 
 /// Runs `work` off the connection thread, counted among the calls running
@@ -2109,6 +2124,7 @@ fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                 conversation_key: text(&entry["conversation_key"]),
                 kept: entry["kept"].as_bool().unwrap_or(false),
                 deletes_ms: entry["deletes_ms"].as_i64(),
+                machine: wire::AgentMachine::from_entry(entry),
             })
         })
         .collect();
@@ -2143,6 +2159,16 @@ fn app_state(state: &Value) -> wire::TopicState {
         "exited" => wire::TopicState::Exited,
         "starting" => wire::TopicState::Starting,
         _ => wire::TopicState::Unknown,
+    }
+}
+
+/// Whether the worker can read the agent's screen: its host pane, or a
+/// running machine's own terminal (`screen` reaches it through the machine;
+/// a machine agent's host tmux fields are always empty).
+fn has_terminal(agent: &Value) -> bool {
+    match wire::AgentMachine::from_entry(agent) {
+        Some(machine) => machine.state == wire::MachineState::Running && agent["exited"] != true,
+        None => !agent["pane"].as_str().unwrap_or_default().is_empty(),
     }
 }
 
@@ -2199,10 +2225,11 @@ fn canvas(value: &Value) -> wire::Canvas {
                     y: int(&window["y"]),
                     w: size(&window["w"]),
                     h: size(&window["h"]),
-                    terminal: !text(&window["pane"]).is_empty(),
+                    terminal: has_terminal(window),
                     exited: window["exited"].as_bool().unwrap_or_default(),
                     kept: window["kept"].as_bool().unwrap_or_default(),
                     deletes_ms: window["deletes_ms"].as_i64(),
+                    machine: wire::AgentMachine::from_entry(window),
                     peek: peek(&window["peek"]),
                 }
             })
@@ -2269,6 +2296,7 @@ fn overview(value: &Value) -> wire::Overview {
                     conversation_key: text(&agent["conversation_key"]),
                     kept: agent["kept"].as_bool().unwrap_or_default(),
                     deletes_ms: agent["deletes_ms"].as_i64(),
+                    machine: wire::AgentMachine::from_entry(agent),
                     peek: peek(&agent["peek"]),
                 }
             })

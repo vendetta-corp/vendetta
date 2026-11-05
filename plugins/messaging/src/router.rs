@@ -122,10 +122,28 @@ struct Agent {
     /// worker to decide.
     #[serde(default = "unknown_is_managed")]
     managed: bool,
+    /// The project machine it runs in. Its `pid` is 0 and its host tmux
+    /// fields are empty: it is never matched by pane or process.
+    #[serde(default, deserialize_with = "machine")]
+    machine: Option<crate::app_wire::AgentMachine>,
 }
 
 fn unknown_is_managed() -> bool {
     true
+}
+
+/// A listing's `machine`; one this plugin cannot read is a machine all the
+/// same, shown unreachable, so the agent is never taken for a host one.
+fn machine<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<crate::app_wire::AgentMachine>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    crate::app_wire::AgentMachine::from_entry(&json!({"machine": value}))
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom("invalid machine"))
 }
 
 impl Agent {

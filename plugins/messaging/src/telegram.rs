@@ -2287,6 +2287,7 @@ mod tests {
             muted: true,
             kept: false,
             deletes_ms: None,
+            machine: None,
         }]);
         bot.send(&destination(), &text).unwrap();
         bot.request_reply(&destination(), "Which one?").unwrap();

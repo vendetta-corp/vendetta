@@ -56,7 +56,7 @@ and `seq` with the content of its last, so a new message is still a `message`.
 Events (`type`):
 
 - `group` `{group:{id,name}}`: a project.
-- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,deletes_ms?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,deletes_ms?,machine?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -90,6 +90,14 @@ Events (`type`):
   auto-delete never removes it. `deletes_ms`, on a stopped conversation only
   while auto-delete is on and would remove it, is when it will; clients show
   "Deletes in …" from it, and a bookmark glyph on kept chats' rows and header.
+  `machine` `{name,state}`, only for an agent in a [project machine](machines.md),
+  names it, with `state` `running`, `stopped` (its conversations are exited until
+  resumed), `unreachable` (the state shown is the last one reported, and it takes
+  no input until the machine is back), or `unavailable` (the container runtime
+  cannot be used). Clients show a machine badge with its name on the chat's rows
+  and header, and the state when it is not `running`; a `topic` event follows
+  each change. History entries, overview agents, and canvas windows carry the same
+  `machine`.
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, plan_unchanged?,
@@ -275,6 +283,15 @@ that chat as `topic`.
 uncertain result means the request reached the core but its outcome is unknown;
 neither the server nor the app resends it.
 A request refused before it runs replies `error` with `code: "request"` and its `id`.
+
+A request the worker refuses for a project machine (see [Machines](machines.md))
+carries `reason` beside `message`, on `send_failed` and on any `*_result` or
+`page_result` with `ok: false`: `machine_stopped` (start the machine, or resume
+the conversation, which starts it), `machine_unreachable`, `machine_unavailable`,
+or `machine_unsupported` (what machines do not do, such as the Master or terminal
+placement). Nothing reached the machine, so it is never `uncertain`. `message` is
+the sentence to show. A prompt sent in a chat that the worker refuses this way is
+`rejected`, with a notice in the chat saying why.
 
 ### Queue
 

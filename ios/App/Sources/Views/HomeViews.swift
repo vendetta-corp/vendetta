@@ -1176,7 +1176,7 @@ struct OverviewLists: View {
                     wire: WireHistoryEntry(
                         id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
                         updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept,
-                        deletes_ms: deletes))
+                        deletes_ms: deletes, machine: agent.machine))
             } else if let topic = agent.topic, model.listing.topics[topic] != nil {
                 model.push(.topic(topic))
             }

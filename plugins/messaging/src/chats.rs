@@ -33,12 +33,14 @@ pub(super) struct Chats {
 }
 
 /// What a listing says of a conversation's chat.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Flags {
     pub muted: bool,
     pub kept: bool,
     /// When auto-delete will remove the stopped conversation.
     pub deletes_ms: Option<i64>,
+    /// The project machine it runs in.
+    pub machine: Option<crate::app_wire::AgentMachine>,
 }
 
 /// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
@@ -174,11 +176,12 @@ impl Router {
         for topic in self.state.topics.iter().filter(|topic| bound(topic)) {
             let key = &topic.conversation_key;
             let listed = listing(agents, topic).map_or_else(
-                || exited.get(key).copied().unwrap_or_default(),
+                || exited.get(key).cloned().unwrap_or_default(),
                 |agent| Flags {
                     muted: agent.muted,
                     kept: agent.kept,
                     deletes_ms: agent.deletes_ms,
+                    machine: agent.machine.clone(),
                 },
             );
             let muted = standing(&self.chats.made, key, listed.muted, now, &mut settled_mutes);
@@ -190,6 +193,7 @@ impl Router {
                 kept,
                 // A kept conversation is never auto-deleted.
                 deletes_ms: listed.deletes_ms.filter(|_| !kept),
+                machine: listed.machine,
             });
         }
         for key in settled_mutes {

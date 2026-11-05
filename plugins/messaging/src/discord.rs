@@ -3566,6 +3566,7 @@ mod tests {
             muted: true,
             kept: false,
             deletes_ms: None,
+            machine: None,
         }]);
         client.send(&destination(), &text).unwrap();
         let image = Image::from_bytes(png()).unwrap();

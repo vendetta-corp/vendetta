@@ -284,6 +284,15 @@ export interface Group {
 	name: string;
 }
 
+/** Whether a project machine can be reached (docs/machines.md). */
+export type MachineState = "running" | "stopped" | "unreachable" | "unavailable";
+
+/** The project machine an agent runs in; absent for the computer's own. */
+export interface AgentMachine {
+	name: string;
+	state: MachineState;
+}
+
 /** What an agent is doing, from the router's leading status symbol. */
 export type TopicState = "approval" | "question" | "running" | "idle" | "starting" | "unknown" | "exited";
 
@@ -350,6 +359,8 @@ export interface Topic {
 	 * it is live, kept, otherwise exempt, or auto-delete is off.
 	 */
 	deletes_ms?: number;
+	/** The project machine the agent runs in; absent for the computer's own. */
+	machine?: AgentMachine;
 }
 
 export interface QueueItem {
@@ -414,6 +425,8 @@ export interface HistoryEntry {
 	kept: boolean;
 	/** When auto-delete will remove this stopped conversation. */
 	deletes_ms?: number;
+	/** The project machine the agent runs in; absent for the computer's own. */
+	machine?: AgentMachine;
 }
 
 /**
@@ -488,6 +501,8 @@ export interface OverviewAgent {
 	kept: boolean;
 	/** When auto-delete will remove this stopped conversation. */
 	deletes_ms?: number;
+	/** The project machine the agent runs in; absent for the computer's own. */
+	machine?: AgentMachine;
 	/**
 	 * A live agent's newest prompts, replies, and in-between text, oldest
 	 * first, when it has a transcript.
@@ -605,6 +620,8 @@ export interface CanvasWindow {
 	kept: boolean;
 	/** When auto-delete will remove this stopped conversation. */
 	deletes_ms?: number;
+	/** The project machine the agent runs in; absent for the computer's own. */
+	machine?: AgentMachine;
 	peek?: OverviewMessage[];
 }
 
@@ -704,4 +721,11 @@ export interface Screen {
 	/** `no_terminal`, `not_live`, or `error`, when there is no screen. */
 	unavailable?: string;
 }
+
+/**
+ * Why the worker refused a request about a project machine, before
+ * anything reached it: `send_failed` and `*_result` carry it as `reason`
+ * beside a `message` for people.
+ */
+export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported";
 

@@ -202,6 +202,8 @@ pub(crate) struct State {
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
+    /// The project machine of each chat whose agent runs in one.
+    machines: HashMap<String, wire::AgentMachine>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -212,6 +214,7 @@ pub(crate) struct BoundChat {
     pub muted: bool,
     pub kept: bool,
     pub deletes_ms: Option<i64>,
+    pub machine: Option<wire::AgentMachine>,
 }
 
 /// A chat's place in a team.
@@ -286,6 +289,7 @@ impl Hub {
                 muted: HashSet::new(),
                 kept: HashSet::new(),
                 deletes: HashMap::new(),
+                machines: HashMap::new(),
             }),
             changed: Condvar::new(),
         })
@@ -680,6 +684,7 @@ impl State {
             muted: self.muted.contains(&topic.id),
             kept: self.kept.contains(&topic.id),
             deletes_ms: self.deletes.get(&topic.id).copied(),
+            machine: self.machines.get(&topic.id).cloned(),
         }
     }
 
@@ -691,6 +696,7 @@ impl State {
         let mut muted = HashSet::new();
         let mut kept = HashSet::new();
         let mut deletes = HashMap::new();
+        let mut machines = HashMap::new();
         for chat in chats {
             self.chats.insert(
                 muxscope_protocol::reference::conversation_hash(&chat.conversation_key),
@@ -701,6 +707,9 @@ impl State {
             }
             if chat.kept {
                 kept.insert(chat.topic.clone());
+            }
+            if let Some(machine) = chat.machine {
+                machines.insert(chat.topic.clone(), machine);
             }
             if let Some(at) = chat.deletes_ms {
                 deletes.insert(chat.topic, at);
@@ -719,9 +728,17 @@ impl State {
                 .filter(|topic| self.deletes.get(*topic) != deletes.get(*topic))
                 .cloned(),
         );
+        changed.extend(
+            self.machines
+                .keys()
+                .chain(machines.keys())
+                .filter(|topic| self.machines.get(*topic) != machines.get(*topic))
+                .cloned(),
+        );
         self.muted = muted;
         self.kept = kept;
         self.deletes = deletes;
+        self.machines = machines;
         let mut changed: Vec<String> = changed.into_iter().collect();
         changed.sort();
         for topic in changed {
@@ -2692,6 +2709,7 @@ impl Transport for App {
                     muted: chat.muted,
                     kept: chat.kept,
                     deletes_ms: chat.deletes_ms,
+                    machine: chat.machine.clone(),
                 })
             })
             .collect();

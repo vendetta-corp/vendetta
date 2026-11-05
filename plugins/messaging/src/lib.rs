@@ -503,6 +503,8 @@ pub(crate) struct Chat {
     pub kept: bool,
     /// When auto-delete will remove the stopped conversation.
     pub deletes_ms: Option<i64>,
+    /// The project machine its agent runs in.
+    pub machine: Option<crate::app_wire::AgentMachine>,
 }
 
 pub(crate) trait Transport: Send {

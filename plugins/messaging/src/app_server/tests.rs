@@ -1696,3 +1696,95 @@ fn team_places_map_conversations_to_bound_chats() {
     assert!(!places.contains_key("t-free"));
     assert_eq!(places.len(), 3);
 }
+
+/// A worker entry of a machine agent: pid 0, empty host tmux fields, and
+/// `machine` with the machine's own place.
+fn machine_entry(state: &str) -> Value {
+    json!({
+        "id": "h1", "provider": "claude", "title": "Groceries", "project": "groceries",
+        "state": "idle", "pid": 0, "pane": "", "window": "", "tmux_session_id": "",
+        "sessions": [], "updated_ms": 5,
+        "conversation_key": "muxscope:machine:v1/9:groceries/4:abcd",
+        "machine": {"name": "groceries", "state": state, "pid": 170, "pane": "%3",
+                    "window": "@1", "session": "$0", "host_pane": null},
+    })
+}
+
+#[test]
+fn machine_agents_carry_their_machine_and_their_screen() {
+    let entries = history_entries(&json!([machine_entry("stopped"), {
+        "id": "h2", "provider": "omp", "title": "Local", "project": "muxscope",
+        "state": "idle", "updated_ms": 4, "conversation_key": "local", "pane": "%1",
+    }]));
+    assert_eq!(
+        entries[0].machine,
+        Some(wire::AgentMachine {
+            name: "groceries".into(),
+            state: wire::MachineState::Stopped
+        })
+    );
+    assert_eq!(entries[1].machine, None);
+    let value = serde_json::to_value(&entries[1]).unwrap();
+    assert!(value.get("machine").is_none(), "absent for local agents");
+
+    // A running machine's agent has a screen though its host pane is empty;
+    // a stopped or unreachable one has none.
+    assert!(has_terminal(&machine_entry("running")));
+    assert!(!has_terminal(&machine_entry("unreachable")));
+    assert!(!has_terminal(&json!({"pane": ""})));
+    assert!(has_terminal(&json!({"pane": "%1"})));
+    // A name no machine can have is not a machine.
+    let mut bad = machine_entry("running");
+    bad["machine"]["name"] = json!("Not A Name");
+    assert_eq!(wire::AgentMachine::from_entry(&bad), None);
+    // A state this plugin does not know reads unreachable, never running.
+    let mut unknown = machine_entry("running");
+    unknown["machine"]["state"] = json!("rebooting");
+    assert_eq!(
+        wire::AgentMachine::from_entry(&unknown).unwrap().state,
+        wire::MachineState::Unreachable
+    );
+
+    let canvas = canvas(&json!({"windows": [machine_entry("running")]}));
+    assert!(canvas.windows[0].terminal);
+    assert_eq!(
+        canvas.windows[0].machine.as_ref().unwrap().name,
+        "groceries"
+    );
+    let overview = overview(&json!({"ended": [machine_entry("stopped")]}));
+    assert_eq!(
+        overview.ended[0].machine.as_ref().unwrap().state,
+        wire::MachineState::Stopped
+    );
+}
+
+#[test]
+fn machine_refusals_reach_devices_as_a_reason_and_a_sentence() {
+    let mut payload = json!({});
+    explain(
+        &mut payload,
+        &anyhow::anyhow!("machine_stopped: The machine groceries is stopped."),
+    );
+    assert_eq!(payload["reason"], "machine_stopped");
+    assert_eq!(payload["message"], "The machine groceries is stopped.");
+    for (code, reason) in [
+        ("machine_unreachable", wire::Refusal::Unreachable),
+        ("machine_unavailable", wire::Refusal::Unavailable),
+        ("machine_unsupported", wire::Refusal::Unsupported),
+    ] {
+        let text = format!("{code}: Why.");
+        assert_eq!(wire::Refusal::parse(&text), Some((reason, "Why.")));
+        // Without a sentence, the plugin's own.
+        let bare = format!("{code}: ");
+        assert_eq!(
+            wire::Refusal::parse(&bare),
+            Some((reason, reason.sentence()))
+        );
+    }
+    let mut payload = json!({});
+    explain(&mut payload, &anyhow::anyhow!("No live agent"));
+    assert_eq!(payload["message"], "No live agent");
+    assert!(payload.get("reason").is_none());
+    assert_eq!(wire::Refusal::parse("machine_rebooting: x"), None);
+    assert_eq!(wire::Refusal::parse("The machine_stopped: x"), None);
+}
