@@ -375,6 +375,20 @@ each machine's.
 | `read_agent_file_image {id, path}` | For a machine agent: the image at `path`, an absolute path inside the machine, as `{id, image: {mime_type, data}}`, base64, validated as an image, at most 8 MiB. Messaging's `/photo PATH` uses it for machine agents; for a host agent it is refused, as messaging reads host files itself. Never retried. |
 | `read_agent_page {id, page}` | For a machine agent: the page `page` (its file name without `.html`, the name a `?page=` link or `file://` link to the machine's pages folder gives) as `{id, page, data}`, base64 HTML, at most the pages size limit, from the machine's own pages folder only. Messaging writes it to the host's pages folder as `NAME--<page>.html` and links that. |
 
+### Navigation
+
+A machine agent has no host pane of its own: the project's `Agents` window holds one
+host pane attached to the machine's tmux, and the machine selects the agent's pane in
+it. A client opens a machine agent in two steps: `focus_machine_agent`, then its usual
+navigation to the returned host pane, with the exact IDs and its own tmux client.
+
+| Method | Notes |
+|---|---|
+| `focus_machine_agent {id}` or `{process_key}` | For a machine agent (a `list_agents` handle, or its wrapped `process_key`): makes sure the attach pane exists, opening it in the host project's `Agents` window (creating the window, at index 0, if needed) when none is open or it died, then selects and zooms the agent's pane inside the machine. `{id, process_key, host_pane, tmux_session_id, window, window_index, created}`: the host tmux pane, session, and window to navigate to, and whether the pane was opened now. Never changes a host client's selection: the caller navigates. The owner's chooser, supervised plugins, and callers no agent runs; refused for an agent. Refused with `machine_stopped`, `machine_unreachable`, or `machine_unavailable`, and with an ordinary error for a host agent. `muxscope agent-focus --agent KEY` calls it, then focuses the pane as for any agent. |
+
+Several host clients may show the attach pane at once; they share the machine's
+selection, so the newest `focus_machine_agent` wins in all of them.
+
 ### Refused
 
 A refusal is an error response whose text starts with its reason code and `: `, then a
