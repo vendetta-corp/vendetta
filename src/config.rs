@@ -33,6 +33,8 @@ pub struct Config {
     pub auto_delete: crate::auto_delete::Settings,
     pub(crate) harnesses: crate::harnesses::Settings,
     pub(crate) launch: crate::terminal::Settings,
+    /// Projects whose agents run in containers.
+    pub machines: crate::machines::Settings,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
@@ -250,6 +252,7 @@ impl Default for Config {
             auto_delete: crate::auto_delete::Settings::default(),
             harnesses: crate::harnesses::Settings::default(),
             launch: crate::terminal::Settings::default(),
+            machines: crate::machines::Settings::default(),
         }
     }
 }
@@ -343,6 +346,7 @@ impl Config {
         }
         crate::terminal::validate(&config.launch)?;
         crate::auto_delete::validate(&config.auto_delete)?;
+        crate::machines::validate(&config.machines, &config.master.project)?;
         Ok(config)
     }
 }
