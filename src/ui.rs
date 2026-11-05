@@ -1871,6 +1871,36 @@ impl App {
             .collect()
     }
 
+    /// A project's rows in the projects view: its schedules, then its live
+    /// agents, most recently active first, then its other tabs, then its
+    /// exited conversations, most recently active first. Each row keeps the
+    /// rows beneath it.
+    fn by_recency(&self, rows: Vec<Row>, session: &str) -> Vec<Row> {
+        let mut units: Vec<Vec<Row>> = Vec::new();
+        for row in rows {
+            match units.last_mut() {
+                Some(unit) if row.parent.as_deref() != Some(session) => unit.push(row),
+                _ => units.push(vec![row]),
+            }
+        }
+        units.sort_by_cached_key(|unit| {
+            let row = &unit[0];
+            if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
+                (0, 0)
+            } else if let Some(archive) = row.archive {
+                (3, -self.history[archive].updated_ms)
+            } else if let Some(latest) = row_agents(row, &self.panes, &self.unplaced)
+                .map(|agent| agent.updated_ms)
+                .max()
+            {
+                (1, -latest)
+            } else {
+                (2, 0)
+            }
+        });
+        units.into_iter().flatten().collect()
+    }
+
     /// The rows beneath the selected project's header.
     fn agent_rows(&self) -> Vec<usize> {
         self.current_project()
@@ -2472,6 +2502,7 @@ impl App {
                 members: members.clone(),
                 agents: hostless.get(&session).cloned().unwrap_or_default(),
             });
+            let first = rows.len();
             if !self.is_expanded(&session) {
                 continue;
             }
@@ -2561,20 +2592,11 @@ impl App {
                     windows.entry((*index, String::new())).or_default();
                 }
             }
-            // The projects view lists a project's exited conversations
-            // after its live tabs; the tree, at their recorded tabs.
-            let mut exited = Vec::new();
-            let projects_view = self.projects_view();
             for ((index, window_id), window) in windows {
                 if let Some(entries) = archives.get(&session).filter(|_| window_id.is_empty()) {
                     for (_, archive) in entries.iter().filter(|(location, _)| *location == index) {
                         let entry = &self.history[*archive];
-                        (if projects_view {
-                            &mut exited
-                        } else {
-                            &mut rows
-                        })
-                        .push(Row {
+                        rows.push(Row {
                             key: format!("archive:{:?}", entry.agent_key()),
                             parent: Some(session.clone()),
                             kind: Kind::Window,
@@ -2702,7 +2724,10 @@ impl App {
                     }
                 }
             }
-            rows.extend(exited);
+            if self.projects_view() {
+                let project = rows.split_off(first);
+                rows.extend(self.by_recency(project, &session));
+            }
         }
         self.hidden_matches = hidden_match;
         self.rows = rows;
@@ -7886,23 +7911,50 @@ mod tests {
     }
 
     #[test]
-    fn a_projects_exited_conversations_follow_its_live_agents() {
+    fn a_projects_live_agents_then_its_exited_ones_each_most_recent_first() {
         let mut app = projects_fixture();
-        // Live tabs 3 and 4, and a conversation that exited in tab 1.
+        // Live tabs 3 and 4, tab 4's agent the more recent; a plain tab 5;
+        // conversations that exited in tabs 1 and 2, tab 2's the more recent.
         for pane in &mut app.panes[..3] {
             pane.window_index += 3;
+            pane.agents[0].updated_ms = 10;
         }
+        app.panes[2].agents[0].updated_ms = 20;
+        let mut shell = app.panes[0].clone();
+        shell.window = "@5".into();
+        shell.window_index = 5;
+        shell.window_name = "shell".into();
+        shell.id = "%50".into();
+        shell.pid = 500;
+        shell.agents.clear();
+        app.panes.push(shell);
         app.server = "/tmp/muxscope-test,200,2000".into();
-        let mut entry = gone(&app.panes[0]);
-        entry.tab = "1: gone".into();
-        entry.title = "Gone".into();
-        app.update_history(vec![entry]);
+        let exited = |tab: &str, title: &str, time: i64, pid: u32| {
+            let mut entry = gone(&app.panes[0]);
+            entry.tab = tab.into();
+            entry.title = title.into();
+            entry.updated_ms = time;
+            entry.pid = pid;
+            entry.session_id = title.into();
+            entry
+        };
+        let entries = vec![
+            exited("1: older", "Older", 5, 901),
+            exited("2: newer", "Newer", 8, 902),
+        ];
+        app.update_history(entries);
         app.selected = 0;
         let agents = labels(&app, app.agent_rows());
-        assert_eq!(agents.len(), 3, "{agents:?}");
-        assert!(agents[0].starts_with("3: Alpha one") && agents[1].starts_with("4: Alpha two"));
-        assert_eq!(agents[2], "1: Gone");
-        // The tree keeps it at its recorded tab.
+        assert_eq!(agents.len(), 5, "{agents:?}");
+        assert!(agents[0].starts_with("4: Alpha two"), "{agents:?}");
+        assert!(agents[1].starts_with("3: Alpha one"), "{agents:?}");
+        assert!(agents[2].starts_with("5: shell"), "{agents:?}");
+        assert_eq!(agents[3..], ["2: Newer", "1: Older"]);
+        // Activity reorders them.
+        app.panes[0].agents[0].updated_ms = 30;
+        app.rebuild();
+        assert!(labels(&app, app.agent_rows())[0].starts_with("3: Alpha one"));
+        // The tree keeps tab order, exited conversations at their recorded tabs.
         app.config.layout = crate::chooser_layout::Layout::tree();
         app.rebuild();
         let alpha = app
@@ -7910,7 +7962,8 @@ mod tests {
             .iter()
             .position(|row| row.label == "alpha")
             .unwrap();
-        assert_eq!(app.rows[alpha + 1].label, "1: Gone");
+        assert_eq!(app.rows[alpha + 1].label, "1: Older");
+        assert_eq!(app.rows[alpha + 2].label, "2: Newer");
     }
 
     #[test]

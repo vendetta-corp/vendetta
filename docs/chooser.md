@@ -9,10 +9,10 @@ outside every host are listed too (see [Without a host](#without-a-host)). tmux 
 server in [`[plugins.host-tmux]`](terminals.md#tmux).
 
 The projects are on the left, each with how many of its agents are waiting, working,
-ready, and exited (`4 ▶  3 ○  5 ×`), and the selected project's agents beneath them,
-by tab, with exited conversations after the live ones. Activity
-history is top right, and a live preview of the selected agent below it; with no
-agent selected, history takes the whole column. **Enter** or **→** moves into a
+ready, and exited (`4 ▶  3 ○  5 ×`), and the selected project's agents beneath them:
+the live ones most recently active first, then other tabs, then exited conversations,
+most recent first. Activity history is top right, and a live preview of the selected
+agent below it; with no agent selected, history takes the whole column. **Enter** or **→** moves into a
 project's agents and **←** back to the projects, where **Enter** returns to the agent
 you last selected there. Enter on a project with nothing beneath it opens its
 session. The project you opened the chooser from is selected, and it stays listed
