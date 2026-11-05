@@ -527,7 +527,10 @@ Muxscope installs the `muxscope-pages` skill, which has agents write small
 self-contained HTML pages to `~/.local/state/muxscope/pages/` and link them at
 the end of a reply. A final reply's links to `.html` files inside that folder
 (at most three, up to 2 MiB each, rechecked when sent) arrive as blobs with
-`mime: "text/html"` on the message; other transports keep the link. A page's
+`mime: "text/html"` on the message; other transports keep the link. A
+[machine](machines.md) agent's pages come from its machine and are kept in that
+folder as `NAME--<page>.html`, `NAME` the machine's; a page it links that the
+machine cannot give shows as the link's text alone. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 

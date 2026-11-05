@@ -117,6 +117,8 @@ reach your machines.
 - An agent's `muxscope alert` and `muxscope timer` stay inside its machine, the board
   (`canvas`) shows the host's agents only, and `[auto_delete]` deletes the host's
   conversations only.
+- Telegram, Discord, and the apps send a machine agent photos and text, not documents.
+  A page its reply links is copied from the machine as `NAME--page`.
 - A stopped machine's conversations show as exited. Resuming one, or starting an agent in
   the project, starts the machine.
 - When its link is down, its agents keep their last state, marked unreachable, and refuse

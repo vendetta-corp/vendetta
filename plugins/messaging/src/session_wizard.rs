@@ -739,7 +739,19 @@ impl Router {
         self.save()?;
         // The claim is durable before dispatch. Any error, including malformed receipts,
         // leaves an unknown outcome and must never lead to another create_agent call.
-        let result = self.call("create_agent", args)?;
+        let result = match self.call("create_agent", args) {
+            // A machine refusal (session profiles never run in machines)
+            // reached nothing: the launch is forgotten, and the owner told why.
+            Err(error) if super::machines::refused(&error).is_some() => {
+                self.state.session_launches.pop();
+                self.save()?;
+                return self.notice(
+                    &wizard.destination,
+                    &format!("Nothing was launched. {error}"),
+                );
+            }
+            result => result?,
+        };
         let field = |key: &str| -> Result<String> {
             let s = result[key].as_str().context("Missing launch placement")?;
             ensure!(bounded(s, 128), "Invalid launch placement");
@@ -1018,6 +1030,8 @@ impl Launch {
                 .and_then(|p| p.get("provider"))
                 .and_then(Value::as_str)
                 .unwrap_or(Provider::Omp.as_str())
+            // A launch's placement is a host pane, which no machine agent has.
+            && agent.machine.is_none()
             && agent.tmux_session_id == placement[0]
             && agent.window == placement[1]
             && agent.pane == placement[2]
