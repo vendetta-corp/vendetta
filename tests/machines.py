@@ -325,7 +325,17 @@ json.dump(data, open(path, "w"))
             owner.call('delete_schedule', {'id': 'machine-run'})
             owner.call('close_agent', {'id': next(a['id'] for a in machine_agents(owner)
                                                   if a['process_key'] == ran['process_key'])}, timeout=120)
-            print('PASS a schedule in a machine project runs a new agent inside')
+            # Once list_agents drops it, its history already reads exited.
+            def gone():
+                agents = owner.call('list_agents')['agents']
+                history = owner.call('list_history')['entries']
+                if any(a['process_key'] == ran['process_key'] for a in agents):
+                    return None
+                return history
+            history = wait(gone, 'the closed agent to leave list_agents', timeout=60, every=.05)
+            stale = [e for e in history if e['process_key'] == ran['process_key'] and not e['exited']]
+            assert not stale, stale
+            print('PASS a schedule in a machine project runs a new agent inside, and its exit reads in both listings at once')
 
             screen = owner.call('screen', {'id': next(a['id'] for a in machine_agents(owner)
                                                       if a['process_key'] == agent['process_key'])})

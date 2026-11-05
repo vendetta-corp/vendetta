@@ -389,11 +389,11 @@ impl Link {
         self.dirty.1.notify_one();
     }
 
-    /// Rereads what changed, right now, and publishes what differs.
-    pub fn refresh_now(&self, links: &Links, history: bool) {
+    /// Rereads agents and history right now, and publishes what differs.
+    pub fn refresh_now(&self, links: &Links) {
         let dirty = Dirty {
             agents: true,
-            history,
+            history: true,
             teams: false,
             prompts: false,
             transcripts: BTreeSet::new(),
@@ -409,25 +409,37 @@ impl Link {
             Some(entries)
         };
         let mut events = Vec::new();
-        if dirty.agents
-            && let Some(agents) = read("list_agents", json!({}), "agents", MAX_AGENTS)
-        {
-            let mut snapshot = self.snapshot.lock().unwrap();
-            if snapshot.agents != agents {
-                snapshot.agents = agents;
-                events.push(Event::Agents);
-            }
-        }
-        if dirty.history
-            && let Some(history) = read(
+        // History follows agents: an agent's exit is in both or neither, so a
+        // listing never drops an agent whose history still reads live. Agents
+        // are read first: an exit between the reads reads exited early, never
+        // live late.
+        let agents = if dirty.agents {
+            read("list_agents", json!({}), "agents", MAX_AGENTS)
+        } else {
+            None
+        };
+        let history = if dirty.history || agents.is_some() {
+            read(
                 "list_history",
                 json!({"limit": MAX_HISTORY}),
                 "entries",
                 MAX_HISTORY,
             )
-        {
+        } else {
+            None
+        };
+        // An agents listing whose history could not be read waits for both.
+        if !(dirty.agents && history.is_none()) {
             let mut snapshot = self.snapshot.lock().unwrap();
-            if snapshot.history.as_ref() != Some(&history) {
+            if let Some(agents) = agents
+                && snapshot.agents != agents
+            {
+                snapshot.agents = agents;
+                events.push(Event::Agents);
+            }
+            if let Some(history) = history
+                && snapshot.history.as_ref() != Some(&history)
+            {
                 super::route::save_history(&self.machine, &history);
                 snapshot.history = Some(history);
                 events.push(Event::History);
