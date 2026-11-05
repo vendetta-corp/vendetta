@@ -58,29 +58,38 @@ const KEY_FIELDS: [&str; 6] = [
     "current",
 ];
 
-/// Wraps every key a machine reported with its name, anywhere in `value`;
-/// marks final references as that machine's.
+/// Makes what a machine returned safe to hand on: every key it reported is
+/// wrapped with its name, and one that cannot be (another machine's, or not
+/// a key) is dropped, so a machine names only its own agents. Paths on its
+/// side (`image_refs`, `local_root`, `cwd`) are removed: nothing on the host
+/// may open them. Final references are marked as this machine's.
 pub fn wrap(name: &str, value: &mut Value) {
     match value {
         Value::Object(map) => {
+            map.remove("image_refs");
+            map.remove("local_root");
+            if map.contains_key("cwd") {
+                map.insert("cwd".into(), json!(""));
+            }
             for (field, item) in map.iter_mut() {
                 match item {
                     Value::String(key) if KEY_FIELDS.contains(&field.as_str()) => {
-                        if let Some(wrapped) = machine_key(name, key) {
-                            *key = wrapped;
-                        }
+                        *item = machine_key(name, key).map_or(Value::Null, Value::String);
                     }
                     Value::Array(keys) if field == "members" || field == "agents" => {
-                        for key in keys.iter_mut() {
-                            match key {
-                                Value::String(text) => {
-                                    if let Some(wrapped) = machine_key(name, text) {
-                                        *text = wrapped;
-                                    }
+                        keys.retain_mut(|key| match key {
+                            Value::String(text) => match machine_key(name, text) {
+                                Some(wrapped) => {
+                                    *text = wrapped;
+                                    true
                                 }
-                                other => wrap(name, other),
+                                None => false,
+                            },
+                            other => {
+                                wrap(name, other);
+                                true
                             }
-                        }
+                        });
                     }
                     other => wrap(name, other),
                 }
@@ -255,14 +264,20 @@ fn inner_id(lease: &mut Lease, target: &Target) -> Result<String> {
 
 /// Forwards a call about one machine agent or entry, its handle replaced by
 /// the machine's own, the answer's keys wrapped and handle the caller's.
-fn forward(links: &Links, target: &Target, method: &str, mut args: Value) -> Result<Value> {
+fn forward(links: &Links, target: &Target, method: &str, args: Value) -> Result<Value> {
+    let mut result = forward_raw(links, target, method, args)?;
+    wrap(&target.machine, &mut result);
+    Ok(result)
+}
+
+/// [`forward`] without [`wrap`]: for what goes back to the machine as it came.
+fn forward_raw(links: &Links, target: &Target, method: &str, mut args: Value) -> Result<Value> {
     let link = link(links, &target.machine)?;
     let mut lease = link.lease()?;
     let id = inner_id(&mut lease, target)?;
     let host_id = args["id"].clone();
     args["id"] = json!(id);
     let mut result = lease.call(method, args.clone(), timeout(method, &args))?;
-    wrap(&target.machine, &mut result);
     if result.get("id").is_some() {
         result["id"] = host_id;
     }
@@ -542,6 +557,7 @@ fn agent_entry(
     let name = link.machine.name.clone();
     let inner = text(&entry, "process_key").to_owned();
     process_identity(&inner)?;
+    machine_key(&name, text(&entry, "conversation_key"))?;
     let machine = json!({"name": name, "state": state_name(Some(state)), "pid": entry["pid"],
         "pane": entry["pane"], "window": entry["window"], "session": entry["tmux_session_id"],
         "host_pane": host_pane});
@@ -682,6 +698,7 @@ fn history_entry(
     let inner_conversation = text(&entry, "conversation_key").to_owned();
     let inner_process = text(&entry, "process_key").to_owned();
     process_identity(&inner_process)?;
+    machine_key(&name, &inner_conversation)?;
     let machine = json!({"name": name, "state": state_name(Some(state)), "pid": entry["pid"],
         "pane": entry["pane"], "window": "", "session": entry["tmux_session"],
         "host_pane": Value::Null});
@@ -945,7 +962,11 @@ fn plan_deletion(control: &mut Control, links: &Arc<Links>, args: &Value) -> Res
         target.history,
         "Unknown history handle; call list_history first"
     );
-    let mut inner = forward(links, &target, "plan_history_deletion", args.clone())?;
+    // The machine's plan goes back to it as it came; the rest is wrapped.
+    let mut inner = forward_raw(links, &target, "plan_history_deletion", args.clone())?;
+    let inner_plan = inner["plan"].take();
+    wrap(&target.machine, &mut inner);
+    inner["plan"] = inner_plan;
     let entry = machine_entry(&target.machine, &inner["plan"]["entries"][0][0])?;
     let host = crate::deletion::Deletion::exited(&control.server_key()?, entry)?;
     let topics: Vec<Value> = host.entries[0]
@@ -1049,14 +1070,25 @@ mod tests {
         assert_eq!(value["teams"][0]["members"][0], wrapped(&process));
         assert_eq!(value["final_reference"]["machine"], "groceries");
         assert_eq!(value["previous"], wrapped(&process));
-        assert_eq!(value["current"], "not a key");
-        // A machine cannot hand back a key already wrapped as another's.
-        let mut nested = json!({"process_key": machine_key("other", &process).unwrap()});
+        assert_eq!(value["current"], Value::Null);
+        // A machine cannot hand back a key already wrapped as another's, or
+        // anything else that is not one of its own keys.
+        let other = machine_key("other", &process).unwrap();
+        let mut nested = json!({"process_key": other, "conversation_key": "x",
+            "managed_by": other, "teams": [{"manager": other, "members": [other, process]}]});
         wrap("groceries", &mut nested);
-        assert_eq!(
-            nested["process_key"],
-            machine_key("other", &process).unwrap()
-        );
+        assert_eq!(nested["process_key"], Value::Null);
+        assert_eq!(nested["conversation_key"], Value::Null);
+        assert_eq!(nested["managed_by"], Value::Null);
+        assert_eq!(nested["teams"][0]["manager"], Value::Null);
+        assert_eq!(nested["teams"][0]["members"], json!([wrapped(&process)]));
+        // Paths on the machine's side never reach the host.
+        let mut message = json!({"messages": [{"text": "t", "image_refs": ["/home/owner/id.png"]}],
+            "local_root": "/home/owner", "agents": [{"cwd": "/home/owner/secret"}]});
+        wrap("groceries", &mut message);
+        assert!(message.get("local_root").is_none());
+        assert!(message["messages"][0].get("image_refs").is_none());
+        assert_eq!(message["agents"][0]["cwd"], "");
     }
 
     #[test]
