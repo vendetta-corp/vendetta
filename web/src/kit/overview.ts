@@ -1,6 +1,6 @@
 // The overview the server prepares: agents by what they need, recent ends,
 // the next scheduled runs, and today's tasks. The client only formats times.
-import { obj } from "./models";
+import { obj, parseMachine } from "./models";
 import type * as Wire from "./wire";
 
 export type Overview = Wire.Overview;
@@ -10,7 +10,15 @@ export type OverviewMessage = Wire.OverviewMessage;
 export function parseOverview(value: unknown): Overview | undefined {
   const overview = obj(value);
   const lists = ["attention", "running", "ready", "ended", "projects"].every((key) => Array.isArray(overview[key]));
-  return lists && overview.schedules && overview.tasks ? (overview as unknown as Overview) : undefined;
+  if (!lists || !overview.schedules || !overview.tasks) return undefined;
+  const parsed = overview as unknown as Overview;
+  const agents = (list: OverviewAgent[]) =>
+    list.map((agent) => {
+      const { machine: raw, ...rest } = agent;
+      const machine = parseMachine(raw);
+      return machine ? { ...rest, machine } : rest;
+    });
+  return { ...parsed, attention: agents(parsed.attention), running: agents(parsed.running), ready: agents(parsed.ready), ended: agents(parsed.ended) };
 }
 
 /** The overview's one-line verdict. */

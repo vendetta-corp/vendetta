@@ -89,6 +89,36 @@ export interface Topic {
   kept: boolean;
   /** When auto-delete will remove this stopped conversation; only while it would. */
   deletesMs?: number;
+  /** The project machine the agent runs in; absent for the computer's own. */
+  machine?: AgentMachine;
+}
+
+export type AgentMachine = Wire.AgentMachine;
+export type MachineState = Wire.MachineState;
+const MACHINE_STATES: MachineState[] = ["running", "stopped", "unreachable", "unavailable"];
+
+/**
+ * An agent's project machine. A state this client does not know reads
+ * unreachable, so the agent is never taken for the computer's own or for one
+ * that takes input; a name Muxscope would never give is no machine.
+ */
+export function parseMachine(value: unknown): AgentMachine | undefined {
+  if (value === undefined || value === null) return undefined;
+  const fields = obj(value);
+  const name = str(fields.name);
+  if (!name || name.length > 63 || !/^[a-z0-9][a-z0-9_.-]*$/.test(name)) return undefined;
+  const state = MACHINE_STATES.includes(fields.state as MachineState) ? (fields.state as MachineState) : "unreachable";
+  return { name, state };
+}
+
+/** A machine agent that takes no input now: its machine is stopped, out of reach, or its runtime is unusable. */
+export const machineDown = (machine?: AgentMachine): boolean => !!machine && machine.state !== "running";
+
+const REFUSALS: Wire.Refusal[] = ["machine_stopped", "machine_unreachable", "machine_unavailable", "machine_unsupported"];
+
+/** A refusal's reason, when a failure carries one this client knows. */
+export function parseRefusal(value: unknown): Wire.Refusal | undefined {
+  return REFUSALS.includes(value as Wire.Refusal) ? (value as Wire.Refusal) : undefined;
 }
 
 /** A page pinned to a chat, as its file now is. */
@@ -166,6 +196,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
   const avatar = parseAvatar(topic.avatar);
   const tools = parseTools(topic.tools);
   const pins = parsePins(topic.pins);
+  const machine = parseMachine(topic.machine);
   return {
     id: topic.id,
     title: topic.title,
@@ -179,6 +210,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     muted: topic.muted === true,
     kept: topic.kept === true,
     ...(topic.state === "exited" && !topic.kept && typeof topic.deletes_ms === "number" ? { deletesMs: topic.deletes_ms } : {}),
+    ...(machine ? { machine } : {}),
     ...(avatar ? { avatar } : {}),
     ...(tools.length ? { tools } : {}),
     ...(pins.length ? { pins } : {}),
@@ -263,6 +295,8 @@ export interface Message {
   /** What became of an accepted owner prompt, as the server last said: live messages only. */
   receipt?: Wire.Receipt;
   error?: string;
+  /** The worker refused it for the agent's project machine: `error` says why, and sending it again would not help. */
+  refusal?: Wire.Refusal;
   /** Read back from the agent's transcript: never unread, and a live copy wins. */
   history?: boolean;
   /** What an owner voice note said, once transcribed and submitted. */

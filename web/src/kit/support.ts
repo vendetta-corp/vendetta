@@ -1,5 +1,5 @@
 // Pairing links, reconnect timing, and the agents tools' results.
-import { type AgentState, arr, obj, str } from "./models";
+import { type AgentMachine, type AgentState, arr, obj, parseMachine, str } from "./models";
 import type * as Wire from "./wire";
 import { type ChatState, type Tree, teams, withRows } from "./chatState";
 
@@ -90,23 +90,29 @@ export interface HistoryEntry {
   kept: boolean;
   /** When auto-delete will remove this stopped conversation; only while it would. */
   deletesMs?: number;
+  /** The project machine the agent runs in; absent for the computer's own. */
+  machine?: AgentMachine;
 }
 
 /** History as the server orders it: live first, running before the rest, then by recent activity. */
 export function parseHistory(value: unknown): HistoryEntry[] {
-  return ((value as { entries?: Wire.HistoryEntry[] }).entries ?? []).map((entry) => ({
-    id: entry.id,
-    provider: entry.provider,
-    project: entry.project,
-    title: entry.title,
-    state: entry.state,
-    updatedMs: entry.updated_ms,
-    exited: entry.state === "exited",
-    conversationKey: entry.conversation_key,
-    topic: entry.topic,
-    kept: entry.kept === true,
-    ...(entry.state === "exited" && !entry.kept && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
-  }));
+  return ((value as { entries?: Wire.HistoryEntry[] }).entries ?? []).map((entry) => {
+    const machine = parseMachine(entry.machine);
+    return {
+      id: entry.id,
+      provider: entry.provider,
+      project: entry.project,
+      title: entry.title,
+      state: entry.state,
+      updatedMs: entry.updated_ms,
+      exited: entry.state === "exited",
+      conversationKey: entry.conversation_key,
+      topic: entry.topic,
+      kept: entry.kept === true,
+      ...(entry.state === "exited" && !entry.kept && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
+      ...(machine ? { machine } : {}),
+    };
+  });
 }
 
 /**
@@ -186,8 +192,8 @@ export function stillResuming(
  */
 export function shownEntry(entry: HistoryEntry, resuming: ReadonlyMap<string, Resuming>, topics: ChatState["topics"]): HistoryEntry {
   const chat = entry.topic ? topics[entry.topic] : undefined;
-  // The chat's topic events are newer than the history read: keeping follows them.
-  const kept = chat ? withKeep(entry, chat) : entry;
+  // The chat's topic events are newer than the history read: keeping and the machine follow them.
+  const kept = chat ? withMachine(withKeep(entry, chat), chat) : entry;
   if (!entry.exited) return kept;
   if (chat && chat.state !== "exited") return live(kept, chat.state);
   return resuming.has(resumeKey(entry)) ? live(kept, "starting") : kept;
@@ -197,6 +203,12 @@ function withKeep(entry: HistoryEntry, chat: { kept: boolean; deletesMs?: number
   if (entry.kept === chat.kept && entry.deletesMs === chat.deletesMs) return entry;
   const { deletesMs: _, ...rest } = entry;
   return { ...rest, kept: chat.kept, ...(chat.deletesMs !== undefined ? { deletesMs: chat.deletesMs } : {}) };
+}
+
+function withMachine(entry: HistoryEntry, chat: { machine?: AgentMachine }): HistoryEntry {
+  if (entry.machine?.name === chat.machine?.name && entry.machine?.state === chat.machine?.state) return entry;
+  const { machine: _, ...rest } = entry;
+  return chat.machine ? { ...rest, machine: chat.machine } : rest;
 }
 
 /** An entry no longer exited, which auto-delete leaves alone. */
