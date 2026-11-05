@@ -272,7 +272,11 @@ struct NewAgentSheet: View {
     @State private var provider = ""
     /// The model and effort chosen; nil leaves the provider's own.
     @State private var pick = LaunchPick()
+    /// What a new manager's agents of its provider run with; nil leaves the config's.
+    @State private var teamPick = LaunchPick()
     @State private var typingModel = false
+    /// The model being typed is the team's, not the agent's own.
+    @State private var typingTeam = false
     @State private var typedModel = ""
     /// A manager's projects show past the first few once asked.
     @State private var allProjects = false
@@ -315,12 +319,17 @@ struct NewAgentSheet: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
                     launchChoices
                         .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: managing ? 8 : 0, trailing: 0))
+                    if managing {
+                        teamChoices
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                    }
                 } footer: {
                     if managing {
                         Text(
-                            ["A manager runs other agents in its project for you, with standing instructions like the Master's and your request.", teamDefaults]
-                                .filter { !$0.isEmpty }.joined(separator: " "))
+                            "A manager runs other agents in its project for you, with standing instructions like the Master's and your request. "
+                                + "The agents it starts run on the team model and effort unless it picks others.")
                     }
                 }
                 projectSection
@@ -368,13 +377,15 @@ struct NewAgentSheet: View {
             .onChange(of: provider) { old, new in
                 let options = model.launchOptions
                 pick = pick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
+                teamPick = teamPick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
             }
-            .alert("Other Model", isPresented: $typingModel) {
+            .alert(typingTeam ? "Other Team Model" : "Other Model", isPresented: $typingModel) {
                 TextField("Model", text: $typedModel)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 Button("Use") {
-                    if let typed = LaunchPick.model(typedModel) { pick.model = typed }
+                    guard let typed = LaunchPick.model(typedModel) else { return }
+                    if typingTeam { teamPick.model = typed } else { pick.model = typed }
                 }
                 .disabled(LaunchPick.model(typedModel) == nil)
                 Button("Cancel", role: .cancel) {}
@@ -412,45 +423,48 @@ struct NewAgentSheet: View {
                 }
             }
             if let choices {
-                LaunchChoice(title: "Model", value: pick.model ?? "Default", id: "new-agent-model") {
-                    Picker("Model", selection: $pick.model) {
-                        Text("Default").tag(String?.none)
-                        ForEach(choices.models, id: \.self) { Text($0).tag(Optional($0)) }
-                        if let typed = pick.model, !choices.models.contains(typed) {
-                            Text(typed).tag(Optional(typed))
-                        }
-                    }
-                    Button {
-                        typedModel = pick.model.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
-                        typingModel = true
-                    } label: {
-                        Label("Other…", systemImage: "keyboard")
-                    }
+                ModelChoice(title: "Model", id: "new-agent-model", choices: choices, model: $pick.model) {
+                    typeModel(pick.model, of: choices, team: false)
                 }
                 if !choices.efforts.isEmpty {
-                    LaunchChoice(title: "Effort", value: pick.effort ?? "Default", id: "new-agent-effort") {
-                        Picker("Effort", selection: $pick.effort) {
-                            Text("Default").tag(String?.none)
-                            ForEach(choices.efforts, id: \.self) { Text($0).tag(Optional($0)) }
-                        }
-                    }
+                    EffortChoice(title: "Effort", id: "new-agent-effort", choices: choices, effort: $pick.effort)
                 }
             }
         }
     }
 
-    private var providerLabel: String {
-        provider.isEmpty ? "Default" : Self.providerName(provider)
+    /// A new manager's team model and effort for the provider chosen above,
+    /// each unset showing the config's.
+    @ViewBuilder
+    private var teamChoices: some View {
+        if let choices = model.launchOptions?.choices(for: provider) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+            layout {
+                ModelChoice(
+                    title: "Team model", id: "new-agent-team-model", choices: choices, fallback: choices.team.model,
+                    model: $teamPick.model
+                ) {
+                    typeModel(teamPick.model, of: choices, team: true)
+                }
+                if !choices.efforts.isEmpty {
+                    EffortChoice(
+                        title: "Team effort", id: "new-agent-team-effort", choices: choices, fallback: choices.team.effort,
+                        effort: $teamPick.effort)
+                }
+            }
+        }
     }
 
-    /// What the agents a manager starts run with, as the config sets it.
-    private var teamDefaults: String {
-        let set = (model.launchOptions?.providers ?? []).compactMap { choices -> String? in
-            let parts = [choices.team.model, choices.team.effort].compactMap { $0 }
-            return parts.isEmpty ? nil : "\(Self.providerName(choices.provider)) \(parts.joined(separator: " · "))"
-        }
-        guard !set.isEmpty else { return "" }
-        return "Agents it starts run on \(ListFormatter.localizedString(byJoining: set)) unless it picks others."
+    /// Asks for a model the provider does not suggest, starting from one typed before.
+    private func typeModel(_ current: String?, of choices: WireLaunchProvider, team: Bool) {
+        typedModel = current.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
+        typingTeam = team
+        typingModel = true
+    }
+
+    private var providerLabel: String {
+        provider.isEmpty ? "Default" : Self.providerName(provider)
     }
 
     /// The projects, best matches first while searching, else most recently
@@ -579,7 +593,7 @@ struct NewAgentSheet: View {
         Task {
             let started = await model.startAgent(
                 in: session, provider: provider.isEmpty ? nil : provider, pick: pick, manager: true, members: team,
-                task: request)
+                task: request, team: teamPick)
             // Closed already, the list shows how it went.
             guard starting == session.name else { return }
             starting = nil
@@ -630,6 +644,193 @@ struct LaunchChoice<Items: View>: View {
         .accessibilityLabel(title)
         .accessibilityValue(value)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// A model menu: Default, named after `fallback` when there is one, the
+/// provider's suggested models, one typed before, and Other… to type one.
+struct ModelChoice: View {
+    var title: String
+    var id: String
+    var choices: WireLaunchProvider
+    var fallback: String?
+    @Binding var model: String?
+    var other: () -> Void
+
+    var body: some View {
+        let unset = LaunchPick.defaultLabel(fallback)
+        LaunchChoice(title: title, value: model ?? unset, id: id) {
+            Picker(title, selection: $model) {
+                Text(unset).tag(String?.none)
+                ForEach(choices.models, id: \.self) { Text($0).tag(Optional($0)) }
+                if let typed = model, !choices.models.contains(typed) {
+                    Text(typed).tag(Optional(typed))
+                }
+            }
+            Button(action: other) {
+                Label("Other…", systemImage: "keyboard")
+            }
+        }
+    }
+}
+
+/// An effort menu: Default, named after `fallback` when there is one, and
+/// the provider's efforts, lowest first.
+struct EffortChoice: View {
+    var title: String
+    var id: String
+    var choices: WireLaunchProvider
+    var fallback: String?
+    @Binding var effort: String?
+
+    var body: some View {
+        let unset = LaunchPick.defaultLabel(fallback)
+        LaunchChoice(title: title, value: effort ?? unset, id: id) {
+            Picker(title, selection: $effort) {
+                Text(unset).tag(String?.none)
+                ForEach(choices.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+        }
+    }
+}
+
+/// What the agents a manager starts run with, for every provider it can
+/// start: each model and effort from the manager's own choices, unset showing
+/// the config's. A change sends that provider's whole pair and shows the
+/// worker's answer; a refusal says why and shows the old values again.
+struct TeamChoicesSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let topic: String
+    @State private var editor = TeamChoiceEditor()
+    @State private var failure: String?
+    @State private var typingModel = false
+    /// The provider whose model is being typed; kept past the alert's closing,
+    /// which comes before its button's action.
+    @State private var typingFor = ""
+    @State private var typedModel = ""
+
+    var body: some View {
+        let name = model.state.displayName(topic)
+        NavigationStack {
+            List {
+                if editor.saved != nil, let options = model.launchOptions {
+                    ForEach(options.providers, id: \.provider) { choices in
+                        provider(choices, last: choices.provider == options.providers.last?.provider, manager: name)
+                    }
+                } else if let failure {
+                    ContentUnavailableView(
+                        "Couldn't Read the Team's Choices", systemImage: "exclamationmark.triangle", description: Text(failure))
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+                }
+            }
+            .listSectionSpacing(.compact)
+            // Below the bar, clear of its buttons; the app's own toasts are under this sheet.
+            .overlay(alignment: .top) { ToastView() }
+            .navigationTitle("Team Model & Effort")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text("Team Model & Effort").font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                        if !typeSize.isAccessibilitySize {
+                            Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    .accessibilityElement(children: .combine)
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .alert("Other Team Model", isPresented: $typingModel) {
+                TextField("Model", text: $typedModel)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Use") {
+                    if let typed = LaunchPick.model(typedModel) {
+                        change(typingFor, LaunchPick(model: typed, effort: editor.shown(typingFor).effort))
+                    }
+                }
+                .disabled(LaunchPick.model(typedModel) == nil)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Any model \(NewAgentSheet.providerName(typingFor)) takes: one word, as its --model flag names it.")
+            }
+            .task { await load() }
+        }
+    }
+
+    /// One provider's model and effort, side by side; the last says what they are for.
+    private func provider(_ choices: WireLaunchProvider, last: Bool, manager: String) -> some View {
+        let name = choices.provider
+        let shown = editor.shown(name)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        return Section {
+            layout {
+                ModelChoice(
+                    title: "Model", id: "team-model-\(name)", choices: choices, fallback: choices.team.model,
+                    model: Binding { editor.shown(name).model } set: { change(name, LaunchPick(model: $0, effort: editor.shown(name).effort)) }
+                ) {
+                    typedModel = shown.model.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
+                    typingFor = name
+                    typingModel = true
+                }
+                if !choices.efforts.isEmpty {
+                    EffortChoice(
+                        title: "Effort", id: "team-effort-\(name)", choices: choices, fallback: choices.team.effort,
+                        effort: Binding { editor.shown(name).effort } set: { change(name, LaunchPick(model: editor.shown(name).model, effort: $0)) })
+                }
+            }
+            .disabled(editor.isSending(name))
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        } header: {
+            HStack(spacing: 6) {
+                Text(NewAgentSheet.providerName(name))
+                if editor.isSending(name) {
+                    Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
+                        .accessibilityLabel("Saving")
+                }
+            }
+        } footer: {
+            if last {
+                Text("What the agents \(manager) starts run with, unless it names others. Default is the config's.")
+            }
+        }
+    }
+
+    private func load() async {
+        async let options: Void = model.refreshLaunchOptions()
+        let result = await model.teamChoices(topic: topic)
+        await options
+        switch result {
+        case .success(let choices):
+            editor.loaded(choices)
+            failure = model.launchOptions == nil ? "Muxscope did not list the providers." : nil
+        case .failure(let error):
+            failure = error.message
+        }
+    }
+
+    /// Sends one provider's whole pair; the answer brings every choice. An
+    /// unknown outcome reads the choices again.
+    private func change(_ provider: String, _ pick: LaunchPick) {
+        guard editor.change(provider, to: pick) else { return }
+        Haptics.select()
+        Task {
+            let (choices, uncertain) = await model.setTeamChoice(topic: topic, provider: provider, pick)
+            if let choices {
+                editor.answered(provider, choices)
+            } else {
+                editor.refused(provider)
+                if uncertain, case .success(let choices) = await model.teamChoices(topic: topic) {
+                    editor.loaded(choices)
+                }
+            }
+        }
     }
 }
 

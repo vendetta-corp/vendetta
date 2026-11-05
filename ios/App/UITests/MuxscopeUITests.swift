@@ -145,6 +145,55 @@ final class MuxscopeUITests: XCTestCase {
         screenshot(app, "interrupt-ready")
     }
 
+    func testANewManagerChoosesItsTeamsModelAndEffort() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["new-agent"].waitForExistence(timeout: 5))
+        app.buttons["new-agent"].tap()
+        let type = app.segmentedControls["new-agent-type"]
+        XCTAssertTrue(type.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["new-agent-team-model"].exists, "an agent has no team")
+        type.buttons["Manager"].tap()
+        // Unset, each names the config's: Claude's team runs on sonnet at high.
+        let model = app.buttons["new-agent-team-model"], effort = app.buttons["new-agent-team-effort"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        XCTAssertEqual(model.value as? String, "Default (sonnet)")
+        XCTAssertEqual(effort.value as? String, "Default (high)")
+        effort.tap()
+        app.buttons["max"].tap()
+        XCTAssertEqual(effort.value as? String, "max")
+        screenshot(app, "new-manager-team")
+        app.buttons["new-agent-project-shop"].tap()
+        app.buttons["start-manager"].tap()
+        XCTAssertTrue(app.staticTexts["Shop manager"].waitForExistence(timeout: 10))
+    }
+
+    func testAManagersTeamModelAndEffortChangeFromItsChat() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-lead"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-lead"].tap()
+        app.buttons["chat-actions"].tap()
+        app.buttons["chat-team-choices"].tap()
+        // Release lead runs Claude agents on opus; Codex has only its effort from the config.
+        let model = app.buttons["team-model-claude"], effort = app.buttons["team-effort-claude"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        XCTAssertEqual(model.value as? String, "opus")
+        XCTAssertEqual(effort.value as? String, "Default (high)")
+        XCTAssertEqual(app.buttons["team-effort-codex"].value as? String, "Default (medium)")
+        XCTAssertFalse(app.buttons["team-effort-opencode"].exists, "OpenCode takes no effort")
+        effort.tap()
+        app.buttons["max"].tap()
+        XCTAssertTrue(app.staticTexts["Release lead's Claude agents run on opus, max effort"].waitForExistence(timeout: 5))
+        XCTAssertEqual(effort.value as? String, "max")
+        screenshot(app, "team-choices")
+        // A model the provider does not take is refused, and the old one stays.
+        model.tap()
+        app.buttons["Other…"].tap()
+        app.textFields["Model"].typeText("unknown-model")
+        app.buttons["Use"].tap()
+        XCTAssertTrue(app.staticTexts["claude has no model unknown-model"].waitForExistence(timeout: 5))
+        XCTAssertEqual(model.value as? String, "opus")
+    }
+
     /// The board's zoom, as its toolbar reads it.
     func zoom(_ app: XCUIApplication) -> Int {
         let label = app.buttons["canvas-zoom"].label

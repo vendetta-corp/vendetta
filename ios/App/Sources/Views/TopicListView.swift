@@ -758,6 +758,7 @@ extension ChatAction {
         case .rename: "Rename…"
         case .picture: "Change Picture…"
         case .removeFromManager: "Remove from Manager"
+        case .teamChoices: "Team Model & Effort…"
         case .stopManaging: "Stop Managing…"
         case .stop: "Stop Agent"
         case .delete: "Delete Agent…"
@@ -780,6 +781,7 @@ extension ChatAction {
         case .rename: "pencil"
         case .picture: "face.smiling"
         case .removeFromManager: "person.badge.minus"
+        case .teamChoices: "slider.horizontal.3"
         case .stopManaging: "person.2.slash"
         case .stop: "stop.circle"
         case .delete: "trash"
@@ -834,6 +836,8 @@ struct ChatActions: ViewModifier {
     @State private var recording = false
     /// Asking before ending this manager's team.
     @State private var dissolving = false
+    /// A manager's team model and effort, open.
+    @State private var choosingTeam = false
 
     func body(content: Content) -> some View {
         Group {
@@ -871,6 +875,9 @@ struct ChatActions: ViewModifier {
         .modifier(RenameAlert(topic: topic.id, title: title, isPresented: $renaming))
         .sheet(isPresented: $picturing) {
             ChatPictureSheet(topic: topic.id).environment(model)
+        }
+        .sheet(isPresented: $choosingTeam) {
+            TeamChoicesSheet(topic: topic.id).environment(model)
         }
     }
 
@@ -948,6 +955,7 @@ struct ChatActions: ViewModifier {
         case .rename: renaming = true
         case .picture: picturing = true
         case .removeFromManager: Task { await model.release([topic.id]) }
+        case .teamChoices: choosingTeam = true
         case .stopManaging: dissolving = true
         case .stop: stop(topic)
         case .delete: deleting = true

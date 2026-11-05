@@ -20,6 +20,8 @@ struct ChatView: View {
     @State private var renaming = false
     @State private var picturing = false
     @State private var inspecting = false
+    /// A manager's team model and effort, open.
+    @State private var choosingTeam = false
     /// The menu's Refresh, shown like a pull.
     @State private var refreshes = 0
     @State private var puller = PullTracker()
@@ -387,6 +389,12 @@ struct ChatView: View {
                         if info?.master != true {
                             Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                         }
+                        if let info, info.manager, !info.master {
+                            Button { choosingTeam = true } label: {
+                                Label(ChatAction.teamChoices.title, systemImage: ChatAction.teamChoices.symbol)
+                            }
+                            .accessibilityIdentifier("chat-team-choices")
+                        }
                         Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
                         Button(role: .destructive) { confirmStop = true } label: {
                             Label("Stop agent", systemImage: "stop.circle")
@@ -407,6 +415,9 @@ struct ChatView: View {
         }
         .sheet(isPresented: $inspecting) {
             if let topic { AgentInfoSheet(topic: topic).environment(model) }
+        }
+        .sheet(isPresented: $choosingTeam) {
+            if let topic { TeamChoicesSheet(topic: topic).environment(model) }
         }
         .confirmationDialog("Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop agent", role: .destructive) {

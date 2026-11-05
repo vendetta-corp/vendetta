@@ -1404,11 +1404,17 @@ final class AppModel {
 
     /// The projects a new agent can start in, and what it can run with.
     func refreshProjects() async {
-        async let options = request("agents", "options")
+        async let options: Void = refreshLaunchOptions()
         if case .done(let value) = await request("agents", "projects") {
             projects = ProjectSession.list(value)
         }
-        if case .done(let value) = await options, let options = LaunchOptions(value) {
+        await options
+    }
+
+    /// What a new agent can run with, and what a manager's agents run with
+    /// unless it chose.
+    func refreshLaunchOptions() async {
+        if case .done(let value) = await request("agents", "options"), let options = LaunchOptions(value) {
             launchOptions = options
         }
     }
@@ -1417,11 +1423,13 @@ final class AppModel {
     /// Muxscope sees it. A manager starts with `members` as its team and is
     /// briefed with `task`; Muxscope answers once it took its brief, which can
     /// take minutes, so it shows as starting from the moment it is asked for.
-    /// A model or effort left out is the provider's own.
+    /// A model or effort left out is the provider's own. A manager's `team`
+    /// is what the agents it creates of its provider run with; a part left
+    /// out is the config's.
     @discardableResult
     func startAgent(
         in project: ProjectSession, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
-        members: [String] = [], task: String = ""
+        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick()
     ) async -> Bool {
         var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
         if let provider { args["provider"] = .string(provider) }
@@ -1432,6 +1440,9 @@ final class AppModel {
             args["manager"] = true
             if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
             if !task.isEmpty { args["task"] = .string(task) }
+            if let named = provider ?? launchOptions?.defaultProvider, let team = TeamChoices.create(provider: named, team) {
+                args["team"] = team
+            }
         }
         // Its chat opens once it appears; a manager shows as starting at once.
         let pending = launches.start(
@@ -1467,6 +1478,47 @@ final class AppModel {
             toast = Toast(text: "\(message) It may have started; check the project before trying again.", isError: true)
         }
         return false
+    }
+
+    /// What the agents of the manager behind a chat run with, by provider.
+    func teamChoices(topic: String) async -> Result<TeamChoices, AgentInfoFailure> {
+        switch await request("agents", "team_choices", ["topic": .string(topic)]) {
+        case .done(let value):
+            guard let choices = TeamChoices(value) else {
+                return .failure(AgentInfoFailure(message: "Muxscope's answer could not be read."))
+            }
+            return .success(choices)
+        case .failed(let message), .uncertain(let message):
+            return .failure(AgentInfoFailure(message: message))
+        }
+    }
+
+    /// Sets what the agents of the manager behind a chat run with for one
+    /// provider, the whole pair: a part left out is the config's. The answer
+    /// is every provider's choice; a refusal or an unknown outcome says so in
+    /// a toast and gives nil, `uncertain` saying it may have changed. Never resent.
+    func setTeamChoice(topic: String, provider: String, _ pick: LaunchPick) async -> (TeamChoices?, uncertain: Bool) {
+        let name = NewAgentSheet.providerName(provider)
+        switch await request("agents", "set_team_choice", TeamChoices.set(topic: topic, provider: provider, pick), timeout: 20) {
+        case .done(let value):
+            guard let choices = TeamChoices(value) else {
+                Haptics.error()
+                toast = Toast(text: "Muxscope's answer could not be read; the choices may have changed.", isError: true)
+                return (nil, true)
+            }
+            Haptics.success()
+            let fallback = launchOptions?.choices(for: provider)?.team
+            toast = Toast(text: "\(state.displayName(topic))'s \(name) agents run on \(choices.summary(provider, fallback: fallback))")
+            return (choices, false)
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return (nil, false)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have changed.", isError: true)
+            return (nil, true)
+        }
     }
 
     /// Puts agents in a manager's team, moving them from any other; Muxscope

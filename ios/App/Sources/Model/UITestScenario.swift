@@ -132,6 +132,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ["provider": "opencode", "models": [], "efforts": [], "team": [:]],
         ],
     ]
+    /// What each manager's agents run with, by chat and provider, as the
+    /// worker keeps it: Release lead runs Claude agents on opus.
+    nonisolated(unsafe) static var teamChoices: [String: [String: JSON]] = ["t-lead": ["claude": ["model": "opus"]]]
     /// The last create action's arguments.
     nonisolated(unsafe) static var lastCreate: JSON?
     /// Agents the create action started: their chat, title, and project's group.
@@ -389,6 +392,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 value = [:]
             case "create", "assign", "release":
                 team(frame)
+                return
+            case "team_choices", "set_team_choice":
+                teamChoice(frame)
                 return
             case "projects":
                 // As the worker ranks them: most recently used first.
@@ -833,6 +839,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 if manager {
                     for (lead, team) in Self.teams { Self.teams[lead] = team.filter { !members.contains($0) } }
                     Self.teams[id] = members
+                    if case .object(let choices) = args["team"] { Self.teamChoices[id] = choices }
                 }
                 topics([id] + members)
                 var value: [String: JSON] = ["conversation_key": key(id), "briefed": .bool(manager && briefed)]
@@ -874,6 +881,39 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         default:
             break
         }
+    }
+
+    /// A manager's team model and effort, with the worker's refusals: a chat
+    /// that manages no team, a provider not launchable, an effort it lacks,
+    /// and, standing in for one the provider would not take, a typed model
+    /// named "unknown-model". A pair with neither part clears the provider's.
+    private func teamChoice(_ frame: JSON) {
+        let args = frame["args"]
+        let topic = args["topic"].string ?? ""
+        func refuse(_ message: String) {
+            push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                  "message": .string(message)])
+        }
+        guard Self.teams[topic] != nil else { return refuse("That agent manages no team") }
+        if frame["action"] == "set_team_choice" {
+            let name = args["provider"].string ?? ""
+            guard let provider = Self.launchOptions["providers"].array?.first(where: { $0["provider"].string == name }) else {
+                return refuse("Unknown provider \(name)")
+            }
+            if let effort = args["effort"].string, !(provider["efforts"].array ?? []).contains(.string(effort)) {
+                return refuse("\(name) takes no effort \(effort)")
+            }
+            if let model = args["model"].string, model == "unknown-model" {
+                return refuse("\(name) has no model \(model)")
+            }
+            var choice: [String: JSON] = [:]
+            if let model = args["model"].string { choice["model"] = .string(model) }
+            if let effort = args["effort"].string { choice["effort"] = .string(effort) }
+            Self.teamChoices[topic, default: [:]][name] = choice.isEmpty ? nil : .object(choice)
+        }
+        let choices = JSON.object((Self.teamChoices[topic] ?? [:]))
+        push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true,
+              "value": ["choices": choices]])
     }
 
     private func next() -> String {

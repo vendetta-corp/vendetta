@@ -926,6 +926,75 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.startingAgents(in: "shop").isEmpty, "its chat replaced the placeholder")
     }
 
+    func testANewManagersTeamModelAndEffortGoWithItsCreateOnlyWhenChosen() async throws {
+        let seeded = (MockSocket.teams, MockSocket.teamChoices)
+        defer {
+            (MockSocket.teams, MockSocket.teamChoices) = seeded
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshProjects()
+        let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
+        // The default provider's team: only the part chosen goes.
+        let started = await model.startAgent(in: project, provider: nil, manager: true, team: LaunchPick(effort: "max"))
+        XCTAssertTrue(started)
+        XCTAssertEqual(MockSocket.lastCreate?["team"], ["claude": ["effort": "max"]])
+        let manager = try XCTUnwrap(MockSocket.created.last?.id)
+        let saved = await model.teamChoices(topic: manager)
+        XCTAssertEqual(try saved.get()["claude"], LaunchPick(effort: "max"), "the new manager keeps its team's choice")
+        // Both default: no team at all.
+        _ = await model.startAgent(in: project, provider: "codex", manager: true)
+        XCTAssertEqual(MockSocket.lastCreate?["manager"], true)
+        XCTAssertEqual(MockSocket.lastCreate?["team"], .null)
+        // The provider chosen names the team's choice.
+        _ = await model.startAgent(in: project, provider: "codex", manager: true, team: LaunchPick(model: "gpt-5.5", effort: "high"))
+        XCTAssertEqual(MockSocket.lastCreate?["team"], ["codex": ["model": "gpt-5.5", "effort": "high"]])
+        // An agent has no team.
+        _ = await model.startAgent(in: project, provider: nil, team: LaunchPick(effort: "max"))
+        XCTAssertEqual(MockSocket.lastCreate?["manager"], .null)
+        XCTAssertEqual(MockSocket.lastCreate?["team"], .null)
+    }
+
+    func testAManagersTeamChoicesChangeOneProviderAtATimeAndARefusalChangesNothing() async throws {
+        let seeded = MockSocket.teamChoices
+        defer { MockSocket.teamChoices = seeded }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshLaunchOptions()
+        // Release lead runs Claude agents on opus; the rest are the config's.
+        let loaded = try await model.teamChoices(topic: "t-lead").get()
+        XCTAssertEqual(loaded, TeamChoices(["claude": LaunchPick(model: "opus")]))
+        // A change sends the whole pair and brings back every choice.
+        let (changed, _) = await model.setTeamChoice(topic: "t-lead", provider: "claude", LaunchPick(model: "opus", effort: "max"))
+        XCTAssertEqual(changed?["claude"], LaunchPick(model: "opus", effort: "max"))
+        XCTAssertEqual(model.toast?.isError, false)
+        XCTAssertEqual(model.toast?.text, "Release lead's Claude agents run on opus, max effort")
+        let codex = await model.setTeamChoice(topic: "t-lead", provider: "codex", LaunchPick(effort: "high"))
+        XCTAssertEqual(codex.0, TeamChoices(["claude": LaunchPick(model: "opus", effort: "max"), "codex": LaunchPick(effort: "high")]))
+        XCTAssertEqual(model.toast?.text, "Release lead's Codex agents run on its default model, high effort")
+        // Refused: the message shows, and nothing changed.
+        let refused = await model.setTeamChoice(topic: "t-lead", provider: "claude", LaunchPick(model: "unknown-model"))
+        XCTAssertNil(refused.0)
+        XCTAssertFalse(refused.uncertain)
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.toast?.text, "claude has no model unknown-model")
+        let after = try await model.teamChoices(topic: "t-lead").get()
+        XCTAssertEqual(after["claude"], LaunchPick(model: "opus", effort: "max"))
+        // Back to default leaves the provider to the config.
+        let cleared = await model.setTeamChoice(topic: "t-lead", provider: "claude", LaunchPick())
+        XCTAssertEqual(cleared.0, TeamChoices(["codex": LaunchPick(effort: "high")]))
+        XCTAssertEqual(model.toast?.text, "Release lead's Claude agents run on sonnet (default), high effort (default)")
+        // Only a manager has a team.
+        let none = await model.teamChoices(topic: "t-question")
+        guard case .failure(let failure) = none else { return XCTFail("a chat that manages no team has no choices") }
+        XCTAssertEqual(failure.message, "That agent manages no team")
+    }
+
     func testTheCanvasShowsDropsAtOnceSavesThemAndTidies() async throws {
         defer { MockSocket.placed = [:] }
         MockSocket.placed = [:]
