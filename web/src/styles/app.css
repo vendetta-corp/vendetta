@@ -6326,6 +6326,7 @@ button.task__body:hover {
 }
 .launch-choices .segmented {
   display: flex;
+  flex-wrap: wrap;
   width: 100%;
 }
 .launch-choices__note {
@@ -6344,6 +6345,44 @@ button.task__body:hover {
   display: grid;
   gap: 6px;
   min-width: 0;
+}
+/* A typed model's field, with Set beside it where a pick saves at once. */
+.launch-choices__typed {
+  display: flex;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.launch-choices__typed input {
+  flex: 1;
+  min-width: 0;
+}
+.segmented__option:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+/* Team model & effort: one section per provider, a rule between them. */
+.team-choices__intro {
+  margin: 0;
+}
+.team-choices__provider {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.team-choices__provider + .team-choices__provider {
+  padding-top: var(--space-md);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+.team-choices__provider h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  font: 600 var(--text-xs) / 1.2 var(--font-body);
+  color: var(--color-muted);
+}
+.team-choices__provider .field__help {
+  margin: 0;
 }
 .dialog--create .dialog__body > * {
   flex: none;

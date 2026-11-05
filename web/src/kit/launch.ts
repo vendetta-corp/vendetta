@@ -8,16 +8,21 @@ export type LaunchProvider = Wire.LaunchProvider;
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === "string" && x !== "") : []);
 const optional = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
 
+/** A model and effort as the wire carries them, keeping only the parts named. */
+function parseChoice(value: unknown): Wire.LaunchChoice {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const model = optional(raw.model);
+  const effort = optional(raw.effort);
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+
 /** `agents options`, keeping only well-formed providers. */
 export function parseLaunchOptions(value: unknown): LaunchOptions {
   const raw = (value ?? {}) as { default_provider?: unknown; providers?: unknown };
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
-    const team = (p.team ?? {}) as Record<string, unknown>;
-    const model = optional(team.model);
-    const effort = optional(team.effort);
-    return [{ provider: p.provider, models: strings(p.models), efforts: strings(p.efforts), team: { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } }];
+    return [{ provider: p.provider, models: strings(p.models), efforts: strings(p.efforts), team: parseChoice(p.team) }];
   });
   return { default_provider: typeof raw.default_provider === "string" ? raw.default_provider : "", providers };
 }
@@ -62,10 +67,46 @@ export function choiceArgs(choice: Choice): { model?: string; effort?: string } 
   return { ...(model ? { model } : {}), ...(choice.effort ? { effort: choice.effort } : {}) };
 }
 
-/** What a manager's own agents run with, as its config says, in words; nothing when it names neither. */
-export function teamDefaults(team: Wire.LaunchChoice | undefined): string | undefined {
-  const parts = [team?.model, team?.effort && `${team.effort} effort`].filter(Boolean);
-  return parts.length ? parts.join(", ") : undefined;
+/** A choice left to the fallback, labelled with what that is when there is one: "Default (high)". */
+export function defaultLabel(fallback: string | undefined): string {
+  return fallback ? `Default (${fallback})` : "Default";
+}
+
+/**
+ * The `create` argument for a new manager's team: the provider's choice with only
+ * the parts set, or nothing when both are left to the config.
+ */
+export function teamArg(provider: string | undefined, choice: Choice): Record<string, Wire.LaunchChoice> | undefined {
+  const set = choiceArgs(choice);
+  return provider && (set.model || set.effort) ? { [provider]: set } : undefined;
+}
+
+/** `agents team_choices` and `set_team_choice` replies: each provider's choice; nothing when the reply has no choices. */
+export function parseTeamChoices(value: unknown): Record<string, Wire.LaunchChoice> | undefined {
+  const raw = (value ?? {}) as { choices?: unknown };
+  if (!raw.choices || typeof raw.choices !== "object" || Array.isArray(raw.choices)) return undefined;
+  const choices: Record<string, Wire.LaunchChoice> = {};
+  for (const [provider, entry] of Object.entries(raw.choices)) {
+    const choice = parseChoice(entry);
+    if (provider && (choice.model || choice.effort)) choices[provider] = choice;
+  }
+  return choices;
+}
+
+/** A provider's chosen model and effort for a manager's team, empty where left to the config. */
+export function teamChoice(choices: Record<string, Wire.LaunchChoice> | undefined, provider: string): Choice {
+  const choice = choices?.[provider];
+  return { model: choice?.model ?? "", effort: choice?.effort ?? "" };
+}
+
+/** Whether two choices send the same. */
+export function sameChoice(a: Choice, b: Choice): boolean {
+  return a.model.trim() === b.model.trim() && a.effort === b.effort;
+}
+
+/** `set_team_choice` for a chat's manager: the provider's whole pair, a part left out going back to the config. */
+export function teamChoiceArgs(topic: string, provider: string, choice: Choice): { topic: string; provider: string; model?: string; effort?: string } {
+  return { topic, provider, ...choiceArgs(choice) };
 }
 
 /** A folder as the owner reads it: the home folder as `~`. */

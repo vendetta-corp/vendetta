@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
@@ -15,6 +15,7 @@ import { MessageRow } from "./MessageRow";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
 import { renameConfirmation } from "./Sidebar";
+import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";
 
@@ -89,6 +90,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [photos, setPhotos] = useState(false);
   const [picture, setPicture] = useState(false);
   const [usage, setUsage] = useState(false);
+  const [teamChoices, setTeamChoices] = useState(false);
   const [queueMode, setQueueMode] = useState(false);
   const [finding, setFinding] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
@@ -145,6 +147,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     setFinding(null);
     setQueueMode(false);
     setUsage(false);
+    setTeamChoices(false);
     bottom.current = true;
     store.markRead(topic);
     store.sendPresence();
@@ -266,6 +269,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const clearPending = useCallback(() => setPending([]), []);
   const closePicture = useCallback(() => setPicture(false), []);
   const closeUsage = useCallback(() => setUsage(false), []);
+  const closeTeamChoices = useCallback(() => setTeamChoices(false), []);
 
   const menuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
@@ -282,6 +286,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic) },
           ...(info?.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
           { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) },
+          // What the agents a manager starts run on.
+          ...(info?.manager && !info.master ? [{ label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) }] : []),
           {
             label: info?.muted ? "Unmute" : "Mute",
             icon: info?.muted ? <Bell size={15} /> : <BellOff size={15} />,
@@ -552,6 +558,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       {photos && <ChatPhotos images={gallery} onClose={() => setPhotos(false)} />}
       {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
       {usage && topic && <UsageDialog topic={topic} onClose={closeUsage} />}
+      {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>

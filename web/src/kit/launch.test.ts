@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceArgs, keepChoice, modelProblem, parseLaunchOptions, providerChoices, rankProjects, shortPath, teamDefaults } from "./launch";
+import { choiceArgs, defaultLabel, keepChoice, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
 
 const options = parseLaunchOptions({
   default_provider: "claude",
@@ -45,10 +45,45 @@ describe("launch options", () => {
     expect(modelProblem("x".repeat(257))).toBe("A model name is at most 256 characters.");
   });
 
-  it("says what a manager's agents run with", () => {
-    expect(teamDefaults({ model: "sonnet", effort: "high" })).toBe("sonnet, high effort");
-    expect(teamDefaults({ effort: "low" })).toBe("low effort");
-    expect(teamDefaults({})).toBeUndefined();
+  it("labels a default with the config's fallback when it has one", () => {
+    expect(defaultLabel("high")).toBe("Default (high)");
+    expect(defaultLabel(options.providers[0].team.model)).toBe("Default (sonnet)");
+    expect(defaultLabel(undefined)).toBe("Default");
+    expect(defaultLabel("")).toBe("Default");
+  });
+});
+
+describe("a manager's team model and effort", () => {
+  it("sends a new manager's team choice for its provider with only the parts set, or none", () => {
+    expect(teamArg("claude", { model: " opus ", effort: "" })).toEqual({ claude: { model: "opus" } });
+    expect(teamArg("codex", { model: "", effort: "high" })).toEqual({ codex: { effort: "high" } });
+    expect(teamArg("claude", { model: "gpt-5.5", effort: "low" })).toEqual({ claude: { model: "gpt-5.5", effort: "low" } });
+    expect(teamArg("claude", { model: "  ", effort: "" })).toBeUndefined();
+    // Without options, the provider is unknown: the team is left to the config.
+    expect(teamArg(undefined, { model: "opus", effort: "" })).toBeUndefined();
+  });
+
+  it("reads each provider's choice, dropping empty parts and providers with none", () => {
+    expect(parseTeamChoices({ choices: { claude: { model: "opus", effort: null }, codex: { effort: "high" }, omp: {}, opencode: { model: "" } } })).toEqual({ claude: { model: "opus" }, codex: { effort: "high" } });
+    expect(parseTeamChoices({ choices: {} })).toEqual({});
+    expect(parseTeamChoices({})).toBeUndefined();
+    expect(parseTeamChoices({ choices: [] })).toBeUndefined();
+    expect(parseTeamChoices(null)).toBeUndefined();
+  });
+
+  it("prefills a provider's pickers from its choice, empty where it is the config's", () => {
+    const choices = { claude: { model: "opus" }, codex: { effort: "xhigh" } };
+    expect(teamChoice(choices, "claude")).toEqual({ model: "opus", effort: "" });
+    expect(teamChoice(choices, "codex")).toEqual({ model: "", effort: "xhigh" });
+    expect(teamChoice(choices, "omp")).toEqual({ model: "", effort: "" });
+    expect(teamChoice(undefined, "omp")).toEqual({ model: "", effort: "" });
+  });
+
+  it("sets one provider's whole pair, leaving out what goes back to the config", () => {
+    expect(teamChoiceArgs("t2", "claude", { model: "opus", effort: "high" })).toEqual({ topic: "t2", provider: "claude", model: "opus", effort: "high" });
+    expect(teamChoiceArgs("t2", "codex", { model: "", effort: "" })).toEqual({ topic: "t2", provider: "codex" });
+    expect(sameChoice({ model: " opus", effort: "" }, { model: "opus", effort: "" })).toBe(true);
+    expect(sameChoice({ model: "opus", effort: "" }, { model: "opus", effort: "low" })).toBe(false);
   });
 });
 
