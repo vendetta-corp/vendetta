@@ -194,6 +194,114 @@ public struct LaunchPick: Equatable, Sendable {
         else { return nil }
         return model
     }
+
+    public init(_ wire: WireLaunchChoice?) {
+        self.init(model: wire?.model, effort: wire?.effort)
+    }
+
+    /// Neither chosen: both are the fallback's.
+    public var isEmpty: Bool { model == nil && effort == nil }
+
+    /// The parts chosen, as the wire takes them; a part left out is the fallback's.
+    public var fields: [String: JSON] {
+        var fields: [String: JSON] = [:]
+        if let model { fields["model"] = .string(model) }
+        if let effort { fields["effort"] = .string(effort) }
+        return fields
+    }
+
+    /// What an unset choice shows: "Default", with the config's fallback when there is one.
+    public static func defaultLabel(_ fallback: String?) -> String {
+        fallback.map { "Default (\($0))" } ?? "Default"
+    }
+}
+
+/// What the agents a manager creates run with, by provider, unless its create
+/// names its own: `agents team_choices` and `set_team_choice` answer with it.
+/// A part not chosen is the provider's `team` in `options`.
+public struct TeamChoices: Equatable, Sendable {
+    public var choices: [String: LaunchPick]
+
+    public init(_ choices: [String: LaunchPick] = [:]) {
+        self.choices = choices
+    }
+
+    public init?(_ value: JSON) {
+        guard let wire = try? value.decode(WireTeamChoices.self) else { return nil }
+        self.init(wire.choices.mapValues(LaunchPick.init))
+    }
+
+    /// One provider's choice; empty when it has none.
+    public subscript(provider: String) -> LaunchPick {
+        choices[provider] ?? LaunchPick()
+    }
+
+    /// A new manager's `team` for `create`: the provider's chosen parts, or nil
+    /// when both are the fallback's, so the create leaves `team` out.
+    public static func create(provider: String, _ pick: LaunchPick) -> JSON? {
+        pick.isEmpty ? nil : .object([provider: .object(pick.fields)])
+    }
+
+    /// `set_team_choice`'s arguments: the provider's whole pair, a part left
+    /// out being the fallback's.
+    public static func set(topic: String, provider: String, _ pick: LaunchPick) -> JSON {
+        var args = pick.fields
+        args["topic"] = .string(topic)
+        args["provider"] = .string(provider)
+        return .object(args)
+    }
+
+    /// What a provider's agents run on, in words: each chosen part, else the
+    /// fallback's marked as the default, else the provider's own.
+    public func summary(_ provider: String, fallback: WireLaunchChoice?) -> String {
+        let pick = self[provider]
+        let model = pick.model ?? fallback?.model.map { "\($0) (default)" } ?? "its default model"
+        let effort = pick.effort.map { "\($0) effort" } ?? fallback?.effort.map { "\($0) effort (default)" } ?? "its default effort"
+        return "\(model), \(effort)"
+    }
+}
+
+/// A manager's team choices as its screen edits them: what the worker last
+/// answered, and the one change out for each provider, shown meanwhile. An
+/// answer replaces them all; a refusal leaves the provider as it was.
+public struct TeamChoiceEditor: Equatable, Sendable {
+    /// The worker's last answer; nil until the first arrives.
+    public private(set) var saved: TeamChoices?
+    /// Each provider's change awaiting the worker's answer.
+    public private(set) var sending: [String: LaunchPick] = [:]
+
+    public init() {}
+
+    public mutating func loaded(_ choices: TeamChoices) {
+        saved = choices
+    }
+
+    /// A provider's pair as shown: the change out for it, else what was saved.
+    public func shown(_ provider: String) -> LaunchPick {
+        sending[provider] ?? saved?[provider] ?? LaunchPick()
+    }
+
+    public func isSending(_ provider: String) -> Bool { sending[provider] != nil }
+
+    /// Starts changing a provider to `pick`; false, changing nothing, while
+    /// one for it is out, before the choices loaded, or when nothing changes.
+    public mutating func change(_ provider: String, to pick: LaunchPick) -> Bool {
+        guard saved != nil, sending[provider] == nil, pick != shown(provider) else { return false }
+        sending[provider] = pick
+        return true
+    }
+
+    /// The worker took a provider's change and answered with every choice.
+    public mutating func answered(_ provider: String, _ choices: TeamChoices) {
+        sending[provider] = nil
+        saved = choices
+    }
+
+    /// The worker refused a provider's change, or its answer is unknown: it
+    /// shows what was saved again.
+    public mutating func refused(_ provider: String) {
+        sending[provider] = nil
+    }
 }
 
 /// Pinned projects and chats, in the owner's order.
