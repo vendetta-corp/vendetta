@@ -26,6 +26,7 @@ mod launch;
 mod launch_ui;
 mod lifecycle;
 mod machines;
+mod machines_ui;
 mod master_start;
 mod mcp_control;
 mod mcp_messages;

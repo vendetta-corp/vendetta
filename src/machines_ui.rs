@@ -1,0 +1,344 @@
+//! The chooser's view of project machines' agents. The worker lists them with
+//! `pid` 0 and no host pane, under `machine`; the chooser gives each a handle
+//! of its own in place of that pid, above every Linux PID, so what it matches
+//! by PID never confuses them with host agents or with each other. Whatever
+//! acts on one goes to the worker by its wrapped `process_key`, never the handle.
+use crate::host::TerminalRef;
+use anyhow::{Context, Result};
+use muxscope_protocol::MachineState;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+/// Every handle has this bit, which no Linux PID has (`pid_max` is at most 2^22).
+const HANDLE: u32 = 1 << 31;
+
+/// What the chooser knows of one machine agent or conversation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MachineAgent {
+    pub name: String,
+    pub state: MachineState,
+    pub process_key: String,
+    /// Its wrapped conversation key, or its process key until it has one.
+    pub conversation_key: String,
+    /// The host project it is listed under.
+    pub project: String,
+}
+
+/// Machine agents and conversations by handle.
+pub(crate) type Machines = HashMap<u32, MachineAgent>;
+
+/// Whether `pid` is a machine agent's handle rather than a host process.
+pub(crate) fn is_handle(pid: u32) -> bool {
+    pid & HANDLE != 0
+}
+
+/// The handle of the machine process `process_key`: the same in every list.
+pub(crate) fn handle(process_key: &str) -> u32 {
+    // FNV-1a, stable across runs.
+    let hash = process_key.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    HANDLE | (hash & !HANDLE)
+}
+
+/// Gives each machine entry in `values` its handle as `pid`, and returns them.
+/// Entries naming a machine without a wrapped `process_key` are dropped: the
+/// chooser cannot tell them apart.
+pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
+    let mut machines = Machines::new();
+    values.retain_mut(|value| {
+        let Some(machine) = value.get("machine").filter(|machine| machine.is_object()) else {
+            // A host entry never carries a handle, whatever it says.
+            return value["pid"]
+                .as_u64()
+                .is_none_or(|pid| u32::try_from(pid).is_ok_and(|pid| !is_handle(pid)));
+        };
+        let Some(key) = value["process_key"]
+            .as_str()
+            .filter(|key| muxscope_protocol::machine_identity(key).is_some())
+            .map(str::to_owned)
+        else {
+            return false;
+        };
+        let state = serde_json::from_value(machine["state"].clone()).unwrap_or_default();
+        let name = machine["name"].as_str().unwrap_or_default().to_owned();
+        let project = value["project"].as_str().unwrap_or_default().to_owned();
+        let conversation_key = value["conversation_key"]
+            .as_str()
+            .filter(|key| muxscope_protocol::machine_identity(key).is_some())
+            .unwrap_or(&key)
+            .to_owned();
+        let handle = handle(&key);
+        value["pid"] = json!(handle);
+        machines.insert(
+            handle,
+            MachineAgent {
+                name,
+                state,
+                process_key: key,
+                conversation_key,
+                project,
+            },
+        );
+        true
+    });
+    machines
+}
+
+/// A worker error as the chooser shows it: a machine refusal's sentence
+/// without its reason code.
+pub(crate) fn refusal(error: &str) -> &str {
+    for code in [
+        "machine_stopped: ",
+        "machine_unreachable: ",
+        "machine_unavailable: ",
+        "machine_unsupported: ",
+    ] {
+        if let Some(at) = error.find(code) {
+            return &error[at + code.len()..];
+        }
+    }
+    error
+}
+
+/// Opens a machine agent: the worker selects it inside its machine and makes
+/// sure the host pane attached to the machine's tmux exists; the chooser then
+/// navigates to that pane on the worker's tmux server `server`.
+pub(crate) fn focus(
+    tmux_socket: &std::path::Path,
+    server: &str,
+    process_key: &str,
+) -> Result<TerminalRef> {
+    let receipt = crate::server::shared(tmux_socket)?
+        .call("focus_machine_agent", json!({ "process_key": process_key }))?;
+    target(server, &receipt)
+}
+
+/// The host pane a `focus_machine_agent` receipt names.
+fn target(server: &str, receipt: &Value) -> Result<TerminalRef> {
+    let field = |key: &str| {
+        receipt[key]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .with_context(|| format!("The machine's attach pane has no {key}"))
+    };
+    Ok(TerminalRef::new(
+        server.to_owned(),
+        format!(
+            "{}:{}.{}",
+            field("tmux_session_id")?,
+            field("window")?,
+            field("host_pane")?
+        ),
+    ))
+}
+
+/// The worker's plan for deleting the exited machine conversation `process_key`,
+/// with what it deletes, listed on the chooser's connection so its `id` is valid.
+pub(crate) fn plan_deletion(tmux_socket: &std::path::Path, process_key: &str) -> Result<Value> {
+    let server = crate::server::shared(tmux_socket)?;
+    let listed = server.call("list_history", json!({"limit": 2000}))?;
+    let id = listed["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|value| value["process_key"] == process_key && value["exited"] == true)
+        .and_then(|value| value["id"].as_str())
+        .context("This conversation is no longer in the worker's history")?
+        .to_owned();
+    server.call("plan_history_deletion", json!({ "id": id }))
+}
+
+/// A machine agent's visible screen, from the worker's `screen`, for the
+/// read-only preview. `id` keeps its handle on the chooser's connection,
+/// cleared when a call fails so the next one lists the agents again.
+pub(crate) fn screen(
+    tmux_socket: &std::path::Path,
+    process_key: &str,
+    id: &mut Option<(String, String)>,
+) -> Result<crate::preview::Preview> {
+    let server = crate::server::shared(tmux_socket)?;
+    let handle = match id.as_ref().filter(|(key, _)| key == process_key) {
+        Some((_, handle)) => handle.clone(),
+        None => {
+            let listed = server.call("list_agents", json!({}))?;
+            let handle = listed["agents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|agent| agent["process_key"] == process_key)
+                .and_then(|agent| agent["id"].as_str())
+                .context("This agent is no longer listed")?
+                .to_owned();
+            *id = Some((process_key.to_owned(), handle.clone()));
+            handle
+        }
+    };
+    match server.call("screen", json!({ "id": handle })) {
+        Ok(screen) => Ok(preview(&screen)),
+        Err(error) => {
+            *id = None;
+            Err(error)
+        }
+    }
+}
+
+/// A `screen` reply's runs as a terminal screen.
+fn preview(screen: &Value) -> crate::preview::Preview {
+    let number = |key: &str| {
+        screen[key]
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .unwrap_or(1)
+            .clamp(1, 300)
+    };
+    let (cols, rows) = (number("cols"), number("rows"));
+    let mut text = String::new();
+    for line in screen["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(usize::from(rows))
+    {
+        for run in line.as_array().into_iter().flatten() {
+            let mut codes = vec!["0".to_owned()];
+            for (key, code) in [("b", "1"), ("d", "2"), ("i", "3"), ("u", "4"), ("v", "7")] {
+                if run[key] == true {
+                    codes.push(code.into());
+                }
+            }
+            codes.extend(run["fg"].as_str().and_then(|color| sgr(color, false)));
+            codes.extend(run["bg"].as_str().and_then(|color| sgr(color, true)));
+            text.push_str(&format!("\x1b[{}m", codes.join(";")));
+            // Untrusted output: only its text, never its own escapes.
+            text.extend(
+                run["t"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control()),
+            );
+        }
+        text.push_str("\x1b[0m\n");
+    }
+    crate::preview::Preview::new(&text, cols, rows, 0, 0, false)
+}
+
+/// The SGR parameters of a `screen` color: a palette index or `#rrggbb`.
+fn sgr(color: &str, background: bool) -> Option<String> {
+    if let Some(hex) = color.strip_prefix('#') {
+        let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+        return (hex.len() == 6).then_some(()).and_then(|()| {
+            Some(format!(
+                "{};2;{};{};{}",
+                if background { 48 } else { 38 },
+                channel(0)?,
+                channel(2)?,
+                channel(4)?
+            ))
+        });
+    }
+    let index: u8 = color.parse().ok().filter(|index| *index < 16)?;
+    let base = match (background, index < 8) {
+        (false, true) => 30,
+        (false, false) => 82,
+        (true, true) => 40,
+        (true, false) => 92,
+    };
+    Some((base + index).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine_entry(inner: &str, state: &str) -> Value {
+        json!({
+            "provider": "claude", "pid": 0, "pane": "", "window": "", "project": "groceries",
+            "process_key": muxscope_protocol::machine_key("groceries", inner).unwrap(),
+            "machine": {"name": "groceries", "state": state, "pid": 170, "pane": "%3",
+                        "window": "@1", "session": "$0", "host_pane": "%41"},
+        })
+    }
+
+    fn inner(pid: u32) -> String {
+        muxscope_protocol::process_key("boot", "claude", pid, "1")
+    }
+
+    #[test]
+    fn machine_agents_get_distinct_handles_no_host_pid_has() {
+        let mut values = vec![
+            machine_entry(&inner(170), "running"),
+            machine_entry(&inner(171), "unreachable"),
+            json!({"provider": "claude", "pid": 4242, "pane": "%1"}),
+            // A host entry claiming a handle, or a machine one without a key, is dropped.
+            json!({"provider": "claude", "pid": HANDLE | 7, "pane": ""}),
+            json!({"provider": "claude", "pid": 0, "machine": {"name": "groceries"}}),
+        ];
+        let machines = assign(&mut values);
+        assert_eq!(values.len(), 3);
+        let pids: Vec<u32> = values
+            .iter()
+            .map(|value| value["pid"].as_u64().unwrap() as u32)
+            .collect();
+        assert!(is_handle(pids[0]) && is_handle(pids[1]) && pids[0] != pids[1]);
+        assert_eq!(pids[2], 4242);
+        assert!(!is_handle(4_194_304));
+        assert_eq!(machines[&pids[1]].state, MachineState::Unreachable);
+        assert_eq!(machines[&pids[0]].project, "groceries");
+        assert_eq!(machines[&pids[0]].name, "groceries");
+        // The same process has the same handle in every list.
+        let mut again = vec![machine_entry(&inner(170), "stopped")];
+        assign(&mut again);
+        assert_eq!(again[0]["pid"], pids[0]);
+    }
+
+    #[test]
+    fn screens_draw_their_runs_without_their_escapes() {
+        let screen = json!({"cols": 20, "rows": 2, "lines": [
+            [{"t": "ok", "fg": "2", "b": true}, {"t": " \u{1b}[31mred", "fg": "#ff0000", "bg": "12"}],
+            [{"t": "second"}],
+        ]});
+        let shown = preview(&screen);
+        assert_eq!(shown.size(), (2, 20));
+        let parsed = shown.screen();
+        assert_eq!(parsed.contents(), "ok [31mred\nsecond");
+        let cell = parsed.cell(0, 0).unwrap();
+        assert!(cell.bold());
+        assert_eq!(cell.fgcolor(), tui_term::vt100::Color::Idx(2));
+        assert_eq!(
+            parsed.cell(0, 3).unwrap().fgcolor(),
+            tui_term::vt100::Color::Rgb(255, 0, 0)
+        );
+        assert_eq!(
+            parsed.cell(0, 3).unwrap().bgcolor(),
+            tui_term::vt100::Color::Idx(12)
+        );
+        assert_eq!(sgr("#12345", false), None);
+        assert_eq!(sgr("16", false), None);
+        assert_eq!(sgr("9", false).as_deref(), Some("91"));
+    }
+
+    #[test]
+    fn refusals_show_their_sentence() {
+        assert_eq!(
+            refusal("machine_stopped: The machine groceries is stopped."),
+            "The machine groceries is stopped."
+        );
+        assert_eq!(
+            refusal("worker error: machine_unreachable: Its link is down."),
+            "Its link is down."
+        );
+        assert_eq!(refusal("Unknown agent handle"), "Unknown agent handle");
+    }
+
+    #[test]
+    fn focus_receipts_name_the_attach_pane() {
+        let receipt = json!({"id": "a1", "host_pane": "%41", "tmux_session_id": "$2",
+                             "window": "@7", "window_index": 0, "created": true});
+        let pane = target("server", &receipt).unwrap();
+        assert_eq!(pane.server, "server");
+        assert_eq!(pane.target, "$2:@7.%41");
+        assert!(target("server", &json!({"host_pane": null})).is_err());
+    }
+}

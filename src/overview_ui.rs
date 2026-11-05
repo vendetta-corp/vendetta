@@ -559,7 +559,7 @@ impl Screen {
             return Vec::new();
         };
         let agent = |agent: &Value, exited| Entry::Agent {
-            pid: agent["pid"].as_u64().unwrap_or_default() as u32,
+            pid: agent_pid(agent),
             provider: text(&agent["provider"]).to_owned(),
             pane: text(&agent["pane"]).to_owned(),
             exited,
@@ -669,7 +669,7 @@ impl Screen {
             return Some(Chosen {
                 key: text(&agent["conversation_key"]).to_owned(),
                 process_key: text(&agent["process_key"]).to_owned(),
-                pid: agent["pid"].as_u64().unwrap_or_default() as u32,
+                pid: agent_pid(agent),
                 title: title.to_owned(),
                 state: text(&agent["state"]).to_owned(),
                 pane: text(&agent["pane"]).to_owned(),
@@ -2441,6 +2441,15 @@ fn plain(key: KeyEvent) -> Option<char> {
 
 fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// An agent's PID, or a machine agent's handle, as the tree lists it.
+fn agent_pid(agent: &Value) -> u32 {
+    if agent["machine"].is_object() {
+        crate::machines_ui::handle(text(&agent["process_key"]))
+    } else {
+        agent["pid"].as_u64().unwrap_or_default() as u32
+    }
 }
 
 fn text(value: &Value) -> &str {

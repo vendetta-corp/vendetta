@@ -34,6 +34,9 @@ const RED: Color = Color::Rgb(243, 139, 168);
 /// A manager's mark: its agents are listed beneath it.
 const MANAGER: Color = Color::Rgb(245, 194, 231);
 const KEPT: Color = Color::Rgb(116, 199, 236);
+/// The preview's server key for a machine agent's screen, which the worker
+/// serves: never a tmux server's.
+const MACHINE_PREVIEW: &str = "\x1fmachine";
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
 
@@ -115,6 +118,8 @@ struct Teams {
     kept: HashSet<String>,
     /// When auto-delete deletes each exited conversation it will, by conversation.
     deletes: HashMap<String, i64>,
+    /// Project machines' agents and conversations, by their handles.
+    machines: crate::machines_ui::Machines,
 }
 
 impl Teams {
@@ -288,7 +293,9 @@ fn archive_location(
     panes: &[Pane],
     server: &str,
 ) -> Option<(String, u32)> {
+    // A machine conversation is never at a host tab: history lists it.
     if !entry.exited
+        || crate::machines_ui::is_handle(entry.pid)
         || entry.project.is_empty()
         || (!entry.server.is_empty() && !crate::history::same_server(&entry.server, server))
     {
@@ -356,6 +363,9 @@ enum Mode {
     },
     Kill {
         deletion: Deletion,
+        /// For a machine conversation, the worker's own plan, confirmed with
+        /// `delete_history`; `deletion` then only shows it.
+        machine_plan: Option<serde_json::Value>,
     },
     Stop(Vec<StopTarget>),
     /// Confirming that `manager` manages the tagged `members`.
@@ -373,6 +383,8 @@ struct StopTarget {
     provider: Provider,
     pid: u32,
     start: String,
+    /// A machine agent's wrapped process key: the worker pins it, not `/proc` here.
+    process_key: Option<String>,
     title: String,
     project: String,
     state: State,
@@ -549,14 +561,14 @@ fn deletion_lines(
         ]));
         lines.push(Line::styled(
             format!(
-                "    {} · {} · PID {}",
+                "    {} · {} · {}",
                 entry.provider,
                 if entry.session_id.is_empty() {
                     "process only"
                 } else {
                     &entry.session_id
                 },
-                entry.pid
+                process_label(entry.pid, None)
             ),
             muted,
         ));
@@ -681,6 +693,8 @@ struct App {
     preview_scroll: Scroll,
     preview_area: Rect,
     preview_pane: Option<TerminalRef>,
+    /// The previewed machine agent's handle on the chooser's connection.
+    machine_screen: Option<(String, String)>,
     preview_time: Instant,
     /// The tree, or in the projects view the selected project's agents.
     tree_area: Rect,
@@ -753,13 +767,69 @@ fn provider_span(
     })
 }
 
+/// How a confirmation names a process: by PID, or a machine agent by its
+/// machine, since the chooser's handle for it is no PID.
+fn process_label(pid: u32, process_key: Option<&str>) -> String {
+    if !crate::machines_ui::is_handle(pid) {
+        return format!("PID {pid}");
+    }
+    match process_key.and_then(muxscope_protocol::machine_identity) {
+        Some((name, _)) => format!("in machine {name}"),
+        None => "in a machine".into(),
+    }
+}
+
+/// Why the preview's terminal key does nothing on a machine agent.
+fn machine_typing(keys: &crate::keys::Keys) -> String {
+    format!(
+        "Typing in the preview is not in machines yet; {} opens the agent.",
+        keys.label(Action::Confirm)
+    )
+}
+
+/// A machine's badge.
+const MACHINE: Color = Color::Rgb(137, 220, 235);
+
+/// The icon a machine agent shows in place of its state while its machine
+/// cannot be reached: stopped, or unreachable (its link or runtime down).
+fn machine_state(machine: &crate::machines_ui::MachineAgent) -> Option<Icon> {
+    match machine.state {
+        muxscope_protocol::MachineState::Running => None,
+        muxscope_protocol::MachineState::Stopped => Some(Icon::Stopped),
+        muxscope_protocol::MachineState::Unreachable
+        | muxscope_protocol::MachineState::Unavailable => Some(Icon::Unreachable),
+    }
+}
+
+/// An agent's state icon, dimmed to its machine's state when that is down.
+fn state_span(
+    agent: &crate::codex::Agent,
+    icons: &IconSet,
+    machines: &crate::machines_ui::Machines,
+    count: &str,
+) -> Span<'static> {
+    match machines.get(&agent.pid).and_then(machine_state) {
+        Some(icon) => Span::styled(format!("{}{count} ", icons.get(icon)), MUTED),
+        None => Span::styled(
+            format!("{}{count} ", icons.state(agent.state)),
+            color(agent.state),
+        ),
+    }
+}
+
 fn summary(
     row: &Row,
     panes: &[Pane],
     unplaced: &[Discovered],
+    machines: &crate::machines_ui::Machines,
     icons: &IconSet,
     large: &[Option<LargeIcon>; 2],
 ) -> Line<'static> {
+    let machine_badge = row
+        .agents
+        .iter()
+        .any(|i| machines.contains_key(&unplaced[*i].agent.pid))
+        .then(|| Span::styled(format!("{} ", icons.get(Icon::Machine)), MACHINE));
     if row.kind == Kind::Session {
         // Members follow tab/pane order. Keep multiple agents in a pane stable
         // across process-table refreshes instead of grouping by provider/state.
@@ -771,10 +841,13 @@ fn summary(
                 Span::styled(format!("{} ", icons.state(agent.state)), color(agent.state))
             }));
         }
-        spans.extend(row.agents.iter().map(|i| {
-            let state = unplaced[*i].agent.state;
-            Span::styled(format!("{} ", icons.state(state)), color(state))
-        }));
+        spans.extend(
+            row.agents
+                .iter()
+                .map(|i| state_span(&unplaced[*i].agent, icons, machines, "")),
+        );
+        // The project runs agents in its machine.
+        spans.extend(machine_badge);
         return Line::from(spans);
     }
     let mut spans = Vec::new();
@@ -786,6 +859,15 @@ fn summary(
             continue;
         }
         spans.push(provider_span(provider, icons, large));
+        spans.extend(machine_badge.clone());
+        // A machine agent whose machine is down shows that, not its last state.
+        let (down, agents): (Vec<_>, Vec<_>) = agents
+            .into_iter()
+            .partition(|a| machines.get(&a.pid).and_then(machine_state).is_some());
+        spans.extend(
+            down.iter()
+                .map(|agent| state_span(agent, icons, machines, "")),
+        );
         for state in [
             State::Approval,
             State::Input,
@@ -924,6 +1006,7 @@ impl App {
             preview_scroll: Scroll::default(),
             preview_area: Rect::default(),
             preview_pane: None,
+            machine_screen: None,
             preview_time: Instant::now() - Duration::from_secs(10),
             tree_area: Rect::default(),
             projects_area: Rect::default(),
@@ -1049,7 +1132,7 @@ impl App {
     /// now: a history entry, or the one agent a tab or pane row shows.
     fn name_subject(&self) -> Option<(String, String)> {
         if let Some(entry) = self.selected_entry() {
-            return Some((crate::lifecycle::conversation(entry), entry.shown_title()));
+            return Some((self.conversation(entry), entry.shown_title()));
         }
         let row = self.rows.get(self.selected)?;
         if row.kind == Kind::Session {
@@ -1064,10 +1147,31 @@ impl App {
         if agents.next().is_some() {
             return None;
         }
-        Some((
-            crate::names::key(agent.provider, agent.pid, &agent.session_id),
-            agent.title.clone(),
-        ))
+        let key = match self.machine(agent.pid) {
+            Some(_) => self.teams.key(agent)?.to_owned(),
+            None => crate::names::key(agent.provider, agent.pid, &agent.session_id),
+        };
+        Some((key, agent.title.clone()))
+    }
+
+    /// Whether a project row has a machine's agents or conversations.
+    fn row_has_machine(&self, row: &Row) -> bool {
+        row.agents
+            .iter()
+            .any(|&index| self.machine(self.unplaced[index].agent.pid).is_some())
+            || self
+                .teams
+                .machines
+                .values()
+                .any(|machine| row.kind == Kind::Session && machine.project == row.label)
+    }
+
+    /// A history entry's conversation key: a machine's as the worker lists it.
+    fn conversation(&self, entry: &crate::history::Entry) -> String {
+        match self.machine(entry.pid) {
+            Some(machine) => machine.conversation_key.clone(),
+            None => crate::lifecycle::conversation(entry),
+        }
     }
 
     /// What renaming the selected row renames, and its name now, which the
@@ -1118,8 +1222,8 @@ impl App {
         let mut row = self.rows.get(self.selected)?;
         loop {
             if let Some(&index) = row.agents.first() {
-                let cwd = self.unplaced[index].agent.cwd.clone();
-                return Some((crate::codex::project(&cwd), cwd));
+                let agent = &self.unplaced[index].agent;
+                return Some((self.unplaced_project(agent), agent.cwd.clone()));
             }
             if let Some(pane) = row.pane.and_then(|index| self.panes.get(index)) {
                 return Some((pane.project().to_owned(), pane.cwd.clone()));
@@ -1159,6 +1263,26 @@ impl App {
                 .and_then(|row| row.pane)
                 .and_then(|index| self.panes.get(index))
         }
+    }
+
+    /// The machine agent or conversation `pid` names, when it is a handle.
+    fn machine(&self, pid: u32) -> Option<&crate::machines_ui::MachineAgent> {
+        self.teams.machines.get(&pid)
+    }
+
+    /// The project an agent outside tmux is listed under: its git project, or
+    /// a machine agent's host project, since its folder is the machine's clone.
+    fn unplaced_project(&self, agent: &crate::codex::Agent) -> String {
+        match self.machine(agent.pid) {
+            Some(machine) => machine.project.clone(),
+            None => crate::codex::project(&agent.cwd),
+        }
+    }
+
+    /// The selected live machine agent, in either view.
+    fn selected_machine(&self) -> Option<&crate::machines_ui::MachineAgent> {
+        self.selected_hostless()
+            .and_then(|found| self.machine(found.agent.pid))
     }
 
     /// The selected agent that runs outside tmux, in either view.
@@ -1206,6 +1330,14 @@ impl App {
                 .filter(|entry| !entry.exited && entry.server.is_empty())
                 .map(|entry| entry.pid),
         };
+        if let Some(machine) = hostless.and_then(|pid| self.machine(pid)) {
+            // The worker selects it inside its machine; tmux shows the attach pane.
+            match crate::machines_ui::focus(hosts.socket(), &self.server, &machine.process_key) {
+                Ok(target) => return Some(target),
+                Err(error) => self.error = format!("{error:#}"),
+            }
+            return None;
+        }
         if let Some(pid) = hostless {
             match focus_desktop(pid) {
                 Ok(()) => self.close = true,
@@ -1246,7 +1378,7 @@ impl App {
             return None;
         }
         let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
-            restore(hosts.socket(), entry)
+            restore(hosts.socket(), &self.server, entry)
         } else if self.focus == Focus::Tree
             && let Some(row) = self
                 .rows
@@ -1342,23 +1474,20 @@ impl App {
     /// The ended conversation in the history whose conversation key the
     /// board names.
     fn ended_history(&self, key: &str) -> Option<usize> {
-        self.history.iter().position(|entry| {
-            entry.exited
-                && !key.is_empty()
-                && muxscope_protocol::conversation_key(
-                    &entry.boot,
-                    &entry.provider,
-                    entry.pid,
-                    &entry.process_start,
-                    &entry.session_id,
-                ) == key
-        })
+        self.history
+            .iter()
+            .position(|entry| entry.exited && !key.is_empty() && self.conversation(entry) == key)
     }
 
     /// The tree's close for an ended conversation the overview names: its
     /// deletion from the history, confirmed as there. Nothing else acts on
     /// an ended conversation.
-    fn overview_ended(&mut self, action: Action, found: Option<crate::history::Entry>) {
+    fn overview_ended(
+        &mut self,
+        action: Action,
+        found: Option<crate::history::Entry>,
+        socket: &std::path::Path,
+    ) {
         if action != Action::Close {
             self.error = format!(
                 "That conversation has ended; {} restores it.",
@@ -1370,12 +1499,61 @@ impl App {
             self.error = "That conversation is no longer in the history.".into();
             return;
         };
+        if self.machine(found.pid).is_some() {
+            return self.delete_machine_conversation(&found, socket);
+        }
         match Deletion::new(&self.server, Vec::new(), &self.panes, vec![found]) {
             Ok(deletion) => {
                 self.help_scroll = 0;
-                self.mode = Mode::Kill { deletion };
+                self.mode = Mode::Kill {
+                    deletion,
+                    machine_plan: None,
+                };
             }
             Err(error) => self.error = error.to_string(),
+        }
+    }
+
+    /// Asks to delete an exited machine conversation as the worker plans it:
+    /// its entry in the machine, with the topics and chats bound to it here.
+    fn delete_machine_conversation(
+        &mut self,
+        entry: &crate::history::Entry,
+        socket: &std::path::Path,
+    ) {
+        let Some(machine) = self.machine(entry.pid) else {
+            return;
+        };
+        let planned =
+            crate::machines_ui::plan_deletion(socket, &machine.process_key).and_then(|planned| {
+                let mut deletion: Deletion = serde_json::from_value(planned["plan"].clone())?;
+                anyhow::ensure!(
+                    deletion.only_one_conversation(),
+                    "The worker planned more than this conversation"
+                );
+                // Shown as the chooser lists it; the worker's own plan is what is sent.
+                deletion.entries[0].0 = entry.clone();
+                let places = planned["topics"].as_array().cloned().unwrap_or_default();
+                deletion.places = deletion.entries[0]
+                    .1
+                    .iter()
+                    .cloned()
+                    .zip(places.iter().map(|place| crate::lifecycle::Place {
+                        platform: place["platform"].as_str().unwrap_or_default().to_owned(),
+                        name: place["name"].as_str().unwrap_or_default().to_owned(),
+                    }))
+                    .collect();
+                Ok((deletion, planned["plan"].clone()))
+            });
+        match planned {
+            Ok((deletion, plan)) => {
+                self.help_scroll = 0;
+                self.mode = Mode::Kill {
+                    deletion,
+                    machine_plan: Some(plan),
+                };
+            }
+            Err(error) => self.error = format!("{error:#}"),
         }
     }
 
@@ -1392,7 +1570,7 @@ impl App {
             let found = self
                 .ended_history(key)
                 .map(|index| self.history[index].clone());
-            return self.overview_ended(action, found);
+            return self.overview_ended(action, found, socket);
         }
         let crate::overview_ui::Entry::Agent {
             pid,
@@ -1409,7 +1587,7 @@ impl App {
                 .iter()
                 .find(|entry| entry.pid == pid && entry.provider == provider && entry.exited)
                 .cloned();
-            return self.overview_ended(action, found);
+            return self.overview_ended(action, found, socket);
         }
         let placed = self.panes.iter().position(|candidate| {
             candidate.id == pane && candidate.agents.iter().any(|agent| agent.pid == pid)
@@ -2103,8 +2281,14 @@ impl App {
         // Each row's marks: manager, muted, kept. They fill one column as wide as
         // the most any shown row has, so ages and titles line up.
         let marks = |entry: &crate::history::Entry| {
-            let conversation = crate::lifecycle::conversation(entry);
+            let conversation = self.conversation(entry);
             let mut marks = Vec::new();
+            if self.machine(entry.pid).is_some() {
+                marks.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Machine)),
+                    MACHINE,
+                ));
+            }
             if self.teams.managers.contains(&conversation) {
                 marks.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Manager)),
@@ -2189,12 +2373,17 @@ impl App {
             } else {
                 format!("{marker} {hint:>2} ")
             };
+            let machine = self.machine(entry.pid);
+            let down = machine.filter(|_| !entry.exited).and_then(machine_state);
             let mut spans = vec![
                 Span::styled(prefix, BLUE),
-                Span::styled(
-                    format!("{} ", self.icons.state(entry.state)),
-                    color(entry.state),
-                ),
+                match down {
+                    Some(icon) => Span::styled(format!("{} ", self.icons.get(icon)), MUTED),
+                    None => Span::styled(
+                        format!("{} ", self.icons.state(entry.state)),
+                        color(entry.state),
+                    ),
+                },
             ];
             let entry_marks = marks(entry);
             let pad = marks_width.saturating_sub(Line::from(entry_marks.clone()).width());
@@ -2211,7 +2400,12 @@ impl App {
             let room = rect
                 .width
                 .saturating_sub(Line::from(spans.clone()).width() as u16);
-            spans.push(Span::raw(fit(&clean(&label), room)));
+            let label = fit(&clean(&label), room);
+            spans.push(if down.is_some() {
+                Span::styled(label, MUTED)
+            } else {
+                Span::raw(label)
+            });
             frame.render_widget(Paragraph::new(Line::from(spans)).style(style), rect);
         }
         if self.history_rows.is_empty() {
@@ -2463,7 +2657,7 @@ impl App {
         let hostless_projects: Vec<_> = self
             .unplaced
             .iter()
-            .map(|found| crate::codex::project(&found.agent.cwd))
+            .map(|found| self.unplaced_project(&found.agent))
             .collect();
         let mut hostless: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, found) in self.unplaced.iter().enumerate() {
@@ -3325,18 +3519,26 @@ impl App {
             return;
         }
         let mut targets: Vec<StopTarget> = Vec::new();
+        let machines = self.teams.machines.clone();
         let mut add = |agent: &crate::codex::Agent, project: &str| {
             if targets.iter().any(|t| t.pid == agent.pid) {
                 return;
             }
-            let start = crate::codex::process_start(agent.pid);
-            if start.is_empty() {
+            let process_key = machines
+                .get(&agent.pid)
+                .map(|machine| machine.process_key.clone());
+            let start = match &process_key {
+                Some(_) => String::new(),
+                None => crate::codex::process_start(agent.pid),
+            };
+            if start.is_empty() && process_key.is_none() {
                 return;
             }
             targets.push(StopTarget {
                 provider: agent.provider,
                 pid: agent.pid,
                 start,
+                process_key,
                 title: agent.title.clone(),
                 project: project.to_owned(),
                 state: agent.state,
@@ -3372,7 +3574,7 @@ impl App {
                 }
                 for &index in &row.agents {
                     let agent = &self.unplaced[index].agent;
-                    add(agent, &crate::codex::project(&agent.cwd));
+                    add(agent, &self.unplaced_project(agent));
                 }
             }
         }
@@ -3414,7 +3616,7 @@ impl App {
 
     /// A recorded conversation as team actions name it.
     fn entry_agent(&self, entry: &crate::history::Entry) -> TeamAgent {
-        let key = crate::lifecycle::conversation(entry);
+        let key = self.conversation(entry);
         let title = clean(&entry.shown_title());
         let provider = Provider::parse(&entry.provider);
         TeamAgent {
@@ -3455,7 +3657,7 @@ impl App {
         }
         for &index in &row.agents {
             let agent = &self.unplaced[index].agent;
-            agents.extend(self.team_agent(agent, &crate::codex::project(&agent.cwd), &agent.cwd));
+            agents.extend(self.team_agent(agent, &self.unplaced_project(agent), &agent.cwd));
         }
         agents
     }
@@ -3504,10 +3706,7 @@ impl App {
     /// Whether a row stands for one agent, a manager.
     fn manages(&self, row: &Row) -> bool {
         if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
-            return self
-                .teams
-                .managers
-                .contains(&crate::lifecycle::conversation(entry));
+            return self.teams.managers.contains(&self.conversation(entry));
         }
         if row.kind == Kind::Session {
             return false;
@@ -3604,10 +3803,7 @@ impl App {
     /// Whether a row's agent, or any of a tab's, is muted.
     fn row_muted(&self, row: &Row) -> bool {
         if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
-            return self
-                .teams
-                .muted
-                .contains(&crate::lifecycle::conversation(entry));
+            return self.teams.muted.contains(&self.conversation(entry));
         }
         row.kind != Kind::Session
             && row_agents(row, &self.panes, &self.unplaced).any(|agent| {
@@ -3631,9 +3827,7 @@ impl App {
     }
 
     fn entry_kept(&self, entry: &crate::history::Entry) -> bool {
-        self.teams
-            .kept
-            .contains(&crate::lifecycle::conversation(entry))
+        self.teams.kept.contains(&self.conversation(entry))
     }
 
     /// When auto-delete deletes an exited conversation, as "deletes in 2d".
@@ -3641,10 +3835,7 @@ impl App {
         if !entry.exited {
             return None;
         }
-        let at = *self
-            .teams
-            .deletes
-            .get(&crate::lifecycle::conversation(entry))?;
+        let at = *self.teams.deletes.get(&self.conversation(entry))?;
         Some(deletes_in(at, chrono::Utc::now().timestamp_millis()))
     }
 
@@ -3904,10 +4095,10 @@ impl App {
             ]));
             lines.push(Line::styled(
                 format!(
-                    "  {} · {} · PID {}",
+                    "  {} · {} · {}",
                     target.project,
                     target.state.label().to_lowercase(),
-                    target.pid
+                    process_label(target.pid, target.process_key.as_deref())
                 ),
                 muted,
             ));
@@ -4075,10 +4266,21 @@ impl App {
                         return;
                     }
                     self.help_scroll = 0;
-                    self.mode = Mode::Kill { deletion };
+                    self.mode = Mode::Kill {
+                        deletion,
+                        machine_plan: None,
+                    };
                 }
                 Err(error) => self.error = error.to_string(),
             }
+        } else if chosen.iter().any(|row| {
+            row.hostless()
+                .is_some_and(|index| self.machine(self.unplaced[index].agent.pid).is_some())
+        }) {
+            self.error = format!(
+                "A machine's agents have no terminal here to close; {} stops them.",
+                self.config.keys.label(Action::Stop)
+            );
         } else if chosen.iter().any(|row| row.hostless().is_some()) {
             self.error = format!(
                 "Agents outside tmux have no terminal here to close; {} stops them.",
@@ -4107,7 +4309,7 @@ impl App {
         // Beneath the schedules and tasks it opens, which return to it.
         if let Some(screen) = &self.overview {
             let status = if !self.error.is_empty() {
-                Some((self.error.as_str(), true))
+                Some((crate::machines_ui::refusal(&self.error), true))
             } else if !self.notice.is_empty() {
                 Some((self.notice.as_str(), false))
             } else {
@@ -4126,7 +4328,10 @@ impl App {
             // Its agents' close and stop confirm over it, and a rename asks
             // for the name there.
             match &self.mode {
-                Mode::Kill { deletion } => {
+                Mode::Kill {
+                    deletion,
+                    machine_plan: _,
+                } => {
                     let deletion = deletion.clone();
                     self.draw_deletion(frame, &deletion);
                 }
@@ -4370,7 +4575,8 @@ impl App {
         // Compact mode has no header, where the worker's problem shows.
         let worker_error = problem.as_deref().filter(|_| compact);
         let footer = if !self.error.is_empty() {
-            self.error.clone()
+            // A machine's refusal shows its sentence, not its reason code.
+            crate::machines_ui::refusal(&self.error).to_owned()
         } else if let Some(error) = worker_error {
             clean(error)
         } else if !self.warning.is_empty() {
@@ -4511,7 +4717,10 @@ impl App {
                 self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
             }
             Mode::Name { .. } => self.draw_name(frame),
-            Mode::Kill { deletion } => {
+            Mode::Kill {
+                    deletion,
+                    machine_plan: _,
+                } => {
                 let deletion = deletion.clone();
                 self.draw_deletion(frame, &deletion);
             }
@@ -4796,6 +5005,13 @@ impl App {
                     fit(&label, name_width),
                     if live || p.is_some() { BLUE } else { MUTED },
                 )];
+                // The project runs its agents in a machine.
+                if self.row_has_machine(row) {
+                    spans.push(Span::styled(
+                        format!(" {}", self.icons.get(Icon::Machine)),
+                        MACHINE,
+                    ));
+                }
                 spans.append(&mut cells);
                 if let Some(tasks) = tasks {
                     spans.push(Span::raw("  "));
@@ -4857,12 +5073,22 @@ impl App {
                 continue;
             }
             if state.is_some() {
-                let color = if row.kind == Kind::Session { BLUE } else { FG };
+                let down = row
+                    .hostless()
+                    .and_then(|index| self.machine(self.unplaced[index].agent.pid))
+                    .and_then(machine_state)
+                    .is_some();
+                let color = match row.kind {
+                    Kind::Session => BLUE,
+                    _ if down => MUTED,
+                    _ => FG,
+                };
                 let label = clean(label);
                 let mut badges = summary(
                     row,
                     &self.panes,
                     &self.unplaced,
+                    &self.teams.machines,
                     &self.icons,
                     if compact {
                         &[None, None]
@@ -5045,7 +5271,34 @@ impl App {
             );
         }
         self.preview_area = pieces[1];
-        if let (None, Some(found)) = (&selected, self.selected_hostless()) {
+        let machine = selected
+            .is_none()
+            .then(|| self.selected_machine().cloned())
+            .flatten();
+        if let (None, Some(found), Some(machine)) = (&selected, self.selected_hostless(), &machine)
+        {
+            let agent = &found.agent;
+            let state = match machine.state {
+                muxscope_protocol::MachineState::Running => String::new(),
+                muxscope_protocol::MachineState::Stopped => " · stopped".into(),
+                muxscope_protocol::MachineState::Unreachable => " · unreachable".into(),
+                muxscope_protocol::MachineState::Unavailable => " · unavailable".into(),
+            };
+            frame.render_widget(
+                Paragraph::new(clean(&format!(
+                    "{}\n{} machine {}{state}",
+                    if agent.title.is_empty() {
+                        agent.provider.as_str()
+                    } else {
+                        &agent.title
+                    },
+                    self.icons.get(Icon::Machine),
+                    machine.name,
+                )))
+                .style(Style::default().fg(BLUE)),
+                pieces[0],
+            );
+        } else if let (None, Some(found)) = (&selected, self.selected_hostless()) {
             let agent = &found.agent;
             frame.render_widget(
                 Paragraph::new(clean(&format!(
@@ -5074,7 +5327,7 @@ impl App {
                 pieces[1],
             );
         }
-        if selected.is_some() {
+        if selected.is_some() || machine.is_some() {
             if let Some(preview) = &self.preview {
                 let viewport = preview.viewport(&mut self.preview_scroll, pieces[1]);
                 frame.render_widget(
@@ -5103,7 +5356,8 @@ impl App {
                 );
             } else {
                 frame.render_widget(
-                    Paragraph::new(clean(&self.preview_error)).style(Style::default().fg(MUTED)),
+                    Paragraph::new(clean(crate::machines_ui::refusal(&self.preview_error)))
+                        .style(Style::default().fg(MUTED)),
                     pieces[1],
                 );
             }
@@ -5355,7 +5609,8 @@ fn place_agents(panes: &mut [Pane], listed: &[serde_json::Value]) -> Vec<Discove
             continue;
         };
         let pane = value["pane"].as_str().unwrap_or_default();
-        if pane.is_empty() {
+        // A machine agent is never a host pane's, whatever it says.
+        if pane.is_empty() || crate::machines_ui::is_handle(agent.pid) {
             unplaced.push(Discovered::listed(agent));
             continue;
         }
@@ -5382,13 +5637,18 @@ fn worker_schedules(socket: &std::path::Path) -> Result<crate::scheduling::Snaps
 
 /// Restores an exited conversation through the worker's `resume_agent`, which
 /// revalidates the exact entry and claims it once before launching.
-fn restore(socket: &std::path::Path, entry: &crate::history::Entry) -> Result<TerminalRef> {
+fn restore(
+    socket: &std::path::Path,
+    server_key: &str,
+    entry: &crate::history::Entry,
+) -> Result<TerminalRef> {
     let server = crate::server::shared(socket)?;
     let listed = server.call("list_history", serde_json::json!({}))?;
-    let id = listed["entries"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let mut entries = listed["entries"].as_array().cloned().unwrap_or_default();
+    // Machine conversations match by their handles, as the chooser lists them.
+    crate::machines_ui::assign(&mut entries);
+    let id = entries
+        .iter()
         .find(|value| {
             serde_json::from_value::<crate::history::Entry>(serde_json::Value::clone(value))
                 .is_ok_and(|found| {
@@ -5399,6 +5659,14 @@ fn restore(socket: &std::path::Path, entry: &crate::history::Entry) -> Result<Te
         .context("This conversation is no longer in the worker's history")?
         .to_owned();
     let receipt = server.call("resume_agent", serde_json::json!({"id": id}))?;
+    // A machine conversation resumes inside its machine: open its attach pane.
+    if receipt["machine"].is_object() {
+        let key = receipt["process_key"]
+            .as_str()
+            .context("Restore receipt has no process_key")?;
+        let tmux = receipt["server_key"].as_str().map_or(server_key, |key| key);
+        return crate::machines_ui::focus(socket, tmux, key);
+    }
     let field = |key: &str| {
         receipt[key]
             .as_str()
@@ -5431,13 +5699,19 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .find(|agent| {
-                        agent["pid"] == target.pid && agent["provider"] == target.provider.as_str()
+                    .find(|agent| match &target.process_key {
+                        // A machine agent, by its key; its machine's worker pins it.
+                        Some(key) => agent["process_key"] == key.as_str(),
+                        None => {
+                            agent["pid"] == target.pid
+                                && agent["provider"] == target.provider.as_str()
+                        }
                     })
                     .and_then(|agent| agent["id"].as_str().map(str::to_owned));
-                let Some(id) =
-                    id.filter(|_| crate::codex::process_start(target.pid) == target.start)
-                else {
+                let Some(id) = id.filter(|_| {
+                    target.process_key.is_some()
+                        || crate::codex::process_start(target.pid) == target.start
+                }) else {
                     skipped.push(name);
                     continue;
                 };
@@ -5727,8 +6001,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         serde_json::json!({"limit": history_config.max_entries}),
                     )?;
                     listed = agents["agents"].as_array().cloned().unwrap_or_default();
-                    let recorded = entries["entries"].as_array().cloned().unwrap_or_default();
+                    let mut recorded = entries["entries"].as_array().cloned().unwrap_or_default();
+                    let mut machines = crate::machines_ui::assign(&mut listed);
+                    machines.extend(crate::machines_ui::assign(&mut recorded));
                     teams = Teams::listed(&listed, &recorded);
+                    teams.machines = machines;
                     history = recorded
                         .iter()
                         .filter_map(|value| {
@@ -6092,7 +6369,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 && app.tasks_screen.is_none()
                 && app.overview.is_none()
                 && app.preview_visible(size.width, size.height)
-                && app.selected_pane().is_some()
+                && (app.selected_pane().is_some() || app.selected_machine().is_some())
                 && !matches!(app.mode, Mode::Help);
             // The overview's windows show their terminals, captured on its
             // own thread: at the preview's frame rate at full size, slower
@@ -6115,8 +6392,15 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 screen.want(wanted, interval);
             }
             let capturing = preview_visible;
+            // A machine agent's screen comes from the worker, by its process key.
             let target = preview_visible
-                .then(|| app.selected_pane().map(Pane::location))
+                .then(|| {
+                    app.selected_pane().map(Pane::location).or_else(|| {
+                        app.selected_machine().map(|machine| {
+                            TerminalRef::new(MACHINE_PREVIEW.into(), machine.process_key.clone())
+                        })
+                    })
+                })
                 .flatten();
             if let Some(pane) = target
                 && (Some(&pane) != app.preview_pane.as_ref()
@@ -6128,7 +6412,16 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 if Some(&pane) != app.preview_pane.as_ref() {
                     app.preview_scroll = Scroll::default();
                 }
-                match crate::preview::capture(&hosts, &pane) {
+                let captured = if pane.server == MACHINE_PREVIEW {
+                    crate::machines_ui::screen(
+                        hosts.socket(),
+                        &pane.target,
+                        &mut app.machine_screen,
+                    )
+                } else {
+                    crate::preview::capture(&hosts, &pane)
+                };
+                match captured {
                     Ok(preview) => {
                         app.preview = Some(preview);
                         app.preview_error.clear();
@@ -6638,7 +6931,10 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     }
                     continue;
                 }
-                Mode::Kill { deletion } => {
+                Mode::Kill {
+                    deletion,
+                    machine_plan,
+                } => {
                     match action {
                         Some(Action::Cancel) => app.mode = Mode::Normal,
                         Some(Action::PageDown) => {
@@ -6652,11 +6948,19 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             // The worker rebuilds the plan from its own state and
                             // carries it out only if it is what was confirmed.
                             let deletion = deletion.clone();
+                            let machine_plan = machine_plan.clone();
                             match crate::server::shared(hosts.socket()).and_then(|server| {
-                                server.call(
-                                    "delete_selection",
-                                    serde_json::json!({ "plan": deletion }),
-                                )
+                                match machine_plan {
+                                    // The worker deletes it in its machine, if its plan is unchanged.
+                                    Some(plan) => server.call(
+                                        "delete_history",
+                                        serde_json::json!({ "plan": plan }),
+                                    ),
+                                    None => server.call(
+                                        "delete_selection",
+                                        serde_json::json!({ "plan": deletion }),
+                                    ),
+                                }
                             }) {
                                 Ok(_) => {
                                     for (entry, _) in &deletion.entries {
@@ -6759,11 +7063,16 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     if let Some(entry) = app.selected_entry().cloned() {
                         if !entry.exited {
                             app.error = "Select an exited history entry first.".into();
+                        } else if app.machine(entry.pid).is_some() {
+                            app.delete_machine_conversation(&entry, hosts.socket());
                         } else {
                             match Deletion::new(&app.server, Vec::new(), &app.panes, vec![entry]) {
                                 Ok(deletion) => {
                                     app.help_scroll = 0;
-                                    app.mode = Mode::Kill { deletion };
+                                    app.mode = Mode::Kill {
+                                        deletion,
+                                        machine_plan: None,
+                                    };
                                 }
                                 Err(error) => app.error = error.to_string(),
                             }
@@ -6785,6 +7094,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             }
                             Err(error) => app.error = error.to_string(),
                         }
+                    } else if app.selected_machine().is_some() {
+                        app.error = machine_typing(&app.config.keys);
                     } else {
                         app.error = "Select a live pane to enter its terminal.".into();
                     }
@@ -8506,7 +8817,7 @@ mod tests {
         assert_eq!(app.tags, tagged, "tags are kept");
         app.mode = Mode::Normal;
         app.overview_action(Action::Close, entry.clone(), socket);
-        let Mode::Kill { deletion } = &app.mode else {
+        let Mode::Kill { deletion, .. } = &app.mode else {
             panic!("no close confirmation: {}", app.error)
         };
         assert!(Deletion::contains(&deletion.targets, &pane));
@@ -8603,7 +8914,7 @@ mod tests {
         app.rebuild();
         app.selected = 0;
         app.kill_mode(false);
-        let Mode::Kill { deletion } = &app.mode else {
+        let Mode::Kill { deletion, .. } = &app.mode else {
             panic!("missing confirmation: {}", app.error)
         };
         let mut deletion = deletion.clone();
@@ -9687,6 +9998,7 @@ mod tests {
             &app.rows[0],
             &app.panes,
             &app.unplaced,
+            &app.teams.machines,
             &app.icons,
             &app.large_icons,
         );
@@ -9703,6 +10015,7 @@ mod tests {
                 &app.rows[1],
                 &app.panes,
                 &app.unplaced,
+                &app.teams.machines,
                 &app.icons,
                 &app.large_icons
             )
@@ -9961,6 +10274,7 @@ mod tests {
                 &app.rows[child],
                 &app.panes,
                 &app.unplaced,
+                &app.teams.machines,
                 &app.icons,
                 &[None, None]
             )
@@ -9987,6 +10301,167 @@ mod tests {
         app.rebuild();
         assert!(app.rows.iter().all(|row| row.hostless() != Some(0)));
         assert!(app.rows.iter().any(|row| row.hostless() == Some(1)));
+    }
+
+    /// A machine agent as the worker lists it: pid 0, no host pane, and its
+    /// wrapped keys, with `machine`.
+    fn machine_value(inner_pid: u32, state: &str, machine_state: &str) -> serde_json::Value {
+        let inner = muxscope_protocol::process_key("boot", "claude", inner_pid, "1");
+        serde_json::json!({
+            "id": format!("a{inner_pid}"), "provider": "claude",
+            "title": format!("Machine task {inner_pid}"), "pid": 0, "session_id": "s",
+            "state": state, "question_pending": false, "detail": "", "updated_ms": 1,
+            "source": "hook", "cwd": "/home/me/.local/state/muxscope/machines/project/repo",
+            "project": "project", "pane": "", "window": "", "tmux_session_id": "",
+            "sessions": [],
+            "process_key": muxscope_protocol::machine_key("project", &inner).unwrap(),
+            "conversation_key": muxscope_protocol::machine_key(
+                "project",
+                &format!("{inner}-conversation"),
+            ),
+            "machine": {"name": "project", "state": machine_state, "pid": inner_pid,
+                        "pane": "%3", "window": "@1", "session": "$0", "host_pane": "%41"},
+        })
+    }
+
+    #[test]
+    fn machine_agents_join_their_project_apart_from_every_host_pane() {
+        let mut app = App::new(tree());
+        let mut panes = tracked_panes();
+        let host_agents: Vec<usize> = panes.iter().map(|pane| pane.agents.len()).collect();
+        // Both machine agents have pid 0 and no pane; a host pane with an empty
+        // ID or PID 0 must not take them.
+        panes[0].id.clear();
+        let mut listed = vec![
+            machine_value(170, "running", "running"),
+            machine_value(171, "idle", "stopped"),
+        ];
+        let mut machines = crate::machines_ui::assign(&mut listed);
+        let mut recorded = vec![serde_json::json!({
+            "id": "history-1", "boot": "", "server": "", "pane": "", "tmux_session": "",
+            "provider": "claude", "pid": 0, "process_start": "", "session_id": "old",
+            "state": "idle", "detail": "", "updated_ms": 1, "title": "Ended in machine",
+            "project": "project", "tab": "0: Agents", "exited": true,
+            "process_key": muxscope_protocol::machine_key(
+                "project",
+                &muxscope_protocol::process_key("boot", "claude", 160, "1"),
+            ),
+            "machine": {"name": "project", "state": "running", "pid": 160},
+        })];
+        machines.extend(crate::machines_ui::assign(&mut recorded));
+        app.unplaced = place_agents(&mut panes, &listed);
+        assert_eq!(
+            panes
+                .iter()
+                .map(|pane| pane.agents.len())
+                .collect::<Vec<_>>(),
+            host_agents
+        );
+        app.panes = panes;
+        app.teams = Teams::listed(&listed, &recorded);
+        app.teams.machines = machines;
+        let mut entry: crate::history::Entry = serde_json::from_value(recorded[0].clone()).unwrap();
+        entry.exited = true;
+        app.update_history(vec![entry]);
+        app.rebuild();
+
+        let project = app
+            .rows
+            .iter()
+            .position(|row| row.kind == Kind::Session && row.label == "project")
+            .unwrap();
+        assert_eq!(app.rows[project].agents, vec![0, 1]);
+        let rows: Vec<usize> = (0..2)
+            .map(|index| {
+                app.rows
+                    .iter()
+                    .position(|row| row.hostless() == Some(index))
+                    .unwrap()
+            })
+            .collect();
+        assert_ne!(app.rows[rows[0]].key, app.rows[rows[1]].key);
+        for (index, &row) in rows.iter().enumerate() {
+            assert_eq!(
+                app.rows[row].parent.as_deref(),
+                Some(app.rows[project].key.as_str())
+            );
+            assert_eq!(app.rows[row].target(&app.panes), None);
+            app.selected = row;
+            assert_eq!(
+                app.selected_machine().map(|machine| &machine.process_key),
+                listed[index]["process_key"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .as_ref()
+            );
+            // Each names its own conversation, not another machine agent's.
+            assert_eq!(
+                app.name_subject().map(|(key, _)| key),
+                listed[index]["conversation_key"]
+                    .as_str()
+                    .map(str::to_owned)
+            );
+        }
+        // The running one shows its state, the stopped one that it is stopped,
+        // both with the machine badge, as does their project.
+        let badge = |row: usize| {
+            summary(
+                &app.rows[row],
+                &app.panes,
+                &app.unplaced,
+                &app.teams.machines,
+                &app.icons,
+                &[None, None],
+            )
+        };
+        let machine = app.icons.get(Icon::Machine);
+        let running = badge(rows[0]).to_string();
+        assert!(running.contains(machine), "{running}");
+        assert!(
+            running.contains(app.icons.state(State::Running)),
+            "{running}"
+        );
+        let stopped = badge(rows[1]);
+        assert!(stopped.to_string().contains(app.icons.get(Icon::Stopped)));
+        assert!(!stopped.to_string().contains(app.icons.state(State::Idle)));
+        assert!(
+            stopped
+                .spans
+                .iter()
+                .any(|span| span.content.contains(app.icons.get(Icon::Stopped))
+                    && span.style.fg == Some(MUTED))
+        );
+        assert!(badge(project).to_string().contains(machine));
+        assert!(app.row_has_machine(&app.rows[project]));
+
+        // The ended conversation is in the history, never at a host tab.
+        assert!(app.rows.iter().all(|row| row.archive.is_none()));
+        assert!(archive_location(&app.history[0], &app.panes, &app.server).is_none());
+        assert_eq!(
+            app.conversation(&app.history[0]),
+            app.teams.machines[&app.history[0].pid].conversation_key
+        );
+
+        // The preview names the machine; typing in it is not offered.
+        app.selected = rows[0];
+        let screen = rendered(&mut app, 160, 30);
+        assert!(screen.contains("machine project"), "{screen}");
+        assert!(!screen.contains("Runs outside tmux"), "{screen}");
+        assert!(machine_typing(&app.config.keys).contains("not in machines yet"));
+        assert_eq!(
+            process_label(app.unplaced[0].agent.pid, listed[0]["process_key"].as_str()),
+            "in machine project"
+        );
+        assert_eq!(process_label(4242, None), "PID 4242");
+
+        // A refusal shows its sentence, not its code.
+        app.error = "machine_stopped: The machine project is stopped.".into();
+        let screen = rendered(&mut app, 160, 30);
+        assert!(
+            screen.contains("The machine project is stopped."),
+            "{screen}"
+        );
+        assert!(!screen.contains("machine_stopped"), "{screen}");
     }
 
     #[test]

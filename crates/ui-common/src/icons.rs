@@ -42,10 +42,16 @@ pub enum Icon {
     Manager,
     Muted,
     Kept,
+    /// An agent, or a project, that runs in a project machine.
+    Machine,
+    /// A machine agent whose machine is stopped.
+    Stopped,
+    /// A machine agent whose machine's link is down.
+    Unreachable,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 27] = [
+const GLYPHS: [(&str, &str); 30] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{f185}", "Claude"),   // nf-fa-sun_o
@@ -73,6 +79,9 @@ const GLYPHS: [(&str, &str); 27] = [
     ("\u{f0e8}", "⚑"),        // nf-fa-sitemap
     ("\u{f1f6}", "⊘"),        // nf-fa-bell_slash
     ("\u{f00c0}", "※"),       // nf-md-bookmark
+    ("\u{f308}", "▣"),        // nf-linux-docker
+    ("\u{f04d}", "■"),        // nf-fa-stop
+    ("\u{f127}", "⌁"),        // nf-fa-chain_broken
 ];
 
 pub struct IconSet {
@@ -203,6 +212,9 @@ mod tests {
         assert_eq!(icons.get(Icon::Pi), "pi");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
         assert_eq!(icons.get(Icon::Manager), "⚑");
+        assert_eq!(icons.get(Icon::Machine), "▣");
+        assert_eq!(icons.get(Icon::Stopped), "■");
+        assert_eq!(icons.get(Icon::Unreachable), "⌁");
         assert_eq!(icons.provider(Provider::OpenCode).0, "OpenCode");
         assert_eq!(icons.provider(Provider::parse("unrecognized")).0, "Agent");
     }
