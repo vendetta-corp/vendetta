@@ -525,6 +525,13 @@ traffic through new, reused, and exact-conversation runs.
 Instance changes also run `python3 tests/instances.py`, which drives every `muxscope instance`
 command against stand-in `sudo` and `tailscale` (`tests/stand_in_instances.py`) on a fake root,
 failing at several steps and rerunning; never a real user, sudo, or tailnet.
+Machine changes also run `python3 tests/machines.py`, which has an owned worker on an owned tmux
+server link an owned machine (`muxscope-test-*` container, volumes, and image) whose Claude talks
+to a synthetic loopback model inside it, and checks launch, the attach pane, messages, images,
+screen, focus, stop, resume, deletion, fetch and update, and the boundary; it needs Docker or Podman.
+Chooser changes for machines also run `python3 tests/tmux_machines.py`, the chooser in an owned
+client against such a machine: the badge, the read-only preview, Enter to the attach pane, stop,
+restore and delete from the history, an unreachable and a stopped machine, and refusals' sentences.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.
