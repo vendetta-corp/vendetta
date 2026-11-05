@@ -27,6 +27,7 @@ import {
 } from "../kit/support";
 import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
+import { type LaunchOptions, parseLaunchOptions } from "../kit/launch";
 import { count, selectable, toggleFold } from "../kit/teams";
 import { type Overview, parseOverview } from "../kit/overview";
 import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, boardArgs, canvasMode, parseCanvas, sameSizes } from "../kit/canvas";
@@ -205,6 +206,9 @@ export class AppStore {
   projects?: ProjectSession[];
   projectsError?: string;
   projectsLoading = false;
+  /** What a new agent can start with, read once a connection needs it. */
+  launchOptions?: LaunchOptions;
+  private launchOptionsPending = false;
   history?: HistoryEntry[];
   historyError?: string;
   historyLoading = false;
@@ -591,6 +595,7 @@ export class AppStore {
     this.canvasReadWith = undefined;
     this.canvasMoves = new Map();
     this.projects = undefined;
+    this.launchOptions = undefined;
     this.dropCommands();
     this.resuming = new Map();
     this.launches = [];
@@ -633,6 +638,8 @@ export class AppStore {
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
       this.refreshSchedules();
       if (this.state.personalHub || this.tasks) this.refreshTasks();
+      // The server's config may have changed: launch options read before are read again.
+      if (this.launchOptions) void this.refreshLaunchOptions();
     }
     if (state.kind === "refused") {
       if (state.code === "pairing" || !this.hasCredentials) {
@@ -1558,6 +1565,17 @@ export class AppStore {
     this.changed();
   }
 
+  /** Reads the providers' models and efforts a new agent can take; a request still out is not repeated. */
+  async refreshLaunchOptions(): Promise<void> {
+    if (this.launchOptionsPending) return;
+    this.launchOptionsPending = true;
+    const outcome = await this.call("agents", "options");
+    this.launchOptionsPending = false;
+    // Without them, new agents start on their providers' defaults.
+    if (outcome.kind === "done") this.launchOptions = parseLaunchOptions(outcome.value);
+    this.changed();
+  }
+
   /** Rereads the overview; a request still out is not repeated. */
   async refreshOverview(): Promise<void> {
     if (this.overviewPending) return;
@@ -1706,10 +1724,12 @@ export class AppStore {
    * owner's request; Muxscope answers once it has its brief, which can take
    * minutes, so its row shows starting from the start.
    */
-  async createAgent(args: { project: string; cwd: string; provider?: string; manager?: boolean; members?: string[]; task?: string }): Promise<RequestOutcome> {
+  async createAgent(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string }): Promise<RequestOutcome> {
     if (args.manager) return this.createManager(args);
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
     if (args.provider) payload.provider = args.provider;
+    if (args.model) payload.model = args.model;
+    if (args.effort) payload.effort = args.effort;
     const known = Object.keys(this.state.topics);
     const from = this.openChat;
     const outcome = await this.call("agents", "create", payload, 60);
@@ -1725,9 +1745,11 @@ export class AppStore {
     return outcome;
   }
 
-  private async createManager(args: { project: string; cwd: string; provider?: string; members?: string[]; task?: string }): Promise<RequestOutcome> {
+  private async createManager(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; members?: string[]; task?: string }): Promise<RequestOutcome> {
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd, manager: true };
     if (args.provider) payload.provider = args.provider;
+    if (args.model) payload.model = args.model;
+    if (args.effort) payload.effort = args.effort;
     if (args.members?.length) payload.members = args.members;
     const task = args.task?.trim();
     if (task) payload.task = task;
