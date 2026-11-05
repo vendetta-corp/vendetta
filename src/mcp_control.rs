@@ -159,6 +159,8 @@ pub struct Control {
     /// Never reach machines: the worker's relay and auto-delete, whose
     /// machines run their own.
     local_only: bool,
+    /// See [`Self::machine_link`].
+    machine_link: bool,
 }
 
 #[derive(Deserialize)]
@@ -738,12 +740,34 @@ impl Control {
             machine_handles: Default::default(),
             depth: 0,
             local_only: false,
+            machine_link: false,
         }
     }
 
     /// Keeps this control to the host's own agents.
     pub(crate) fn local_only(mut self) -> Self {
         self.local_only = true;
+        self
+    }
+
+    /// The origin a prompt this caller sends a machine's agent has: checked
+    /// and decided here, as for the host's own agents.
+    pub(crate) fn origin_for_machine(&mut self, claimed: Option<Value>) -> Result<Value> {
+        let claimed = match claimed.filter(|claim| !claim.is_null()) {
+            Some(claim) => {
+                let origin: crate::prompts::Origin = serde_json::from_value(claim)?;
+                claimed_origin(&origin)?;
+                Some(origin)
+            }
+            None => None,
+        };
+        Ok(serde_json::to_value(self.prompt_origin(claimed))?)
+    }
+
+    /// This connection is a machine's link from its host, which decided
+    /// the origin of each prompt it sends.
+    pub(crate) fn machine_link(mut self, link: bool) -> Self {
+        self.machine_link = link;
         self
     }
 
@@ -3784,7 +3808,9 @@ impl Control {
             }
             "send_message" => {
                 let args: Send = serde_json::from_value(arguments)?;
-                if let Some(origin) = &args.origin {
+                if let Some(origin) = &args.origin
+                    && !self.machine_link
+                {
                     claimed_origin(origin)?;
                 }
                 let valid_text = !args.text.trim().is_empty()
@@ -4776,6 +4802,26 @@ mod tests {
         let dir = crate::test_support::tempdir().unwrap();
         let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
         (dir, Control::new(host).supervised(move || supervised))
+    }
+
+    #[test]
+    fn a_prompt_to_a_machine_carries_the_origin_the_host_decided() {
+        let (_dir, mut control) = plugin_control(false);
+        for claim in [
+            json!({"kind": "agent", "conversation_key": "someone"}),
+            json!({"kind": "owner"}),
+            json!({"kind": "worker"}),
+        ] {
+            assert!(
+                control.origin_for_machine(Some(claim.clone())).is_err(),
+                "{claim}"
+            );
+        }
+        let schedule = control
+            .origin_for_machine(Some(json!({"kind": "schedule", "name": "daily"})))
+            .unwrap();
+        assert_eq!(schedule["kind"], "schedule");
+        assert_eq!(control.origin_for_machine(None).unwrap()["kind"], "owner");
     }
 
     #[test]

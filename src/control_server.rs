@@ -478,6 +478,7 @@ fn serve(
             move || reporter || chooser_peer(peer_pid, &tmux_socket)
         })
         .peer(peer_pid)
+        .machine_link(reporter)
         .prompts(hub.lock().unwrap().prompts.clone());
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
