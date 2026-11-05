@@ -415,8 +415,12 @@ exact-session schedule; a team across the boundary (a host manager with machine 
 
 A request already written when a machine's link ends is **uncertain**, as for any
 connection, and is never repeated. The host never answers it: it ends the caller's
-connection, so `Client` returns `Uncertain`, as when the worker itself goes away. A
-failure before the request reached the machine is an error response.
+whole control connection, so `Client` returns `Uncertain`, as when the worker itself
+goes away. Everything on that connection ends with it: requests sent after it go
+unanswered (treat them as uncertain too), and its handles, subscription, held alerts,
+and offered actions are gone. Reconnect, `hello` again, subscribe again, and list again
+for new handles. A failure before the request reached the machine, a refusal included,
+is an error response and leaves the connection open.
 
 A paused machine reads `state: "unreachable"` with an `error` saying it is paused in
 `list_machines`, and calls about its agents are refused up front with
