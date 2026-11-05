@@ -898,6 +898,15 @@ impl Links {
         {
             bail!("machine_unreachable: {}", known.error.unwrap_or_default());
         }
+        // Nothing starts a machine whose runtime cannot be used.
+        if known.state == Some(MachineState::Unavailable) {
+            bail!(
+                "machine_unavailable: {}",
+                known
+                    .error
+                    .unwrap_or_else(|| "The container runtime cannot be used.".into())
+            );
+        }
         // Relink at once, whatever the backoff says.
         *link.retry.lock().unwrap() = (Instant::now(), Duration::from_secs(1));
         if known.state != Some(MachineState::Running) {
