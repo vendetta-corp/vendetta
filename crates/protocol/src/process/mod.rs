@@ -72,6 +72,12 @@ pub fn owner(pid: u32) -> Option<u32> {
     imp::owner(pid)
 }
 
+/// Whether a process shares this one's PID namespace, as one in a container
+/// does not. Unreadable reads as not shared; macOS has no PID namespaces.
+pub fn same_pid_namespace(pid: u32) -> bool {
+    imp::same_pid_namespace(pid)
+}
+
 /// Whether a process with this pid exists, whoever runs it. Only its absence
 /// proves it gone.
 pub fn alive(pid: u32) -> bool {

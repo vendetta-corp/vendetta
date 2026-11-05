@@ -189,6 +189,12 @@ pub fn owner(pid: u32) -> Option<u32> {
         .map(|meta| meta.uid())
 }
 
+pub fn same_pid_namespace(pid: u32) -> bool {
+    let namespace = |path: String| fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
+    let ours = namespace("/proc/self/ns/pid".to_owned());
+    ours.is_some() && namespace(format!("/proc/{pid}/ns/pid")) == ours
+}
+
 /// Only absence proves death; a failed read for any other reason does not.
 pub fn alive(pid: u32) -> bool {
     !matches!(
