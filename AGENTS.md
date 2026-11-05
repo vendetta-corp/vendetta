@@ -72,6 +72,9 @@ messaging is explicitly configured.
 - `src/preview.rs`: terminal emulator and viewport scrolling.
 - `src/config.rs`, `src/keys.rs`, and `config.example.toml`: configuration, shortcuts, and defaults.
 - `install.sh`: local binary, initial config, and integration installation.
+- `src/instances/`: `muxscope instance`, another person's Muxscope under their own Linux user: checked
+  steps through `sudo` (`system.rs` is the runner and what it observes), `instances.json`, and `setup.rs`,
+  what runs as them. `docs/instances.md` is its guide.
 
 ## Behavior to preserve
 
@@ -519,6 +522,9 @@ whose folder for its socket has never existed.
 Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmux_schedule_control.py`,
 and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model
 traffic through new, reused, and exact-conversation runs.
+Instance changes also run `python3 tests/instances.py`, which drives every `muxscope instance`
+command against stand-in `sudo` and `tailscale` (`tests/stand_in_instances.py`) on a fake root,
+failing at several steps and rerunning; never a real user, sudo, or tailnet.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.
