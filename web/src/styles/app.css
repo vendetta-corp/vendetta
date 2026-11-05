@@ -1173,6 +1173,34 @@ input[type="range"] {
 .overview__text strong .kept-mark {
   margin-left: 6px;
 }
+/* A project machine's agent: the machine's name as data; a machine that takes no input is dimmed, with its state. */
+.machine-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  max-width: 14em;
+  color: var(--color-muted);
+  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  white-space: nowrap;
+}
+.machine-mark svg {
+  flex: none;
+}
+.machine-mark__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.machine-mark.is-down {
+  opacity: 0.6;
+}
+.machine-mark__state::before {
+  content: "· ";
+}
+.inspector__who h2 .machine-mark,
+.overview__text strong .machine-mark {
+  margin-left: 6px;
+}
 /* When auto-delete removes a stopped conversation: data, in the quiet ink. */
 .deletes-in {
   flex: none;
@@ -2020,6 +2048,9 @@ button.thinking__label {
   color: var(--color-error);
   font: inherit;
   cursor: pointer;
+}
+.failed-mark.is-refused {
+  cursor: default;
 }
 /* A prompt's receipt: waiting and read in the meta's quiet ink, dropped in the error color. */
 .receipt {

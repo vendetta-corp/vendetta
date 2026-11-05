@@ -1,8 +1,8 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { BellOff, Bookmark, Crown, Loader2 } from "lucide-react";
+import { BellOff, Bookmark, Container, Crown, Loader2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AgentState, Avatar as ChatAvatar } from "../kit/models";
+import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { deletesIn, initials } from "../kit/support";
@@ -131,6 +131,31 @@ export function KeptMark({ className }: { className?: string }) {
   return (
     <span className={cx("kept-mark", className)} role="img" aria-label="Kept" title="Kept: never deleted automatically">
       <Bookmark size={12} aria-hidden />
+    </span>
+  );
+}
+
+const MACHINE_DOWN: Record<Exclude<MachineState, "running">, string> = {
+  stopped: "stopped",
+  unreachable: "unreachable",
+  unavailable: "unavailable",
+};
+const MACHINE_TITLE: Record<MachineState, string> = {
+  running: "runs in this project's machine",
+  stopped: "its machine is stopped: resuming the conversation starts it",
+  unreachable: "its machine is out of reach: the state shown is the last one reported, and it takes no input until the machine is back",
+  unavailable: "the container runtime cannot be used",
+};
+
+/** An agent in a project machine: the machine's name, and its state when it is not running, dimmed. */
+export function MachineMark({ machine, className, named = true }: { machine?: AgentMachine; className?: string; named?: boolean }) {
+  if (!machine) return null;
+  const down = machine.state === "running" ? undefined : MACHINE_DOWN[machine.state];
+  return (
+    <span className={cx("machine-mark", down && "is-down", className)} title={`Machine ${machine.name}: ${MACHINE_TITLE[machine.state]}`} aria-label={`Machine ${machine.name}${down ? `, ${down}` : ""}`} role="img">
+      <Container size={12} aria-hidden />
+      {named && <span className="machine-mark__name">{machine.name}</span>}
+      {down && <span className="machine-mark__state">{down}</span>}
     </span>
   );
 }

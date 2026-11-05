@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Choice, choiceArgs, keepChoice, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
-import { type AgentState, type Topic, needsAttention, preview, stateLabel } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, preview, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
@@ -14,7 +14,7 @@ import { type TeamFold, between, count, foldTeams, inTeams, managerChoices, team
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MutedMark, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -327,11 +327,12 @@ export const TopicRow = memo(function TopicRow({
           {checked && <Check size={12} strokeWidth={2.5} />}
         </span>
       )}
-      <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} />
+      <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} dim={machineDown(topic.machine)} />
       <span className="row__body">
         <span className="row__top">
           {topic.manager && !topic.master && <ManagerMark topic={topic.id} />}
           <span className="row__title">{highlight(title, query)}</span>
+          <MachineMark machine={topic.machine} className="row__machine" />
           {topic.muted && <MutedMark className="row__muted" />}
           {topic.kept && <KeptMark className="row__kept" />}
           {busy && <Spinner size={12} label={busy} className="row__busy" />}
@@ -517,10 +518,11 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   return (
     <div className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting")} aria-busy={deleting ? true : undefined} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
-        <Avatar name={entry.title} state={entry.state} avatar={avatar} size={32} dim={entry.exited} />
+        <Avatar name={entry.title} state={entry.state} avatar={avatar} size={32} dim={entry.exited || machineDown(entry.machine)} />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
+            <MachineMark machine={entry.machine} className="row__machine" />
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}

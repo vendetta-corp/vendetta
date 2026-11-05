@@ -2,11 +2,11 @@
 import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, rowMessages, sameRun, stateLabel } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, Empty, KeptMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, Empty, KeptMark, MachineMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -387,10 +387,11 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       }}
     >
       <header className="chat__head">
-        <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={30} />
+        <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={30} dim={machineDown(info?.machine)} />
         <div className="chat__title">
           <div className="chat__name">
             <h1>{name}</h1>
+            <MachineMark machine={info?.machine} />
             {info?.muted && <MutedMark />}
             {info?.kept && <KeptMark />}
             {busy && <Spinner size={13} label={busy} className="chat__busy" />}

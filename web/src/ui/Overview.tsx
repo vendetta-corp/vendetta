@@ -3,10 +3,10 @@
 // On a phone, where there is no canvas, it lists the working and ready agents too.
 import { PanelRightClose, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { type Topic, stateLabel } from "../kit/models";
+import { type Topic, machineDown, stateLabel } from "../kit/models";
 import { type OverviewAgent, type OverviewMessage, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MutedMark, SkeletonRows, StateDot, cx } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SkeletonRows, StateDot, cx } from "./common";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
@@ -80,6 +80,8 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const topic = useApp((s) => (agent.topic && state !== "exited" ? s.view.topics[agent.topic] : undefined));
   const avatar = useApp((s) => (agent.topic ? s.state.topics[agent.topic]?.avatar : undefined));
   const muted = useApp((s) => !!agent.topic && !!s.state.topics[agent.topic]?.muted);
+  // The chat's topic events are newer than the overview read.
+  const machine = useApp((s) => (agent.topic && s.state.topics[agent.topic] ? s.state.topics[agent.topic].machine : agent.machine));
   // Keeping comes from its chat, else from history once read.
   const kept = useApp((s) => keptOf(s, agent).kept);
   const deletesMs = useApp((s) => (state === "exited" ? keptOf(s, agent).deletesMs : undefined));
@@ -88,10 +90,11 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const meta = [agent.project, PROVIDERS[agent.provider] ?? agent.provider].filter(Boolean).join(" · ");
   const body = (
     <>
-      <Avatar name={agent.title} state={state} avatar={avatar} size={28} dim={state === "exited"} />
+      <Avatar name={agent.title} state={state} avatar={avatar} size={28} dim={state === "exited" || machineDown(machine)} />
       <span className="overview__text">
         <strong>
           {agent.title}
+          <MachineMark machine={machine} />
           {muted && <MutedMark />}
           {kept && <KeptMark />}
         </strong>

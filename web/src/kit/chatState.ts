@@ -551,7 +551,7 @@ function confirmSent(state: ChatState, clientId: string, messageId: string): Cha
     if (index < 0) continue;
     if (list.some((m) => m.id === messageId && m.clientId !== clientId)) return state;
     const copy = list.slice();
-    const { error: _, ...m } = copy[index];
+    const { error: _, refusal: __, ...m } = copy[index];
     copy[index] = { ...m, id: m.id.startsWith("local-") ? messageId : m.id, delivery: m.delivery === "failed" ? "queued" : later(m.delivery, "queued") };
     copy.sort((a, b) => sortKey(a) - sortKey(b));
     return { ...state, messages: { ...state.messages, [k]: copy } };
