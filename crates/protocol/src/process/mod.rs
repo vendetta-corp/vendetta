@@ -73,7 +73,9 @@ pub fn owner(pid: u32) -> Option<u32> {
 }
 
 /// Whether a process shares this one's PID namespace, as one in a container
-/// does not. Unreadable reads as not shared; macOS has no PID namespaces.
+/// does not: its `NSpid` depth, and its namespace link where it is readable.
+/// A hidden link (a non-dumpable process) never reads as another namespace.
+/// macOS has no PID namespaces.
 pub fn same_pid_namespace(pid: u32) -> bool {
     imp::same_pid_namespace(pid)
 }
