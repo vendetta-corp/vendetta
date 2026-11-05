@@ -85,6 +85,19 @@ An agent is in one team at most, a manager never joins another's, and the Master
 does neither. Agents a manager creates join its team, muted. Teams and mutes stay
 with their conversations across restarts and resumes.
 
+Agents a manager creates run on the model and effort you configure per provider,
+unless it names its own with `--model` and `--effort`:
+
+```toml
+[harnesses.claude]
+team = { model = "sonnet", effort = "high" }
+```
+
+Its brief tells it to delete members once their task is done and verified
+(`muxscope agent delete KEY`): that stops the member and removes its chat and topics,
+keeping its files. A manager deletes only its own members, never one you keep
+(`P` in the chooser) or one still working, asking, or waiting on an approval.
+
 A muted member's finished turns, questions, approvals, errors, and exit reach its
 manager instead of you: one prompt for whatever happens within 20 s, with a link to
 each agent and reply. The manager tells you what matters, grouped, with those links.

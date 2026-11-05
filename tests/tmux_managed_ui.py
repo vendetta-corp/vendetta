@@ -140,6 +140,11 @@ def main():
             replace(str(root), str(cwd))
             key('Tab', 'Right')
             wait(lambda: re.search(r'Profile\s+‹ limited ›', screen()), 'configured profile not selectable')
+            key('Tab')
+            text('fixture-model')
+            key('Tab', 'Right', 'Right', 'Right')
+            wait(lambda: re.search(r'Model\s+fixture-model', screen()) and re.search(r'Effort\s+‹ low ›', screen()),
+                 'model and effort not selectable')
             key('Enter')
             wait(lambda: 'Launch this agent?' in screen(), 'launch confirmation missing')
             assert not records(), 'review dispatched before confirmation'
@@ -148,6 +153,7 @@ def main():
             first = records()[0]
             assert first['provider'] == 'omp' and first['cwd'] == str(cwd), first
             assert '--no-tools' in first['argv'] and '--no-skills' in first['argv'] and first['profile'], first
+            assert '--model=fixture-model' in first['argv'] and '--thinking=low' in first['argv'], first
             assert set(project_tabs.splitlines()) < set(tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}').splitlines())
             project_tabs = tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}')
             metadata = json.loads(native(first, 'show-options', '-p', '-v', '-t', first['pane'], '@muxscope_launch'))
