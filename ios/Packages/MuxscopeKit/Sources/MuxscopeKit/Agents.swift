@@ -109,9 +109,90 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         self.cwd = cwd
     }
 
-    /// Projects as the server lists them: once each, by name.
+    /// Projects as the server lists them: once each, most recently used first.
     public static func list(_ value: JSON) -> [ProjectSession] {
         ((try? value["sessions"].decode([WireProject].self)) ?? []).map { ProjectSession(name: $0.name, cwd: $0.cwd) }
+    }
+
+    /// Its folder as people read it, with the home folder as ~.
+    public var shortPath: String {
+        cwd.replacingOccurrences(of: "^/(home|Users)/[^/]+", with: "~", options: .regularExpression)
+    }
+
+    /// The projects matching `query` in their name or folder, ignoring case
+    /// and accents: names that start with it, then names that contain it,
+    /// then folders that do, each in the server's order. Without a query,
+    /// all of them in that order: most recently used first.
+    public static func search(_ projects: [ProjectSession], _ query: String) -> [ProjectSession] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return projects }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        func rank(_ project: ProjectSession) -> Int? {
+            if let range = project.name.range(of: needle, options: options) {
+                return range.lowerBound == project.name.startIndex ? 0 : 1
+            }
+            return project.shortPath.range(of: needle, options: options) == nil ? nil : 2
+        }
+        return projects.enumerated()
+            .compactMap { index, project in rank(project).map { (rank: $0, index: index, project: project) } }
+            .sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }
+            .map(\.project)
+    }
+}
+
+/// What a new agent can run with, as `agents options` lists it.
+public struct LaunchOptions: Equatable, Sendable {
+    /// The provider a new agent gets when none is chosen.
+    public var defaultProvider: String
+    /// Each launchable provider's suggested models, its efforts lowest first,
+    /// and what agents a manager creates run with.
+    public var providers: [WireLaunchProvider]
+
+    public init(defaultProvider: String, providers: [WireLaunchProvider]) {
+        self.defaultProvider = defaultProvider
+        self.providers = providers
+    }
+
+    public init?(_ value: JSON) {
+        guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
+        self.init(defaultProvider: wire.default_provider, providers: wire.providers)
+    }
+
+    /// A provider's choices; the empty provider is the default one.
+    public func choices(for provider: String) -> WireLaunchProvider? {
+        let name = provider.isEmpty ? defaultProvider : provider
+        return providers.first { $0.provider == name }
+    }
+}
+
+/// The model and effort chosen for a new agent; nil leaves the provider's own.
+public struct LaunchPick: Equatable, Sendable {
+    public var model: String?
+    public var effort: String?
+
+    public init(model: String? = nil, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
+    }
+
+    /// What still applies after the provider changes from `old` to `new`:
+    /// everything for the same provider, else a model the new one suggests
+    /// and an effort it takes.
+    public func kept(from old: WireLaunchProvider?, to new: WireLaunchProvider?) -> LaunchPick {
+        if let old, let new, old.provider == new.provider { return self }
+        return LaunchPick(
+            model: model.flatMap { new?.models.contains($0) == true ? $0 : nil },
+            effort: effort.flatMap { new?.efforts.contains($0) == true ? $0 : nil })
+    }
+
+    /// A typed model as the worker takes it: one word, not starting with -,
+    /// at most 256 bytes; nil if it is not one.
+    public static func model(_ typed: String) -> String? {
+        let model = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty, model.utf8.count <= 256, !model.hasPrefix("-"),
+            !model.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) })
+        else { return nil }
+        return model
     }
 }
 

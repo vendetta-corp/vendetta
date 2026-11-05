@@ -113,6 +113,27 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// Muted chats, as the worker keeps them: Release lead started Fix flaky
     /// tests, so it started muted.
     nonisolated(unsafe) static var muted: Set<String> = ["t-running"]
+    /// The projects new agents start in, most recently used first.
+    static let sessions: [(name: String, cwd: String)] = [
+        ("muxscope", "/home/me/projects/muxscope"), ("shop", "/home/me/projects/shop"),
+        ("peak-coach", "/home/me/projects/peak-coach"), ("dot", "/home/me/dot"),
+        ("muxscope-wt", "/home/me/projects/muxscope-wt"), ("xdealer", "/home/me/work/xdealer"),
+        ("blog", "/home/me/projects/blog"), ("hypr", "/home/me/.config/hypr"), ("notes", "/home/me/notes"),
+        ("aquarium", "/home/me/projects/aquarium"),
+    ]
+    /// What new agents can run with, as `agents options` lists it.
+    static let launchOptions: JSON = [
+        "default_provider": "claude",
+        "providers": [
+            ["provider": "claude", "models": ["opus", "sonnet", "haiku"], "efforts": ["low", "medium", "high", "xhigh", "max"],
+             "team": ["model": "sonnet", "effort": "high"]],
+            ["provider": "codex", "models": [], "efforts": ["minimal", "low", "medium", "high", "xhigh"], "team": ["effort": "medium"]],
+            ["provider": "omp", "models": [], "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "team": [:]],
+            ["provider": "opencode", "models": [], "efforts": [], "team": [:]],
+        ],
+    ]
+    /// The last create action's arguments.
+    nonisolated(unsafe) static var lastCreate: JSON?
     /// Agents the create action started: their chat, title, and project's group.
     nonisolated(unsafe) static var created: [(id: String, title: String, group: String)] = []
     /// Groups of projects that had no chats before an agent started there, by project.
@@ -370,12 +391,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 team(frame)
                 return
             case "projects":
-                value = ["sessions": [
-                    ["name": "dot", "cwd": "/home/me/dot"],
-                    ["name": "muxscope", "cwd": "/home/me/projects/muxscope"],
-                    ["name": "peak-coach", "cwd": "/home/me/projects/peak-coach"],
-                    ["name": "shop", "cwd": "/home/me/projects/shop"],
-                ]]
+                // As the worker ranks them: most recently used first.
+                value = ["sessions": .array(Self.sessions.map { ["name": .string($0.name), "cwd": .string($0.cwd)] })]
+            case "options":
+                value = Self.launchOptions
             case "info":
                 // As a Claude agent's records read: model, context, session, and limits.
                 let soon = (now + 8_040_000)
@@ -787,6 +806,18 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let project = args["project"].string ?? ""
             let groups = ["muxscope": "g-mux", "shop": "g-shop", "muxscope-master": "g-master", "peak-coach": "g-coach"]
             let manager = args["manager"] == true
+            Self.lastCreate = args
+            if let effort = args["effort"].string,
+                let provider = Self.launchOptions["providers"].array?.first(where: {
+                    $0["provider"].string == (args["provider"].string ?? Self.launchOptions["default_provider"].string)
+                }),
+                !(provider["efforts"].array ?? []).contains(.string(effort))
+            {
+                return refuse("\(provider["provider"].string ?? "") takes no effort \(effort)")
+            }
+            // Named for what it runs on, so a run shows the choices arrived.
+            let ran = [args["model"].string, args["effort"].string].compactMap { $0 }
+            let named = ran.isEmpty ? "New agent" : "New agent (\(ran.joined(separator: ", ")))"
             if !manager && !members.isEmpty { return refuse("Only a manager starts with a team") }
             let group = groups[project] ?? Self.newGroups[project] ?? "g-\(project)"
             let id = "t-new-\(Int64(Date().timeIntervalSince1970 * 1000))"
@@ -798,7 +829,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     Self.newGroups[project] = group
                     self.event(["type": "group", "group": ["id": .string(group), "name": .string(project)]])
                 }
-                Self.created.append((id, manager ? "\(project.capitalized) manager" : "New agent", group))
+                Self.created.append((id, manager ? "\(project.capitalized) manager" : named, group))
                 if manager {
                     for (lead, team) in Self.teams { Self.teams[lead] = team.filter { !members.contains($0) } }
                     Self.teams[id] = members
