@@ -418,6 +418,10 @@ print(",".join(reached))
             refused = owner.call('create_agent', {'project': name, 'provider': 'claude',
                                                   'placement': 'terminal'}, error=True)
             assert refused.startswith('machine_unsupported'), refused
+            # The host never launches anything in a clone, under any project.
+            refused = owner.call('create_agent', {'project': 'elsewhere', 'provider': 'claude',
+                                                  'cwd': str(clone)}, error=True)
+            assert 'machine_unsupported' in refused, refused
             print('PASS machine-unsupported launches are refused with their reason')
 
         run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',

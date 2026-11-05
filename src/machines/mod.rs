@@ -215,6 +215,21 @@ pub fn instance(state: &Path) -> String {
         .collect()
 }
 
+/// Refuses a host launch or session in a machine's folder: a clone there is
+/// the container's, and whatever runs in it on the host (an agent's hooks, a
+/// shell prompt's git) runs what the container put there.
+pub fn refuse_clone(cwd: &str) -> Result<()> {
+    let machines = muxscope_protocol::state_directory().join("machines");
+    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let cwd = Path::new(cwd);
+    ensure!(
+        !resolve(cwd).starts_with(resolve(&machines)) && !cwd.starts_with(&machines),
+        "machine_unsupported: the host never runs anything in a machine's folder: {}",
+        cwd.display()
+    );
+    Ok(())
+}
+
 /// The current settings, read afresh, so config changes apply without a restart.
 pub fn settings(config: Option<PathBuf>) -> Result<Settings> {
     Ok(crate::config::Config::load(config)?.machines)
@@ -252,6 +267,16 @@ mod tests {
         }
         assert!(toml::from_str::<Settings>("runtime = \"lxc\"").is_err());
         assert!(toml::from_str::<Settings>("[projects.g]\nrepo = \"/r\"\nimage = \"x\"").is_err());
+    }
+
+    #[test]
+    fn nothing_on_the_host_runs_in_a_machines_folder() {
+        let state = muxscope_protocol::state_directory();
+        let clone = state.join("machines/g/g");
+        assert!(refuse_clone(clone.to_str().unwrap()).is_err());
+        assert!(refuse_clone(state.join("machines/g/g/../g/src").to_str().unwrap()).is_err());
+        assert!(refuse_clone(state.to_str().unwrap()).is_ok());
+        assert!(refuse_clone("/tmp").is_ok());
     }
 
     #[test]
