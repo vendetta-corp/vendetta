@@ -377,13 +377,17 @@ jump_digits = '1234567890'
         key("Enter")
         key("Right")
         wait_for(lambda: "beta · tabs / panes  1/" in screen(), "search did not keep the projects view")
+        # Esc goes back from the agents to the projects, the search kept; then shows every project.
+        key("Escape")
+        wait_for(lambda: "Projects  1/1" in screen() and "/beta" in screen(), "Esc did not return to the projects")
         key("Escape")
         wait_for(lambda: "Projects  2/3" in screen() and "/beta" not in screen(), "Esc did not show every project")
         key("g")
-        wait_for(lambda: "Activity history  0/0" in screen() and "g agents/history" in screen(),
+        wait_for(lambda: "Activity history  0/0" in screen() and "g projects/history" in screen(),
                  "g did not switch to history")
         key("g")
-        wait_for(lambda: "beta · tabs / panes  1/" in screen(), "g did not return to the agents")
+        wait_for(lambda: any("›" in row.split("││")[0] and "beta" in row for row in screen().splitlines()),
+                 "g did not return to the projects")
         key("q")
         print("PASS projects view: each project's agents beneath it, Enter/Right/Left, Tab, hints, search, Esc, g, open")
 
