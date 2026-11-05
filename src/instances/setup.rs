@@ -13,7 +13,16 @@ use std::path::{Path, PathBuf};
 const MASTER_PROMPT: &str = include_str!("../../integrations/master-prompt.md");
 const MANAGER_PROMPT: &str = include_str!("../../integrations/manager-prompt.md");
 const CLAUDE_MASTER: &str = include_str!("../../integrations/claude-master");
-const SERVICE: &str = include_str!("../../integrations/muxscope-schedule.service");
+const UNITS: &[(&str, &str)] = &[
+    (
+        "muxscope-schedule.service",
+        include_str!("../../integrations/muxscope-schedule.service"),
+    ),
+    (
+        "muxscope-notify.service",
+        include_str!("../../integrations/muxscope-notify.service"),
+    ),
+];
 const SKILLS: &[(&str, &str)] = &[
     (
         "muxscope",
@@ -137,16 +146,23 @@ pub(crate) fn config_with(
     Ok((text, added))
 }
 
-/// The worker's unit with the instance's PATH in place of the template's note.
-/// It keeps the template's `KillMode=process`, so a restart leaves agents running.
-pub(crate) fn service(home: &Path) -> String {
+/// The workers' units with the instance's PATH in place of each template's
+/// note. They keep `KillMode=process`, so a restart leaves agents running.
+pub(crate) fn units(home: &Path) -> Vec<(&'static str, String)> {
+    UNITS
+        .iter()
+        .map(|(name, template)| (*name, unit(template, home)))
+        .collect()
+}
+
+fn unit(template: &str, home: &Path) -> String {
     let path = format!(
         "Environment=\"PATH={}/.local/bin:/usr/local/bin:/usr/bin:/bin\"",
         home.display()
     );
     let mut out = String::new();
     let mut skipping = false;
-    for line in SERVICE.lines() {
+    for line in template.lines() {
         if line.starts_with("# Provider executables") {
             out.push_str(&path);
             out.push('\n');
@@ -209,11 +225,9 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str) -> Result<()> {
     let master = home.join(".local/share/muxscope/master");
     fs::create_dir_all(&master)?;
     fs::set_permissions(&master, fs::Permissions::from_mode(0o700))?;
-    write_replacing(
-        &home.join(".config/systemd/user/muxscope-schedule.service"),
-        &service(home),
-        0o644,
-    )?;
+    for (name, text) in units(home) {
+        write_replacing(&home.join(".config/systemd/user").join(name), &text, 0o644)?;
+    }
     // The Mod first: it makes ~/.claude/skills, where the other skills link.
     crate::claude_install::install_into(
         &home.join(".local/bin/claude"),
@@ -338,18 +352,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unit_keeps_agents_across_restarts_and_names_the_instance_path() {
-        let unit = service(Path::new("/home/ana"));
-        assert!(unit.contains("KillMode=process\n"));
-        assert!(unit.contains("Restart=always\n"));
-        assert!(
-            unit.contains(
-                "Environment=\"PATH=/home/ana/.local/bin:/usr/local/bin:/usr/bin:/bin\"\n"
-            )
+    fn units_keep_agents_across_restarts_and_name_the_instance_path() {
+        let units = units(Path::new("/home/ana"));
+        let names: Vec<_> = units.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            ["muxscope-schedule.service", "muxscope-notify.service"]
         );
-        assert!(unit.contains("ExecStart=%h/.local/bin/muxscope schedule run\n"));
-        assert!(!unit.contains("# Provider executables"));
-        assert!(!unit.contains("systemctl --user edit"));
+        for (name, unit) in &units {
+            assert!(unit.contains("KillMode=process\n"), "{name}");
+            assert!(unit.contains("Restart=always\n"), "{name}");
+            assert!(
+                unit.contains(
+                    "Environment=\"PATH=/home/ana/.local/bin:/usr/local/bin:/usr/bin:/bin\"\n"
+                ),
+                "{name}"
+            );
+            assert!(!unit.contains("# Provider executables"), "{name}");
+            assert!(!unit.contains("systemctl --user edit"), "{name}");
+        }
+        assert!(
+            units[0]
+                .1
+                .contains("ExecStart=%h/.local/bin/muxscope schedule run\n")
+        );
+        assert!(
+            units[1]
+                .1
+                .contains("ExecStart=%h/.local/bin/muxscope notify run\n")
+        );
+        assert!(
+            units[1]
+                .1
+                .contains("ExecStop=%h/.local/bin/muxscope notify stop\n")
+        );
     }
 
     #[test]
@@ -417,6 +453,7 @@ mod tests {
             ".claude/skills/muxscope/.claude-plugin/plugin.json",
             ".agents/skills/muxscope-alerts/SKILL.md",
             ".config/systemd/user/muxscope-schedule.service",
+            ".config/systemd/user/muxscope-notify.service",
         ] {
             assert!(home.join(file).is_file(), "{file}");
         }

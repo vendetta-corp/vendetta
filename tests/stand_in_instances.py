@@ -189,12 +189,12 @@ def sudo(args):
     elif command == 'systemctl' and rest[0] == '--user':
         name = rest[2].rstrip('@')
         verb = rest[3:]
-        if verb == ['is-active', 'muxscope-schedule.service']:
+        units = ['muxscope-schedule.service', 'muxscope-notify.service']
+        if verb == ['is-active', *units]:
             alive = worker_alive(name)
-            print('active' if alive else 'inactive')
+            print(*(['active' if alive else 'inactive'] * 2), sep='\n')
             return 0 if alive else 3
-        if verb in (['enable', '--now', 'muxscope-schedule.service'],
-                    ['restart', 'muxscope-schedule.service']):
+        if verb in (['enable', '--now', *units], ['restart', *units]):
             start_worker(name)
     elif command == 'systemctl' and rest[0] == 'stop':
         uid = rest[1].removeprefix('user@').removesuffix('.service')

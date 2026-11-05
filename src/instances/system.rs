@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub(crate) const SERVICE: &str = "muxscope-schedule.service";
+/// The instance's workers: the scheduler, and the notify worker that runs
+/// its plugins, the app endpoint's messaging among them.
+pub(crate) const SERVICES: &[&str] = &["muxscope-schedule.service", "muxscope-notify.service"];
 
 pub(crate) struct System {
     root: PathBuf,

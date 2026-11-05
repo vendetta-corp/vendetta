@@ -95,7 +95,8 @@ class Fixture:
     def actions(self):
         """Logged commands that change something (reads left out)."""
         reads = ('sudo cat ', 'sudo -v', 'sudo -n true', 'sudo test ', 'tailscale serve status', 'sudo du ',
-                 'sudo systemctl --user -M ana@ is-active', 'sudo systemctl --user -M cat@ is-active')
+                 'sudo systemctl --user -M ana@ is-active', 'sudo systemctl --user -M cat@ is-active',
+                 'sudo systemctl --user -M dan@ is-active')
         return [c for c in self.commands() if not c.startswith(reads)]
 
     def fail_at(self, text):
@@ -186,6 +187,8 @@ def scenario(fixture):
     check(f'public_url = "wss://test.ts.net:{port}/v1"' in config, config)
     unit = (home / '.config/systemd/user/muxscope-schedule.service').read_text()
     check('KillMode=process' in unit, unit)
+    notify = (home / '.config/systemd/user/muxscope-notify.service').read_text()
+    check('KillMode=process' in notify and 'notify run' in notify, notify)
     check((home / '.claude/skills/muxscope/hooks/bridge.js').is_file(), 'Mod not installed')
     check('ana:' in (fixture.root / 'etc/subuid').read_text(), 'no subuid range')
     check(not (home / '.local/.muxscope-incoming').exists(), 'incoming left behind')
@@ -206,7 +209,8 @@ def scenario(fixture):
     check(fixture.listed()['ana']['version'].endswith('behind'), fixture.listed())
     fixture.run('update', 'ana')
     ran = fixture.actions()
-    check('sudo systemctl --user -M ana@ restart muxscope-schedule.service' in ran, ran)
+    check('sudo systemctl --user -M ana@ restart muxscope-schedule.service muxscope-notify.service'
+          in ran, ran)
     check(not any('share/claude' in command for command in ran), f'claude copied again: {ran}')
     check((home / '.local/bin/muxscope-messaging').read_text() == 'messaging 2\n', 'not updated')
     check((home / '.config/muxscope/config.toml').read_text() == config, 'config rewritten')
