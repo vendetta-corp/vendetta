@@ -428,6 +428,11 @@ impl Monitor {
             if uid.is_none() || muxscope_protocol::process::owner(pid) != uid {
                 continue;
             }
+            // A container's processes are the owner's too, with their own
+            // PIDs: its worker lists them, never this one.
+            if !muxscope_protocol::process::same_pid_namespace(pid) {
+                continue;
+            }
             let start = process_start(pid);
             if start.is_empty() {
                 continue;
@@ -771,6 +776,65 @@ mod tests {
             ..terminal
         };
         assert!(place(vec![other_server], &mut panes).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn agents_in_another_pid_namespace_are_not_listed() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let claude = idler(dir.path(), Some("claude"));
+        let program = claude.get_program().to_owned();
+        let spawn = |isolated: bool| {
+            let mut command = std::process::Command::new("unshare");
+            command.arg("--user");
+            if isolated {
+                command.args(["--pid", "--fork", "--kill-child"]);
+            }
+            command.arg(&program).arg("30").current_dir(dir.path());
+            command.spawn()
+        };
+        let find = || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let found = Monitor::default().all_agents().into_iter().any(|found| {
+                    muxscope_protocol::process::cwd(found.agent.pid)
+                        .is_some_and(|cwd| cwd == dir.path().canonicalize().unwrap())
+                        && found.agent.provider == Provider::Claude
+                });
+                if found || std::time::Instant::now() > deadline {
+                    return found;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        let Ok(mut shared) = spawn(false) else {
+            eprintln!("skipped: no unshare");
+            return;
+        };
+        let listed = find();
+        shared.kill().unwrap();
+        shared.wait().unwrap();
+        if !listed {
+            eprintln!("skipped: this kernel refuses unprivileged user namespaces");
+            return;
+        }
+        let mut isolated = spawn(true).unwrap();
+        // The namespace's process exists before discovery looks.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !muxscope_protocol::process::table()
+            .iter()
+            .any(|(_, (parent, name))| *parent == isolated.id() && name == "claude")
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "isolated agent never started"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let listed = find();
+        isolated.kill().unwrap();
+        isolated.wait().unwrap();
+        assert!(!listed, "an agent in another PID namespace was listed");
     }
 
     #[test]

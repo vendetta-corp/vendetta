@@ -236,6 +236,10 @@ pub fn owner(pid: u32) -> Option<u32> {
     bsd(pid).map(|info| info.pbi_uid)
 }
 
+pub fn same_pid_namespace(_pid: u32) -> bool {
+    true
+}
+
 pub fn alive(pid: u32) -> bool {
     // A pid past pid_t would name a process group, or every process.
     let Ok(pid) = libc::pid_t::try_from(pid) else {
