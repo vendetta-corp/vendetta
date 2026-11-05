@@ -228,6 +228,7 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str) -> Result<()> {
     for (name, text) in units(home) {
         write_replacing(&home.join(".config/systemd/user").join(name), &text, 0o644)?;
     }
+    native_install(&home.join(".claude.json"))?;
     // The Mod first: it makes ~/.claude/skills, where the other skills link.
     crate::claude_install::install_into(
         &home.join(".local/bin/claude"),
@@ -241,6 +242,37 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str) -> Result<()> {
     stamp.write(home)?;
     println!("Set up Muxscope in {}", home.display());
     Ok(())
+}
+
+/// Tell Claude its copied binary is its native install, as its installer
+/// would, only when `installMethod` is missing. The key is inserted as text,
+/// so the rest of the file stays byte for byte; a file that is not a JSON
+/// object is left alone.
+fn native_install(path: &Path) -> Result<()> {
+    const ENTRY: &str = "\"installMethod\": \"native\"";
+    let current = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return write_replacing(path, &format!("{{\n  {ENTRY}\n}}\n"), 0o600);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let Ok(serde_json::Value::Object(object)) = serde_json::from_str(&current) else {
+        eprintln!("Note: {} is not a JSON object; left as is.", path.display());
+        return Ok(());
+    };
+    if object.contains_key("installMethod") {
+        return Ok(());
+    }
+    let brace = current.find('{').context("No object")?;
+    let separator = if object.is_empty() { "" } else { "," };
+    let text = format!(
+        "{}{{\n  {ENTRY}{separator}{}",
+        &current[..brace],
+        &current[brace + 1..]
+    );
+    let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+    write_replacing(path, &text, mode)
 }
 
 /// As `install.sh`'s `install_skill`: the shared copy, linked for agents that
@@ -454,6 +486,7 @@ mod tests {
             ".agents/skills/muxscope-alerts/SKILL.md",
             ".config/systemd/user/muxscope-schedule.service",
             ".config/systemd/user/muxscope-notify.service",
+            ".claude.json",
         ] {
             assert!(home.join(file).is_file(), "{file}");
         }
@@ -478,6 +511,44 @@ mod tests {
         assert_eq!(
             Stamp::read(home).unwrap().sections,
             ["master", "app", "host-tmux"]
+        );
+    }
+
+    #[test]
+    fn native_install_is_set_only_when_missing_and_nothing_else_changes() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let path = directory.path().join(".claude.json");
+        native_install(&path).unwrap();
+        let fresh: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(fresh, serde_json::json!({"installMethod": "native"}));
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // Theirs: keys, order, and spacing stay; the key goes first.
+        let theirs = "{\"zeta\": 1,\n  \"theme\": \"dark\", \"projects\": {\"/a\": {}}}\n";
+        fs::write(&path, theirs).unwrap();
+        native_install(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text,
+            format!("{{\n  \"installMethod\": \"native\",{}", &theirs[1..])
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["zeta"], 1);
+        assert_eq!(parsed["theme"], "dark");
+        // Already set, to anything: untouched.
+        for kept in ["{\"installMethod\": \"global\"}", "not json"] {
+            fs::write(&path, kept).unwrap();
+            native_install(&path).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), kept);
+        }
+        fs::write(&path, " {}\n").unwrap();
+        native_install(&path).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            " {\n  \"installMethod\": \"native\"}\n"
         );
     }
 
