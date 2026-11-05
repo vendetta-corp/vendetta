@@ -252,6 +252,26 @@ impl Runtime {
         Ok(found)
     }
 
+    /// A volume's instance and machine labels, or `None` when there is none.
+    pub fn volume_owner(&self, volume: &str) -> Result<Option<(String, String)>> {
+        let output = self.output(
+            &strings(&[
+                "volume",
+                "inspect",
+                "--format",
+                "{{index .Labels \"dev.muxscope.instance\"}}\t{{index .Labels \"dev.muxscope.machine\"}}",
+                volume,
+            ]),
+            DEADLINE,
+        )?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let line = output.stdout.trim_end().replace("<no value>", "");
+        let (instance, machine) = line.split_once('\t').unwrap_or((&line, ""));
+        Ok(Some((instance.to_owned(), machine.to_owned())))
+    }
+
     pub fn volume_exists(&self, volume: &str) -> Result<bool> {
         let output = self.output(&strings(&["volume", "inspect", volume]), DEADLINE)?;
         Ok(output.status.success())

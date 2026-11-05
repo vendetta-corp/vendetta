@@ -156,7 +156,6 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "list_agents" => list_agents(control, &links, args),
         "list_history" => list_history(control, &links, args),
         "teams" => teams(control, &links, args),
-        "prompts" => prompts(control, &links, args),
         "overview" => overview(control, &links, args),
         "focus_machine_agent" => focus(control, &links, args),
         "read_agent_file_image" | "read_agent_page" => {
@@ -766,32 +765,34 @@ fn teams(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Valu
     Ok(listing)
 }
 
-fn prompts(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
-    let mut listing = control.call("prompts", args.clone())?;
+/// Every linked machine's prompts, as the worker's `prompts` lists them
+/// after its own: keys wrapped, ids `NAME:<id>`. Who sent one is the
+/// machine's to say, so a sender's conversation is left out.
+pub fn machine_prompts() -> Vec<Value> {
+    let Some(links) = super::link::links() else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
     for link in links.all() {
         if link.known().state != Some(MachineState::Running) {
             continue;
         }
-        {
-            let mut theirs = json!({"prompts": link.snapshot().prompts});
-            let name = link.machine.name.clone();
-            wrap(&name, &mut theirs);
-            for prompt in theirs["prompts"].as_array_mut().into_iter().flatten() {
-                if let Some(id) = prompt["prompt"].as_str().map(str::to_owned) {
-                    prompt["prompt"] = json!(format!("{name}:{id}"));
-                } else if let Some(id) = prompt["prompt"].as_u64() {
-                    prompt["prompt"] = json!(format!("{name}:{id}"));
-                }
+        let name = link.machine.name.clone();
+        for mut prompt in link.snapshot().prompts {
+            if let Some(origin) = prompt.get_mut("origin").and_then(Value::as_object_mut) {
+                origin.remove("conversation_key");
             }
-            if let (Some(ours), Some(theirs)) = (
-                listing["prompts"].as_array_mut(),
-                theirs["prompts"].as_array(),
-            ) {
-                ours.extend(theirs.iter().cloned());
-            }
+            wrap(&name, &mut prompt);
+            let id = match &prompt["prompt"] {
+                Value::String(id) => id.clone(),
+                Value::Number(id) => id.to_string(),
+                _ => continue,
+            };
+            prompt["prompt"] = json!(format!("{name}:{id}"));
+            all.push(prompt);
         }
     }
-    Ok(listing)
+    all
 }
 
 fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
@@ -922,9 +923,47 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         timeout("create_agent", &forwarded),
     )?;
     wrap(&name, &mut receipt);
-    let _ = ensure_attach(control, links, &link);
-    receipt["machine"] = json!({"name": name, "state": "running"});
+    host_receipt(control, links, &link, &mut receipt);
     Ok(Some(receipt))
+}
+
+/// A launch receipt from a machine, made to navigate on the host: `target`,
+/// `server_key`, and `pane` name the host's attach pane (empty without
+/// one), and `machine` keeps the machine's own target and pane.
+fn host_receipt(control: &mut Control, links: &Links, link: &Link, receipt: &mut Value) {
+    let target = text(receipt, "target").to_owned();
+    let pane = target
+        .rsplit_once('.')
+        .map(|(_, pane)| pane)
+        .filter(|pane| {
+            pane.strip_prefix('%')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map(str::to_owned);
+    let attached = ensure_attach(control, links, link)
+        .ok()
+        .map(|(pane, _)| pane);
+    receipt["machine"] = json!({"name": link.machine.name, "state": "running",
+        "target": target, "pane": pane,
+        "host_pane": attached.as_ref().map(|pane| pane.id.clone())});
+    match attached {
+        Some(attach) => {
+            receipt["target"] = json!(format!(
+                "{}:{}.{}",
+                attach.session, attach.window, attach.id
+            ));
+            receipt["server_key"] = json!(control.server_key().unwrap_or_default());
+            receipt["tmux_session_id"] = json!(attach.session);
+            receipt["window"] = json!(attach.window);
+            receipt["pane"] = json!(attach.id);
+        }
+        None => {
+            for field in ["target", "server_key", "tmux_session_id", "window", "pane"] {
+                receipt[field] = json!("");
+            }
+        }
+    }
+    receipt["launch_token"] = Value::Null;
 }
 
 fn resume(
@@ -956,13 +995,12 @@ fn resume(
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    let _ = ensure_attach(control, links, &link);
+    host_receipt(control, links, &link, &mut receipt);
     receipt["process_key"] = match process.as_deref().and_then(|key| machine_key(&name, key)) {
         Some(key) => json!(key),
         None => Value::Null,
     };
     receipt["conversation_key"] = json!(machine_key(&name, &target.key));
-    receipt["machine"] = json!({"name": name, "state": "running"});
     Ok(receipt)
 }
 
