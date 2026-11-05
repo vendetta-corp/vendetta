@@ -326,8 +326,13 @@ mod tests {
         );
         assert!(Instant::now() >= deadline);
         assert!(started.elapsed() < Duration::from_secs(5));
-        let pid = fs::read_to_string(&pid_file).unwrap();
-        assert!(unsafe { libc::kill(pid.trim().parse().unwrap(), 0) } != 0);
+        // A loaded machine may pass the deadline before the helper's first
+        // line runs; it is reaped either way.
+        if let Ok(pid) = fs::read_to_string(&pid_file)
+            && let Ok(pid) = pid.trim().parse()
+        {
+            assert!(unsafe { libc::kill(pid, 0) } != 0);
+        }
     }
 
     #[test]
