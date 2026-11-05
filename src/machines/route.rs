@@ -163,7 +163,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             }
             match name {
                 "plan_history_deletion" => return plan_deletion(control, &links, args),
-                "keep_agents" => return keys_call(control, &links, name, args, "agents"),
+                "keep_agents" => return keys_call(control, &links, name, args, &["agents"]),
                 _ => return by_id(control, &links, name, args),
             }
         }
@@ -196,12 +196,14 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         | "agent_info"
         | "agent_commands"
         | "rename_agent" => return by_id(control, &links, name, args),
-        "mute_agents" => return keys_call(control, &links, name, args, "agents"),
-        "release_agents" => return keys_call(control, &links, name, args, "agents"),
-        "assign_agents" => return keys_call(control, &links, name, args, "members"),
-        "delete_member" => return keys_call(control, &links, name, args, "agent"),
-        "team" => return keys_call(control, &links, name, args, "manager"),
-        "process_replaced" => return keys_call(control, &links, name, args, "previous"),
+        "mute_agents" => return keys_call(control, &links, name, args, &["agents"]),
+        "release_agents" => return keys_call(control, &links, name, args, &["agents"]),
+        "assign_agents" => return keys_call(control, &links, name, args, &["members", "manager"]),
+        "delete_member" => return keys_call(control, &links, name, args, &["agent"]),
+        "team" => return keys_call(control, &links, name, args, &["manager"]),
+        "process_replaced" => {
+            return keys_call(control, &links, name, args, &["previous", "current"]);
+        }
         "read_final" => return read_final(&links, args),
         "create_agent" => return create(control, &links, args),
         "bind_session_profile" => {
@@ -317,24 +319,33 @@ fn by_id(
     if method == "resume_agent" {
         return resume(control, links, &target, args).map(Some);
     }
+    if method == "send_message" {
+        // Who sends it is the host's to say: a claim is checked as for the
+        // host's own agents, and an agent's prompt is its own.
+        let mut args = args.clone();
+        args["origin"] = control.origin_for_machine(args.get("origin").cloned())?;
+        return forward(links, &target, method, args).map(Some);
+    }
     forward(links, &target, method, args.clone()).map(Some)
 }
 
-/// Calls naming agents by key: all of one machine, or none.
+/// Calls naming agents by key, in `fields`: all of one machine, or none.
+/// Agents of the host manage only their own teams, which never hold a
+/// machine's agents, so they are refused the calls that change teams or mutes.
 fn keys_call(
-    _control: &mut Control,
+    control: &mut Control,
     links: &Arc<Links>,
     method: &str,
     args: &Value,
-    field: &str,
+    fields: &[&str],
 ) -> Result<Option<Value>> {
-    let mut keys: Vec<&str> = match &args[field] {
-        Value::String(key) => vec![key.as_str()],
-        Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    };
-    if method == "process_replaced" {
-        keys.extend(args["current"].as_str());
+    let mut keys: Vec<&str> = Vec::new();
+    for field in fields {
+        match &args[*field] {
+            Value::String(key) => keys.push(key),
+            Value::Array(items) => keys.extend(items.iter().filter_map(Value::as_str)),
+            _ => {}
+        }
     }
     let machines: std::collections::BTreeSet<&str> = keys
         .iter()
@@ -347,10 +358,18 @@ fn keys_call(
         machines.len() == 1 && keys.iter().all(|key| machine_identity(key).is_some()),
         "machine_unsupported: a call naming agents of the host and a machine, or of two machines; teams stay on one side"
     );
+    if matches!(
+        method,
+        "mute_agents" | "assign_agents" | "release_agents" | "delete_member"
+    ) && !control.owner_caller()
+        && control.agent_caller()
+    {
+        bail!("machine_unsupported: an agent manages only its own team, never a machine's agents");
+    }
     let name = *machines.iter().next().unwrap();
     let mut args = args.clone();
-    for field in [field, "current"] {
-        match args.get_mut(field) {
+    for field in fields {
+        match args.get_mut(*field) {
             Some(Value::String(key)) => *key = unwrap_key(name, key)?.to_owned(),
             Some(Value::Array(items)) => {
                 for item in items {
