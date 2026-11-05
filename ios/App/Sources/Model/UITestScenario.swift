@@ -205,6 +205,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let id = next()
             let topic = frame["topic"]
             let client = frame["client_id"]
+            if let chat = topic.string, Self.machines[chat]?["state"] == "stopped" {
+                // Refused before anything reached the machine.
+                push(["type": "send_failed", "client_id": client, "reason": "machine_stopped", "message": .string(Self.machineStopped)])
+                return
+            }
             if let chat = topic.string, let text = frame["text"].string, !text.isEmpty { Self.prompts[chat] = text }
             push(["type": "sent", "client_id": client, "id": .string(id)])
             var message: [String: JSON] = [
@@ -974,6 +979,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
+        topic["machine"] = machines[id]
         return withKeep(.object(topic))
     }
 
@@ -1002,6 +1008,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let groups: [JSON] = [
             ["id": "g-mux", "name": "muxscope"], ["id": "g-shop", "name": "shop"],
             ["id": "g-master", "name": "muxscope-master"], ["id": "g-coach", "name": "peak-coach"],
+            ["id": "g-groceries", "name": "groceries"],
         ] + Self.newGroups.sorted { $0.key < $1.key }.map { ["id": .string($0.value), "name": .string($0.key)] }
         var topics: [JSON] = []
         topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
@@ -1014,6 +1021,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topics.append(Self.topic("t-thinking", "Cart totals", "running", group: "g-shop"))
         topics.append(Self.topic("t-coach", "Training coach", "idle", group: "g-coach"))
         topics.append(Self.topic("t-lead", "Release lead", "idle", group: "g-mux"))
+        topics.append(Self.topic("t-grocery", "Grocery list", "idle", group: "g-groceries"))
+        topics.append(Self.topic("t-pantry", "Pantry check", "exited", group: "g-groceries"))
         for agent in Self.created {
             var topic = Self.topic(agent.id, agent.title, "idle", group: agent.group)
             if case .object(var object) = topic {
@@ -1133,6 +1142,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
         // Docs pass ended after starting Refactor.
         messages.append(message(19, "t-docs", "owner", -2_880, "Go through the docs and fix anything out of date."))
+        messages.append(message(25, "t-grocery", "owner", 7.5, "Add oat milk and eggs to the list."))
+        messages.append(message(26, "t-grocery", "agent", 8, "Added **oat milk** and **eggs**. The list has 12 items.", ["format": "markdown"]))
+        messages.append(message(27, "t-pantry", "owner", -600, "What is running low in the pantry?"))
+        messages.append(message(28, "t-pantry", "agent", -598, "Rice, olive oil, and coffee are running low."))
         messages.append(message(
             20, "t-docs", "agent", -2_870,
             "The docs are current except the cache section, which needs code first, so I started **Refactor** to wire the cache.",
@@ -1393,7 +1406,7 @@ extension MockSocket {
     static let screensSince = Date()
     static let providers = [
         "t-master": "claude", "t-running": "claude", "t-question": "omp", "t-starting": "omp", "t-approval": "omp",
-        "t-thinking": "codex", "t-coach": "claude", "t-lead": "claude",
+        "t-thinking": "codex", "t-coach": "claude", "t-lead": "claude", "t-grocery": "claude", "t-pantry": "claude",
     ]
     /// Which window, or schedule's note, started which, by key: the weekly
     /// report started Docs pass, which ended after starting Refactor.
@@ -1427,6 +1440,12 @@ extension MockSocket {
              "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla", "kept": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
              "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
+            ["id": "h-7", "title": "Grocery list", "provider": "claude", "project": "groceries", "state": "idle",
+             "updated_ms": .number(now - 120_000), "topic": "t-grocery", "conversation_key": "conv-t-grocery", "kept": false,
+             "machine": machines["t-grocery"]!],
+            ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited",
+             "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false,
+             "machine": machines["t-pantry"]!],
         ]
         return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep)
     }
@@ -1457,6 +1476,7 @@ extension MockSocket {
             ]
             if let topic = entry["topic"].string { window["topic"] = .string(topic) }
             if let parent = parents[key] { window["parent"] = .string(parent) }
+            window["machine"] = entry["machine"].isNull ? nil : entry["machine"]
             if let peek = endedPeeks[key] {
                 window["peek"] = .array(peek.map { said in
                     ["owner": .bool(said.owner), "response": false, "text": .string(said.text),
@@ -1468,9 +1488,17 @@ extension MockSocket {
     }
     /// Notes are 80 columns by 6 rows.
     static let noteRows = 6
+    /// Agents in the groceries project machine: Grocery list's machine runs,
+    /// Pantry check's stopped, so it is exited and a prompt to it is refused.
+    static let machines: [String: JSON] = [
+        "t-grocery": ["name": "groceries", "state": "running"], "t-pantry": ["name": "groceries", "state": "stopped"],
+    ]
+    static let machineStopped = "groceries is stopped. Start it, or resume the conversation, which starts it."
     /// Running outside tmux: no screen, so its window shows what it last said.
     static let outsideTmux: Set<String> = ["t-coach"]
-    static let projects = ["g-mux": "muxscope", "g-shop": "shop", "g-master": "muxscope-master", "g-coach": "peak-coach"]
+    static let projects = [
+        "g-mux": "muxscope", "g-shop": "shop", "g-master": "muxscope-master", "g-coach": "peak-coach", "g-groceries": "groceries",
+    ]
     static let masterProject = "muxscope-master"
     static let window = (w: 80, h: 24)
     static let gap = (x: 4, y: 3)
@@ -1523,6 +1551,7 @@ extension MockSocket {
             let peek = Self.peek(id, now: now)
             if !peek.isEmpty { window["peek"] = .array(peek) }
             if let parent = Self.parents[key] { window["parent"] = .string(parent) }
+            window["machine"] = Self.machines[id]
             return .object(window)
         }
         // A process before its provider names a conversation: no chat, so no screen to read.
@@ -1916,6 +1945,7 @@ extension MockSocket {
             ]
             let peek = Self.peek(id, now: now)
             if !peek.isEmpty { value["peek"] = .array(peek) }
+            value["machine"] = Self.machines[id]
             return Self.withKeep(.object(value))
         }
         let attention = topics.filter { ["question", "approval"].contains($0["state"].string ?? "") }.map(agent)
@@ -1926,6 +1956,9 @@ extension MockSocket {
              "detail": "", "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-coach", "kept": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited", "detail": "",
              "updated_ms": .number(now - 5 * 3_600_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
+            ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited", "detail": "",
+             "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false,
+             "machine": Self.machines["t-pantry"]!],
         ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(Self.withKeep)
         var projects: [JSON] = []
         for name in Set(topics.compactMap { Self.projects[$0["group"].string ?? ""] }).sorted() {

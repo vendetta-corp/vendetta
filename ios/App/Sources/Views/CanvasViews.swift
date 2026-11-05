@@ -2037,7 +2037,8 @@ struct CanvasPrompt: View {
                         Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if let topic { MutedMark(topic: topic) }
                         KeptMark(kept: topic?.kept ?? window.kept)
-                        MachineMark(machine: topic.map(\.machine) ?? window.machine)
+                        // The project beneath names the machine.
+                        MachineMark(machine: topic.map(\.machine) ?? window.machine, name: false)
                     }
                     HStack(spacing: 4) {
                         Text([state.label, window.project].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1)

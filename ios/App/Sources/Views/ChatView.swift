@@ -306,7 +306,8 @@ struct ChatView: View {
                         if let info {
                             MutedMark(topic: info)
                             KeptMark(kept: info.kept)
-                            MachineMark(machine: info.machine)
+                            // Its state, if not running, shows beside the chat's below.
+                            MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
                         }
                         if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
                             : model.interrupting.contains(topic) ? "Interrupting"
@@ -327,6 +328,10 @@ struct ChatView: View {
                                 Circle().fill(state.color).frame(width: 7, height: 7)
                             }
                             Text(state.label)
+                            if let machine = info.machine, machine.dimmed {
+                                Text("·")
+                                MachineMark(machine: machine, name: false)
+                            }
                             // A stopped chat auto-delete will remove says when.
                             if state == .exited, info.deletesMs != nil {
                                 Text("·")

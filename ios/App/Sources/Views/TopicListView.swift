@@ -1471,13 +1471,17 @@ struct KeptMark: View {
 struct MachineMark: View {
     var machine: WireAgentMachine?
     var size: CGFloat? = nil
+    /// Where a header shows the name and the state apart, each says one.
+    var name = true
+    var state = true
 
     var body: some View {
         if let machine {
             HStack(spacing: 2) {
                 Image(systemName: machine.dimmed ? "shippingbox" : "shippingbox.fill")
-                Text(machine.stateLabel.map { "\(machine.name) · \($0)" } ?? machine.name)
-                    .lineLimit(1)
+                if name { Text(machine.name).lineLimit(1) }
+                // The name gives way first: the state always shows.
+                if state, let label = machine.stateLabel { Text(name ? "· \(label)" : label).lineLimit(1).fixedSize() }
             }
             .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
             .foregroundStyle(.secondary)
