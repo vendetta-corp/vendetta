@@ -155,6 +155,9 @@ def sudo(args):
         inside(mapped(rest[1])).chmod(int(rest[0], 8))
     elif command == 'chown':
         inside(mapped(rest[-1]))
+    elif command == 'test':
+        # The stand-in's bus is a plain file.
+        return 0 if Path(mapped(rest[-1])).exists() else 1
     elif command == 'cat':
         path = Path(mapped(rest[0]))
         if not path.exists():

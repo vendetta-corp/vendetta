@@ -253,7 +253,8 @@ struct Seen {
     subuid: Vec<Range>,
     subgid: Vec<Range>,
     linger: bool,
-    bus: bool,
+    /// `None` when the dry run cannot read it.
+    bus: Option<bool>,
     /// The home's owner and mode.
     home: Option<(u32, u32)>,
     /// `None` when the dry run cannot read it.
@@ -294,23 +295,27 @@ fn observe(
     } else {
         user.is_none().then(Stamp::default)
     };
-    let active = if readable && uid.is_some_and(|uid| system.bus(uid)) {
-        Some(
+    // Read through sudo: the dry run leaves it unknown.
+    let bus = match uid {
+        Some(uid) if readable => Some(system.bus(uid)?),
+        _ if user.is_some() => None,
+        _ => Some(false),
+    };
+    let active = match bus {
+        Some(true) => Some(
             system
                 .sudo_read(&user_systemctl(name, &["is-active", SERVICE]))?
                 .is_some_and(|out| out.trim() == "active"),
-        )
-    } else if user.is_none() || uid.is_some_and(|uid| !system.bus(uid)) {
-        Some(false)
-    } else {
-        None
+        ),
+        Some(false) => Some(false),
+        None => None,
     };
     Ok(Seen {
         groups: system.groups()?,
         subuid: system.subids("/etc/subuid")?,
         subgid: system.subids("/etc/subgid")?,
         linger: system.linger(name),
-        bus: uid.is_some_and(|uid| system.bus(uid)),
+        bus,
         home: system.stat(&home),
         stamp,
         active,
@@ -540,7 +545,10 @@ impl Plan<'_> {
             if user.is_none() {
                 Status::Unknown
             } else {
-                done_if(seen.linger && seen.bus)
+                match seen.bus {
+                    None => Status::Unknown,
+                    Some(bus) => done_if(seen.linger && bus),
+                }
             },
             vec![
                 Cmd::sudo(["loginctl", "enable-linger", name]),
@@ -1582,7 +1590,7 @@ mod tests {
                 count: 65536,
             }],
             linger: true,
-            bus: true,
+            bus: Some(true),
             home: Some((1001, 0o700)),
             stamp: Some(Stamp {
                 installed: artifacts
@@ -1672,7 +1680,7 @@ mod tests {
         let artifacts = artifacts();
         let mut seen = made(&artifacts);
         seen.linger = false;
-        seen.bus = false;
+        seen.bus = Some(false);
         seen.home = Some((1001, 0o755));
         seen.stamp = Some(Stamp::default());
         seen.active = Some(false);

@@ -122,8 +122,7 @@ impl System {
         let (limit, ready): (u64, Box<dyn Fn() -> bool>) = match wait {
             Wait::Bus { uid } => {
                 let uid = uid.context("The user's uid is not known yet")?;
-                let bus = self.path(&format!("/run/user/{uid}/bus"));
-                (15, Box::new(move || bus.exists()))
+                (15, Box::new(move || self.bus(uid).unwrap_or(false)))
             }
             Wait::Endpoint(port) => {
                 let port = *port;
@@ -196,8 +195,12 @@ impl System {
             .exists()
     }
 
-    pub(crate) fn bus(&self, uid: u32) -> bool {
-        self.path(&format!("/run/user/{uid}/bus")).exists()
+    /// Whether the user's manager has its bus. `/run/user/UID` is the
+    /// user's alone (0700), so only a privileged read can tell.
+    pub(crate) fn bus(&self, uid: u32) -> Result<bool> {
+        Ok(self
+            .sudo_read(&["test".into(), "-S".into(), format!("/run/user/{uid}/bus")])?
+            .is_some())
     }
 
     /// The owner and mode of a path, without following a link.
