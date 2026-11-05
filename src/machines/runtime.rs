@@ -5,6 +5,7 @@ use super::{ATTACH_ENV, HOME, LABEL_INSTANCE, LABEL_MACHINE, Machine, TMUX_NAME}
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     ffi::OsString,
     io::Read,
     path::{Path, PathBuf},
@@ -67,20 +68,23 @@ fn status(text: &str) -> Status {
 }
 
 const INSPECT_FORMAT: &str = concat!(
-    "{{.State.Status}}\t{{.Image}}\t",
+    "{{.Name}}\t{{.State.Status}}\t{{.Image}}\t",
     "{{index .Config.Labels \"dev.muxscope.instance\"}}\t",
     "{{index .Config.Labels \"dev.muxscope.machine\"}}"
 );
 
-fn parse_inspect(text: &str) -> Option<Container> {
+/// One inspect line: the container's name (Docker writes it with a leading
+/// slash) and what it is doing.
+fn parse_inspect(text: &str) -> Option<(String, Container)> {
     let mut fields = text.trim_end_matches('\n').split('\t');
+    let name = fields.next()?.trim_start_matches('/').to_owned();
     let container = Container {
         status: status(fields.next()?),
         image: fields.next()?.to_owned(),
         instance: fields.next()?.replace("<no value>", ""),
         machine: fields.next()?.replace("<no value>", ""),
     };
-    fields.next().is_none().then_some(container)
+    fields.next().is_none().then_some((name, container))
 }
 
 #[derive(Clone, Debug)]
@@ -205,8 +209,39 @@ impl Runtime {
             );
         }
         parse_inspect(&output.stdout)
-            .map(Some)
+            .map(|(_, container)| Some(container))
             .context("Unexpected inspect output")
+    }
+
+    /// Every named container that exists, in one call.
+    pub fn inspect_all(&self, names: &[String]) -> Result<HashMap<String, Container>> {
+        if names.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut arguments = strings(&["container", "inspect", "--format", INSPECT_FORMAT]);
+        arguments.extend(names.iter().cloned());
+        let output = self.output(&arguments, DEADLINE)?;
+        let found: HashMap<String, Container> = output
+            .stdout
+            .lines()
+            .filter_map(parse_inspect)
+            .filter(|(name, _)| names.contains(name))
+            .collect();
+        if !output.status.success() {
+            let error = output.stderr.to_ascii_lowercase();
+            // Missing containers are not a failure; anything else is.
+            let missing = error
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .all(|line| line.contains("no such") || line.contains("not found"));
+            ensure!(
+                missing,
+                "{} inspect failed: {}",
+                self.kind.program(),
+                output.stderr.trim()
+            );
+        }
+        Ok(found)
     }
 
     pub fn volume_exists(&self, volume: &str) -> Result<bool> {
@@ -492,7 +527,8 @@ mod tests {
 
     #[test]
     fn inspect_output_is_normalized() {
-        let parsed = parse_inspect("running\tsha256:1\tabc\tgroceries\n").unwrap();
+        let (name, parsed) = parse_inspect("/m\trunning\tsha256:1\tabc\tgroceries\n").unwrap();
+        assert_eq!(name, "m");
         assert_eq!(parsed.status, Status::Running);
         assert_eq!(parsed.machine, "groceries");
         for (text, expected) in [
@@ -504,9 +540,9 @@ mod tests {
         ] {
             assert_eq!(status(text), expected);
         }
-        let unlabeled = parse_inspect("exited\tsha256:1\t<no value>\t<no value>").unwrap();
+        let (_, unlabeled) = parse_inspect("m\texited\tsha256:1\t<no value>\t<no value>").unwrap();
         assert_eq!(unlabeled.instance, "");
-        assert_eq!(parse_inspect("running\tx"), None);
+        assert_eq!(parse_inspect("m\trunning\tx"), None);
     }
 
     #[test]

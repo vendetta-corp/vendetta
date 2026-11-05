@@ -535,6 +535,14 @@ fn serve(
                 }
                 _ => control.call(&method, params),
             };
+            // An outcome the worker cannot know, such as a machine's link
+            // ending after the call was written, is not answered: the client
+            // sees the connection end, which it treats as uncertain.
+            if let Err(error) = &result
+                && muxscope_protocol::uncertain(error)
+            {
+                bail!("{method} is uncertain: {error:#}");
+            }
             respond(&writer, id, result)?;
         }
         Ok(())

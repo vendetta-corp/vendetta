@@ -444,14 +444,21 @@ fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
         .collect();
     let mut receipt = json!({"provider": schedule.provider, "action": "new",
         "requested_tmux_session": schedule.tmux_session, "machine": machine});
-    // Once create_agent is written, the run may have started: never replay it.
+    // A refusal is certain; an ended connection may have started the run,
+    // which is never replayed.
     let created = client
         .call_timeout(
             "create_agent",
             json!({"project": machine, "provider": schedule.provider, "cwd": schedule.cwd}),
             Duration::from_secs(240),
         )
-        .map_err(|error| uncertain(error, receipt.clone()))?;
+        .map_err(|error| {
+            if muxscope_protocol::uncertain(&error) {
+                uncertain(error, receipt.clone())
+            } else {
+                error
+            }
+        })?;
     receipt["launch"] = created;
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let agent = loop {

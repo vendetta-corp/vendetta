@@ -23,6 +23,9 @@ pub struct Target {
     pub history: bool,
 }
 
+/// The most handles for machines' agents and entries a connection keeps.
+const MAX_HANDLES: usize = 8192;
+
 /// Each connection's handles for machine agents, alongside its own.
 #[derive(Default)]
 pub struct Handles {
@@ -35,6 +38,12 @@ impl Handles {
     pub fn handle(&mut self, namespace: &str, target: Target) -> String {
         if let Some(id) = self.by_target.get(&target) {
             return id.clone();
+        }
+        // A machine chooses its keys; a connection keeps a bounded number of
+        // handles for them. Listing again names them afresh.
+        if self.by_id.len() >= MAX_HANDLES {
+            self.by_id.clear();
+            self.by_target.clear();
         }
         self.next += 1;
         let id = format!("machine-{namespace}-{}", self.next);
@@ -250,7 +259,10 @@ fn inner_id(lease: &mut Lease, target: &Target) -> Result<String> {
     } else {
         json!({})
     };
-    let listing = lease.call(method, params, Duration::from_secs(30))?;
+    // Only a listing: a failure here sent nothing the caller asked for.
+    let listing = lease
+        .call(method, params, Duration::from_secs(30))
+        .map_err(super::link::certain)?;
     listing[list]
         .as_array()
         .into_iter()
@@ -428,7 +440,7 @@ fn list_machines(links: &Links) -> Result<Value> {
         .iter()
         .map(|link| {
             let known = link.known();
-            let agents = link.last_agents().len();
+            let agents = link.snapshot().agents.len();
             json!({
                 "name": link.machine.name, "state": state_name(known.state),
                 "project": link.machine.name, "repo": link.machine.repo,
@@ -602,28 +614,14 @@ fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resul
     let mut listing = control.call("list_agents", args.clone())?;
     let mut added = Vec::new();
     for link in links.all() {
-        let state = link.known().state;
-        let agents = match state {
-            Some(MachineState::Running) => {
-                match link.call("list_agents", json!({}), Duration::from_secs(30)) {
-                    Ok(fresh) => {
-                        let agents = fresh["agents"].as_array().cloned().unwrap_or_default();
-                        link.remember_agents(agents.clone());
-                        (MachineState::Running, agents)
-                    }
-                    Err(_) => (MachineState::Unreachable, link.last_agents()),
-                }
-            }
-            Some(MachineState::Unreachable) => (MachineState::Unreachable, link.last_agents()),
-            _ => {
-                link.remember_agents(Vec::new());
-                continue;
-            }
+        // The snapshot the link keeps: a listing never waits on a machine.
+        let state = match link.known().state {
+            Some(state @ (MachineState::Running | MachineState::Unreachable)) => state,
+            _ => continue,
         };
         let host_pane = attach_pane(control, &link).map(|pane| pane.id);
-        for entry in agents.1 {
-            if let Some(entry) = agent_entry(control, &link, agents.0, host_pane.as_deref(), entry)
-            {
+        for entry in link.snapshot().agents {
+            if let Some(entry) = agent_entry(control, &link, state, host_pane.as_deref(), entry) {
                 added.push(entry);
             }
         }
@@ -634,34 +632,21 @@ fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resul
     Ok(listing)
 }
 
-/// A machine's history, live, or the host's last copy while it is stopped
-/// or unreachable; a stopped machine's conversations are all exited.
-fn machine_history(link: &Link, limit: u64) -> (MachineState, Vec<Value>) {
-    let path = link.machine.history_cache();
+/// A machine's history: the link's snapshot, or the host's last copy before
+/// the link has read one or while the machine is stopped, when its
+/// conversations are all exited.
+fn machine_history(link: &Link, limit: usize) -> (MachineState, Vec<Value>) {
     let cached = || -> Vec<Value> {
-        std::fs::read(&path)
+        std::fs::read(link.machine.history_cache())
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .and_then(|value| value["entries"].as_array().cloned())
             .unwrap_or_default()
     };
-    match link.known().state {
-        Some(MachineState::Running) => {
-            match link.call(
-                "list_history",
-                json!({"limit": limit}),
-                Duration::from_secs(30),
-            ) {
-                Ok(fresh) => {
-                    let entries = fresh["entries"].as_array().cloned().unwrap_or_default();
-                    let keep: Vec<Value> = entries.iter().map(history_metadata).collect();
-                    let _ = write_cache(&path, &json!({"entries": keep}));
-                    (MachineState::Running, entries)
-                }
-                Err(_) => (MachineState::Unreachable, cached()),
-            }
+    let (state, mut entries) = match link.known().state {
+        Some(state @ (MachineState::Running | MachineState::Unreachable)) => {
+            (state, link.snapshot().history.unwrap_or_else(cached))
         }
-        Some(MachineState::Unreachable) => (MachineState::Unreachable, cached()),
         Some(state) => {
             let mut entries = cached();
             for entry in &mut entries {
@@ -671,7 +656,15 @@ fn machine_history(link: &Link, limit: u64) -> (MachineState, Vec<Value>) {
             (state, entries)
         }
         None => (MachineState::Stopped, Vec::new()),
-    }
+    };
+    entries.truncate(limit);
+    (state, entries)
+}
+
+/// Keeps the host's copy of a machine's history, as metadata only.
+pub fn save_history(machine: &super::Machine, entries: &[Value]) {
+    let keep: Vec<Value> = entries.iter().map(history_metadata).collect();
+    let _ = write_cache(&machine.history_cache(), &json!({"entries": keep}));
 }
 
 /// What the host keeps of a machine's history entry: identity and
@@ -738,7 +731,7 @@ fn history_entry(
 
 fn list_history(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
     let mut listing = control.call("list_history", args.clone())?;
-    let limit = args["limit"].as_u64().unwrap_or(256).clamp(1, 2000);
+    let limit = args["limit"].as_u64().unwrap_or(256).clamp(1, 2000) as usize;
     let mut added = Vec::new();
     for link in links.all() {
         let (state, entries) = machine_history(&link, limit);
@@ -760,7 +753,8 @@ fn teams(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Valu
         if link.known().state != Some(MachineState::Running) {
             continue;
         }
-        if let Ok(mut theirs) = link.call("teams", json!({}), Duration::from_secs(30)) {
+        {
+            let mut theirs = json!({"teams": link.snapshot().teams});
             wrap(&link.machine.name, &mut theirs);
             if let (Some(ours), Some(theirs)) =
                 (listing["teams"].as_array_mut(), theirs["teams"].as_array())
@@ -778,7 +772,8 @@ fn prompts(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Va
         if link.known().state != Some(MachineState::Running) {
             continue;
         }
-        if let Ok(mut theirs) = link.call("prompts", json!({}), Duration::from_secs(30)) {
+        {
+            let mut theirs = json!({"prompts": link.snapshot().prompts});
             let name = link.machine.name.clone();
             wrap(&name, &mut theirs);
             for prompt in theirs["prompts"].as_array_mut().into_iter().flatten() {
@@ -805,7 +800,7 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
         if link.known().state != Some(MachineState::Running) {
             continue;
         }
-        let Ok(theirs) = link.call("overview", json!({}), Duration::from_secs(30)) else {
+        let Some(theirs) = link.snapshot().overview else {
             continue;
         };
         let host_pane = attach_pane(control, &link).map(|pane| pane.id);
@@ -1057,6 +1052,10 @@ fn delete_history(
     )?;
     wrap(name, &mut result);
     control.carry_out_deletion(&fresh)?;
+    // Its history shows the deletion at once, not at the next refresh.
+    if let Ok(machine) = self::link(links, name) {
+        machine.refresh_now(links, true);
+    }
     Ok(Some(result))
 }
 

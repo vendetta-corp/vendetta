@@ -12,7 +12,7 @@
 
 use super::{ATTACH_ENV, INSIDE_ENV, TMUX_NAME};
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::{Frame, MAX_FRAME};
+use muxscope_protocol::Frame;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -28,8 +28,9 @@ use std::{
 pub const LINK_PROTOCOL: u32 = 1;
 /// At most this many connections at once.
 pub const MAX_CHANNELS: u32 = 16;
-/// The longest line either side writes: a frame and its envelope.
-pub const MAX_LINE: usize = MAX_FRAME + 4096;
+/// The longest line either side writes: a frame and its envelope. Far below
+/// the control socket's own bound: a reply's images, 16 MiB, fit base64.
+pub const MAX_LINE: usize = 48 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -49,6 +50,8 @@ pub enum Op {
     Reap { keep: Vec<String> },
     /// Make sure the project's session exists, for an attach pane to show.
     Attach { session: String },
+    /// A sign of life; the host closes a link that stops answering.
+    Ping,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -346,6 +349,7 @@ fn operate(op: Op) -> Result<Value> {
             }
             Ok(json!({"reaped": reaped}))
         }
+        Op::Ping => Ok(json!({})),
         Op::Attach { session } => {
             ensure!(
                 muxscope_protocol::valid_machine_name(&session),

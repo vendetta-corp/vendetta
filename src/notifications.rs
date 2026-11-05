@@ -624,6 +624,7 @@ fn run(
     };
     let mut scanner = Scanner::new(state.started_ms);
     let mut transitions = Transitions::default();
+    let mut machine_budget = MachineBudget::default();
     let mut awaiting = Awaiting::default();
     let listings = control.as_ref().map(Server::watch_agents);
     // A muted member's alerts go to its manager, through the control socket.
@@ -694,6 +695,10 @@ fn run(
         }
         let due = transitions.due(Instant::now());
         for alert in due.iter().chain(&transitions.exits()) {
+            if !machine_budget.allow(&alert.process, Instant::now()) {
+                eprintln!("A machine's alerts exceed their budget; one was dropped");
+                continue;
+            }
             router.route(
                 Happened {
                     process: alert.process.clone(),
@@ -1357,6 +1362,33 @@ fn hud_notice(
     )
 }
 
+/// How many alerts one machine's agents may send the owner a minute: a
+/// machine's agents and states are its own to say, so they are bounded.
+const MACHINE_ALERTS_PER_MINUTE: usize = 6;
+
+#[derive(Default)]
+struct MachineBudget(HashMap<String, std::collections::VecDeque<Instant>>);
+
+impl MachineBudget {
+    fn allow(&mut self, process: &str, now: Instant) -> bool {
+        let Some((machine, _)) = muxscope_protocol::machine_identity(process) else {
+            return true;
+        };
+        let sent = self.0.entry(machine.to_owned()).or_default();
+        while sent
+            .front()
+            .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
+        {
+            sent.pop_front();
+        }
+        if sent.len() >= MACHINE_ALERTS_PER_MINUTE {
+            return false;
+        }
+        sent.push_back(now);
+        true
+    }
+}
+
 /// Whether the process a process key names has ended.
 fn process_gone(process: &str) -> bool {
     muxscope_protocol::process_identity(process).is_some_and(|(boot, _, pid, start)| {
@@ -1999,6 +2031,23 @@ mod tests {
             project: "PRIVATE_PROJECT".into(),
             tab: "PRIVATE_TAB".into(),
         }
+    }
+
+    #[test]
+    fn a_machine_sends_a_bounded_number_of_alerts() {
+        let inner = muxscope_protocol::process_key("b", "claude", 7, "9");
+        let machine = muxscope_protocol::machine_key("g", &inner).unwrap();
+        let mut budget = MachineBudget::default();
+        let now = Instant::now();
+        for _ in 0..MACHINE_ALERTS_PER_MINUTE {
+            assert!(budget.allow(&machine, now));
+        }
+        assert!(!budget.allow(&machine, now));
+        assert!(
+            budget.allow(&inner, now),
+            "the host's own agents are not bounded"
+        );
+        assert!(budget.allow(&machine, now + Duration::from_secs(61)));
     }
 
     #[test]
