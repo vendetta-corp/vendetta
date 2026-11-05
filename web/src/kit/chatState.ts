@@ -15,6 +15,7 @@ import {
   num,
   numericId,
   obj,
+  parseRefusal,
   str,
 } from "./models";
 import type { Launch } from "./support";
@@ -86,6 +87,8 @@ export interface RequestResult {
   message?: string;
   /** The request reached Muxscope but nobody knows whether it took effect. */
   uncertain: boolean;
+  /** The worker refused it for a project machine before anything reached it; `message` says why. */
+  reason?: Wire.Refusal;
 }
 
 /** Side effects of applying a server frame, for the UI layer to act on. */
@@ -93,7 +96,7 @@ export type Effect =
   | { type: "paired"; device: string; token: string }
   | { type: "rejected"; code: string; message: string }
   | { type: "toast"; text: string }
-  | { type: "sendFailed"; clientId: string; message: string }
+  | { type: "sendFailed"; clientId: string; message: string; reason?: Wire.Refusal }
   | { type: "sent"; clientId: string; id: string }
   | { type: "incoming"; message: Message }
   /** A live message or edit first brought an agent's alert, as a timer that rang. */
@@ -153,9 +156,10 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       const clientId = str(f.client_id);
       if (!clientId) return [state, []];
       const message = str(f.message) ?? "Not sent";
+      const reason = parseRefusal(f.reason);
       return [
-        updateLocal(state, clientId, (m) => ({ ...m, delivery: "failed", error: message })),
-        [{ type: "sendFailed", clientId, message }],
+        updateLocal(state, clientId, (m) => ({ ...m, delivery: "failed", error: message, ...(reason ? { refusal: reason } : {}) })),
+        [{ type: "sendFailed", clientId, message, ...(reason ? { reason } : {}) }],
       ];
     }
     case "toast": {
@@ -194,6 +198,8 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       const type = str(f.type);
       const ok = type === "queue_result" ? true : bool(f.ok) === true;
       const whole = type === "narration_result" || type === "queue_result";
+      // A machine refusal never reached the machine: certainly not applied.
+      const reason = ok ? undefined : parseRefusal(f.reason);
       return [
         state,
         [
@@ -204,7 +210,8 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
               ok,
               value: whole ? f : type === "page_result" ? f.data ?? null : f.value ?? null,
               message: ok ? undefined : str(f.message) ?? "Request failed",
-              uncertain: bool(f.uncertain) === true,
+              uncertain: !reason && bool(f.uncertain) === true,
+              ...(reason ? { reason } : {}),
             },
           },
         ],

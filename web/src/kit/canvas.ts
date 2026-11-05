@@ -2,7 +2,7 @@
 // the frames a tree under the Master's. The server lays it out in terminal
 // cells; the client draws it, moves it while the owner drags, and keeps the
 // owner's moves to undo.
-import { type Message, arr, bool, displayed, groupingImages, isBlank, isStatus, num, obj, str } from "./models";
+import { type Message, arr, bool, displayed, groupingImages, isBlank, isStatus, num, obj, parseMachine, str } from "./models";
 import { groupingQuestions } from "./question";
 import { contrast } from "./screen";
 import type * as Wire from "./wire";
@@ -53,6 +53,7 @@ function parseWindow(value: unknown): CanvasWindow | undefined {
     const text = str(message.text);
     return text ? [{ owner: bool(message.owner) === true, response: bool(message.response) === true, text, ts_ms: num(message.ts_ms) ?? 0 }] : [];
   });
+  const machine = parseMachine(v.machine);
   return {
     key,
     title: str(v.title) ?? "",
@@ -72,6 +73,7 @@ function parseWindow(value: unknown): CanvasWindow | undefined {
     ...(bool(v.exited) === true && { exited: true }),
     kept: bool(v.kept) === true,
     deletes_ms: num(v.deletes_ms),
+    ...(machine && { machine }),
     peek: peek.length ? peek : undefined,
   };
 }
