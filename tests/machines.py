@@ -384,6 +384,25 @@ json.dump(data, open(path, "w"))
                 run([*inside, 'kill', '-CONT', frozen], check=False)
             print('PASS a frozen reporter neither stalls the host nor keeps its link')
 
+            # A paused machine refuses calls about its agents up front, and the
+            # caller's connection stays.
+            run([runtime, 'pause', container])
+            try:
+                wait(lambda: 'paused' in (owner.call('list_machines')['machines'][0].get('error') or ''),
+                     'the machine to read paused', timeout=30)
+                for method, params in [('focus_machine_agent', {'process_key': agent['process_key']}),
+                                       ('send_message', {'id': handle, 'text': 'x'})]:
+                    started = time.monotonic()
+                    refused = (owner if method == 'focus_machine_agent' else client).call(
+                        method, params, error=True, timeout=10)
+                    assert refused.startswith('machine_unreachable') and 'paused' in refused, refused
+                    assert time.monotonic() - started < 3, f'{method} waited on a paused machine'
+                assert owner.call('list_machines')['machines'], 'the connection survives a refusal'
+            finally:
+                run([runtime, 'unpause', container], check=False)
+            wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'running', 'running after unpause')
+            print('PASS a paused machine refuses its agents\' calls up front, with machine_unreachable')
+
             history = owner.call('list_history')['entries']
             ours = [e for e in history if e.get('machine')]
             assert ours and all(e['process_key'].startswith('muxscope:machine:v1/') for e in ours), ours

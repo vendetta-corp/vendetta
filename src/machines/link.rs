@@ -290,6 +290,18 @@ pub struct Known {
     pub image: String,
 }
 
+impl Known {
+    /// Whether the container is paused, restarting, or being removed: its
+    /// link may still be open, but nothing it is sent is read.
+    fn paused(&self) -> bool {
+        self.state == Some(MachineState::Unreachable)
+            && self
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("paused"))
+    }
+}
+
 pub struct Link {
     pub machine: Machine,
     known: Mutex<Known>,
@@ -458,11 +470,16 @@ impl Link {
 
     /// The live connection, or the reason calls are refused.
     fn conn(&self) -> Result<Arc<Conn>> {
+        let known = self.known();
+        // A paused container keeps its link open but reads nothing: refuse
+        // before writing, so the call is certain and never waits.
+        if known.paused() {
+            bail!("machine_unreachable: {}", known.error.unwrap_or_default());
+        }
         let live = self.conn.lock().unwrap().clone();
         if let Some(conn) = live.filter(|conn| !conn.closed.load(Ordering::Acquire)) {
             return Ok(conn);
         }
-        let known = self.known();
         let name = &self.machine.name;
         match known.state {
             Some(MachineState::Stopped) => bail!("machine_stopped: {name} is stopped"),
@@ -890,12 +907,7 @@ impl Links {
             .get(name)
             .with_context(|| format!("No machine {name}"))?;
         let known = link.known();
-        if known.state == Some(MachineState::Unreachable)
-            && known
-                .error
-                .as_deref()
-                .is_some_and(|error| error.contains("paused"))
-        {
+        if known.paused() {
             bail!("machine_unreachable: {}", known.error.unwrap_or_default());
         }
         // Nothing starts a machine whose runtime cannot be used.
