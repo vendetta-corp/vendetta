@@ -28,7 +28,7 @@ Every step checks before it acts, so rerunning a command that failed finishes it
 - A config with the next free app port from 8744 and a `public_url` on your tailnet host
   (from your own `[plugins.messaging.app] public_url`, or `--tailnet-host`), the Master
   (with `--dangerously-skip-permissions`, as yours), the Claude Mod, and the skills.
-- `tailscale serve --bg --https=PORT http://127.0.0.1:PORT`, and a pairing code.
+- `sudo tailscale serve --bg --https=PORT http://127.0.0.1:PORT`, and a pairing code.
 
 Their phone needs tailnet access to this machine: invite them or share the machine.
 Messaging bots for them are not set up; they can add their own to their config.

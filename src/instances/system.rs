@@ -67,7 +67,8 @@ impl System {
                 ensure!(status.success() || *tolerate, "sudo exited with {status}");
             }
             Cmd::Tailscale(args) => {
-                let status = Command::new(self.program("tailscale"))
+                let status = Command::new(self.program("sudo"))
+                    .arg("tailscale")
                     .args(args)
                     .status()?;
                 ensure!(status.success(), "tailscale exited with {status}");
@@ -510,6 +511,8 @@ pub(crate) enum Cmd {
         args: Vec<String>,
         tolerate: bool,
     },
+    /// `sudo tailscale …`: changing what tailscale serves needs root unless
+    /// the owner is its operator, which Muxscope never sets.
     Tailscale(Vec<String>),
     /// The owner's `tar -c` into a `sudo … tar -x`.
     Pipe {
@@ -550,7 +553,7 @@ impl fmt::Display for Cmd {
         };
         match self {
             Cmd::Sudo { args, .. } => write!(f, "sudo {}", join(args)),
-            Cmd::Tailscale(args) => write!(f, "tailscale {}", join(args)),
+            Cmd::Tailscale(args) => write!(f, "sudo tailscale {}", join(args)),
             Cmd::Pipe { tar, sudo } => write!(f, "tar {} | sudo {}", join(tar), join(sudo)),
             Cmd::Wait(wait) => write!(f, "{wait}"),
         }
