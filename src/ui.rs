@@ -2100,13 +2100,44 @@ impl App {
         frame.render_widget(block, area);
         let hints = self.jump_hints();
         let now = chrono::Utc::now().timestamp_millis();
-        for (visible, index) in self
+        // Each row's marks: manager, muted, kept. They fill one column as wide as
+        // the most any shown row has, so ages and titles line up.
+        let marks = |entry: &crate::history::Entry| {
+            let conversation = crate::lifecycle::conversation(entry);
+            let mut marks = Vec::new();
+            if self.teams.managers.contains(&conversation) {
+                marks.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Manager)),
+                    MANAGER,
+                ));
+            }
+            if self.teams.muted.contains(&conversation) {
+                marks.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Muted)),
+                    MUTED,
+                ));
+            }
+            if self.entry_kept(entry) {
+                marks.push(Span::styled(
+                    format!("{} ", self.icons.get(Icon::Kept)),
+                    KEPT,
+                ));
+            }
+            marks
+        };
+        let shown: Vec<usize> = self
             .history_rows
             .iter()
             .skip(self.history_offset)
             .take(self.history_height)
-            .enumerate()
-        {
+            .copied()
+            .collect();
+        let marks_width = shown
+            .iter()
+            .map(|index| Line::from(marks(&self.history[*index])).width())
+            .max()
+            .unwrap_or(0);
+        for (visible, index) in shown.iter().enumerate() {
             let row = self.history_offset + visible;
             let entry = &self.history[*index];
             let selected = active && row == self.history_selected;
@@ -2165,32 +2196,10 @@ impl App {
                     color(entry.state),
                 ),
             ];
-            if self
-                .teams
-                .managers
-                .contains(&crate::lifecycle::conversation(entry))
-            {
-                spans.push(Span::styled(
-                    format!("{} ", self.icons.get(Icon::Manager)),
-                    MANAGER,
-                ));
-            }
-            if self
-                .teams
-                .muted
-                .contains(&crate::lifecycle::conversation(entry))
-            {
-                spans.push(Span::styled(
-                    format!("{} ", self.icons.get(Icon::Muted)),
-                    MUTED,
-                ));
-            }
-            if self.entry_kept(entry) {
-                spans.push(Span::styled(
-                    format!("{} ", self.icons.get(Icon::Kept)),
-                    KEPT,
-                ));
-            }
+            let entry_marks = marks(entry);
+            let pad = marks_width.saturating_sub(Line::from(entry_marks.clone()).width());
+            spans.extend(entry_marks);
+            spans.push(Span::raw(" ".repeat(pad)));
             let mut label = self.history_label(entry, compact);
             if let Some(deletes) = self.deletes_in(entry) {
                 label.push_str(&format!(" · {deletes}"));
@@ -7278,6 +7287,20 @@ mod tests {
                 .any(|row| row.contains("Fix A") && row.contains(glyph)),
             "{history}"
         );
+        // A row with no mark keeps its age and title in line with a marked one.
+        let mut other = activity(&app.panes[0], State::Idle, 2);
+        other.title = "Unmarked".into();
+        other.session_id = "s-209".into();
+        app.update_history(vec![entry.clone(), other]);
+        let history = rendered(&mut app, 200, 50);
+        let column = |title: &str| {
+            history
+                .lines()
+                .filter_map(|line| line.split("││").nth(1))
+                .find_map(|row| row.find(title).map(|at| row[..at].chars().count()))
+                .unwrap_or_else(|| panic!("{title} not in history:\n{history}"))
+        };
+        assert_eq!(column("Fix A"), column("Unmarked"), "{history}");
         // Nothing to mute on a project's header.
         app.focus = Focus::Tree;
         app.selected = 0;
