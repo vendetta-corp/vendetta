@@ -25,7 +25,7 @@ Every step checks before it acts, so rerunning a command that failed finishes it
   and a subuid/subgid range for rootless Podman.
 - Your installed `muxscope`, `muxscope-messaging`, `muxscope-host-tmux`, web client, and
   Claude Code version, copied into their home. Claude runs it as its native install
-  and updates itself there (`claude doctor` notes the install method as unknown).
+  and updates itself there.
 - A config with the next free app port from 8744 and a `public_url` on your tailnet host
   (from your own `[plugins.messaging.app] public_url`, or `--tailnet-host`), the Master
   (with `--dangerously-skip-permissions`, as yours), the Claude Mod, and the skills.
