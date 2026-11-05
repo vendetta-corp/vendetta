@@ -916,7 +916,8 @@ export class AppStore {
    *  never reached the server and is replaced; a refused one stays as it was. */
   async resend(message: Message) {
     const retry = message.clientId ?? message.id;
-    if (this.retrying.has(retry)) return;
+    // A machine refusal never reached the machine; only the owner sends it anew, once the machine is back.
+    if (message.refusal || this.retrying.has(retry)) return;
     this.retrying.add(retry);
     try {
       if (message.delivery === "failed" && message.clientId) {

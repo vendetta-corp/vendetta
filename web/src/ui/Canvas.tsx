@@ -55,7 +55,7 @@ import {
   zoomAt,
 } from "../kit/canvas";
 import { type Glide, MIN_SPEED, type Sample, glide, glideOffset, glideSpeed, keep, velocity } from "../kit/inertia";
-import { type Message, type Topic, inFlight, stateLabel } from "../kit/models";
+import { type AgentMachine, type Message, type Topic, inFlight, machineDown, stateLabel } from "../kit/models";
 import { belowButton, menuKey } from "../kit/press";
 import { PALETTES, type Screen, type TermPalette, fontFor, runStyle } from "../kit/screen";
 import { type AgentInfo, shortLimit } from "../kit/usage";
@@ -63,7 +63,7 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, Menu, type MenuItem, MutedMark, Spinner, cx, mod, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, Spinner, cx, mod, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
@@ -991,6 +991,8 @@ function WindowFrame({
   const entry = useApp((s) => (topic || !w.conversation_key ? undefined : s.history?.find((e) => e.conversationKey === w.conversation_key)));
   const kept = topic ? topic.kept : !!entry?.kept;
   const deletesMs = topic ? topic.deletesMs : entry?.deletesMs;
+  // The chat's topic events are newer than the canvas read.
+  const machine = topic ? topic.machine : w.machine;
   const rows = useCallback((count: number) => onRows(w.key, count), [onRows, w.key]);
   const ended = !!w.exited;
   const state = topic && topic.state !== "exited" && !ended ? topic.state : w.state;
@@ -1017,8 +1019,9 @@ function WindowFrame({
       }}
     >
       <div className="canvas-window__bar" data-handle onPointerDown={(event) => onGrab(event, w.key)} title={`${title} · ${ended ? "Ended" : stateLabel[state]}. Drag to move; double-click to open the chat.`}>
-        <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} />
+        <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} dim={machineDown(machine)} />
         <span className="canvas-window__title">{title}</span>
+        <MachineMark machine={machine} className="canvas-window__machine" />
         {topic?.muted && <MutedMark className="canvas-window__muted" />}
         {kept && <KeptMark className="canvas-window__kept" />}
         {ended && <span className="canvas-window__ended">Ended</span>}
@@ -1028,7 +1031,7 @@ function WindowFrame({
         {more && <span className="canvas-window__actions">{more}</span>}
       </div>
       <div className={cx("canvas-window__body", chat && "is-chat")}>
-        {chat ? <ChatGlance topic={topic!} onRows={rows} /> : !ended && w.terminal && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} />}
+        {chat ? <ChatGlance topic={topic!} onRows={rows} /> : !ended && w.terminal && !machineDown(machine) && w.topic ? <TerminalBody topic={w.topic} peek={w.peek} palette={palette} advance={advance} cols={w.w} /> : <PeekBody window={w} machine={machine} />}
       </div>
     </div>
   );
@@ -1118,10 +1121,13 @@ function PeekList({ peek, note }: { peek: NonNullable<CanvasWindow["peek"]>; not
 }
 
 /** An agent without a terminal screen: what it last said, or why nothing shows. */
-function PeekBody({ window: w }: { window: CanvasWindow }) {
+function PeekBody({ window: w, machine }: { window: CanvasWindow; machine?: AgentMachine }) {
   if (w.exited) return w.peek?.length ? <PeekList peek={w.peek} note="Ended · latest messages" /> : <p className="canvas-window__note">This conversation has ended.</p>;
-  if (w.peek?.length) return <PeekList peek={w.peek} note={w.terminal ? "No chat yet · latest messages" : "Outside tmux · latest messages"} />;
-  return <p className="canvas-window__note">{w.terminal ? "This agent has no chat yet, so its screen can’t be read." : "Outside tmux, with nothing said yet."}</p>;
+  // A machine's agent has no host terminal; its screen shows while its machine runs.
+  const down = machineDown(machine) ? `Machine ${machine!.state}` : undefined;
+  const where = down ?? (w.terminal ? "No chat yet" : "Outside tmux");
+  if (w.peek?.length) return <PeekList peek={w.peek} note={`${where} · latest messages`} />;
+  return <p className="canvas-window__note">{down ? `${down}, with nothing said yet.` : w.terminal ? "This agent has no chat yet, so its screen can’t be read." : "Outside tmux, with nothing said yet."}</p>;
 }
 
 // MARK: The prompt

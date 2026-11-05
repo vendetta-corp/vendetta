@@ -88,6 +88,15 @@ export function DeliveryMark({ message }: { message: Message }) {
       }
       return <CircleX size={13} className="tone-alarm-text" aria-label="Rejected" />;
     case "failed":
+      // Refused for its machine: the worker's sentence says why, and sending again would not help.
+      if (message.refusal) {
+        return (
+          <span className="failed-mark is-refused" role="status">
+            <AlertCircle size={13} aria-hidden />
+            {message.error ?? "Not sent"}
+          </span>
+        );
+      }
       return (
         <button type="button" className="failed-mark" onClick={() => store.resend(message)} title="Send again">
           <AlertCircle size={13} aria-hidden />
@@ -398,7 +407,9 @@ export const MessageRow = memo(function MessageRow({
         ]
       : []),
     ...copyLinks(message.links ?? []),
-    ...(message.delivery === "failed"
+    ...(message.delivery === "failed" && message.refusal
+      ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
+      : message.delivery === "failed"
       ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.delivery === "rejected"
         ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }]
