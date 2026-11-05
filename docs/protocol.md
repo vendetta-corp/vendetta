@@ -410,7 +410,9 @@ sentence for people. Nothing was sent to the machine, so it is never uncertain:
 exact-session schedule; a team across the boundary (a host manager with machine members, or a machine manager with host or other machines' members: a manager runs inside the machine with members there); a key of one machine in a call about another; interactive preview input. |
 
 A request already written when a machine's link ends is **uncertain**, as for any
-connection, and is never repeated.
+connection, and is never repeated. The host never answers it: it ends the caller's
+connection, so `Client` returns `Uncertain`, as when the worker itself goes away. A
+failure before the request reached the machine is an error response.
 
 ### Events
 

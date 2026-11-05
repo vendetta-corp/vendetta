@@ -49,6 +49,7 @@ class StandIn:
         self.errors = []
         self.state = 'running'
         self.refuse = False
+        self.vanish = False
         self.reply = None
         self.subscribers = []
         self.server = socket.socket(socket.AF_UNIX)
@@ -91,6 +92,11 @@ class StandIn:
             try:
                 result = self.answer(method, params, connection, counter)
                 frame = {'type': 'response', 'id': request['id'], 'result': result}
+            except ConnectionAbortedError:
+                with self.lock:
+                    self.subscribers = [s for s in self.subscribers if s[0] is not connection]
+                connection.close()
+                return
             except LookupError as error:
                 self.errors.append((method, str(error.args[0])))
                 frame = {'type': 'response', 'id': request['id'], 'error': str(error.args[0])}
@@ -128,6 +134,11 @@ class StandIn:
         if method == 'read_agent':
             return {'id': params['id'], 'untrusted': True, 'input_ready': True,
                     'input_blocked_reason': None, 'text': ''}
+        if method == 'interrupt_agent' and self.vanish:
+            # The machine's link ended after the request was written: the host
+            # ends the caller's connection without answering.
+            connection.shutdown(socket.SHUT_RDWR)
+            raise ConnectionAbortedError
         if method == 'send_message':
             if self.refuse:
                 raise LookupError(REFUSAL)
@@ -212,6 +223,14 @@ def main():
             wait_for(lambda: any(call['text'] == 'buy bread' for call in worker.called('send_message')),
                      'the next prompt was not sent: the chat stayed blocked')
             print('PASS a refused prompt reads the worker\'s sentence and the next one goes')
+
+            worker.vanish = True
+            client.send({'type': 'agents', 'request': 'i', 'action': 'interrupt', 'args': {'topic': chat['id']}})
+            interrupted = client.until(lambda f: seen.append(f) or f.get('request') == 'i', 'the interrupt reply')
+            assert interrupted['ok'] is False and interrupted['uncertain'] is True, interrupted
+            assert 'reason' not in interrupted, interrupted
+            worker.vanish = False
+            print('PASS an interrupt whose machine link ended reaches the app as uncertain')
 
             image = png(32)
             worker.reply = {'id': 'reply-1', 'text': 'Here is the list.',
