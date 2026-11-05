@@ -37,6 +37,10 @@ pub struct Team {
     /// The manager took its brief: it knows it is one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub briefed: bool,
+    /// What the agents it creates run with, by provider, unless its create
+    /// names its own; a part left out is `[harnesses.PROVIDER] team`'s.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices: BTreeMap<String, crate::harnesses::Choice>,
 }
 
 /// What changed for one call: who joined or left which team.
@@ -177,6 +181,31 @@ impl Teams {
             }
         }
         changed
+    }
+
+    /// What `manager`'s team runs `provider` agents with, if it chose.
+    pub fn choice(&self, manager: &str, provider: &str) -> Option<&crate::harnesses::Choice> {
+        self.managers.get(manager)?.choices.get(provider)
+    }
+
+    /// Sets what `manager`'s team runs `provider` agents with; an empty
+    /// choice leaves it to `[harnesses.PROVIDER] team`.
+    pub fn set_choice(
+        &mut self,
+        manager: &str,
+        provider: &str,
+        choice: crate::harnesses::Choice,
+    ) -> Result<()> {
+        let team = self
+            .managers
+            .get_mut(manager)
+            .context("That agent manages no team")?;
+        if choice.is_empty() {
+            team.choices.remove(provider);
+        } else {
+            team.choices.insert(provider.to_owned(), choice);
+        }
+        Ok(())
     }
 
     /// Records that a manager took its brief.
@@ -396,6 +425,32 @@ mod tests {
 
     fn keys(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_managers_choices_follow_it_and_clear_when_empty() {
+        use crate::harnesses::Choice;
+        let mut teams = Teams::default();
+        let high = Choice {
+            model: None,
+            effort: Some("high".into()),
+        };
+        assert!(teams.set_choice("m1", "claude", high.clone()).is_err());
+        teams.assign("m1", &keys(&["a"])).unwrap();
+        teams.set_choice("m1", "claude", high.clone()).unwrap();
+        assert_eq!(teams.choice("m1", "claude"), Some(&high));
+        assert_eq!(teams.choice("m1", "codex"), None);
+        let saved = serde_json::to_string(&teams).unwrap();
+        assert!(
+            saved.contains(r#""choices":{"claude":{"effort":"high"}}"#),
+            "{saved}"
+        );
+        assert_eq!(serde_json::from_str::<Teams>(&saved).unwrap(), teams);
+        assert!(teams.rename(&[("m1".into(), "c1".into())]));
+        assert_eq!(teams.choice("c1", "claude"), Some(&high));
+        teams.set_choice("c1", "claude", Choice::default()).unwrap();
+        assert!(teams.managers["c1"].choices.is_empty());
+        assert!(!serde_json::to_string(&teams).unwrap().contains("choices"));
     }
 
     #[test]

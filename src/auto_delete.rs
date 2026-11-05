@@ -686,6 +686,7 @@ mod tests {
             crate::teams::Team {
                 members: vec!["member".into()],
                 briefed: true,
+                ..Default::default()
             },
         );
         teams
@@ -697,6 +698,7 @@ mod tests {
             crate::teams::Team {
                 members: vec!["led".into()],
                 briefed: true,
+                ..Default::default()
             },
         );
         Judge {

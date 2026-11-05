@@ -35,6 +35,7 @@ the worker may have acted. Inspect the agent before deciding again; never
 blindly repeat a send, interrupt, close, create, or resume.";
 
 #[derive(clap::Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Command {
     /// Live agents: their keys, provider, state, title, whether a question is
     /// open, and where they are shown.
@@ -186,6 +187,29 @@ pub(crate) enum Command {
         /// The owner's request for the new manager; "-" reads stdin.
         #[arg(long, requires = "manager")]
         task: Option<String>,
+        /// The model the new manager's agents of its --provider run with
+        /// (default: [harnesses.PROVIDER] team's); `team-defaults` changes it.
+        #[arg(long, requires = "manager")]
+        team_model: Option<String>,
+        /// The effort the new manager's agents run with, as --team-model.
+        #[arg(long, requires = "manager")]
+        team_effort: Option<String>,
+    },
+    /// The model and effort a manager's agents of one provider run with when
+    /// its create names none. Without --manager, the calling agent's team; an
+    /// agent changes only its own, when the owner asks. Without --model or
+    /// --effort, shows them; "default" leaves that part to
+    /// [harnesses.PROVIDER] team.
+    TeamDefaults {
+        #[arg(long)]
+        manager: Option<String>,
+        /// codex, omp, claude, or opencode (default: [harnesses] default).
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
     },
     /// A manager's team: the manager and its members, live or exited.
     /// Without AGENT, the team the calling agent manages.
@@ -504,6 +528,8 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             manager,
             members,
             task,
+            team_model,
+            team_effort,
         } => {
             let members = members
                 .iter()
@@ -536,6 +562,52 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("manager", json!(manager.then_some(true))),
                     ("members", json!((!members.is_empty()).then_some(members))),
                     ("task", json!(task)),
+                    (
+                        "team",
+                        json!((team_model.is_some() || team_effort.is_some()).then(|| {
+                            let provider = provider.clone().unwrap_or_else(|| {
+                                crate::harnesses::default_provider().to_string()
+                            });
+                            json!({provider: {"model": team_model, "effort": team_effort}})
+                        })),
+                    ),
+                ]),
+            )
+        }
+        Command::TeamDefaults {
+            manager,
+            provider,
+            model,
+            effort,
+        } => {
+            let manager = manager
+                .map(|manager| conversation(client, &manager))
+                .transpose()?;
+            let team = client.call("team", object([("manager", json!(manager))]))?;
+            let provider =
+                provider.unwrap_or_else(|| crate::harnesses::default_provider().to_string());
+            let current = &team["choices"][&provider];
+            if model.is_none() && effort.is_none() {
+                return Ok(json!({
+                    "manager": team["manager"]["conversation_key"],
+                    "provider": provider,
+                    "model": current["model"],
+                    "effort": current["effort"],
+                }));
+            }
+            // A part not named stays as it is; "default" clears it.
+            let part = |given: Option<String>, name: &str| match given.as_deref() {
+                Some("default") => Value::Null,
+                Some(_) => json!(given),
+                None => current[name].clone(),
+            };
+            (
+                "set_team_choice",
+                object([
+                    ("manager", json!(manager)),
+                    ("provider", json!(provider)),
+                    ("model", part(model, "model")),
+                    ("effort", part(effort, "effort")),
                 ]),
             )
         }

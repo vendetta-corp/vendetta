@@ -444,6 +444,15 @@ export interface LaunchProvider {
 }
 
 /**
+ * `agents team_choices` and `set_team_choice`: what the agents a manager
+ * creates run with, by provider, unless its create names its own; a part
+ * left out is that provider's `team` in `options`.
+ */
+export interface TeamChoices {
+	choices: Record<string, LaunchChoice>;
+}
+
+/**
  * `agents options`: the provider preselected for a new agent, and each
  * launchable provider's choices.
  */

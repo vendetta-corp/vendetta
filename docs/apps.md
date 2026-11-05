@@ -50,8 +50,9 @@ a manager starts begin muted, and the manager relays what you need.
 
 **New Agent** starts an agent, or a manager with your request, in any project: most
 recently used first, or searched by name and folder. Choose its model and effort, or
-leave the provider's own; agents a manager starts run on `[harnesses.PROVIDER] team`'s
-unless it picks others. A manager's team folds under it (its team button on the
+leave the provider's own. A new manager also takes its team's model and effort, what the
+agents it starts run on unless it picks others; change them later from the manager's
+chat. Left unset, they are `[harnesses.PROVIDER] team`'s. A manager's team folds under it (its team button on the
 iPhone, its chevron on the web), remembered on the device; folded, it marks any member
 waiting on a question or approval.
 

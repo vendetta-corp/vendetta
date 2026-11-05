@@ -344,6 +344,11 @@ team, `release {topics}` takes them out or dismisses managers among them; they r
 `{manager, members, notified, notice_error?}` and `{released, dismissed, notified,
 notice_error?}` with conversation keys, `notified: false` with `notice_error` when the
 manager could not be told. The chats' `topic` events bring the new places.
+`create` with `manager: true` also takes `team: {PROVIDER: {model?, effort?}}`, what the
+agents it creates run with. `team_choices {topic}` (`team`) replies `{choices:
+{PROVIDER: {model?, effort?}}}` for the manager behind the chat, and `set_team_choice
+{topic, provider, model?, effort?}` (`set_team_choice`) replaces one provider's and
+replies the same; a part left out is that provider's `team` in `options`.
 `info {topic}` (`agent_info` for the conversation behind the chat) replies with
 what the agent's own records say about it, each part `null` when its provider
 does not record it: `model {id,name,provider,effort,detail}`, `context

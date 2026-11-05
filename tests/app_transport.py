@@ -331,6 +331,18 @@ def team_actions(agents, client, seen, entry, chat, lead):
     assert agents('assign', {'manager': manager, 'members': [chat]})['ok']
     placed(since, chat, managed_by=manager)
     print('PASS app chats join and leave a manager\'s team, and each chat shows its place')
+
+    # Its team's model and effort, by the manager's chat; each provider on its own.
+    assert agents('team_choices', {'topic': manager})['value'] == {'choices': {}}
+    chosen = agents('set_team_choice', {'topic': manager, 'provider': 'claude',
+                                        'model': 'sonnet', 'effort': 'high'})
+    assert chosen['value'] == {'choices': {'claude': {'model': 'sonnet', 'effort': 'high'}}}, chosen
+    refused = agents('set_team_choice', {'topic': manager, 'provider': 'claude', 'effort': 'enormous'})
+    assert not refused['ok'] and 'effort is one of' in refused['message'], refused
+    cleared = agents('set_team_choice', {'topic': manager, 'provider': 'claude', 'effort': 'low'})
+    assert cleared['value'] == {'choices': {'claude': {'effort': 'low'}}}, cleared
+    assert agents('team_choices', {'topic': manager})['value'] == cleared['value']
+    print("PASS a manager's chat shows and sets its team's model and effort")
     return lead
 
 
