@@ -175,13 +175,14 @@ struct StateChip: View {
 
     var body: some View {
         // Primary text keeps contrast on the tint; the colored icon carries the state.
-        Label {
-            Text(state.label).foregroundStyle(.primary)
-        } icon: {
+        // Not a Label: its icon column is as wide as the widest symbol, which leaves
+        // a narrow one like the question mark far from its text.
+        HStack(spacing: 4) {
             Image(systemName: state.symbol).foregroundStyle(state.color)
+            Text(state.label).foregroundStyle(.primary)
         }
         .font(.caption.weight(.semibold))
-        .labelStyle(.titleAndIcon)
+        .accessibilityElement(children: .combine)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(state.color.opacity(0.15), in: Capsule())
