@@ -338,7 +338,9 @@ messaging is explicitly configured.
   reuse old live tmux IDs. Include boot identity in live matching. Place gray
   archives at recorded project/window indices when empty or shell-only; a new
   non-shell process takes precedence, with the archive retained in history. The
-  projects view lists a project's archives after its live tabs, in that order.
+  projects view lists a project's schedules, then its live agents most recently
+  active first, then its other tabs in order, then its archives most recently
+  active first; each row keeps the rows beneath it.
   Enter restores and `x` deletes archives in either view, including with the history
   panel hidden. Immediate jump hints use the same opening path; preserve
   `confirm_jumps` and use the configured confirm key, not a separate restore action.
