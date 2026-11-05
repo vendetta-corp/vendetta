@@ -322,6 +322,20 @@ json.dump(data, open(path, "w"))
                  'exactly one reporter inside', timeout=60)
             print('PASS a link that ends is restarted, and its reporter ended with it')
 
+            owners = run([*inside, 'stat', '-c', '%U', '/usr/local/bin/muxscope', '/usr/local/bin/muxscope-host-tmux',
+                          '/usr/local/bin/muxscope-entrypoint', '/usr/local/bin/claude']).stdout.split()
+            assert owners == ['root'] * 4, owners
+            reporter = run([*inside, 'pgrep', '-f', 'muxscope machine-report']).stdout.split()[0]
+            injected = run([*inside, 'python3', '-c', f'''
+try:
+    open("/proc/{reporter}/fd/0", "w")
+    print("opened")
+except OSError as error:
+    print("refused", error.errno)
+''']).stdout.strip()
+            assert injected.startswith('refused'), injected
+            print('PASS the machine\'s programs are root\'s and an agent cannot write to its reporter')
+
             limit = run([*inside, 'cat', '/sys/fs/cgroup/memory.max']).stdout.strip()
             assert limit == str(1 << 30), f'memory.max is {limit}'
             print('PASS the machine runs under its memory limit')

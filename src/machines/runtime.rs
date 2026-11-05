@@ -42,6 +42,14 @@ pub fn image_uid(kind: Kind) -> (u32, u32) {
     }
 }
 
+/// The image's programs, by absolute path: root's, so nothing an agent
+/// wrote stands in for them in an exec from the host.
+pub const MUXSCOPE: &str = "/usr/local/bin/muxscope";
+pub const CLAUDE: &str = "/usr/local/bin/claude";
+pub const TMUX: &str = "/usr/bin/tmux";
+pub const GIT: &str = "/usr/bin/git";
+pub const BASH: &str = "/bin/bash";
+
 /// What a container is doing, normalized across runtimes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -310,7 +318,7 @@ impl Runtime {
             "exec",
             "--interactive",
             container,
-            "muxscope",
+            MUXSCOPE,
             "machine-report",
         ])
     }
@@ -335,7 +343,7 @@ impl Runtime {
             "--env=COLORTERM=truecolor".into(),
             format!("--env={ATTACH_ENV}={tag}"),
             container.into(),
-            "tmux".into(),
+            TMUX.into(),
             "-L".into(),
             TMUX_NAME.into(),
             "attach-session".into(),
@@ -492,7 +500,7 @@ mod tests {
         assert_eq!(
             attach[attach.len() - 6..],
             [
-                "tmux",
+                "/usr/bin/tmux",
                 "-L",
                 "muxscope",
                 "attach-session",
@@ -504,7 +512,13 @@ mod tests {
         assert!(podman.contains(&"--detach-keys=".to_owned()));
         assert_eq!(
             runtime(Kind::Podman).reporter_arguments("c"),
-            ["exec", "--interactive", "c", "muxscope", "machine-report"]
+            [
+                "exec",
+                "--interactive",
+                "c",
+                "/usr/local/bin/muxscope",
+                "machine-report"
+            ]
         );
         let build =
             runtime(Kind::Podman).build_arguments("t:1", Path::new("/ctx"), Some("2.1.318"));

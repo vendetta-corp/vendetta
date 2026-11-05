@@ -118,26 +118,20 @@ fn send_up(out: &Out, up: &Up) {
 }
 
 /// Whether `pid`, a peer of this machine's control socket, is a reporter the
-/// host exec'd: this worker runs in a machine, and the peer runs this same
-/// program as `machine-report` with parent 0, which only a process entering
-/// the container from outside has (PID 1 aside). Nothing inside can make one.
+/// host exec'd: this worker runs in a machine, and the peer runs
+/// `/usr/local/bin/muxscope machine-report` with parent 0, which only a
+/// process entering the container from outside has (PID 1 aside). It is no
+/// boundary: whatever runs in a machine can act as its worker (see
+/// docs/machines.md); the host trusts nothing a machine says.
 pub fn is_reporter(pid: u32) -> bool {
-    use std::os::unix::fs::MetadataExt;
     if std::env::var_os(INSIDE_ENV).is_none() || pid <= 1 {
         return false;
     }
-    let parent = muxscope_protocol::process::info(pid).map(|(parent, _)| parent);
-    let same_program = |path: &str| {
-        std::fs::metadata(path)
-            .ok()
-            .map(|meta| (meta.dev(), meta.ino()))
-    };
-    let ours = same_program("/proc/self/exe");
+    let info = muxscope_protocol::process::info(pid);
     let command_line = muxscope_protocol::process::command_line(pid).unwrap_or_default();
     let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
-    parent == Some(0)
-        && ours.is_some()
-        && same_program(&format!("/proc/{pid}/exe")) == ours
+    info.is_some_and(|(parent, name)| parent == 0 && name == "muxscope")
+        && arguments.first() == Some(&super::runtime::MUXSCOPE.as_bytes())
         && arguments.get(1) == Some(&b"machine-report".as_slice())
 }
 
@@ -155,6 +149,10 @@ fn providers() -> Vec<String> {
 
 pub fn run() -> Result<()> {
     muxscope_protocol::exit_on_panic();
+    // Non-dumpable: an agent of the same user cannot open this process's
+    // /proc files, its stdin among them, to write lines of its own.
+    // SAFETY: PR_SET_DUMPABLE takes integer arguments and reads no memory.
+    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     let machine = std::env::var(INSIDE_ENV).context("machine-report runs only in a machine")?;
     let socket = muxscope_protocol::socket_path()?;
     // The worker may still be starting.
@@ -282,7 +280,7 @@ fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Mutex<HashMap<u32, 
 }
 
 fn tmux(arguments: &[&str]) -> Result<String> {
-    let mut command = Command::new("tmux");
+    let mut command = Command::new(super::runtime::TMUX);
     command.arg("-L").arg(TMUX_NAME).args(arguments);
     let output = super::runtime::bounded(command, Duration::from_secs(10))?;
     ensure!(
