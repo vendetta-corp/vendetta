@@ -630,6 +630,38 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.startingAgents(in: "shop").isEmpty)
     }
 
+    func testNewAgentsGetOptionsAndProjectsInTheServersOrderAndRunOnTheChoices() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        await model.refreshProjects()
+        XCTAssertEqual(model.projects.map(\.name), MockSocket.sessions.map(\.name), "most recently used first, as the server sends them")
+        let options = try XCTUnwrap(model.launchOptions)
+        XCTAssertEqual(options.choices(for: "")?.provider, "claude")
+        XCTAssertEqual(options.choices(for: "opencode")?.efforts, [])
+        let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
+        let started = await model.startAgent(in: project, provider: "codex", pick: LaunchPick(model: "gpt-5.5", effort: "high"))
+        XCTAssertTrue(started)
+        XCTAssertEqual(MockSocket.lastCreate?["model"].string, "gpt-5.5")
+        XCTAssertEqual(MockSocket.lastCreate?["effort"].string, "high")
+        // Left out, the provider's own; an effort the provider lacks is refused.
+        _ = await model.startAgent(in: project, provider: nil)
+        XCTAssertNil(MockSocket.lastCreate?["model"].string)
+        XCTAssertNil(MockSocket.lastCreate?["effort"].string)
+        let refused = await model.startAgent(in: project, provider: "opencode", pick: LaunchPick(effort: "high"))
+        XCTAssertFalse(refused)
+        XCTAssertEqual(model.toast?.isError, true)
+        // A manager runs on its choices too.
+        _ = await model.startAgent(in: project, provider: nil, pick: LaunchPick(model: "opus"), manager: true)
+        XCTAssertEqual(MockSocket.lastCreate?["manager"], true)
+        XCTAssertEqual(MockSocket.lastCreate?["model"].string, "opus")
+    }
+
     func testPairingStoresTheIssuedToken() async throws {
         let model = model(paired: false)
         XCTAssertFalse(model.hasCredentials)

@@ -247,6 +247,8 @@ struct StateIcon: View {
 
 /// Starts an agent in any project, including ones without agents right now,
 /// or a manager: an agent with a team of others and the owner's request.
+/// What it runs with comes first, then the projects, most recently used
+/// first and searched from the bar that always shows.
 struct NewAgentSheet: View {
     enum Kind: String, CaseIterable, Identifiable {
         case agent = "Agent", manager = "Manager"
@@ -255,6 +257,7 @@ struct NewAgentSheet: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     var project: String?
     /// Called once the agent is on its way.
     var started: () -> Void
@@ -267,9 +270,28 @@ struct NewAgentSheet: View {
     @State private var chosen: String?
     @State private var query = ""
     @State private var provider = ""
+    /// The model and effort chosen; nil leaves the provider's own.
+    @State private var pick = LaunchPick()
+    @State private var typingModel = false
+    @State private var typedModel = ""
+    /// A manager's projects show past the first few once asked.
+    @State private var allProjects = false
     @State private var starting: String?
 
-    static let providers = [("", "Default"), ("claude", "Claude"), ("codex", "Codex"), ("omp", "OMP"), ("opencode", "OpenCode")]
+    /// Without the server's options, the providers a launch takes.
+    static let providers = ["claude", "codex", "omp", "opencode"]
+    /// The projects a manager's list shows before "Show all".
+    static let managerProjects = 5
+
+    static func providerName(_ provider: String) -> String {
+        switch provider {
+        case "claude": return "Claude"
+        case "codex": return "Codex"
+        case "omp": return "OMP"
+        case "opencode": return "OpenCode"
+        default: return provider.prefix(1).uppercased() + provider.dropFirst()
+        }
+    }
 
     /// `manager` opens on Manager with `members` as its team.
     init(project: String? = nil, manager: Bool = false, members: [String] = [], started: @escaping () -> Void = {}) {
@@ -280,10 +302,6 @@ struct NewAgentSheet: View {
     }
 
     var body: some View {
-        let state = model.state
-        let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
-            .mapValues(\.count)
-        let projects = model.projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
         let managing = kind == .manager
         NavigationStack {
             List {
@@ -294,17 +312,18 @@ struct NewAgentSheet: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("new-agent-type")
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+                    launchChoices
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 } footer: {
                     if managing {
-                        Text("A manager runs other agents in its project for you, with standing instructions like the Master's and your request.")
+                        Text(
+                            ["A manager runs other agents in its project for you, with standing instructions like the Master's and your request.", teamDefaults]
+                                .filter { !$0.isEmpty }.joined(separator: " "))
                     }
                 }
-                Section {
-                    Picker("Provider", selection: $provider) {
-                        ForEach(Self.providers, id: \.0) { Text($0.1).tag($0.0) }
-                    }
-                }
+                projectSection
                 if managing {
                     Section {
                         TextField("What should it get done? Optional.", text: $request, axis: .vertical)
@@ -323,48 +342,10 @@ struct NewAgentSheet: View {
                         Text("Team · \(team.count)")
                     }
                 }
-                Section {
-                    if model.projects.isEmpty {
-                        ProgressView().frame(maxWidth: .infinity)
-                    }
-                    ForEach(projects) { session in
-                        Button {
-                            if managing {
-                                Haptics.select()
-                                chosen = session.name
-                            } else {
-                                start(session)
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "folder.fill").foregroundStyle(.tint).frame(width: 28)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(session.name).font(.body.weight(.medium)).foregroundStyle(Color.primary)
-                                    Text(session.cwd.replacingOccurrences(of: "/home/[^/]+", with: "~", options: .regularExpression))
-                                        .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                                }
-                                Spacer()
-                                if starting == session.name && !managing {
-                                    ProgressView()
-                                } else if managing && chosen == session.name {
-                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
-                                } else if let count = live[session.name], count > 0 {
-                                    Text("\(count) live").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .disabled(starting != nil)
-                        .accessibilityAddTraits(managing && chosen == session.name ? .isSelected : [])
-                        .accessibilityHint(managing ? "Starts the manager in this project" : "Starts an agent in this project")
-                        .accessibilityIdentifier("new-agent-project-\(session.name)")
-                    }
-                } header: {
-                    let named = model.projects.first { $0.name == chosen }?.name
-                    Text(managing ? "Project · \(named ?? "choose one")" : "Project")
-                }
             }
+            .listSectionSpacing(.compact)
             .scrollDismissesKeyboard(.interactively)
-            .searchable(text: $query, prompt: "Projects")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search projects")
             .navigationTitle(managing ? "New Manager" : "New Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -384,11 +365,173 @@ struct NewAgentSheet: View {
                     }
                 }
             }
+            .onChange(of: provider) { old, new in
+                let options = model.launchOptions
+                pick = pick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
+            }
+            .alert("Other Model", isPresented: $typingModel) {
+                TextField("Model", text: $typedModel)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Use") {
+                    if let typed = LaunchPick.model(typedModel) { pick.model = typed }
+                }
+                .disabled(LaunchPick.model(typedModel) == nil)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Any model \(Self.providerName(effectiveProvider)) takes: one word, as its --model flag names it.")
+            }
             .task {
                 // A manager starts where the first of its team runs, unless a project was named.
                 chosen = project ?? team.first.flatMap { model.state.topics[$0] }.map(model.state.projectName)
                 if let project, kind == .agent { query = project }
                 await model.refreshProjects()
+            }
+        }
+    }
+
+    /// The provider the choices are for: the chosen one, or the default.
+    private var effectiveProvider: String {
+        provider.isEmpty ? (model.launchOptions?.defaultProvider ?? "") : provider
+    }
+
+    /// Provider, model, and effort, side by side so the projects stay in view.
+    @ViewBuilder
+    private var launchChoices: some View {
+        let options = model.launchOptions
+        let choices = options?.choices(for: provider)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        layout {
+            LaunchChoice(title: "Provider", value: providerLabel, id: "new-agent-provider") {
+                Picker("Provider", selection: $provider) {
+                    Text(options.map { "Default (\(Self.providerName($0.defaultProvider)))" } ?? "Default").tag("")
+                    ForEach(options?.providers.map(\.provider) ?? Self.providers, id: \.self) {
+                        Text(Self.providerName($0)).tag($0)
+                    }
+                }
+            }
+            if let choices {
+                LaunchChoice(title: "Model", value: pick.model ?? "Default", id: "new-agent-model") {
+                    Picker("Model", selection: $pick.model) {
+                        Text("Default").tag(String?.none)
+                        ForEach(choices.models, id: \.self) { Text($0).tag(Optional($0)) }
+                        if let typed = pick.model, !choices.models.contains(typed) {
+                            Text(typed).tag(Optional(typed))
+                        }
+                    }
+                    Button {
+                        typedModel = pick.model.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
+                        typingModel = true
+                    } label: {
+                        Label("Other…", systemImage: "keyboard")
+                    }
+                }
+                if !choices.efforts.isEmpty {
+                    LaunchChoice(title: "Effort", value: pick.effort ?? "Default", id: "new-agent-effort") {
+                        Picker("Effort", selection: $pick.effort) {
+                            Text("Default").tag(String?.none)
+                            ForEach(choices.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var providerLabel: String {
+        provider.isEmpty ? "Default" : Self.providerName(provider)
+    }
+
+    /// What the agents a manager starts run with, as the config sets it.
+    private var teamDefaults: String {
+        let set = (model.launchOptions?.providers ?? []).compactMap { choices -> String? in
+            let parts = [choices.team.model, choices.team.effort].compactMap { $0 }
+            return parts.isEmpty ? nil : "\(Self.providerName(choices.provider)) \(parts.joined(separator: " · "))"
+        }
+        guard !set.isEmpty else { return "" }
+        return "Agents it starts run on \(ListFormatter.localizedString(byJoining: set)) unless it picks others."
+    }
+
+    /// The projects, best matches first while searching, else most recently
+    /// used first. An agent starts at a tap; a manager's project is chosen,
+    /// and Start starts it.
+    @ViewBuilder
+    private var projectSection: some View {
+        let managing = kind == .manager
+        let state = model.state
+        let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
+            .mapValues(\.count)
+        let found = ProjectSession.search(model.projects, query)
+        // A manager's request and team follow, so its list starts short.
+        let short = managing && query.isEmpty && !allProjects && found.count > Self.managerProjects + 1
+        let shown: [ProjectSession] = {
+            guard short else { return found }
+            var first = Array(found.prefix(Self.managerProjects))
+            if let picked = found.first(where: { $0.name == chosen }), !first.contains(picked) { first.append(picked) }
+            return first
+        }()
+        Section {
+            if model.projects.isEmpty {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if found.isEmpty {
+                Text("No project matches “\(query.trimmingCharacters(in: .whitespaces))”.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(shown) { session in
+                Button {
+                    if managing {
+                        Haptics.select()
+                        chosen = session.name
+                    } else {
+                        start(session)
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "folder.fill").foregroundStyle(.tint).frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(session.name).font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+                            Text(session.shortPath)
+                                .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer(minLength: 4)
+                        if let count = live[session.name], count > 0 {
+                            Text("\(count) live")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        }
+                        if starting == session.name && !managing {
+                            ProgressView()
+                        } else if managing && chosen == session.name {
+                            Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .disabled(starting != nil)
+                .accessibilityAddTraits(managing && chosen == session.name ? .isSelected : [])
+                .accessibilityHint(managing ? "Starts the manager in this project" : "Starts an agent in this project")
+                .accessibilityIdentifier("new-agent-project-\(session.name)")
+            }
+            if short {
+                Button {
+                    Haptics.select()
+                    withAnimation(.snappy) { allProjects = true }
+                } label: {
+                    Label("Show all \(found.count) projects", systemImage: "chevron.down")
+                        .font(.subheadline.weight(.medium))
+                }
+                .accessibilityIdentifier("new-agent-all-projects")
+            }
+        } header: {
+            let named = model.projects.first { $0.name == chosen }?.name
+            if managing {
+                Text("Project · \(named ?? "choose one")")
+            } else {
+                Text(query.isEmpty ? "Project · tap to start" : "Project")
             }
         }
     }
@@ -420,7 +563,7 @@ struct NewAgentSheet: View {
     private func start(_ session: ProjectSession) {
         starting = session.name
         Task {
-            let started = await model.startAgent(in: session, provider: provider.isEmpty ? nil : provider)
+            let started = await model.startAgent(in: session, provider: provider.isEmpty ? nil : provider, pick: pick)
             starting = nil
             if started {
                 self.started()
@@ -435,7 +578,8 @@ struct NewAgentSheet: View {
         starting = session.name
         Task {
             let started = await model.startAgent(
-                in: session, provider: provider.isEmpty ? nil : provider, manager: true, members: team, task: request)
+                in: session, provider: provider.isEmpty ? nil : provider, pick: pick, manager: true, members: team,
+                task: request)
             // Closed already, the list shows how it went.
             guard starting == session.name else { return }
             starting = nil
@@ -451,6 +595,41 @@ struct NewAgentSheet: View {
             started()
             dismiss()
         }
+    }
+}
+
+/// One of a new agent's choices as a compact menu: what it is, above what is chosen.
+struct LaunchChoice<Items: View>: View {
+    var title: String
+    var value: String
+    var id: String
+    @ViewBuilder var items: Items
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(value).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tint)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityIdentifier(id)
     }
 }
 

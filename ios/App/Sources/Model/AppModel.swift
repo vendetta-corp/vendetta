@@ -268,6 +268,8 @@ final class AppModel {
     /// highlight once.
     private(set) var referenceTarget: ReferenceTarget?
     private(set) var projects: [ProjectSession] = []
+    /// What a new agent can run with; nil until the server lists it.
+    private(set) var launchOptions: LaunchOptions?
     /// Pinned projects and chats, kept on this device.
     private(set) var pins: Pins = {
         guard let data = UserDefaults.standard.object(forKey: AppModel.pinsKey) as? Data,
@@ -1400,9 +1402,14 @@ final class AppModel {
         return found
     }
 
+    /// The projects a new agent can start in, and what it can run with.
     func refreshProjects() async {
+        async let options = request("agents", "options")
         if case .done(let value) = await request("agents", "projects") {
             projects = ProjectSession.list(value)
+        }
+        if case .done(let value) = await options, let options = LaunchOptions(value) {
+            launchOptions = options
         }
     }
 
@@ -1410,12 +1417,16 @@ final class AppModel {
     /// Muxscope sees it. A manager starts with `members` as its team and is
     /// briefed with `task`; Muxscope answers once it took its brief, which can
     /// take minutes, so it shows as starting from the moment it is asked for.
+    /// A model or effort left out is the provider's own.
     @discardableResult
     func startAgent(
-        in project: ProjectSession, provider: String?, manager: Bool = false, members: [String] = [], task: String = ""
+        in project: ProjectSession, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
+        members: [String] = [], task: String = ""
     ) async -> Bool {
         var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
         if let provider { args["provider"] = .string(provider) }
+        if let model = pick.model { args["model"] = .string(model) }
+        if let effort = pick.effort { args["effort"] = .string(effort) }
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
         if manager {
             args["manager"] = true
