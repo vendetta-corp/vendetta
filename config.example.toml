@@ -92,7 +92,8 @@ keep_finished = 20
 # used by `muxscope agent create` without --provider, and listed first in Telegram.
 default = "claude"
 # models: offered when creating an agent in the chooser and apps; any other may be typed.
-# team: the model and effort of agents a manager creates, unless it names its own.
+# team: the model and effort of agents a manager creates, unless it names its own or
+# its team has its own (set at its creation, or later from the chooser and apps).
 # Efforts: claude low|medium|high|xhigh|max, codex minimal|low|medium|high|xhigh,
 # omp off|minimal|low|medium|high|xhigh|max; opencode takes none.
 [harnesses.codex]

@@ -174,7 +174,8 @@ def main():
             watched.drain()
             receipt = rpc.call('create_agent', {
                 'provider': 'omp', 'cwd': str(workdir), 'project': 'work', 'manager': True,
-                'members': [key['a'], key['b']], 'task': 'Ship the release'}, timeout=90)
+                'members': [key['a'], key['b']], 'task': 'Ship the release',
+                'team': {'omp': {'model': 'team-model'}}}, timeout=90)
             assert receipt['manager'] is True and receipt['briefed'] is True, receipt
             lead = receipt['conversation_key']
             assert lead.startswith('muxscope:conversation:'), receipt
@@ -186,7 +187,8 @@ def main():
                          key['a'], key['b'], "The owner's request:"):
                 assert text in brief, (text, brief)
             teams = rpc.call('teams')['teams']
-            assert teams == [{'manager': lead, 'members': [key['a'], key['b']]}], teams
+            assert teams == [{'manager': lead, 'members': [key['a'], key['b']],
+                              'choices': {'omp': {'model': 'team-model'}}}], teams
             placed = {agent['conversation_key']: agent for agent in agents().values()}
             assert placed[lead]['manager'] is True and placed[lead]['managed_by'] is None
             assert placed[key['a']]['managed_by'] == lead and placed[key['b']]['managed_by'] == lead
@@ -211,6 +213,12 @@ def main():
             assert 'Only a manager' in rpc.call('create_agent', {
                 'provider': 'omp', 'cwd': str(workdir), 'project': 'work',
                 'members': [key['c']]}, error=True)
+            assert 'Only a manager' in rpc.call('create_agent', {
+                'provider': 'omp', 'cwd': str(workdir), 'project': 'work',
+                'team': {'omp': {'effort': 'high'}}}, error=True)
+            assert 'effort is one of' in rpc.call('create_agent', {
+                'provider': 'omp', 'cwd': str(workdir), 'project': 'work', 'manager': True,
+                'team': {'omp': {'effort': 'enormous'}}}, error=True)
             assert 'not a terminal window' in rpc.call('create_agent', {
                 'provider': 'omp', 'cwd': str(workdir), 'placement': 'terminal',
                 'manager': True}, error=True)
@@ -281,9 +289,11 @@ def main():
                                             if agent['pane'] == created['pane'] and agent['session_id']), None),
                               'The created agent was not listed')
             assert joined['muted'] is True, joined
-            assert '--thinking=high' in argv(joined['pid']), argv(joined['pid'])
+            assert {'--thinking=high', '--model=team-model'} <= set(argv(joined['pid'])), \
+                argv(joined['pid'])
             wait_for(lambda: rpc.call('teams')['teams'] == [
-                {'manager': lead, 'members': [key['a'], joined['conversation_key']]}],
+                {'manager': lead, 'members': [key['a'], joined['conversation_key']],
+                 'choices': {'omp': {'model': 'team-model'}}}],
                 lambda: f'The created agent did not join: {rpc.call("teams")}')
             adopted = run_as_manager('adopt', key['c'])
             assert adopted['members'] == [key['c']] and adopted['notified'] is False, adopted
@@ -338,8 +348,37 @@ def main():
             refused = run_as_manager('create', '--provider', 'omp', '--project', 'work',
                                      '--cwd', str(workdir), '--effort', 'enormous', code=1)
             assert 'effort is one of' in refused['stderr'], refused
-            print("PASS a manager's agents run on the configured team effort unless it names "
-                  'a model and effort; an unknown effort starts nothing')
+            print("PASS a manager's agents run on its team's model and the configured team "
+                  'effort unless it names a model and effort; an unknown effort starts nothing')
+
+            # A manager changes its own team's model and effort; the owner, any manager's.
+            assert run_as_manager('team-defaults', '--provider', 'omp') == {
+                'manager': lead, 'provider': 'omp', 'model': 'team-model', 'effort': None}
+            assert run_as_manager('team-defaults', '--provider', 'omp', '--effort', 'low') == {
+                'manager': lead, 'choices': {'omp': {'model': 'team-model', 'effort': 'low'}}}
+            relaunched = run_as_manager('create', '--provider', 'omp', '--project', 'work',
+                                        '--cwd', str(workdir))
+            third = wait_for(lambda: next((agent for agent in agents().values()
+                                           if agent['pane'] == relaunched['pane'] and agent['session_id']),
+                                          None), 'The third created agent was not listed')
+            assert {'--thinking=low', '--model=team-model'} <= set(argv(third['pid'])), argv(third['pid'])
+            refused = run_as_manager('team-defaults', '--manager', key['d'], '--provider', 'omp',
+                                     '--effort', 'low', code=1)
+            assert 'manages no team' in refused['stderr'] or 'own team' in refused['stderr'], refused
+            refused = run_as_manager('team-defaults', '--provider', 'omp', '--effort', 'enormous',
+                                     code=1)
+            assert 'effort is one of' in refused['stderr'], refused
+            assert run_as_manager('team-defaults', '--provider', 'omp', '--model', 'default') == {
+                'manager': lead, 'choices': {'omp': {'effort': 'low'}}}
+            assert 'caller is not an agent' in rpc.call('set_team_choice', {'provider': 'omp'},
+                                                        error=True)
+            assert 'manages no team' in rpc.call('set_team_choice', {
+                'manager': key['d'], 'provider': 'omp', 'effort': 'low'}, error=True)
+            assert rpc.call('set_team_choice', {'manager': lead, 'provider': 'omp'}) == {
+                'manager': lead, 'choices': {}}
+            assert rpc.call('team', {'manager': lead})['choices'] == {}
+            print("PASS a manager sets its own team's model and effort, part by part; the "
+                  "owner any manager's; an agent never another's")
 
             # Deleting: a manager deletes only its own members, never a kept one.
             spare_key = spare['conversation_key']
@@ -358,7 +397,7 @@ def main():
                                                rpc.call('list_history', {'limit': 50})['entries']},
                      'The deleted member is still in the history')
             assert [m['conversation_key'] for m in rpc.call('team', {'manager': lead})['members']] \
-                == [key['a'], new, key['c']]
+                == [key['a'], new, key['c'], third['conversation_key']]
             print('PASS a manager deletes its idle member, stopping it and removing its '
                   'conversation and team place; others, outsiders, and kept ones refuse')
         finally:

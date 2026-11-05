@@ -1,7 +1,7 @@
 //! Process-local overrides for managed native launches, never running agents.
 use anyhow::{Result, bail};
 use muxscope_protocol::Provider;
-use serde::{Deserialize, Deserializer, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, OnceLock};
 
@@ -19,11 +19,19 @@ pub(crate) struct Harness {
 }
 
 /// A launch's model and effort; `None` leaves the provider's own default.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct Choice {
+pub struct Choice {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+}
+
+impl Choice {
+    pub fn is_empty(&self) -> bool {
+        self.model.is_none() && self.effort.is_none()
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -281,17 +289,35 @@ pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<Strin
     Ok(arguments)
 }
 
-/// What an agent its manager creates runs with: the manager's own choice,
-/// else `[harnesses.PROVIDER] team`'s, each part on its own.
-pub(crate) fn team_choice(provider: Provider, chosen: Choice) -> Choice {
+/// What an agent its manager creates runs with, each part on its own: what
+/// the create names, else the manager's team's for the provider, else
+/// `[harnesses.PROVIDER] team`'s.
+pub(crate) fn team_choice(provider: Provider, chosen: Choice, manager: Option<&Choice>) -> Choice {
     let team = settings()
         .harness(provider)
         .map(|harness| harness.team.clone())
         .unwrap_or_default();
+    let manager = manager.cloned().unwrap_or_default();
     Choice {
-        model: chosen.model.or(team.model),
-        effort: chosen.effort.or(team.effort),
+        model: chosen.model.or(manager.model).or(team.model),
+        effort: chosen.effort.or(manager.effort).or(team.effort),
     }
+}
+
+/// The launchable provider `name` names, or the configured default.
+pub(crate) fn launchable(name: Option<&str>) -> Result<Provider> {
+    let Some(name) = name else {
+        return Ok(settings().default);
+    };
+    LAUNCHABLE
+        .into_iter()
+        .find(|provider| provider.as_str() == name)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "provider must be one of {}",
+                LAUNCHABLE.map(Provider::as_str).join(", ")
+            )
+        })
 }
 
 /// What a creating client offers: the default provider, and each launchable

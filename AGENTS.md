@@ -276,8 +276,10 @@ messaging is explicitly configured.
   prompts in approval, unsupported versions unknown, and session IDs empty.
 - A manager is an agent with a team; every client shows members beneath it, wherever
   they run, and the apps collapse them under it. Its brief tells it to delete members it
-  no longer needs. Agents it creates take `[harnesses.PROVIDER] team`'s model and effort
-  unless it names them; the chooser and apps offer a model and effort at creation. One level: a manager never joins a team, an agent is in one team at most,
+  no longer needs. Agents it creates take its team's model and effort for their provider,
+  else `[harnesses.PROVIDER] team`'s, unless it names them; the owner sets a team's in the
+  chooser and apps, at the manager's creation or later, and a manager sets only its own,
+  when the owner asks. The chooser and apps offer a model and effort at creation. One level: a manager never joins a team, an agent is in one team at most,
   and the Master does neither. Teams are kept by conversation key (process key until
   the provider names one) and follow resumes. A new manager is briefed once, as its
   first prompt, after it takes input; a manager that did not ask is told of team

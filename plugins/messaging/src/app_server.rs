@@ -1064,6 +1064,13 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     ("agent_info", info_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "commands" {
                     ("agent_commands", info_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "team_choices" {
+                    ("team", team_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "set_team_choice" {
+                    (
+                        "set_team_choice",
+                        set_team_choice_args(shared, &value["args"])?,
+                    )
                 } else if kind == "agents" {
                     agents_call(action, &value["args"])?
                 } else {
@@ -1539,6 +1546,24 @@ fn release_args(shared: &Shared, args: &Value) -> Result<Value> {
     Ok(json!({"agents": chat_conversations(shared, &args["topics"], "chats")?}))
 }
 
+/// The manager behind a chat, for its team's model and effort.
+fn team_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let manager = chat_conversations(shared, &json!([args["topic"]]), "manager")?;
+    Ok(json!({"manager": manager[0]}))
+}
+
+/// What the agents of the manager behind a chat run with, for one provider.
+fn set_team_choice_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let manager = chat_conversations(shared, &json!([args["topic"]]), "manager")?;
+    let provider = args["provider"].as_str().context("Missing provider")?;
+    let choice: wire::LaunchChoice = serde_json::from_value(json!({
+        "model": args["model"], "effort": args["effort"],
+    }))
+    .context("Invalid model or effort")?;
+    Ok(json!({"manager": manager[0], "provider": provider,
+        "model": choice.model, "effort": choice.effort}))
+}
+
 /// The conversation behind a chat, for `agent_info` and `agent_commands`.
 fn info_args(shared: &Shared, args: &Value) -> Result<Value> {
     let topic = args["topic"].as_str().context("Missing chat")?;
@@ -1602,6 +1627,11 @@ fn spawn_call(
             value = deletion_plan(&value);
         } else if method == "agent_commands" {
             value = chat_commands(&value);
+        } else if method == "team" || method == "set_team_choice" {
+            value = json!(
+                serde_json::from_value::<wire::TeamChoices>(json!({"choices": value["choices"]}))
+                    .context("Invalid team choices")?
+            );
         } else if method == "overview" {
             let chats = chats(worker);
             for key in ["attention", "running", "ready", "ended"] {

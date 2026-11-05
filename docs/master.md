@@ -85,13 +85,17 @@ An agent is in one team at most, a manager never joins another's, and the Master
 does neither. Agents a manager creates join its team, muted. Teams and mutes stay
 with their conversations across restarts and resumes.
 
-Agents a manager creates run on the model and effort you configure per provider,
-unless it names its own with `--model` and `--effort`:
+Agents a manager creates run on its team's model and effort, which you set when you
+create it in the chooser or apps and change later there, or tell it to change with
+`muxscope agent team-defaults`. Left unset, they are the ones you configure per provider:
 
 ```toml
 [harnesses.claude]
 team = { model = "sonnet", effort = "high" }
 ```
+
+Ask a manager for another model or effort for one agent and it passes `--model` and
+`--effort` to `muxscope agent create`.
 
 Its brief tells it to delete members once their task is done and verified
 (`muxscope agent delete KEY`): that stops the member and removes its chat and topics,

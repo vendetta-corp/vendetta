@@ -99,6 +99,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Action {
     /// Open a popup on the explicit originating tmux client.
     Popup {

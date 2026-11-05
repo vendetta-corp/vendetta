@@ -10,7 +10,7 @@ use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -317,6 +317,19 @@ struct Create {
     members: Vec<String>,
     /// The owner's request for the new manager.
     task: Option<String>,
+    /// What the new manager's agents run with, by provider.
+    #[serde(default)]
+    team: BTreeMap<String, crate::harnesses::Choice>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetTeamChoice {
+    /// The manager's conversation; the calling agent when omitted.
+    manager: Option<String>,
+    /// The configured default when omitted.
+    provider: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1184,6 +1197,7 @@ impl Control {
         Ok(json!({
             "manager": find(manager),
             "members": members.iter().map(|key| find(key)).collect::<Vec<_>>(),
+            "choices": teams.managers[manager].choices,
         }))
     }
 
@@ -3900,9 +3914,13 @@ impl Control {
                         .assign("\0new manager", &args.members)?;
                 } else {
                     ensure!(
-                        args.members.is_empty() && args.task.is_none(),
-                        "Only a manager takes members and a request"
+                        args.members.is_empty() && args.task.is_none() && args.team.is_empty(),
+                        "Only a manager takes members, a request, and its team's model and effort"
                     );
+                }
+                for (name, choice) in &args.team {
+                    let team_provider = crate::harnesses::launchable(Some(name))?;
+                    crate::harnesses::arguments(team_provider, choice)?;
                 }
                 let cwd = Path::new(&args.cwd);
                 ensure!(
@@ -3920,7 +3938,12 @@ impl Control {
                     Some(launcher)
                         if !args.manager && crate::teams::current().is_manager(launcher) =>
                     {
-                        let mut choice = crate::harnesses::team_choice(provider, chosen.clone());
+                        let teams = crate::teams::current();
+                        let mut choice = crate::harnesses::team_choice(
+                            provider,
+                            chosen.clone(),
+                            teams.choice(launcher, provider.as_str()),
+                        );
                         if args
                             .session_profile
                             .as_ref()
@@ -4001,7 +4024,14 @@ impl Control {
                             receipt.target
                         )
                     })?;
-                    crate::teams::update(|teams| teams.assign(key, &args.members)).map_err(
+                    crate::teams::update(|teams| {
+                        teams.assign(key, &args.members)?;
+                        for (name, choice) in &args.team {
+                            teams.set_choice(key, name, choice.clone())?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(
                         |error| {
                             anyhow::anyhow!(
                                 "The manager started in {}, but its team was not saved; inspect it before trying again: {error:#}",
@@ -4152,7 +4182,7 @@ impl Control {
                 let teams = crate::teams::current();
                 Ok(
                     json!({"teams": teams.managers.iter().map(|(manager, team)| {
-                    json!({"manager": manager, "members": team.members})
+                    json!({"manager": manager, "members": team.members, "choices": team.choices})
                 }).collect::<Vec<_>>()}),
                 )
             }
@@ -4165,6 +4195,36 @@ impl Control {
                         .context("Name a manager; the caller is not an agent")?,
                 };
                 self.team(&manager)
+            }
+            // What a manager's agents run with: the owner's for any manager,
+            // an agent's for its own team only.
+            "set_team_choice" => {
+                let args: SetTeamChoice = serde_json::from_value(arguments)?;
+                let caller = self.launcher();
+                let manager = match (args.manager, caller) {
+                    (Some(manager), Some(caller)) => {
+                        ensure!(
+                            manager == caller,
+                            "An agent sets only its own team's model and effort"
+                        );
+                        manager
+                    }
+                    (Some(manager), None) => manager,
+                    (None, caller) => {
+                        caller.context("Name a manager; the caller is not an agent")?
+                    }
+                };
+                let provider = crate::harnesses::launchable(args.provider.as_deref())?;
+                let choice = crate::harnesses::Choice {
+                    model: args.model,
+                    effort: args.effort,
+                };
+                crate::harnesses::arguments(provider, &choice)?;
+                let choices = crate::teams::update(|teams| {
+                    teams.set_choice(&manager, provider.as_str(), choice)?;
+                    Ok(teams.managers[&manager].choices.clone())
+                })?;
+                Ok(json!({"manager": manager, "choices": choices}))
             }
             "assign_agents" => {
                 let args: Assign = serde_json::from_value(arguments)?;
