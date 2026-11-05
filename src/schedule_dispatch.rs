@@ -352,6 +352,9 @@ pub(crate) fn reusable(
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
 pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
+    if let Some(machine) = machine_project(schedule) {
+        return dispatch_machine(&machine, schedule);
+    }
     let (Some(id), true) = (&schedule.session_id, schedule.reuse) else {
         return dispatch_target(host, schedule);
     };
@@ -398,6 +401,96 @@ pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> R
             Err(error) => Err(error),
         },
     }
+}
+
+/// The machine a schedule's project runs in, if it is a machine project.
+fn machine_project(schedule: &Schedule) -> Option<String> {
+    let settings =
+        crate::machines::settings(crate::master_start::config_path().map(ToOwned::to_owned))
+            .ok()?;
+    let state = muxscope_protocol::state_directory();
+    crate::machines::configured(&settings, &state)
+        .into_iter()
+        .find(|machine| {
+            machine.name == schedule.tmux_session
+                || Path::new(&schedule.cwd).starts_with(&machine.clone)
+                || Path::new(&schedule.cwd) == machine.repo
+        })
+        .map(|machine| machine.name)
+}
+
+/// A run in a machine project, through the worker, which holds the links:
+/// a new agent in the machine, then the prompt once it takes input.
+fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
+    validate_prompt(&schedule.prompt)?;
+    ensure!(
+        schedule.session_id.is_none() && !schedule.reuse && schedule.hub.is_none(),
+        "machine_unsupported: a machine project's schedules start a new agent each run"
+    );
+    let client = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "schedule")
+        .context("A machine project's schedule runs through the worker, which is not running")?;
+    let listed = |client: &muxscope_protocol::Client| -> Result<Vec<Value>> {
+        Ok(client.call("list_agents", json!({}))?["agents"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|agent| agent["machine"]["name"] == machine)
+            .collect())
+    };
+    let before: HashSet<String> = listed(&client)?
+        .iter()
+        .filter_map(|agent| agent["process_key"].as_str().map(str::to_owned))
+        .collect();
+    let mut receipt = json!({"provider": schedule.provider, "action": "new",
+        "requested_tmux_session": schedule.tmux_session, "machine": machine});
+    // Once create_agent is written, the run may have started: never replay it.
+    let created = client
+        .call_timeout(
+            "create_agent",
+            json!({"project": machine, "provider": schedule.provider, "cwd": schedule.cwd}),
+            Duration::from_secs(240),
+        )
+        .map_err(|error| uncertain(error, receipt.clone()))?;
+    receipt["launch"] = created;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let agent = loop {
+        let fresh = listed(&client).map_err(|error| uncertain(error, receipt.clone()))?;
+        if let Some(agent) = fresh.into_iter().find(|agent| {
+            agent["process_key"]
+                .as_str()
+                .is_some_and(|key| !before.contains(key))
+                && agent["state"] == "idle"
+        }) {
+            break agent;
+        }
+        if Instant::now() > deadline {
+            return Err(uncertain(
+                anyhow::anyhow!("The machine's new agent did not take input in time"),
+                receipt,
+            ));
+        }
+        thread::sleep(Duration::from_millis(250));
+    };
+    receipt["process_key"] = agent["process_key"].clone();
+    receipt["conversation_key"] = agent["conversation_key"].clone();
+    let sent = client
+        .call(
+            "send_message",
+            json!({"id": agent["id"], "text": schedule.prompt,
+                "origin": {"kind": "schedule", "name": schedule.id}}),
+        )
+        .map_err(|error| uncertain(error, receipt.clone()))?;
+    ensure!(
+        sent["rejected"] != true,
+        DispatchUncertain {
+            receipt: receipt.clone(),
+            source: anyhow::anyhow!("The machine's agent refused the prompt: {sent}"),
+        }
+    );
+    receipt["submitted"] = json!(true);
+    receipt["send"] = sent;
+    Ok(receipt)
 }
 
 fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
