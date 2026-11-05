@@ -1092,7 +1092,7 @@ fn delete_history(
     control.carry_out_deletion(&fresh)?;
     // Its history shows the deletion at once, not at the next refresh.
     if let Ok(machine) = self::link(links, name) {
-        machine.refresh_now(links, true);
+        machine.refresh_now(links);
     }
     Ok(Some(result))
 }

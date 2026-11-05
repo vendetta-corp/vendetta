@@ -343,6 +343,8 @@ absent for the host's own:
   nothing that matches agents by pane or pid confuses a machine agent with a host one or
   with another agent of the same machine. `project` is the host project. `muxscope-protocol`'s
   `AgentInfo` has it as `machine: Option<Machine>`.
+- A machine agent's exit reaches `list_agents` and `list_history` together: once
+  `list_agents` no longer lists it, its `list_history` entry reads `exited`.
 
 | Method | Notes |
 |---|---|
