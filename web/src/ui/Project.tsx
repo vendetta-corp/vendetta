@@ -5,9 +5,10 @@ import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import { arrange, shownEntry } from "../kit/support";
 import { countIn } from "../kit/tasks";
+import { foldTeams } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows } from "./common";
-import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation } from "./Sidebar";
+import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps } from "./Sidebar";
 
 export function Project({ project }: { project: string }) {
   const state = useApp((s) => s.view);
@@ -18,6 +19,7 @@ export function Project({ project }: { project: string }) {
   const allLaunches = useApp((s) => s.launches);
   const launches = useMemo(() => allLaunches.filter((l) => l.project === project), [allLaunches, project]);
   const route = useApp((s) => s.route);
+  const foldedTeams = useApp((s) => s.foldedTeams);
   const tasks = useApp((s) => countIn(s.tasks, project));
   const schedules = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === project).length ?? 0);
   const online = useApp((s) => s.link.kind === "online");
@@ -37,9 +39,24 @@ export function Project({ project }: { project: string }) {
   const loadingHistory = !history && !historyError;
   const pinned = pins.projects.includes(project);
   const selected = route.kind === "topic" ? route.topic : undefined;
-  const row = ({ topic, depth }: chat.TreeRow) => (
-    <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={pins.chats.includes(topic.id)} selected={selected === topic.id} onConfirm={setConfirm} query="" depth={depth} />
-  );
+  // Folded teams show only their managers, as in the chat list.
+  const shownLive = foldTeams(live, foldedTeams);
+  const shownExited = foldTeams(exited, foldedTeams);
+  const row =
+    (teams: typeof shownLive.teams) =>
+    ({ topic, depth }: chat.TreeRow) => (
+      <TopicRow
+        key={topic.id}
+        topic={topic}
+        title={topic.title}
+        pinned={pins.chats.includes(topic.id)}
+        selected={selected === topic.id}
+        onConfirm={setConfirm}
+        query=""
+        depth={depth}
+        {...teamProps(teams.get(topic.id), true)}
+      />
+    );
   return (
     <main className="screen screen--project" aria-label={project}>
       <header className="screen__head">
@@ -80,7 +97,7 @@ export function Project({ project }: { project: string }) {
                 {launches.map((launch) => (
                   <LaunchRow key={launch.id} launch={launch} />
                 ))}
-                {live.map(row)}
+                {shownLive.rows.map(row(shownLive.teams))}
               </div>
             </section>
           )}
@@ -89,7 +106,7 @@ export function Project({ project }: { project: string }) {
               <h2>
                 Exited <span className="num muted">{exited.length}</span>
               </h2>
-              <div className="list">{exited.map(row)}</div>
+              <div className="list">{shownExited.rows.map(row(shownExited.teams))}</div>
             </section>
           )}
           {resumable.length > 0 && (

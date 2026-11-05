@@ -4,12 +4,12 @@ import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check,
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
-import { type Topic, needsAttention, preview, stateLabel } from "../kit/models";
+import { type AgentState, type Topic, needsAttention, preview, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
 import { countIn } from "../kit/tasks";
-import { between, count, inTeams, managerChoices, teamSize } from "../kit/teams";
+import { type TeamFold, between, count, foldTeams, inTeams, managerChoices, teamSize } from "../kit/teams";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
@@ -248,6 +248,36 @@ function ManagerMark({ topic }: { topic: string }) {
   );
 }
 
+/** What a manager's row shows of its team: as primitives, so rows stay memoized. */
+export interface TeamProps {
+  /** Members listed beneath the manager; only a manager with some can fold them. */
+  team?: number;
+  /** Its members are hidden beneath it. */
+  folded?: boolean;
+  /** The most urgent state among hidden members needing the owner. */
+  urgent?: AgentState;
+  /** How many hidden members need the owner. */
+  attention?: number;
+  /** Folding is off while a search shows every match. */
+  foldable?: boolean;
+}
+
+/** A manager row's team props from its fold; none for other rows. */
+export function teamProps(fold: TeamFold | undefined, foldable: boolean): TeamProps {
+  return fold ? { team: fold.members, folded: fold.folded, urgent: fold.urgent, attention: fold.attention, foldable } : {};
+}
+
+/** A folded team's summary: how many members it hides, and the most urgent of them needing the owner. */
+function FoldedTeam({ team, urgent, attention }: { team: number; urgent?: AgentState; attention: number }) {
+  const label = `${count(team, "member")} hidden${attention ? `, ${attention} need${attention === 1 ? "s" : ""} you` : ""}`;
+  return (
+    <span className="row__folded" title={label}>
+      {urgent && <StateDot state={urgent} size={7} />}
+      <span className="num">{team} hidden</span>
+    </span>
+  );
+}
+
 export const TopicRow = memo(function TopicRow({
   topic,
   title,
@@ -257,7 +287,12 @@ export const TopicRow = memo(function TopicRow({
   query,
   depth = 0,
   onPick,
-}: {
+  team,
+  folded = false,
+  urgent,
+  attention = 0,
+  foldable = true,
+}: TeamProps & {
   topic: Topic;
   title: string;
   pinned: boolean;
@@ -270,7 +305,7 @@ export const TopicRow = memo(function TopicRow({
   onPick?: (topic: string, event: React.MouseEvent) => void;
 }) {
   const latest = useApp((s) => chat.latest(s.state, topic.id));
-  const count = useApp((s) => chat.unread(s.state, topic.id));
+  const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   const draft = useApp((s) => s.drafts[topic.id]);
   const busy = useApp((s) => (s.stopping.has(topic.id) ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
   const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
@@ -308,8 +343,9 @@ export const TopicRow = memo(function TopicRow({
           ) : (
             <span className="row__subtitle">{subtitle}</span>
           )}
+          {folded && team !== undefined && <FoldedTeam team={team} urgent={urgent} attention={attention} />}
           <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />
-          <UnreadBadge count={count} />
+          <UnreadBadge count={unreadCount} />
         </span>
       </span>
     </>
@@ -317,10 +353,23 @@ export const TopicRow = memo(function TopicRow({
   return (
     <div
       // While choosing, only the chosen rows stand out.
-      className={cx("row", selected && !selecting && "is-selected", count > 0 && "is-unread", topic.master && "row--master", depth === 1 && "row--member", checked && selecting && "is-checked")}
+      className={cx("row", selected && !selecting && "is-selected", unreadCount > 0 && "is-unread", topic.master && "row--master", depth === 1 && "row--member", team !== undefined && "row--team", checked && selecting && "is-checked")}
       onContextMenu={selecting ? undefined : actions.onContextMenu}
       onPointerDown={selecting ? undefined : actions.onPointerDown}
     >
+      {team !== undefined && (
+        <button
+          type="button"
+          className="icon-button row__fold"
+          aria-expanded={!folded}
+          aria-label={folded ? `Show ${title}’s team` : `Hide ${title}’s team`}
+          title={foldable ? (folded ? `Show ${count(team, "member")}` : `Hide ${count(team, "member")}`) : "A search shows every match"}
+          disabled={!foldable}
+          onClick={() => store.toggleTeam(topic.id)}
+        >
+          <ChevronDown size={14} className={cx("fold-chevron", folded && "is-folded")} aria-hidden />
+        </button>
+      )}
       {selecting ? (
         <button
           type="button"
@@ -556,10 +605,14 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   }, [searching, s]);
   const empty = !tree.master && !tree.sections.length && !query;
   const folded = (section: chat.TreeSection) => !query && s.collapsedProjects.includes(section.title);
-  const limitOf = (section: chat.TreeSection) => (searching || s.projectLimit <= 0 ? section.rows.length : s.projectLimit);
+  // Folded teams show only their managers, but a search shows every match.
+  const filtering = !!query.trim();
+  const shownRows = useMemo(() => new Map(tree.sections.map((section) => [section.id, foldTeams(section.rows, filtering ? [] : s.foldedTeams)])), [tree, filtering, s.foldedTeams]);
+  const rowsOf = (section: chat.TreeSection) => shownRows.get(section.id)?.rows ?? section.rows;
+  const limitOf = (section: chat.TreeSection) => (searching || s.projectLimit <= 0 ? rowsOf(section).length : s.projectLimit);
   /** The agents' rows as listed, for choosing a range of them. */
   const order = useRef<string[]>([]);
-  order.current = titles ? tree.sections.flatMap((section) => (folded(section) ? [] : section.rows.slice(0, limitOf(section)).map((row) => row.topic.id))) : [];
+  order.current = titles ? tree.sections.flatMap((section) => (folded(section) ? [] : rowsOf(section).slice(0, limitOf(section)).map((row) => row.topic.id))) : [];
   const anchor = useRef<string>(undefined);
   const pick = useCallback((topic: string, event: React.MouseEvent) => {
     if (event.shiftKey && anchor.current) return store.select(between(order.current, anchor.current, topic), true);
@@ -594,7 +647,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
               <ProjectHeader section={section} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
               {!hidden && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
               {!hidden &&
-                section.rows
+                rowsOf(section)
                   .slice(0, limit)
                   .map(({ topic, depth }) => (
                     <TopicRow
@@ -607,9 +660,10 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                       query={query}
                       depth={depth}
                       onPick={pick}
+                      {...teamProps(shownRows.get(section.id)?.teams.get(topic.id), !filtering)}
                     />
                   ))}
-              {!hidden && section.topics.length > limit && (
+              {!hidden && rowsOf(section).length > limit && (
                 <a className="see-all" href={`#/${routePath({ kind: "project", project: section.title })}`}>
                   <Layers size={15} aria-hidden /> See all {section.topics.length} agents
                 </a>

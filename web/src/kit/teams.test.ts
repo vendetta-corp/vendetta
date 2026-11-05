@@ -3,7 +3,7 @@ import * as chat from "./chatState";
 import { RULE, chatMenu } from "./chatMenu";
 import { fromWireTopic } from "./models";
 import { type Launch, arrange, pendingLaunches, withLaunches } from "./support";
-import { between, inTeams, managerChoices, teamSize } from "./teams";
+import { between, foldTeams, inTeams, managerChoices, teamSize, toggleFold } from "./teams";
 import type * as Wire from "./wire";
 
 const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ...fields });
@@ -109,6 +109,38 @@ describe("teams in the tree", () => {
       ["x", 0],
     ]);
     expect(chat.teams(section.rows).map((block) => block.map((r) => r.topic.id))).toEqual([["c"], ["lead", "b", "a", "x"]]);
+  });
+});
+
+describe("folding a team", () => {
+  const muxscope = () => sectionOf(chat.tree(world()), "muxscope")!.rows;
+  const ids = (list: chat.TreeRow[]) => list.map((r) => `${"  ".repeat(r.depth)}${r.topic.id}`);
+
+  it("lists every member while no team is folded, and knows each listed manager's team", () => {
+    const { rows: shown, teams } = foldTeams(muxscope(), []);
+    expect(ids(shown)).toEqual(["c", "lead", "  b", "  a", "  x"]);
+    expect([...teams]).toEqual([["lead", { members: 3, folded: false, attention: 0 }]]);
+  });
+
+  it("hides a folded team's members, counting them and the most urgent among those needing the owner", () => {
+    const { rows: shown, teams } = foldTeams(muxscope(), ["lead"]);
+    expect(ids(shown)).toEqual(["c", "lead"]);
+    expect(teams.get("lead")).toEqual({ members: 3, folded: true, attention: 1, urgent: "approval" });
+    const asking = sectionOf(chat.tree(world((topics) => topics.map((t) => (t.id === "a" ? { ...t, state: "question" } : t.id === "b" ? { ...t, state: "idle" } : t)))), "muxscope")!.rows;
+    expect(foldTeams(asking, ["lead"]).teams.get("lead")).toEqual({ members: 3, folded: true, attention: 1, urgent: "question" });
+  });
+
+  it("has nothing to fold for a manager without members beneath it, or a chat that is no manager", () => {
+    const empty = sectionOf(chat.tree(world((topics) => topics.map((t) => ({ ...t, managed_by: undefined })))), "muxscope")!.rows;
+    const { rows: shown, teams } = foldTeams(empty, ["lead", "c"]);
+    expect(shown.map((r) => r.topic.id).sort()).toEqual(["a", "b", "c", "lead"]);
+    expect(teams.size).toBe(0);
+  });
+
+  it("flips one manager's team, forgetting managers that are gone", () => {
+    expect(toggleFold([], "lead")).toEqual(["lead"]);
+    expect(toggleFold(["lead", "c"], "lead")).toEqual(["c"]);
+    expect(toggleFold(["gone", "c"], "lead", (id) => id !== "gone")).toEqual(["c", "lead"]);
   });
 });
 

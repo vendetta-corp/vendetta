@@ -1300,6 +1300,37 @@ span.row__delete {
   bottom: 0;
   border-left: var(--rule-hair) solid var(--color-rule-2);
 }
+/* A manager's fold, in the gutter its members are indented by, so its avatar lines up with theirs. */
+.row__fold {
+  flex: none;
+  width: 22px;
+  height: 32px;
+  color: var(--color-muted);
+}
+.row__fold:hover:not(:disabled) {
+  color: var(--color-ink);
+}
+.row__fold:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.fold-chevron {
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.fold-chevron.is-folded {
+  transform: rotate(-90deg);
+}
+/* What a folded team hides: a count, and the most urgent glyph of members needing the owner. */
+.row__folded {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+  color: var(--color-muted);
+  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  white-space: nowrap;
+}
 .row.is-checked {
   background: var(--color-selected);
 }
