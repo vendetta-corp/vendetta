@@ -247,6 +247,18 @@ pub(crate) fn models(provider: Provider) -> &'static [String] {
         .map_or(&[], |harness| harness.models.as_slice())
 }
 
+/// What a manager's agents of `provider` run with when its team chose
+/// nothing: `[harnesses.PROVIDER] team`.
+pub(crate) fn team(provider: Provider) -> &'static Choice {
+    static NONE: Choice = Choice {
+        model: None,
+        effort: None,
+    };
+    settings()
+        .harness(provider)
+        .map_or(&NONE, |harness| &harness.team)
+}
+
 fn valid_model(model: &str) -> bool {
     !model.trim().is_empty()
         && model.len() <= 256

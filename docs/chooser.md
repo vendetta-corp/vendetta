@@ -61,6 +61,10 @@ filtered out, or exited), they stay where they run.
   project. **Request** is its first task, and optional.
 - With nothing tagged, **n** asks for the type, Agent or Manager. A manager needs a
   host; one started from the chooser in a plain terminal window cannot.
+- A new manager also asks for its **Team model** and **Team effort**: what the agents
+  it creates run on for the selected provider. Default leaves them to
+  `[harnesses.PROVIDER] team`, shown in brackets.
+- **E** on a manager changes them later, one provider at a time; Enter saves.
 - Tag agents, select another, and press **m**: the selected agent manages them.
 - **M** takes the selected or tagged agents out of their team.
 
@@ -98,6 +102,7 @@ not be told; the footer says why.
 | S | Stop the selected or tagged agents; conversations stay restorable, and an agent with an open question or approval is left running |
 | m | Make the selected agent the manager of the tagged agents |
 | M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
+| E | The selected manager's team model and effort, by provider |
 | d | Mute the selected or tagged agents, or unmute them when all are muted: only their own alerts and timers reach you |
 | P | Keep the selected or tagged conversations, live or exited, from auto-delete, or stop keeping them when all are kept |
 | R | Rename the selected agent (an exited row, or a tab or pane showing one agent) for every client, or a session, tab, or pane title, starting from its current name; an agent saved with an empty name gets its own title back |
