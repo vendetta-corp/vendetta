@@ -233,11 +233,14 @@ final class ChatStateTests: XCTestCase {
         }
         XCTAssertTrue(actions("t1").contains(.removeFromManager))
         XCTAssertFalse(actions("t1").contains(.stopManaging))
+        XCTAssertFalse(actions("t1").contains(.teamChoices))
         XCTAssertTrue(actions("lead").contains(.stopManaging))
         XCTAssertFalse(actions("lead").contains(.removeFromManager))
-        XCTAssertFalse(actions("t2").contains { $0 == .removeFromManager || $0 == .stopManaging })
-        XCTAssertFalse(actions("tm").contains { $0 == .removeFromManager || $0 == .stopManaging })
-        XCTAssertEqual(actions("lead").suffix(3), [.stopManaging, .stop, .delete])
+        let team: [ChatAction] = [.removeFromManager, .teamChoices, .stopManaging]
+        XCTAssertFalse(actions("t2").contains(where: team.contains))
+        XCTAssertFalse(actions("tm").contains(where: team.contains))
+        // A manager's team model and effort sit with its team, before Stop Managing.
+        XCTAssertEqual(actions("lead").suffix(4), [.teamChoices, .stopManaging, .stop, .delete])
     }
 
     func testEventsAdvanceSequenceAndIgnoreReplays() {

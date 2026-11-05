@@ -80,4 +80,78 @@ final class NewAgentTests: XCTestCase {
         XCTAssertNil(LaunchPick.model("--yolo"))
         XCTAssertNil(LaunchPick.model(String(repeating: "m", count: 257)))
     }
+
+    /// A new manager's team choice goes with its create only with the parts chosen.
+    func testANewManagersTeamSendsOnlyWhatWasChosen() {
+        XCTAssertNil(TeamChoices.create(provider: "claude", LaunchPick()))
+        XCTAssertEqual(TeamChoices.create(provider: "claude", LaunchPick(effort: "max")), ["claude": ["effort": "max"]])
+        XCTAssertEqual(
+            TeamChoices.create(provider: "codex", LaunchPick(model: "gpt-5.5", effort: "high")),
+            ["codex": ["model": "gpt-5.5", "effort": "high"]])
+        // Changing provider keeps only what the new one takes, as the agent's own choice does.
+        let claude = options.choices(for: "claude"), codex = options.choices(for: "codex")
+        XCTAssertEqual(LaunchPick(model: "opus", effort: "max").kept(from: claude, to: codex), LaunchPick())
+    }
+
+    /// Unset shows "Default", with the config's fallback when there is one.
+    func testDefaultsNameTheConfigsFallback() {
+        XCTAssertEqual(LaunchPick.defaultLabel("high"), "Default (high)")
+        XCTAssertEqual(LaunchPick.defaultLabel(nil), "Default")
+        let claude = options.choices(for: "claude")
+        XCTAssertEqual(LaunchPick.defaultLabel(claude?.team.effort), "Default (high)")
+        XCTAssertEqual(LaunchPick.defaultLabel(claude?.team.model), "Default")
+    }
+
+    /// `team_choices` and `set_team_choice` answer every provider's choice; a
+    /// change sends that provider's whole pair.
+    func testTeamChoicesDecodeAndAChangeSendsTheWholePair() throws {
+        let choices = try XCTUnwrap(TeamChoices(["choices": ["claude": ["model": "opus"], "codex": ["effort": "high"]]]))
+        XCTAssertEqual(choices["claude"], LaunchPick(model: "opus"))
+        XCTAssertEqual(choices["codex"], LaunchPick(effort: "high"))
+        XCTAssertEqual(choices["omp"], LaunchPick())
+        XCTAssertEqual(TeamChoices(["choices": [:]]), TeamChoices())
+        XCTAssertNil(TeamChoices(["choices": ["claude": ["effort": 3]]]))
+        XCTAssertNil(TeamChoices(["ok": true]))
+        XCTAssertEqual(
+            TeamChoices.set(topic: "t-lead", provider: "claude", LaunchPick(model: "opus", effort: "max")),
+            ["topic": "t-lead", "provider": "claude", "model": "opus", "effort": "max"])
+        // A part back to default is left out, so the worker uses the config's.
+        XCTAssertEqual(
+            TeamChoices.set(topic: "t-lead", provider: "claude", LaunchPick(effort: "max")),
+            ["topic": "t-lead", "provider": "claude", "effort": "max"])
+        XCTAssertEqual(TeamChoices.set(topic: "t-lead", provider: "omp", LaunchPick()), ["topic": "t-lead", "provider": "omp"])
+        let fallback = options.choices(for: "claude")?.team
+        XCTAssertEqual(choices.summary("claude", fallback: fallback), "opus, high effort (default)")
+        XCTAssertEqual(choices.summary("codex", fallback: WireLaunchChoice(model: nil, effort: nil)), "its default model, high effort")
+        XCTAssertEqual(
+            TeamChoices().summary("opencode", fallback: WireLaunchChoice(model: "sonnet", effort: nil)),
+            "sonnet (default), its default effort")
+    }
+
+    /// A change shows at once, the worker's answer replaces every choice, and a
+    /// refusal shows what was saved again; one change per provider at a time.
+    func testTheTeamScreenKeepsTheOldValuesOnARefusal() {
+        var editor = TeamChoiceEditor()
+        XCTAssertFalse(editor.change("claude", to: LaunchPick(effort: "max")), "nothing to change before the choices load")
+        editor.loaded(TeamChoices(["claude": LaunchPick(model: "opus")]))
+        XCTAssertEqual(editor.shown("claude"), LaunchPick(model: "opus"))
+        XCTAssertEqual(editor.shown("codex"), LaunchPick())
+        XCTAssertFalse(editor.change("claude", to: LaunchPick(model: "opus")), "nothing changed")
+        XCTAssertTrue(editor.change("claude", to: LaunchPick(model: "opus", effort: "max")))
+        XCTAssertTrue(editor.isSending("claude"))
+        XCTAssertEqual(editor.shown("claude"), LaunchPick(model: "opus", effort: "max"))
+        XCTAssertFalse(editor.change("claude", to: LaunchPick()), "one change at a time")
+        // Another provider changes meanwhile.
+        XCTAssertTrue(editor.change("codex", to: LaunchPick(effort: "high")))
+        editor.answered("claude", TeamChoices(["claude": LaunchPick(model: "opus", effort: "max")]))
+        XCTAssertFalse(editor.isSending("claude"))
+        XCTAssertEqual(editor.shown("claude"), LaunchPick(model: "opus", effort: "max"))
+        XCTAssertEqual(editor.shown("codex"), LaunchPick(effort: "high"), "still out, so still shown")
+        editor.refused("codex")
+        XCTAssertEqual(editor.shown("codex"), LaunchPick(), "refused: the old value again")
+        // Back to default clears the provider's choice.
+        XCTAssertTrue(editor.change("claude", to: LaunchPick()))
+        editor.answered("claude", TeamChoices())
+        XCTAssertEqual(editor.shown("claude"), LaunchPick())
+    }
 }
