@@ -141,7 +141,7 @@ def scenario(fixture):
     # A dry run prints the plan with the next free port and changes nothing.
     plan = fixture.run('add', 'ana', '--dry-run').stdout
     check('sudo useradd --create-home --user-group --shell /bin/bash ana' in plan, plan)
-    check('tailscale serve --bg --https=8744 http://127.0.0.1:8744' in plan, plan)
+    check('sudo tailscale serve --bg --https=8744 http://127.0.0.1:8744' in plan, plan)
     check(fixture.actions() == [], 'a dry run changed something')
     check(not fixture.registry.exists(), 'a dry run wrote the registry')
 
@@ -172,7 +172,7 @@ def scenario(fixture):
     check(fixture.entry('ana')['failed_step'] == 'serve', fixture.entry('ana'))
     result = fixture.run('add', 'ana')
     ran = fixture.actions()
-    check(ran[0] == f'tailscale serve --bg --https={port} http://127.0.0.1:{port}', ran)
+    check(ran[0] == f'sudo tailscale serve --bg --https={port} http://127.0.0.1:{port}', ran)
     check('Pairing code: TEST1-CODE2' in result.stdout, result.stdout)
     check(not any('useradd' in command for command in ran), ran)
 
@@ -220,13 +220,13 @@ def scenario(fixture):
     refused = fixture.run('remove', 'ana', ok=False)
     check('needs a terminal' in refused.stderr, refused.stderr)
     plan = fixture.run('remove', 'ana', '--dry-run').stdout
-    check(f'tailscale serve --https={port} off' in plan, plan)
+    check(f'sudo tailscale serve --https={port} off' in plan, plan)
     check(fixture.actions() == [], 'a dry remove changed something')
     (fixture.root / 'tmp/tmux-ana').mkdir()
     result = fixture.run('remove', 'ana', '--confirm', 'ana')
     check('/tmp/tmux-ana' in result.stdout, result.stdout)
     ran = fixture.actions()
-    check(ran[0] == f'tailscale serve --https={port} off', ran)
+    check(ran[0] == f'sudo tailscale serve --https={port} off', ran)
     check('sudo userdel --remove ana' in ran, ran)
     check(not home.exists(), 'home left behind')
     check('ana' not in (fixture.root / 'etc/passwd').read_text(), 'user left behind')

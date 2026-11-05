@@ -1662,7 +1662,7 @@ mod tests {
         assert_eq!(steps[9].status, Status::Todo);
         assert_eq!(
             steps[9].cmds[0].to_string(),
-            "tailscale serve --bg --https=8744 http://127.0.0.1:8744"
+            "sudo tailscale serve --bg --https=8744 http://127.0.0.1:8744"
         );
     }
 
@@ -1820,7 +1820,7 @@ mod tests {
         );
         assert_eq!(
             steps[1].cmds[0].to_string(),
-            "tailscale serve --https=8744 off"
+            "sudo tailscale serve --https=8744 off"
         );
         assert_eq!(
             steps[6].cmds[0].to_string(),

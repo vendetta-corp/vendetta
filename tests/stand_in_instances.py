@@ -129,6 +129,8 @@ def sudo(args):
         return 0
     if args[0] == '-u':
         return as_user(args)
+    if args[0] == 'tailscale':
+        return tailscale(args[1:])
     command, rest = args[0], args[1:]
     if command == 'useradd':
         name = rest[-1]
