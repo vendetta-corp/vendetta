@@ -27,7 +27,7 @@ import {
 } from "../kit/support";
 import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
-import { count, selectable } from "../kit/teams";
+import { count, selectable, toggleFold } from "../kit/teams";
 import { type Overview, parseOverview } from "../kit/overview";
 import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, boardArgs, canvasMode, parseCanvas, sameSizes } from "../kit/canvas";
 import { type Screen, parseScreens } from "../kit/screen";
@@ -257,6 +257,8 @@ export class AppStore {
   drafts: Record<string, string> = readLocal("drafts", {});
   collapsed: string[] = readLocal("collapsed", []);
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
+  /** Managers whose teams are folded beneath them on this device, by chat. */
+  foldedTeams: string[] = readLocal("foldedTeams", []);
   /** Chats of exited agents show in the list too; searching always finds them. */
   showExited: boolean = readLocal("showExited", false);
   /** What agents write between a prompt and the final reply folds into one row, in every chat. */
@@ -599,8 +601,10 @@ export class AppStore {
     this.speaker.stop();
     this.drafts = {};
     this.collapsed = [];
+    this.foldedTeams = [];
     writeLocal("drafts", null);
     writeLocal("collapsed", null);
+    writeLocal("foldedTeams", null);
     this.server = undefined;
     this.hasCredentials = false;
     this.link = { kind: "idle" };
@@ -1077,6 +1081,14 @@ export class AppStore {
   setCanvasMode(mode: CanvasMode) {
     this.canvasMode = mode;
     writeLocal("canvasMode", mode);
+    this.changed();
+  }
+
+  /** Folds or unfolds a manager's team in the chat list, remembered on this device. */
+  toggleTeam(manager: string) {
+    const known = Object.keys(this.state.topics).length > 0;
+    this.foldedTeams = toggleFold(this.foldedTeams, manager, (id) => !known || !!this.state.topics[id]);
+    writeLocal("foldedTeams", this.foldedTeams);
     this.changed();
   }
 

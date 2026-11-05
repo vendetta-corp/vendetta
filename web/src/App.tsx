@@ -3,6 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as chat from "./kit/chatState";
 import { arrange } from "./kit/support";
+import { foldTeams } from "./kit/teams";
 import { store, useApp } from "./model/store";
 import { Home } from "./ui/Canvas";
 import { Chat } from "./ui/Chat";
@@ -36,10 +37,10 @@ function Toast() {
   );
 }
 
-/** Chats in the list's order, members beneath their managers, for stepping with the keyboard. */
+/** Chats in the list's order, members beneath their managers unless their team is folded, for stepping with the keyboard. */
 function orderedTopics(): string[] {
   const tree = arrange(chat.tree(store.view, "", store.showExited), store.pins);
-  return [...(tree.master ? [tree.master.id] : []), ...tree.sections.flatMap((s) => (store.collapsedProjects.includes(s.title) ? [] : s.topics.map((t) => t.id)))];
+  return [...(tree.master ? [tree.master.id] : []), ...tree.sections.flatMap((s) => (store.collapsedProjects.includes(s.title) ? [] : foldTeams(s.rows, store.foldedTeams).rows.map((r) => r.topic.id)))];
 }
 
 export function App() {
@@ -58,7 +59,10 @@ export function App() {
       if (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         event.preventDefault();
         const list = orderedTopics();
-        const current = store.route.kind === "topic" ? list.indexOf(store.route.topic ?? "") : -1;
+        const open = store.route.kind === "topic" ? store.route.topic ?? "" : "";
+        // A member of a folded team steps from its manager.
+        const at = list.indexOf(open);
+        const current = at >= 0 ? at : list.indexOf(store.view.topics[open]?.managedBy ?? "");
         const next = list[(current + (event.key === "ArrowDown" ? 1 : -1) + list.length) % list.length];
         if (next) store.show({ kind: "topic", topic: next });
       }

@@ -4312,6 +4312,54 @@ test("nests a manager's team beneath it, marks the manager, and never the Master
   await expect(agents.locator(".row", { hasText: "Fix the HUD resize" }).getByRole("img", { name: "Manager of 2 agents" })).toBeVisible();
 });
 
+test("folds a manager's team beneath it, says what it hides, remembers it, and a search still finds its members", async ({ page }) => {
+  await open(page);
+  const manager = row(page, "Fix the HUD resize");
+  const fold = manager.getByRole("button", { name: "Hide Fix the HUD resize’s team" });
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  // Only a manager with members beneath it folds.
+  await expect(page.locator(".sidebar .row__fold")).toHaveCount(1);
+  await fold.click();
+  const unfold = manager.getByRole("button", { name: "Show Fix the HUD resize’s team" });
+  await expect(unfold).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
+  await expect(row(page, "Web client parity")).toHaveCount(0);
+  await expect(manager.locator(".row__folded")).toHaveText("2 hidden");
+  await expect(manager.locator(".row__folded .state-dot")).toHaveCount(0);
+  // A hidden member asking shows on its manager.
+  await fetch(`${MOCK}/ask?topic=t1&question=release`);
+  await expect(manager.locator(".row__folded").getByRole("img", { name: "Question waiting" })).toBeVisible();
+  await expect(manager.locator(".row__folded")).toHaveAttribute("title", "2 members hidden, 1 needs you");
+  // This device remembers it.
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(manager.locator(".row__folded")).toHaveText("2 hidden");
+  await expect(row(page, "Web client parity")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("muxscope.foldedTeams"))).toBe(JSON.stringify(["t2"]));
+  // A search shows matching members anyway: alone, or beneath their manager.
+  const search = page.getByLabel("Search chats");
+  await search.fill("parity");
+  await expect(row(page, "Web client parity")).toBeVisible();
+  await search.fill("muxscope");
+  await expect(row(page, "Web client parity")).toHaveClass(/row--member/);
+  await expect(manager.getByRole("button", { name: "Hide Fix the HUD resize’s team" })).toBeDisabled();
+  await search.fill("");
+  await expect(row(page, "Web client parity")).toHaveCount(0);
+  // Alt+Down steps over the hidden members.
+  await row(page, "Fix the HUD resize").click();
+  await expect(page.getByRole("main", { name: "Fix the HUD resize" })).toBeVisible();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(page).toHaveURL(/#\/topic\/t7$/);
+  // From the keyboard.
+  await unfold.focus();
+  await page.keyboard.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".sidebar .row--member")).toHaveCount(2);
+  await expect(manager.locator(".row__folded")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".sidebar .row--member")).toHaveCount(2);
+});
+
 test("selects agents and starts a manager for them with a request", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Select agents" }).click();
