@@ -1,0 +1,426 @@
+//! `muxscope machine-report`: inside a machine, the link's far end. The host
+//! worker runs it with `RUNTIME exec -i`; it carries several connections to
+//! the machine's control socket over stdio as JSON lines, and runs a few tmux
+//! operations of its own. It reads stdin and exits on EOF, so a host link that
+//! dies ends it.
+//!
+//! Host to reporter: `{"open":{"c":1}}`, `{"frame":{"c":1,"frame":FRAME}}`,
+//! `{"close":{"c":1}}`, `{"op":{"id":1,"op":{"focus":{"pane":"%3"}}}}`.
+//! Reporter to host: `{"hello":{…}}` first, `{"frame":{"c":1,"frame":FRAME}}`,
+//! `{"closed":{"c":1,"error":…}}`, `{"result":{"id":1,"ok":…}}` or
+//! `{"result":{"id":1,"error":"…"}}`. FRAME is the control protocol's, unchanged.
+
+use super::{ATTACH_ENV, INSIDE_ENV, TMUX_NAME};
+use anyhow::{Context, Result, bail, ensure};
+use muxscope_protocol::{Frame, MAX_FRAME};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::net::UnixStream,
+    process::Command,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// The link's own protocol version; the host refuses a reporter that speaks another.
+pub const LINK_PROTOCOL: u32 = 1;
+/// At most this many connections at once.
+pub const MAX_CHANNELS: u32 = 16;
+/// The longest line either side writes: a frame and its envelope.
+pub const MAX_LINE: usize = MAX_FRAME + 4096;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Down {
+    Open { c: u32 },
+    Frame { c: u32, frame: Frame },
+    Close { c: u32 },
+    Op { id: u64, op: Op },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Op {
+    /// Select the pane's window and the pane, zoomed when it shares its window.
+    Focus { pane: String },
+    /// Detach tagged tmux clients whose tag is not kept.
+    Reap { keep: Vec<String> },
+    /// Make sure the project's session exists, for an attach pane to show.
+    Attach { session: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hello {
+    pub protocol: u32,
+    pub version: String,
+    pub machine: String,
+    pub providers: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Up {
+    Hello(Hello),
+    Frame {
+        c: u32,
+        frame: Frame,
+    },
+    Closed {
+        c: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    Result {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ok: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+}
+
+/// Reads one line of at most [`MAX_LINE`] bytes; `None` at a clean end.
+pub fn read_line<R: BufRead>(reader: &mut R) -> Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    let read = reader
+        .by_ref()
+        .take(MAX_LINE as u64 + 1)
+        .read_until(b'\n', &mut line)?;
+    if read == 0 {
+        return Ok(None);
+    }
+    ensure!(line.len() <= MAX_LINE, "Link line is too large");
+    ensure!(line.ends_with(b"\n"), "Link ended inside a line");
+    line.pop();
+    Ok(Some(line))
+}
+
+type Out = Arc<Mutex<std::io::Stdout>>;
+
+fn send(out: &Out, line: &[u8]) {
+    let mut out = out.lock().unwrap();
+    // A host that went away ends this process through stdin's EOF.
+    let _ = out.write_all(line);
+    let _ = out.write_all(b"\n");
+    let _ = out.flush();
+}
+
+fn send_up(out: &Out, up: &Up) {
+    if let Ok(line) = serde_json::to_vec(up) {
+        send(out, &line);
+    }
+}
+
+/// Whether `pid`, a peer of this machine's control socket, is a reporter the
+/// host exec'd: this worker runs in a machine, and the peer runs this same
+/// program as `machine-report` with parent 0, which only a process entering
+/// the container from outside has (PID 1 aside). Nothing inside can make one.
+pub fn is_reporter(pid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if std::env::var_os(INSIDE_ENV).is_none() || pid <= 1 {
+        return false;
+    }
+    let parent = muxscope_protocol::process::info(pid).map(|(parent, _)| parent);
+    let same_program = |path: &str| {
+        std::fs::metadata(path)
+            .ok()
+            .map(|meta| (meta.dev(), meta.ino()))
+    };
+    let ours = same_program("/proc/self/exe");
+    let command_line = muxscope_protocol::process::command_line(pid).unwrap_or_default();
+    let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
+    parent == Some(0)
+        && ours.is_some()
+        && same_program(&format!("/proc/{pid}/exe")) == ours
+        && arguments.get(1) == Some(&b"machine-report".as_slice())
+}
+
+fn providers() -> Vec<String> {
+    ["claude", "codex", "omp", "opencode"]
+        .into_iter()
+        .filter(|program| {
+            std::env::var_os("PATH").is_some_and(|path| {
+                std::env::split_paths(&path).any(|directory| directory.join(program).is_file())
+            })
+        })
+        .map(String::from)
+        .collect()
+}
+
+pub fn run() -> Result<()> {
+    muxscope_protocol::exit_on_panic();
+    let machine = std::env::var(INSIDE_ENV).context("machine-report runs only in a machine")?;
+    let socket = muxscope_protocol::socket_path()?;
+    // The worker may still be starting.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while UnixStream::connect(&socket).is_err() {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "The machine's worker is not up"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let out: Out = Arc::new(Mutex::new(std::io::stdout()));
+    send_up(
+        &out,
+        &Up::Hello(Hello {
+            protocol: LINK_PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").into(),
+            machine,
+            providers: providers(),
+        }),
+    );
+    let channels: Arc<Mutex<HashMap<u32, UnixStream>>> = Arc::default();
+    let mut input = BufReader::new(std::io::stdin().lock());
+    loop {
+        let Some(line) = read_line(&mut input)? else {
+            // The host is gone: end every connection with this process.
+            std::process::exit(0);
+        };
+        match serde_json::from_slice::<Down>(&line).context("Invalid link line")? {
+            Down::Open { c } => {
+                let mut open = channels.lock().unwrap();
+                if open.contains_key(&c) || open.len() >= MAX_CHANNELS as usize {
+                    send_up(
+                        &out,
+                        &Up::Closed {
+                            c,
+                            error: Some("Channel in use or too many channels".into()),
+                        },
+                    );
+                    continue;
+                }
+                match UnixStream::connect(&socket) {
+                    Ok(stream) => {
+                        let reader = stream.try_clone()?;
+                        open.insert(c, stream);
+                        let (out, channels) = (out.clone(), channels.clone());
+                        std::thread::spawn(move || forward(c, reader, &out, &channels));
+                    }
+                    Err(error) => send_up(
+                        &out,
+                        &Up::Closed {
+                            c,
+                            error: Some(error.to_string()),
+                        },
+                    ),
+                }
+            }
+            Down::Frame { c, frame } => {
+                let stream = channels
+                    .lock()
+                    .unwrap()
+                    .get(&c)
+                    .and_then(|stream| stream.try_clone().ok());
+                let written = stream
+                    .context("No such channel")
+                    .and_then(|mut stream| muxscope_protocol::write_frame(&mut stream, &frame));
+                if let Err(error) = written
+                    && let Some(stream) = channels.lock().unwrap().remove(&c)
+                {
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    send_up(
+                        &out,
+                        &Up::Closed {
+                            c,
+                            error: Some(format!("{error:#}")),
+                        },
+                    );
+                }
+            }
+            Down::Close { c } => {
+                if let Some(stream) = channels.lock().unwrap().remove(&c) {
+                    // Its reader sees the end and reports it closed.
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+            }
+            Down::Op { id, op } => {
+                let out = out.clone();
+                std::thread::spawn(move || {
+                    let up = match operate(op) {
+                        Ok(ok) => Up::Result {
+                            id,
+                            ok: Some(ok),
+                            error: None,
+                        },
+                        Err(error) => Up::Result {
+                            id,
+                            ok: None,
+                            error: Some(format!("{error:#}")),
+                        },
+                    };
+                    send_up(&out, &up);
+                });
+            }
+        }
+    }
+}
+
+/// Copies one connection's frames to stdout, verbatim inside their envelope.
+fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Mutex<HashMap<u32, UnixStream>>) {
+    let mut reader = BufReader::new(stream);
+    let error = loop {
+        match read_line(&mut reader) {
+            Ok(Some(frame)) => {
+                let mut line = format!("{{\"frame\":{{\"c\":{c},\"frame\":").into_bytes();
+                line.extend_from_slice(&frame);
+                line.extend_from_slice(b"}}");
+                send(out, &line);
+            }
+            Ok(None) => break None,
+            Err(error) => break Some(format!("{error:#}")),
+        }
+    };
+    channels.lock().unwrap().remove(&c);
+    send_up(out, &Up::Closed { c, error });
+}
+
+fn tmux(arguments: &[&str]) -> Result<String> {
+    let mut command = Command::new("tmux");
+    command.arg("-L").arg(TMUX_NAME).args(arguments);
+    let output = super::runtime::bounded(command, Duration::from_secs(10))?;
+    ensure!(
+        output.status.success(),
+        "tmux {}: {}",
+        arguments.first().copied().unwrap_or_default(),
+        output.stderr.trim()
+    );
+    Ok(output.stdout)
+}
+
+fn valid_pane(pane: &str) -> bool {
+    pane.strip_prefix('%').is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+fn operate(op: Op) -> Result<Value> {
+    match op {
+        Op::Focus { pane } => {
+            ensure!(valid_pane(&pane), "Not a tmux pane: {pane}");
+            let shape = tmux(&[
+                "display-message",
+                "-p",
+                "-t",
+                &pane,
+                "#{session_id}\t#{window_id}\t#{window_zoomed_flag}\t#{window_panes}",
+            ])?;
+            let fields: Vec<&str> = shape.trim_end().split('\t').collect();
+            let [session, window, zoomed, panes] = fields[..] else {
+                bail!("Unexpected tmux output");
+            };
+            tmux(&["select-window", "-t", window])?;
+            tmux(&["select-pane", "-t", &pane])?;
+            if zoomed != "1" && panes != "1" {
+                tmux(&["resize-pane", "-Z", "-t", &pane])?;
+            }
+            Ok(json!({"session": session, "window": window, "pane": pane}))
+        }
+        Op::Reap { keep } => {
+            let clients = tmux(&["list-clients", "-F", "#{client_pid}\t#{client_tty}"])?;
+            let mut reaped = Vec::new();
+            for line in clients.lines() {
+                let Some((pid, tty)) = line.split_once('\t') else {
+                    continue;
+                };
+                let Ok(pid) = pid.parse::<u32>() else {
+                    continue;
+                };
+                let environment = muxscope_protocol::process::environment(pid).unwrap_or_default();
+                let marker = format!("{ATTACH_ENV}=");
+                let Some(tag) = environment
+                    .split(|byte| *byte == 0)
+                    .find_map(|entry| entry.strip_prefix(marker.as_bytes()))
+                else {
+                    // Not an attach pane's client, such as a person's shell.
+                    continue;
+                };
+                let tag = String::from_utf8_lossy(tag);
+                if !keep.iter().any(|kept| *kept == tag) {
+                    tmux(&["detach-client", "-t", tty])?;
+                    reaped.push(tag.into_owned());
+                }
+            }
+            Ok(json!({"reaped": reaped}))
+        }
+        Op::Attach { session } => {
+            ensure!(
+                muxscope_protocol::valid_machine_name(&session),
+                "Not a machine's session: {session}"
+            );
+            let target = format!("={session}");
+            if tmux(&["has-session", "-t", &target]).is_err() {
+                let directory = std::env::var("MUXSCOPE_PROJECT_DIR").unwrap_or_default();
+                tmux(&["new-session", "-d", "-s", &session, "-c", &directory])?;
+            }
+            Ok(json!({"session": session}))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn envelopes_have_their_documented_shape() {
+        let open: Down = serde_json::from_value(json!({"open":{"c":1}})).unwrap();
+        assert_eq!(open, Down::Open { c: 1 });
+        let op: Down =
+            serde_json::from_value(json!({"op":{"id":2,"op":{"focus":{"pane":"%3"}}}})).unwrap();
+        assert_eq!(
+            op,
+            Down::Op {
+                id: 2,
+                op: Op::Focus { pane: "%3".into() }
+            }
+        );
+        let frame: Down = serde_json::from_value(json!({"frame":{"c":1,"frame":
+            {"type":"request","id":7,"method":"list_agents","params":{}}}}))
+        .unwrap();
+        assert!(matches!(frame, Down::Frame { c: 1, .. }));
+        assert!(serde_json::from_value::<Down>(json!({"open":{"c":1,"x":2}})).is_err());
+        assert!(serde_json::from_value::<Down>(json!({"exec":{"c":1}})).is_err());
+        // The reporter writes frames verbatim; the host reads them as Up.
+        let raw = br#"{"frame":{"c":3,"frame":{"type":"response","id":7,"result":{"agents":[]}}}}"#;
+        assert!(matches!(
+            serde_json::from_slice::<Up>(raw).unwrap(),
+            Up::Frame { c: 3, .. }
+        ));
+        assert_eq!(
+            serde_json::to_value(Up::Closed { c: 1, error: None }).unwrap(),
+            json!({"closed":{"c":1}})
+        );
+    }
+
+    #[test]
+    fn lines_are_bounded() {
+        let mut ok = std::io::Cursor::new(b"{}\n{\"a\":1}\n".to_vec());
+        assert_eq!(read_line(&mut ok).unwrap().unwrap(), b"{}");
+        assert_eq!(read_line(&mut ok).unwrap().unwrap(), b"{\"a\":1}");
+        assert!(read_line(&mut ok).unwrap().is_none());
+        let mut partial = std::io::Cursor::new(b"{}".to_vec());
+        assert!(read_line(&mut partial).is_err());
+    }
+
+    #[test]
+    fn panes_are_tmux_ids() {
+        assert!(valid_pane("%0"));
+        assert!(valid_pane("%12"));
+        for bad in ["", "%", "12", "%1;", "%a", "-t"] {
+            assert!(!valid_pane(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_a_reporter_entering_from_outside_is_one() {
+        // This test process is no reporter: wrong parent, wrong arguments,
+        // and no machine in its environment.
+        assert!(!is_reporter(std::process::id()));
+        assert!(!is_reporter(1));
+        assert!(!is_reporter(0));
+    }
+}

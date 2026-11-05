@@ -459,14 +459,17 @@ fn serve(
     )?;
     // The kernel-recorded peer is checked on every privileged call, against the
     // worker's own registrations.
+    // Inside a machine, the host's link acts for the owner, whose own rights
+    // the host checked before forwarding.
+    let reporter = crate::machines::report::is_reporter(peer_pid);
     let mut control = Control::new(crate::host::open(Some(tmux_socket.to_path_buf()))?)
         .supervised({
             let supervision = supervision.clone();
-            move || supervision.plugin(peer_pid).is_some()
+            move || reporter || supervision.plugin(peer_pid).is_some()
         })
         .owner({
             let tmux_socket = tmux_socket.to_path_buf();
-            move || chooser_peer(peer_pid, &tmux_socket)
+            move || reporter || chooser_peer(peer_pid, &tmux_socket)
         })
         .peer(peer_pid)
         .prompts(hub.lock().unwrap().prompts.clone());
