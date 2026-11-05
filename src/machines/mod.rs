@@ -1,0 +1,286 @@
+//! Project machines: one container per listed project, whose own worker runs
+//! that project's agents on a private clone. The host worker links each running
+//! machine (`link`), lists its agents beside the host's, and routes every call
+//! about them there (`route`). `docs/machines.md` is the guide; the protocol's
+//! "Project machines" section is the contract.
+
+// The CLI and the link that use these follow.
+#![allow(dead_code)]
+pub mod runtime;
+
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+pub use runtime::Kind;
+
+/// Inside a machine, the worker's environment says so: only there does a
+/// reporter exec'd from outside get the owner's rights.
+pub const INSIDE_ENV: &str = "MUXSCOPE_MACHINE";
+/// What an attach pane's in-machine tmux client carries, so stale ones are reaped.
+pub const ATTACH_ENV: &str = "MUXSCOPE_ATTACH";
+/// The in-machine tmux server.
+pub const TMUX_NAME: &str = "muxscope";
+/// The image's user and its home, which the volumes mount under.
+pub const HOME: &str = "/home/agent";
+pub const LABEL_MACHINE: &str = "dev.muxscope.machine";
+pub const LABEL_INSTANCE: &str = "dev.muxscope.instance";
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub runtime: Kind,
+    pub runtime_path: Option<PathBuf>,
+    pub image: String,
+    pub memory: String,
+    pub prefix: String,
+    pub projects: BTreeMap<String, Project>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            runtime: Kind::Docker,
+            runtime_path: None,
+            image: "muxscope-machine".into(),
+            memory: "2g".into(),
+            prefix: "muxscope-".into(),
+            projects: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    pub repo: PathBuf,
+    #[serde(default)]
+    pub memory: Option<String>,
+}
+
+/// Bytes a memory limit such as `512m` or `2g` names.
+pub fn memory_bytes(memory: &str) -> Option<u64> {
+    let memory = memory.trim();
+    let (number, unit) = match memory.char_indices().last()? {
+        (index, unit) if unit.is_ascii_alphabetic() => (&memory[..index], Some(unit)),
+        _ => (memory, None),
+    };
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let scale: u64 = match unit.map(|unit| unit.to_ascii_lowercase()) {
+        None | Some('b') => 1,
+        Some('k') => 1 << 10,
+        Some('m') => 1 << 20,
+        Some('g') => 1 << 30,
+        _ => return None,
+    };
+    number.parse::<u64>().ok()?.checked_mul(scale)
+}
+
+fn valid_prefix(prefix: &str) -> bool {
+    let bytes = prefix.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 32
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_.-".contains(byte))
+}
+
+fn valid_image(image: &str) -> bool {
+    !image.is_empty()
+        && image.len() <= 128
+        && !image.contains(':')
+        && image.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_.-/".contains(&byte)
+        })
+}
+
+pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
+    ensure!(
+        valid_prefix(&settings.prefix),
+        "machines.prefix must be lowercase letters, digits, '_', '.', or '-', starting with a letter"
+    );
+    ensure!(
+        valid_image(&settings.image),
+        "machines.image must be an image name without a tag"
+    );
+    for (name, memory) in std::iter::once(("machines", &settings.memory)).chain(
+        settings.projects.iter().filter_map(|(name, project)| {
+            project
+                .memory
+                .as_ref()
+                .map(|memory| (name.as_str(), memory))
+        }),
+    ) {
+        ensure!(
+            memory_bytes(memory).is_some_and(|bytes| bytes >= 128 << 20),
+            "{name}: memory must be at least 128m, as 512m or 2g"
+        );
+    }
+    for (name, project) in &settings.projects {
+        ensure!(
+            muxscope_protocol::valid_machine_name(name),
+            "machines.projects.{name}: a machine name is 1 to 63 of a-z, 0-9, '_', '.', '-', starting with a letter or digit"
+        );
+        ensure!(
+            name != master_project,
+            "machines.projects.{name}: the Master's project cannot be a machine"
+        );
+        ensure!(
+            !project.repo.as_os_str().is_empty(),
+            "machines.projects.{name}: repo is required"
+        );
+    }
+    Ok(())
+}
+
+/// One configured machine, with every name and path it uses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Machine {
+    pub name: String,
+    pub container: String,
+    pub claude_volume: String,
+    pub state_volume: String,
+    pub repo: PathBuf,
+    pub clone: PathBuf,
+    pub inbox: PathBuf,
+    pub directory: PathBuf,
+    pub memory: String,
+}
+
+impl Machine {
+    pub fn new(settings: &Settings, name: &str, state: &Path) -> Result<Self> {
+        let project = settings
+            .projects
+            .get(name)
+            .with_context(|| format!("No machine {name} in [machines.projects]"))?;
+        let repo = expand_home(&project.repo);
+        let repo_name = repo
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty() && *name != "." && *name != "..")
+            .with_context(|| format!("machines.projects.{name}: repo has no folder name"))?;
+        let directory = state.join("machines").join(name);
+        let container = format!("{}{name}", settings.prefix);
+        Ok(Self {
+            name: name.to_owned(),
+            claude_volume: format!("{container}-claude"),
+            state_volume: format!("{container}-state"),
+            container,
+            repo: repo.clone(),
+            clone: directory.join(repo_name),
+            inbox: directory.join("inbox"),
+            directory,
+            memory: project
+                .memory
+                .clone()
+                .unwrap_or_else(|| settings.memory.clone()),
+        })
+    }
+
+    /// The host's last copy of the machine's history, for when it is stopped.
+    pub fn history_cache(&self) -> PathBuf {
+        self.directory.join("history.json")
+    }
+}
+
+fn expand_home(path: &Path) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(rest) => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+/// Every configured machine.
+pub fn configured(settings: &Settings, state: &Path) -> Vec<Machine> {
+    settings
+        .projects
+        .keys()
+        .filter_map(|name| Machine::new(settings, name, state).ok())
+        .collect()
+}
+
+/// This instance's label value: its state directory, hashed, so two
+/// instances on one runtime never act on each other's machines.
+pub fn instance(state: &Path) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(state.as_os_str().as_encoded_bytes());
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The current settings, read afresh, so config changes apply without a restart.
+pub fn settings() -> Result<Settings> {
+    Ok(crate::config::Config::load(None)?.machines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(toml_text: &str) -> Settings {
+        toml::from_str(toml_text).unwrap()
+    }
+
+    #[test]
+    fn settings_default_and_validate() {
+        let defaults = Settings::default();
+        assert_eq!(settings(""), defaults);
+        validate(&defaults, "master").unwrap();
+        let good = settings(
+            "runtime = \"podman\"\nmemory = \"1g\"\n[projects.groceries]\nrepo = \"~/projects/groceries\"\nmemory = \"512m\"\n",
+        );
+        assert_eq!(good.runtime, Kind::Podman);
+        validate(&good, "master").unwrap();
+        for bad in [
+            "prefix = \"Muxscope-\"",
+            "image = \"muxscope-machine:1\"",
+            "memory = \"lots\"",
+            "memory = \"64m\"",
+            "[projects.Groceries]\nrepo = \"/r\"",
+            "[projects.master]\nrepo = \"/r\"",
+            "[projects.g]\nrepo = \"\"",
+            "[projects.g]\nrepo = \"/r\"\nmemory = \"1t\"",
+        ] {
+            assert!(validate(&settings(bad), "master").is_err(), "{bad}");
+        }
+        assert!(toml::from_str::<Settings>("runtime = \"lxc\"").is_err());
+        assert!(toml::from_str::<Settings>("[projects.g]\nrepo = \"/r\"\nimage = \"x\"").is_err());
+    }
+
+    #[test]
+    fn memory_limits_parse() {
+        assert_eq!(memory_bytes("512m"), Some(512 << 20));
+        assert_eq!(memory_bytes("2G"), Some(2 << 30));
+        assert_eq!(memory_bytes("1024"), Some(1024));
+        for bad in ["", "m", "1.5g", "-1g", "1gb", "1t"] {
+            assert_eq!(memory_bytes(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_machine_names_its_container_volumes_and_clone() {
+        let settings = settings("[projects.groceries]\nrepo = \"/home/me/projects/groceries\"\n");
+        let machine = Machine::new(&settings, "groceries", Path::new("/state")).unwrap();
+        assert_eq!(machine.container, "muxscope-groceries");
+        assert_eq!(machine.claude_volume, "muxscope-groceries-claude");
+        assert_eq!(machine.state_volume, "muxscope-groceries-state");
+        // The clone's folder is the repo's name, so the project is named alike inside.
+        assert_eq!(
+            machine.clone,
+            Path::new("/state/machines/groceries/groceries")
+        );
+        assert_eq!(machine.inbox, Path::new("/state/machines/groceries/inbox"));
+        assert_eq!(machine.memory, "2g");
+        assert!(Machine::new(&settings, "other", Path::new("/state")).is_err());
+        assert_eq!(instance(Path::new("/a")).len(), 16);
+        assert_ne!(instance(Path::new("/a")), instance(Path::new("/b")));
+    }
+}

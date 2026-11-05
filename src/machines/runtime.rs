@@ -1,0 +1,486 @@
+//! The container runtime's CLI, Docker or Podman, through the subset both
+//! share. Every difference between them is in this file.
+
+use super::{ATTACH_ENV, HOME, LABEL_INSTANCE, LABEL_MACHINE, Machine, TMUX_NAME};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use std::{
+    ffi::OsString,
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Rootful Docker: the owner's, whose group is root-equivalent.
+    #[default]
+    Docker,
+    /// Rootless Podman, for an instance under another Linux user.
+    Podman,
+}
+
+impl Kind {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Docker => "docker",
+            Self::Podman => "podman",
+        }
+    }
+}
+
+/// The image's user id inside. Docker has no user namespace here, so the
+/// image's user is the owner's own uid; Podman maps the owner to 1000.
+pub fn image_uid(kind: Kind) -> (u32, u32) {
+    match kind {
+        // SAFETY: getuid and getgid have no failure mode and read no memory.
+        Kind::Docker => unsafe { (libc::getuid(), libc::getgid()) },
+        Kind::Podman => (1000, 1000),
+    }
+}
+
+/// What a container is doing, normalized across runtimes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Running,
+    Stopped,
+    /// Starting, restarting, paused, or removing: not usable yet.
+    Busy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Container {
+    pub status: Status,
+    pub image: String,
+    pub instance: String,
+    pub machine: String,
+}
+
+fn status(text: &str) -> Status {
+    match text {
+        "running" => Status::Running,
+        "created" | "exited" | "stopped" | "configured" | "dead" => Status::Stopped,
+        _ => Status::Busy,
+    }
+}
+
+const INSPECT_FORMAT: &str = concat!(
+    "{{.State.Status}}\t{{.Image}}\t",
+    "{{index .Config.Labels \"dev.muxscope.instance\"}}\t",
+    "{{index .Config.Labels \"dev.muxscope.machine\"}}"
+);
+
+fn parse_inspect(text: &str) -> Option<Container> {
+    let mut fields = text.trim_end_matches('\n').split('\t');
+    let container = Container {
+        status: status(fields.next()?),
+        image: fields.next()?.to_owned(),
+        instance: fields.next()?.replace("<no value>", ""),
+        machine: fields.next()?.replace("<no value>", ""),
+    };
+    fields.next().is_none().then_some(container)
+}
+
+#[derive(Clone, Debug)]
+pub struct Runtime {
+    pub kind: Kind,
+    pub program: PathBuf,
+}
+
+pub struct Output {
+    pub status: std::process::ExitStatus,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Output {
+    fn checked(self, what: &str) -> Result<String> {
+        ensure!(
+            self.status.success(),
+            "{what} failed: {}",
+            self.stderr
+                .trim()
+                .lines()
+                .last()
+                .unwrap_or("no error output")
+        );
+        Ok(self.stdout)
+    }
+}
+
+/// How long a runtime call may take before it is killed: below the worker's
+/// heartbeat limit, except image builds, which the CLI runs.
+pub const DEADLINE: Duration = Duration::from_secs(30);
+
+impl Runtime {
+    pub fn new(settings: &super::Settings) -> Result<Self> {
+        let program = match &settings.runtime_path {
+            Some(path) => path.clone(),
+            None => find(settings.runtime.program())
+                .with_context(|| format!("{} is not on PATH", settings.runtime.program()))?,
+        };
+        Ok(Self {
+            kind: settings.runtime,
+            program,
+        })
+    }
+
+    pub fn command(&self, arguments: &[String]) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(arguments);
+        command
+    }
+
+    /// Runs one runtime call, killing it past `deadline`.
+    pub fn output(&self, arguments: &[String], deadline: Duration) -> Result<Output> {
+        let mut child = self
+            .command(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("Run {}", self.program.display()))?;
+        let mut stdout = child.stdout.take().context("No stdout")?;
+        let mut stderr = child.stderr.take().context("No stderr")?;
+        let out = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = (&mut stdout).take(16 << 20).read_to_end(&mut text);
+            text
+        });
+        let err = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = (&mut stderr).take(1 << 20).read_to_end(&mut text);
+            text
+        });
+        let end = Instant::now() + deadline;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() > end {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!(
+                    "{} {} timed out",
+                    self.kind.program(),
+                    arguments.first().map(String::as_str).unwrap_or("")
+                );
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        Ok(Output {
+            status,
+            stdout: String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned(),
+            stderr: String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned(),
+        })
+    }
+
+    pub fn checked(&self, arguments: &[String], what: &str) -> Result<String> {
+        self.output(arguments, DEADLINE)?.checked(what)
+    }
+
+    /// The container, or `None` when there is none by that name.
+    pub fn inspect(&self, container: &str) -> Result<Option<Container>> {
+        let output = self.output(
+            &strings(&[
+                "container",
+                "inspect",
+                "--format",
+                INSPECT_FORMAT,
+                container,
+            ]),
+            DEADLINE,
+        )?;
+        if !output.status.success() {
+            let error = output.stderr.to_ascii_lowercase();
+            if error.contains("no such") || error.contains("not found") {
+                return Ok(None);
+            }
+            bail!(
+                "{} inspect failed: {}",
+                self.kind.program(),
+                output.stderr.trim()
+            );
+        }
+        parse_inspect(&output.stdout)
+            .map(Some)
+            .context("Unexpected inspect output")
+    }
+
+    pub fn volume_exists(&self, volume: &str) -> Result<bool> {
+        let output = self.output(&strings(&["volume", "inspect", volume]), DEADLINE)?;
+        Ok(output.status.success())
+    }
+
+    /// The image's id, or `None` when no image has that reference.
+    pub fn image_id(&self, reference: &str) -> Result<Option<String>> {
+        let output = self.output(
+            &strings(&["image", "inspect", "--format", "{{.Id}}", reference]),
+            DEADLINE,
+        )?;
+        Ok(output
+            .status
+            .success()
+            .then(|| output.stdout.trim().to_owned()))
+    }
+
+    pub fn build_arguments(&self, tag: &str, context: &Path, claude: Option<&str>) -> Vec<String> {
+        let (uid, gid) = image_uid(self.kind);
+        let mut arguments = strings(&["build", "--tag", tag]);
+        for (name, value) in [("UID", uid.to_string()), ("GID", gid.to_string())] {
+            arguments.extend(["--build-arg".into(), format!("{name}={value}")]);
+        }
+        if let Some(version) = claude {
+            arguments.extend(["--build-arg".into(), format!("CLAUDE_VERSION={version}")]);
+        }
+        arguments.push(context.display().to_string());
+        arguments
+    }
+
+    /// `run -d` for a machine's container: no ports, no extra networks, no
+    /// secrets in its environment.
+    pub fn run_arguments(&self, machine: &Machine, image: &str, instance: &str) -> Vec<String> {
+        let clone = machine.clone.display().to_string();
+        let inbox = machine.inbox.display().to_string();
+        let mut arguments = strings(&["run", "--detach", "--init"]);
+        arguments.extend([
+            format!("--name={}", machine.container),
+            format!("--hostname={}", machine.container),
+            "--restart=unless-stopped".into(),
+            format!("--memory={}", machine.memory),
+            "--security-opt=no-new-privileges".into(),
+            format!("--label={LABEL_MACHINE}={}", machine.name),
+            format!("--label={LABEL_INSTANCE}={instance}"),
+            format!("--volume={}:{HOME}/.claude", machine.claude_volume),
+            format!("--volume={}:{HOME}/.local/state", machine.state_volume),
+            format!("--volume={clone}:{clone}"),
+            format!("--volume={inbox}:{inbox}:ro"),
+            format!("--workdir={clone}"),
+            format!("--env=MUXSCOPE_PROJECT_DIR={clone}"),
+        ]);
+        if self.kind == Kind::Podman {
+            // The owner is uid 1000 inside, so the clone's files stay theirs.
+            arguments.push("--userns=keep-id:uid=1000,gid=1000".into());
+        }
+        arguments.push(image.into());
+        arguments
+    }
+
+    /// The reporter: a long-lived, binary-safe stdio pipe, no terminal.
+    pub fn reporter_arguments(&self, container: &str) -> Vec<String> {
+        strings(&[
+            "exec",
+            "--interactive",
+            container,
+            "muxscope",
+            "machine-report",
+        ])
+    }
+
+    /// What Ctrl+P must reach: both runtimes take Ctrl+P Ctrl+Q to detach by default.
+    fn detach_keys(&self) -> &'static str {
+        match self.kind {
+            Kind::Podman => "--detach-keys=",
+            // Docker reads an empty value as its default; this one nobody types.
+            Kind::Docker => "--detach-keys=ctrl-@,ctrl-@,ctrl-@,ctrl-@",
+        }
+    }
+
+    /// An attach pane's command: the machine's tmux in a terminal, tagged so
+    /// the reporter can tell which in-machine clients still have a pane.
+    pub fn attach_arguments(&self, container: &str, tag: &str, session: &str) -> Vec<String> {
+        let mut arguments = strings(&["exec", "--interactive", "--tty"]);
+        arguments.extend([
+            self.detach_keys().into(),
+            "--env=LANG=C.UTF-8".into(),
+            "--env=TERM=tmux-256color".into(),
+            "--env=COLORTERM=truecolor".into(),
+            format!("--env={ATTACH_ENV}={tag}"),
+            container.into(),
+            "tmux".into(),
+            "-L".into(),
+            TMUX_NAME.into(),
+            "attach-session".into(),
+            "-t".into(),
+            session.into(),
+        ]);
+        arguments
+    }
+
+    /// A command in the clone, with a terminal for a person.
+    pub fn exec_arguments(
+        &self,
+        container: &str,
+        workdir: &Path,
+        tty: bool,
+        command: &[&str],
+    ) -> Vec<String> {
+        let mut arguments = strings(&["exec", "--interactive"]);
+        if tty {
+            arguments.extend([
+                "--tty".into(),
+                self.detach_keys().into(),
+                "--env=LANG=C.UTF-8".into(),
+            ]);
+        }
+        arguments.push(format!("--workdir={}", workdir.display()));
+        arguments.push(container.into());
+        arguments.extend(command.iter().map(|part| part.to_string()));
+        arguments
+    }
+}
+
+pub fn strings(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|part| part.to_string()).collect()
+}
+
+fn find(program: &str) -> Option<PathBuf> {
+    let path: OsString = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|directory| directory.join(program))
+        .find(|candidate| {
+            use std::os::unix::fs::PermissionsExt;
+            candidate
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine() -> Machine {
+        let settings: super::super::Settings =
+            toml::from_str("[projects.groceries]\nrepo = \"/r/groceries\"\nmemory = \"1g\"")
+                .unwrap();
+        Machine::new(&settings, "groceries", Path::new("/state")).unwrap()
+    }
+
+    fn runtime(kind: Kind) -> Runtime {
+        Runtime {
+            kind,
+            program: kind.program().into(),
+        }
+    }
+
+    #[test]
+    fn run_arguments_differ_only_in_the_user_namespace() {
+        let docker = runtime(Kind::Docker).run_arguments(&machine(), "img:1", "abc");
+        assert_eq!(
+            docker,
+            [
+                "run",
+                "--detach",
+                "--init",
+                "--name=muxscope-groceries",
+                "--hostname=muxscope-groceries",
+                "--restart=unless-stopped",
+                "--memory=1g",
+                "--security-opt=no-new-privileges",
+                "--label=dev.muxscope.machine=groceries",
+                "--label=dev.muxscope.instance=abc",
+                "--volume=muxscope-groceries-claude:/home/agent/.claude",
+                "--volume=muxscope-groceries-state:/home/agent/.local/state",
+                "--volume=/state/machines/groceries/groceries:/state/machines/groceries/groceries",
+                "--volume=/state/machines/groceries/inbox:/state/machines/groceries/inbox:ro",
+                "--workdir=/state/machines/groceries/groceries",
+                "--env=MUXSCOPE_PROJECT_DIR=/state/machines/groceries/groceries",
+                "img:1",
+            ]
+        );
+        let podman = runtime(Kind::Podman).run_arguments(&machine(), "img:1", "abc");
+        let mut expected = docker.clone();
+        expected.insert(
+            expected.len() - 1,
+            "--userns=keep-id:uid=1000,gid=1000".into(),
+        );
+        assert_eq!(podman, expected);
+        assert!(
+            !docker
+                .iter()
+                .any(|argument| argument.starts_with("--publish")
+                    || argument.starts_with("-p")
+                    || argument.contains("docker.sock"))
+        );
+    }
+
+    #[test]
+    fn attach_and_reporter_commands() {
+        let attach = runtime(Kind::Docker).attach_arguments("c", "%4:99", "groceries");
+        assert_eq!(attach[..3], ["exec", "--interactive", "--tty"]);
+        assert!(attach.contains(&"--env=MUXSCOPE_ATTACH=%4:99".to_owned()));
+        assert_eq!(
+            attach[attach.len() - 6..],
+            [
+                "tmux",
+                "-L",
+                "muxscope",
+                "attach-session",
+                "-t",
+                "groceries"
+            ]
+        );
+        let podman = runtime(Kind::Podman).attach_arguments("c", "t", "s");
+        assert!(podman.contains(&"--detach-keys=".to_owned()));
+        assert_eq!(
+            runtime(Kind::Podman).reporter_arguments("c"),
+            ["exec", "--interactive", "c", "muxscope", "machine-report"]
+        );
+        let build =
+            runtime(Kind::Podman).build_arguments("t:1", Path::new("/ctx"), Some("2.1.318"));
+        assert_eq!(
+            build,
+            [
+                "build",
+                "--tag",
+                "t:1",
+                "--build-arg",
+                "UID=1000",
+                "--build-arg",
+                "GID=1000",
+                "--build-arg",
+                "CLAUDE_VERSION=2.1.318",
+                "/ctx"
+            ]
+        );
+    }
+
+    #[test]
+    fn inspect_output_is_normalized() {
+        let parsed = parse_inspect("running\tsha256:1\tabc\tgroceries\n").unwrap();
+        assert_eq!(parsed.status, Status::Running);
+        assert_eq!(parsed.machine, "groceries");
+        for (text, expected) in [
+            ("exited", Status::Stopped),
+            ("stopped", Status::Stopped),
+            ("created", Status::Stopped),
+            ("restarting", Status::Busy),
+            ("paused", Status::Busy),
+        ] {
+            assert_eq!(status(text), expected);
+        }
+        let unlabeled = parse_inspect("exited\tsha256:1\t<no value>\t<no value>").unwrap();
+        assert_eq!(unlabeled.instance, "");
+        assert_eq!(parse_inspect("running\tx"), None);
+    }
+
+    #[test]
+    fn calls_past_their_deadline_are_killed() {
+        let sleeper = Runtime {
+            kind: Kind::Docker,
+            program: "/bin/sleep".into(),
+        };
+        let started = Instant::now();
+        assert!(
+            sleeper
+                .output(&strings(&["5"]), Duration::from_millis(100))
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let quick = sleeper.output(&strings(&["0"]), DEADLINE).unwrap();
+        assert!(quick.status.success());
+    }
+}
