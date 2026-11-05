@@ -511,7 +511,7 @@ print(",".join(reached))
             entry = wait(lambda: next((e for e in owner.call('list_history')['entries']
                                        if e.get('machine') and e['conversation_key'] == agent['conversation_key']),
                                       None), 'the stopped conversation in history')
-            assert entry['exited'] and entry['machine']['state'] == 'stopped', entry
+            assert entry['exited'] and entry['machine']['state'] == 'stopped' and entry['detail'] == '', entry
             refused = client.call('send_message', {'id': handle, 'text': 'x'}, error=True)
             assert refused.startswith('machine_stopped'), refused
             print('PASS a stopped machine\'s conversation reads exited from the host\'s copy')
