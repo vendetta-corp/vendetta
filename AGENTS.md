@@ -298,9 +298,11 @@ messaging is explicitly configured.
   for every project's agents in one list. A layout that makes no sense falls back to
   the default, and the chooser says why. In the projects view Enter (or a hint that
   opens at once) and Right move into a project's agents and Left from their first
-  level back, returning to the agent last selected there; Enter on a project with
-  nothing beneath it opens its session. Tab, hints, search, Esc, and `g` act as in the
-  tree. Each project row counts its agents by state and its exited conversations beside
+  level back, returning to the agent last selected there, and Esc there goes back too;
+  Enter on a project with nothing beneath it opens its session. Search filters the list
+  it began in: the projects by name, or one project's agents, the other projects whole;
+  Enter keeps the filter and the selection in that list. Tab, hints, Esc among the
+  projects, and `g` act as in the tree. Each project row counts its agents by state and its exited conversations beside
   its name, each count before its state's icon, only the states it has. The projects view previews only a live agent
   (in the agents list or history); otherwise history takes the preview's room. Compact
   mode shows one list at a time: the projects, or the selected project's agents.

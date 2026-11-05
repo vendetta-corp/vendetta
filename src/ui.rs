@@ -330,6 +330,14 @@ impl JumpHints {
     }
 }
 
+/// What a search in the projects view filters: the projects, by name, or
+/// the agents of the project with this name, leaving the others whole.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum SearchScope {
+    Projects,
+    Agents(String),
+}
+
 #[derive(Default)]
 enum Mode {
     #[default]
@@ -683,6 +691,8 @@ struct App {
     /// The agent row last selected in each project, by their keys, which the
     /// projects view returns to.
     agent_memory: HashMap<String, String>,
+    /// The list a search in the projects view filters, from where it began.
+    search_scope: Option<SearchScope>,
     /// Wakes the event loop when background work, such as the overview's, has
     /// something new to draw.
     wake: Option<mpsc::SyncSender<()>>,
@@ -920,6 +930,7 @@ impl App {
             projects_offset: 0,
             projects_height: 20,
             agent_memory: HashMap::new(),
+            search_scope: None,
             wake: None,
         }
     }
@@ -1088,6 +1099,7 @@ impl App {
     /// the way to reach one with no agent, whatever the configured view.
     fn clear_filters(&mut self) {
         self.query.clear();
+        self.search_scope = None;
         self.agent_filter = View::All;
         self.attention_only = false;
         self.rebuild();
@@ -1977,6 +1989,42 @@ impl App {
         }
     }
 
+    /// Searches the list the selection is in. In the projects view that is
+    /// the projects, by name, or one project's agents; a search begun in the
+    /// other list starts afresh.
+    fn begin_search(&mut self) {
+        let scope = if self.projects_view() && self.focus == Focus::Tree {
+            if self.on_project() {
+                Some(SearchScope::Projects)
+            } else {
+                self.current_project()
+                    .map(|project| SearchScope::Agents(self.rows[project].label.clone()))
+            }
+        } else {
+            None
+        };
+        if scope != self.search_scope {
+            self.query.clear();
+            self.search_scope = scope;
+            self.rebuild();
+        }
+        self.mode = Mode::Search;
+    }
+
+    /// Back from a project's agents to the project, which keeps the agent
+    /// selected there for Right or Enter. False outside them.
+    fn leave_agents(&mut self) -> bool {
+        if !self.projects_view() || self.focus != Focus::Tree || self.on_project() {
+            return false;
+        }
+        let Some(project) = self.current_project() else {
+            return false;
+        };
+        self.selected = project;
+        self.keep_visible();
+        true
+    }
+
     /// The selected project's agents, at the row last selected there.
     fn enter_agents(&mut self) {
         let rows = self.agent_rows();
@@ -2254,6 +2302,17 @@ impl App {
             .collect();
         let query = self.query.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
+        let scope = self.search_scope.clone();
+        // A row of `project` that `searchable` describes passes the search: in
+        // the projects view, by its project's name, or only within one project.
+        let passes = |project: &str, searchable: &str| match &scope {
+            Some(SearchScope::Projects) => {
+                let name = project.to_lowercase();
+                words.iter().all(|word| name.contains(word))
+            }
+            Some(SearchScope::Agents(only)) if project != only => true,
+            _ => words.iter().all(|word| searchable.contains(word)),
+        };
         // Archives describe locations by name/index, never by live tmux IDs.
         // Check occupancy before applying filters: a hidden process still owns its tab.
         let mut archives: HashMap<String, Vec<(u32, usize)>> = HashMap::new();
@@ -2281,7 +2340,7 @@ impl App {
                 entry.activity().label()
             )
             .to_lowercase();
-            if !words.iter().all(|word| searchable.contains(word)) {
+            if !passes(&entry.project, &searchable) {
                 continue;
             }
             archives.entry(session).or_default().push((index, i));
@@ -2321,7 +2380,7 @@ impl App {
                     .join(" ")
             )
             .to_lowercase();
-            if !words.iter().all(|q| searchable.contains(q)) {
+            if !passes(p.project(), &searchable) {
                 continue;
             }
             // A match the view or the needs-you filter hides, for the empty-list hint.
@@ -2348,10 +2407,23 @@ impl App {
             sessions.entry(session.clone()).or_default();
         }
         if let Some(project) = &self.origin_project
-            && words.is_empty()
+            && (words.is_empty() || matches!(scope, Some(SearchScope::Agents(_))))
             && self.panes.iter().any(|pane| pane.project() == project)
         {
             sessions.entry(group_key(project)).or_default();
+        }
+        // The project whose agents are searched stays, matching or not, and
+        // keeps its place among the projects: it sorts by all its panes.
+        let mut searched: Option<(String, Vec<usize>)> = None;
+        if let Some(SearchScope::Agents(project)) = &scope
+            && project_keys.contains_key(project.as_str())
+        {
+            let key = group_key(project);
+            sessions.entry(key.clone()).or_default();
+            let all = (0..self.panes.len())
+                .filter(|i| self.panes[*i].project() == project)
+                .collect();
+            searched = Some((key, all));
         }
         let mut crons: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, record) in self.schedules.iter().enumerate() {
@@ -2370,7 +2442,7 @@ impl App {
                 .agent_filter
                 .matches_provider(Provider::parse(&schedule.provider))
                 || (self.attention_only && !record.recovery_needed)
-                || !words.iter().all(|word| searchable.contains(word))
+                || !passes(&schedule.tmux_session, &searchable)
             {
                 continue;
             }
@@ -2399,7 +2471,7 @@ impl App {
             .to_lowercase();
             if !self.agent_filter.matches_provider(agent.provider)
                 || (self.attention_only && !matches!(agent.state, State::Input | State::Approval))
-                || !words.iter().all(|word| searchable.contains(word))
+                || !passes(&hostless_projects[index], &searchable)
             {
                 continue;
             }
@@ -2436,6 +2508,11 @@ impl App {
         };
         let mut sessions: Vec<_> = sessions.into_iter().collect();
         sessions.sort_by(|(sa, a), (sb, b)| {
+            let whole = |session: &str, members: &'_ Vec<usize>| match &searched {
+                Some((key, all)) if key == session => all.clone(),
+                _ => members.clone(),
+            };
+            let (a, b) = (&whole(sa, a), &whole(sb, b));
             let name_a = session_name(sa, a);
             let name_b = session_name(sb, b);
             let master_order =
@@ -2743,6 +2820,19 @@ impl App {
         self.selected = old
             .and_then(|key| self.rows.iter().position(|r| r.key == key))
             .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
+        // Searching a project's agents never leaves the project: with no match
+        // left, its row is selected.
+        if let Some(SearchScope::Agents(project)) = &self.search_scope
+            && self
+                .current_project()
+                .is_none_or(|current| &self.rows[current].label != project)
+            && let Some(row) = self
+                .rows
+                .iter()
+                .position(|row| row.kind == Kind::Session && &row.label == project)
+        {
+            self.selected = row;
+        }
         self.keep_visible();
     }
 
@@ -2937,6 +3027,31 @@ impl App {
         let query = self.query.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
         if words.is_empty() || self.focus != Focus::Tree {
+            return;
+        }
+        // A scoped search keeps the selection in its list.
+        if let Some(scope) = &self.search_scope {
+            let found = match scope {
+                SearchScope::Projects => self.project_rows().first().copied(),
+                SearchScope::Agents(project) => self
+                    .project_rows()
+                    .into_iter()
+                    .find(|i| &self.rows[*i].label == project)
+                    .and_then(|start| {
+                        self.rows[start + 1..]
+                            .iter()
+                            .take_while(|row| row.kind != Kind::Session)
+                            .position(|row| {
+                                let label = row.label.to_lowercase();
+                                words.iter().all(|word| label.contains(word))
+                            })
+                            .map(|offset| start + 1 + offset)
+                    }),
+            };
+            if let Some(index) = found {
+                self.selected = index;
+                self.keep_visible();
+            }
             return;
         }
         if let Some(index) = self.rows.iter().position(|row| {
@@ -4827,7 +4942,16 @@ impl App {
                             .next()
                             .is_some()
                     });
-                    if compact {
+                    let searched = matches!(self.search_scope, Some(SearchScope::Agents(_)))
+                        && !self.query.trim().is_empty();
+                    if searched {
+                        if compact {
+                            "No matches"
+                        } else {
+                            " Nothing in this project matches."
+                        }
+                        .into()
+                    } else if compact {
                         if elsewhere {
                             "With their manager"
                         } else {
@@ -6319,11 +6443,18 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     match action {
                         Some(Action::Cancel) => {
                             app.query.clear();
+                            app.search_scope = None;
                             app.mode = Mode::Normal;
                         }
+                        // The filter stays, and so does the selection, in its list.
                         Some(Action::Confirm) => app.mode = Mode::Normal,
                         Some(Action::Backspace) => {
                             app.query.pop();
+                            // A scoped search finds its match again as it widens.
+                            if app.search_scope.is_some() {
+                                app.rebuild();
+                                app.select_search_match();
+                            }
                         }
                         Some(Action::ClearInput) => {
                             app.query.clear();
@@ -6665,7 +6796,12 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 Some(Action::PreviewRight) => app.preview_scroll.shift(0, 5),
                 Some(Action::PreviewFollow) => app.preview_scroll = Scroll::default(),
                 Some(Action::Quit) => return Ok(None),
-                Some(Action::Cancel) => app.clear_filters(),
+                // From a project's agents back to the projects; there, every project.
+                Some(Action::Cancel) => {
+                    if !app.leave_agents() {
+                        app.clear_filters();
+                    }
+                }
                 Some(Action::Down) => app.move_by(1),
                 Some(Action::Up) => app.move_by(-1),
                 Some(Action::PageDown) => app.move_by(app.active_position().1 as isize),
@@ -6685,7 +6821,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 Some(Action::ExpandAll) => app.all_branches(true),
                 Some(Action::CollapseAll) => app.all_branches(false),
-                Some(Action::Search) => app.mode = Mode::Search,
+                Some(Action::Search) => app.begin_search(),
                 Some(Action::Jump) => app.begin_jump(String::new()),
                 Some(Action::Help) => {
                     app.help_scroll = 0;
@@ -8090,13 +8226,55 @@ mod tests {
     }
 
     #[test]
-    fn the_projects_view_searches_into_agents_and_esc_shows_every_project() {
+    fn the_projects_view_searches_the_list_it_is_in() {
         let mut app = projects_fixture();
-        app.query = "beta one".into();
-        app.rebuild();
-        app.select_search_match();
+        let search = |app: &mut App, query: &str| {
+            app.query = query.into();
+            app.rebuild();
+            app.select_search_match();
+        };
+        // Among the projects, a search matches their names and stays there.
+        app.selected = app.project_rows()[0];
+        app.begin_search();
+        search(&mut app, "alpha one");
+        assert!(
+            app.project_rows().is_empty(),
+            "an agent's title is no project's name"
+        );
+        search(&mut app, "bet");
+        assert_eq!(labels(&app, app.project_rows()), ["beta"]);
+        assert_eq!(app.list_panel(), Panel::Projects);
+        assert_eq!(app.rows[app.selected].label, "beta");
+        app.clear_filters();
+        // In a project's agents, a search begins afresh and filters only them.
+        app.selected = app.project_rows()[0];
+        app.enter_agents();
+        app.begin_search();
+        search(&mut app, "two");
         assert_eq!(app.list_panel(), Panel::Agents);
-        assert!(app.rows[app.selected].label.starts_with("0: Beta one"));
+        assert!(app.rows[app.selected].label.contains("Alpha two"));
+        assert_eq!(labels(&app, app.project_rows()), ["alpha", "beta"]);
+        assert_eq!(labels(&app, app.agent_rows()).len(), 1);
+        // With no match the project stays selected, and says so.
+        search(&mut app, "nothing");
+        assert_eq!(app.rows[app.selected].label, "alpha");
+        let text = rendered(&mut app, 200, 50);
+        assert!(text.contains("Nothing in this project matches."), "{text}");
+        search(&mut app, "two");
+        assert!(app.rows[app.selected].label.contains("Alpha two"));
+        // Esc in the agents goes back to their project; there it clears.
+        assert!(app.leave_agents());
+        assert_eq!(app.rows[app.selected].label, "alpha");
+        assert!(!app.leave_agents());
+    }
+
+    #[test]
+    fn escape_in_the_projects_view_shows_every_project() {
+        let mut app = projects_fixture();
+        app.selected = app.project_rows()[1];
+        app.begin_search();
+        app.query = "beta".into();
+        app.rebuild();
         assert_eq!(labels(&app, app.project_rows()), ["beta"]);
         // A project with no agent is listed once filters are cleared.
         app.panes.extend(panes().into_iter().map(|mut pane| {
@@ -8108,7 +8286,7 @@ mod tests {
         app.agent_filter = View::Agents;
         app.clear_filters();
         assert_eq!(labels(&app, app.project_rows()), ["alpha", "beta", "quiet"]);
-        assert!(app.rows[app.selected].label.starts_with("0: Beta one"));
+        assert_eq!(app.rows[app.selected].label, "beta");
         app.move_project(1);
         assert_eq!(app.rows[app.selected].label, "quiet");
         let text = rendered(&mut app, 200, 50);
