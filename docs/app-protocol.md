@@ -312,10 +312,14 @@ reply whole, Markdown included.
 ### Agents
 
 `agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
-replied as `sessions:[{name,cwd}]` once each by name), `history` (`list_history`,
+replied as `sessions:[{name,cwd}]` once each by name, most recently used first,
+as the chooser ranks them), `options` (`launch_options`, replied as
+`{default_provider, providers:[{provider, models, efforts, team:{model?, effort?}}]}`:
+what `create` may take), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
-with an app chat carries it as `topic`), `create` (`create_agent`), `resume`
+with an app chat carries it as `topic`), `create` (`create_agent`; an optional
+`model` and `effort` from `options` start it on them), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.

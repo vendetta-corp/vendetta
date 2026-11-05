@@ -74,7 +74,8 @@ Agent tools, which `muxscope agent` calls (its `--help` describes their argument
 `send_message`, `interrupt_agent`, `close_agent`, `create_agent`,
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
 `wait_for_agent`, the team tools `team`, `assign_agents`, `release_agents`, and
-`mute_agents`, `keep_agents`, `auto_delete_plan`, `notify_reply`, and
+`mute_agents`, `keep_agents`, `delete_member`, `auto_delete_plan`, `notify_reply`,
+`launch_options`, and
 the schedule tools: `list_schedules`, `create_schedule`,
 `update_schedule`, `delete_schedule`, `enable_schedule`, `disable_schedule`,
 `run_schedule`, `schedule_history`, `scheduler_status`, `start_scheduler`, and
@@ -133,8 +134,11 @@ in at most one team. The Master neither manages a team nor joins one.
 |---|---|
 | `teams` | `{teams: [{manager, members: [key]}]}`, members in the order they joined. |
 | `team {manager?}` | `{manager, members}`: the manager and each member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown"}` when neither does). Without `manager`, the calling agent's team. |
+| `launch_options` | What `create_agent` takes: `{default_provider, providers: [{provider, models, efforts, team: {model?, effort?}}]}`, each launchable provider's suggested models (`[harnesses.PROVIDER] models`; any other may be named), its efforts lowest first (none for OpenCode), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). |
+| `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, `[harnesses.PROVIDER] team`'s. |
 | `create_agent {…, manager: true, members?, task?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/muxscope/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. An agent a manager creates joins its team, muted; every tmux receipt carries `muted`. |
 | `assign_agents {manager?, members}` | Moves `members` into the manager's team, making it a manager. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. `{manager, members: [joined], notified, notice_error?}`. Refuses, changing nothing, unknown keys, the Master, a manager joining, a member managing, and an agent managing itself. |
+| `delete_member {agent}` | A manager deletes a member of its own team it no longer needs: stops it, if live, with one SIGTERM once it is idle with no question open, waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. `{agent: conversation_key, deleted: true, topics}`. Refuses, changing nothing, with `rejected: true` and `reason`, a caller that is not the member's manager (the owner deletes elsewhere), a kept conversation, and a member working, asking, or waiting on an approval. |
 | `release_agents {agents}` | Takes each member out of its team and dismisses each manager among them, freeing its members; managers that did not ask are told who left. `{released, dismissed, notified, notice_error?}`. |
 
 A muted agent's finished turns, questions, and approvals notify the owner nowhere;

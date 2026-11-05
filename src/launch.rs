@@ -591,22 +591,28 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
 
 /// Resolve an exact selected session to its real project name, or use a name
 /// directly. A stale exact selection never falls back to another project.
+/// `choice`'s model and effort are part of the launch a restore repeats;
+/// `arguments` are this launch's alone.
 pub(crate) fn agent<H: Host + ?Sized>(
     host: &H,
     provider: Provider,
     cwd: &str,
     destination: LaunchDestination<'_>,
+    choice: &crate::harnesses::Choice,
     arguments: &[&str],
 ) -> Result<LaunchReceipt> {
     let policy = crate::harnesses::policy(provider)?;
+    let chosen = crate::harnesses::arguments(provider, choice)?;
     let executable = crate::providers::provider_executable(provider, Path::new(cwd))?;
-    let mut command =
-        Vec::with_capacity(3 + policy.environment.len() + policy.arguments.len() + arguments.len());
+    let mut command = Vec::with_capacity(
+        3 + policy.environment.len() + policy.arguments.len() + chosen.len() + arguments.len(),
+    );
     policy.append_command(
         &mut command,
         executable.to_str().context("Non-UTF8 provider path")?,
         None,
     );
+    command.extend(chosen.iter().map(String::as_str));
     let base_len = command.len();
     command.extend_from_slice(arguments);
     remember_launch(
@@ -626,12 +632,18 @@ pub(crate) fn profile<H: Host + ?Sized>(
     cwd: &str,
     destination: LaunchDestination<'_>,
     profile: &crate::session_profiles::Profile,
+    choice: &crate::harnesses::Choice,
     extra: &[&str],
 ) -> Result<LaunchReceipt> {
     ensure!(
         provider.as_str() == profile.provider.as_str(),
         "Session capability profile provider does not match launch provider"
     );
+    ensure!(
+        profile.model.is_none() || choice.model.is_none(),
+        "The session profile names the model already"
+    );
+    let chosen = crate::harnesses::arguments(provider, choice)?;
     let arguments = crate::session_profiles::arguments(profile)?;
     let policy = crate::harnesses::policy(provider)?;
     let executable = crate::providers::provider_executable(provider, Path::new(cwd))?;
@@ -640,13 +652,19 @@ pub(crate) fn profile<H: Host + ?Sized>(
     let token = crate::session_profiles::prepare(profile)?;
     let environment = format!("{}={token}", crate::session_profiles::MARKER);
     let mut command = Vec::with_capacity(
-        4 + policy.environment.len() + policy.arguments.len() + arguments.len() + extra.len(),
+        4 + policy.environment.len()
+            + policy.arguments.len()
+            + chosen.len()
+            + arguments.len()
+            + extra.len(),
     );
     policy.append_command(
         &mut command,
         executable.to_str().context("Non-UTF8 provider path")?,
         Some(&environment),
     );
+    // The profile's arguments end the restored command, which checks them.
+    command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     let base_len = command.len();
     command.extend_from_slice(extra);

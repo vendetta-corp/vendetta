@@ -3,9 +3,11 @@
 with members and a request, briefed once it takes input; agents assigned to
 and released from a team, with the manager told; refusals; the `teams` event;
 `muxscope agent team|assign|release|adopt`; an agent a manager creates
-joining its team, muted; and muting: who may mute whom, refusals, `muted` on
-every listing, and the change events. Every agent is a harmless fixture that
-logs its input."""
+joining its team, muted, on `[harnesses.omp] team`'s effort unless it names
+one; muting: who may mute whom, refusals, `muted` on every listing, and the
+change events; and a manager deleting members it no longer needs, only its
+own and never a kept one. Every agent is a harmless fixture that logs its
+input."""
 import json
 import os
 from pathlib import Path
@@ -58,6 +60,10 @@ with open(temp / ("input-" + pane), "ab", buffering=0) as log:
             break
         log.write(data)
 '''
+
+
+def argv(pid):
+    return Path(f'/proc/{pid}/cmdline').read_bytes().decode().split('\0')
 
 
 def wait_for(predicate, message, timeout=20):
@@ -117,6 +123,8 @@ def main():
         config_home = temp / 'config'
         (config_home / 'muxscope').mkdir(parents=True)
         (config_home / 'muxscope/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
+        (config_home / 'muxscope/config.toml').write_text(
+            '[harnesses.omp]\nteam = { effort = "high" }\n')
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
         fake = bin_dir / 'omp'
@@ -273,6 +281,7 @@ def main():
                                             if agent['pane'] == created['pane'] and agent['session_id']), None),
                               'The created agent was not listed')
             assert joined['muted'] is True, joined
+            assert '--thinking=high' in argv(joined['pid']), argv(joined['pid'])
             wait_for(lambda: rpc.call('teams')['teams'] == [
                 {'manager': lead, 'members': [key['a'], joined['conversation_key']]}],
                 lambda: f'The created agent did not join: {rpc.call("teams")}')
@@ -316,6 +325,42 @@ def main():
             assert not any(agent['muted'] for agent in agents().values())
             print('PASS a manager mutes only its members, others any agent; unknown keys '
                   'refuse; every listing carries muted, and a change is an agents event')
+
+            # Model and effort: what the owner configured for teams, unless named.
+            omp = next(p for p in rpc.call('launch_options')['providers'] if p['provider'] == 'omp')
+            assert omp['team'] == {'model': None, 'effort': 'high'} and 'max' in omp['efforts'], omp
+            chosen = run_as_manager('create', '--provider', 'omp', '--project', 'work',
+                                    '--cwd', str(workdir), '--effort', 'low', '--model', 'fixture-model')
+            spare = wait_for(lambda: next((agent for agent in agents().values()
+                                           if agent['pane'] == chosen['pane'] and agent['session_id']), None),
+                             'The second created agent was not listed')
+            assert {'--thinking=low', '--model=fixture-model'} <= set(argv(spare['pid'])), argv(spare['pid'])
+            refused = run_as_manager('create', '--provider', 'omp', '--project', 'work',
+                                     '--cwd', str(workdir), '--effort', 'enormous', code=1)
+            assert 'effort is one of' in refused['stderr'], refused
+            print("PASS a manager's agents run on the configured team effort unless it names "
+                  'a model and effort; an unknown effort starts nothing')
+
+            # Deleting: a manager deletes only its own members, never a kept one.
+            spare_key = spare['conversation_key']
+            refused = run_as_manager('delete', key['d'], code=1)
+            assert 'own team' in json.loads(refused['stdout'])['reason'], refused
+            refused = cli('delete', spare_key, check=False)
+            assert refused.returncode == 1 and "manager deletes it" in refused.stdout, refused
+            rpc.call('keep_agents', {'agents': [spare_key], 'kept': True})
+            refused = run_as_manager('delete', spare_key, code=1)
+            assert 'keeps' in json.loads(refused['stdout'])['reason'], refused
+            rpc.call('keep_agents', {'agents': [spare_key], 'kept': False})
+            deleted = run_as_manager('delete', spare_key)
+            assert deleted['agent'] == spare_key and deleted['deleted'] is True, deleted
+            assert spare['pid'] not in agents(), 'The deleted member still runs'
+            wait_for(lambda: spare_key not in {entry['conversation_key'] for entry in
+                                               rpc.call('list_history', {'limit': 50})['entries']},
+                     'The deleted member is still in the history')
+            assert [m['conversation_key'] for m in rpc.call('team', {'manager': lead})['members']] \
+                == [key['a'], new, key['c']]
+            print('PASS a manager deletes its idle member, stopping it and removing its '
+                  'conversation and team place; others, outsiders, and kept ones refuse')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)

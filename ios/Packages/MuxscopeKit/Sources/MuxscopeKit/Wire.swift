@@ -695,7 +695,8 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	}
 }
 
-/// A project a new agent can start in.
+/// A project a new agent can start in. `projects` lists them most recently
+/// used first, as the chooser ranks them.
 public struct WireProject: Codable, Equatable, Sendable {
 	public let name: String
 	public let cwd: String
@@ -703,6 +704,46 @@ public struct WireProject: Codable, Equatable, Sendable {
 	public init(name: String, cwd: String) {
 		self.name = name
 		self.cwd = cwd
+	}
+}
+
+/// A model and effort; `None` leaves the provider's own default.
+public struct WireLaunchChoice: Codable, Equatable, Sendable {
+	public let model: String?
+	public let effort: String?
+
+	public init(model: String?, effort: String?) {
+		self.model = model
+		self.effort = effort
+	}
+}
+
+/// What a new agent of one provider can run with: suggested models (any
+/// other may be typed), its efforts lowest first (none for OpenCode), and
+/// what the agents a manager creates run with unless it names its own.
+public struct WireLaunchProvider: Codable, Equatable, Sendable {
+	public let provider: String
+	public let models: [String]
+	public let efforts: [String]
+	public let team: WireLaunchChoice
+
+	public init(provider: String, models: [String], efforts: [String], team: WireLaunchChoice) {
+		self.provider = provider
+		self.models = models
+		self.efforts = efforts
+		self.team = team
+	}
+}
+
+/// `agents options`: the provider preselected for a new agent, and each
+/// launchable provider's choices.
+public struct WireLaunchOptions: Codable, Equatable, Sendable {
+	public let default_provider: String
+	public let providers: [WireLaunchProvider]
+
+	public init(default_provider: String, providers: [WireLaunchProvider]) {
+		self.default_provider = default_provider
+		self.providers = providers
 	}
 }
 

@@ -416,10 +416,40 @@ export interface HistoryEntry {
 	deletes_ms?: number;
 }
 
-/** A project a new agent can start in. */
+/**
+ * A project a new agent can start in. `projects` lists them most recently
+ * used first, as the chooser ranks them.
+ */
 export interface Project {
 	name: string;
 	cwd: string;
+}
+
+/** A model and effort; `None` leaves the provider's own default. */
+export interface LaunchChoice {
+	model?: string;
+	effort?: string;
+}
+
+/**
+ * What a new agent of one provider can run with: suggested models (any
+ * other may be typed), its efforts lowest first (none for OpenCode), and
+ * what the agents a manager creates run with unless it names its own.
+ */
+export interface LaunchProvider {
+	provider: string;
+	models: string[];
+	efforts: string[];
+	team: LaunchChoice;
+}
+
+/**
+ * `agents options`: the provider preselected for a new agent, and each
+ * launchable provider's choices.
+ */
+export interface LaunchOptions {
+	default_provider: string;
+	providers: LaunchProvider[];
 }
 
 /** One message of an overview peek, as one plain paragraph. */

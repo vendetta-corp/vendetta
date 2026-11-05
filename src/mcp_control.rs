@@ -304,6 +304,11 @@ struct Create {
     /// The terminal host, when not `[launch] host`.
     host: Option<String>,
     name: Option<String>,
+    /// The provider's model; its default when absent, or for an agent a
+    /// manager creates, `[harnesses.PROVIDER] team`'s.
+    model: Option<String>,
+    /// The provider's effort, as `model`.
+    effort: Option<String>,
     /// Start a manager, briefed with its team and `task` once it takes input.
     #[serde(default)]
     manager: bool,
@@ -337,6 +342,12 @@ struct Assign {
 #[serde(deny_unknown_fields)]
 struct Release {
     agents: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteMember {
+    /// The member's conversation_key or process_key.
+    agent: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1309,6 +1320,88 @@ impl Control {
         }
         crate::mutes::update(|mutes| crate::mutes::set(mutes, &conversations, muted))?;
         Ok(json!({"agents": conversations, "muted": muted}))
+    }
+
+    /// A manager deletes a member of its own team it no longer needs: stops
+    /// it, if live, with one SIGTERM once confirmed idle, then deletes the
+    /// exited conversation, its chats and topics, as the owner's deletion
+    /// does. Its conversation files stay. Refuses, changing nothing, any
+    /// other agent, a kept one, or a live one not idle.
+    fn delete_member(&mut self, key: &str) -> Result<Value> {
+        let rejected = |reason: &str| json!({"agent": key, "deleted": false, "rejected": true, "reason": reason});
+        let Some(caller) = self.launcher() else {
+            return Ok(rejected(
+                "Only an agent's manager deletes it this way; the owner deletes from a chooser or app",
+            ));
+        };
+        let live = self.call("list_agents", json!({}))?;
+        let history = self.call("list_history", json!({"limit": 2000}))?;
+        let conversation = conversation_of(key, &live["agents"])
+            .or_else(|| conversation_of(key, &history["entries"]))
+            .transpose()?
+            .with_context(|| format!("Unknown agent {key}"))?;
+        if crate::teams::current().manager_of(&conversation) != Some(caller.as_str()) {
+            return Ok(rejected("A manager deletes only members of its own team"));
+        }
+        let kept = crate::kept::checked().map_err(anyhow::Error::msg)?;
+        let mut processes = live["agents"]
+            .as_array()
+            .into_iter()
+            .chain(history["entries"].as_array())
+            .flatten()
+            .filter(|entry| entry["conversation_key"] == conversation.as_str())
+            .filter_map(|entry| entry["process_key"].as_str());
+        if crate::kept::is_kept(&kept, &conversation, "")
+            || processes.any(|process| kept.contains(process))
+        {
+            return Ok(rejected("The owner keeps this conversation"));
+        }
+        let running: Vec<&Value> = live["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|agent| agent["conversation_key"] == conversation.as_str())
+            .collect();
+        for agent in running {
+            if !matches!(agent["state"].as_str(), Some("idle" | "input"))
+                || agent["question_pending"] == true
+            {
+                return Ok(rejected(
+                    "It is working, asking, or waiting on an approval; wait for it, or interrupt it first",
+                ));
+            }
+            let id = agent["id"].as_str().context("Invalid agent listing")?;
+            let closed = self.close_agent(id, true)?;
+            if closed["terminated"] != true {
+                return Ok(rejected(
+                    "It changed while being stopped and was left running; inspect it before trying again",
+                ));
+            }
+        }
+        // Its exit reaches the history with the next scan.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let entry = loop {
+            let (entries, _, _) = self.auto_delete_view()?;
+            let live = entries.iter().any(|entry| {
+                !entry.exited && crate::lifecycle::conversation(entry) == conversation
+            });
+            let exited = entries.into_iter().find(|entry| {
+                entry.exited && crate::lifecycle::conversation(entry) == conversation
+            });
+            match exited {
+                Some(entry) if !live => break entry,
+                _ if Instant::now() >= deadline => {
+                    bail!(
+                        "It stopped, but its conversation was not seen exited in time; it was not deleted. Inspect it before trying again"
+                    )
+                }
+                _ => std::thread::sleep(Duration::from_millis(250)),
+            }
+        };
+        let plan = crate::deletion::Deletion::exited(&self.host.server_key()?, entry)?;
+        let topics = plan.entries[0].1.len();
+        crate::deletion::Deletion::carry_out(&plan, &self.host, self.caller())?;
+        Ok(json!({"agent": conversation, "deleted": true, "topics": topics}))
     }
 
     /// Keeps or stops keeping conversations named by conversation or process
@@ -3231,6 +3324,11 @@ impl Control {
                     _ => value,
                 })
             }
+            // What creating an agent offers: providers, models, and efforts.
+            "launch_options" => {
+                empty(&arguments)?;
+                Ok(crate::harnesses::options())
+            }
             "list_tmux_sessions" => {
                 empty(&arguments)?;
                 Ok(json!({"sessions": self.discover_sessions()?}))
@@ -3811,6 +3909,30 @@ impl Control {
                     cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
                     "cwd must be an existing absolute directory"
                 );
+                let launcher = self.launcher();
+                let chosen = crate::harnesses::Choice {
+                    model: args.model.take(),
+                    effort: args.effort.take(),
+                };
+                // An agent its manager starts runs as the owner configured for
+                // teams, but for what its profile names.
+                let choice = match &launcher {
+                    Some(launcher)
+                        if !args.manager && crate::teams::current().is_manager(launcher) =>
+                    {
+                        let mut choice = crate::harnesses::team_choice(provider, chosen.clone());
+                        if args
+                            .session_profile
+                            .as_ref()
+                            .is_some_and(|p| p.model.is_some())
+                        {
+                            choice.model = chosen.model;
+                        }
+                        choice
+                    }
+                    _ => chosen,
+                };
+                crate::harnesses::arguments(provider, &choice)?;
                 if args.placement == Placement::Terminal {
                     // Outside tmux, the project is the directory's git root.
                     ensure!(
@@ -3821,6 +3943,7 @@ impl Control {
                         provider,
                         &args.cwd,
                         args.session_profile.as_ref(),
+                        &choice,
                         &named,
                     )?;
                     return Ok(json!({
@@ -3839,12 +3962,18 @@ impl Control {
                 let destination = LaunchDestination::New {
                     name: &args.project,
                 };
-                let launcher = self.launcher();
                 let hosts = self.host.preferring(args.host.clone());
                 let receipt = if let Some(profile) = &args.session_profile {
-                    hosts.launch_profile(provider, &args.cwd, destination, profile, &named)?
+                    hosts.launch_profile(
+                        provider,
+                        &args.cwd,
+                        destination,
+                        profile,
+                        &choice,
+                        &named,
+                    )?
                 } else {
-                    hosts.launch_agent(provider, &args.cwd, destination, &named)?
+                    hosts.launch_agent(provider, &args.cwd, destination, &choice, &named)?
                 };
                 // The canvas's line to its launcher is not worth failing a launch.
                 if let Some(launcher) = &launcher {
@@ -4086,6 +4215,10 @@ impl Control {
                     chrono::Utc::now().timestamp_millis(),
                 );
                 Ok(json!({ "prompt": id }))
+            }
+            "delete_member" => {
+                let args: DeleteMember = serde_json::from_value(arguments)?;
+                self.delete_member(&args.agent)
             }
             "keep_agents" => {
                 let args: Keep = serde_json::from_value(arguments)?;

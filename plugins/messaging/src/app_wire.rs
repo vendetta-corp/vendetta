@@ -633,12 +633,44 @@ pub struct HistoryEntry {
     pub deletes_ms: Option<Millis>,
 }
 
-/// A project a new agent can start in.
+/// A project a new agent can start in. `projects` lists them most recently
+/// used first, as the chooser ranks them.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,
     pub cwd: String,
+}
+
+/// A model and effort; `None` leaves the provider's own default.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchChoice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+/// What a new agent of one provider can run with: suggested models (any
+/// other may be typed), its efforts lowest first (none for OpenCode), and
+/// what the agents a manager creates run with unless it names its own.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchProvider {
+    pub provider: String,
+    pub models: Vec<String>,
+    pub efforts: Vec<String>,
+    pub team: LaunchChoice,
+}
+
+/// `agents options`: the provider preselected for a new agent, and each
+/// launchable provider's choices.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchOptions {
+    pub default_provider: String,
+    pub providers: Vec<LaunchProvider>,
 }
 
 /// The dashboard: agents by what they need, conversations that ended in the

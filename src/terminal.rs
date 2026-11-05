@@ -60,6 +60,7 @@ pub(crate) fn launch(
     provider: Provider,
     cwd: &str,
     profile: Option<&crate::session_profiles::Profile>,
+    choice: &crate::harnesses::Choice,
     extra: &[&str],
 ) -> Result<Option<String>> {
     let terminal = &settings().terminal;
@@ -70,6 +71,11 @@ pub(crate) fn launch(
     let policy = crate::harnesses::policy(provider)?;
     let executable = crate::providers::provider_executable(provider, Path::new(cwd))?;
     let executable = executable.to_str().context("Non-UTF8 provider path")?;
+    ensure!(
+        profile.is_none_or(|profile| profile.model.is_none()) || choice.model.is_none(),
+        "The session profile names the model already"
+    );
+    let chosen = crate::harnesses::arguments(provider, choice)?;
     let arguments = profile
         .map(crate::session_profiles::arguments)
         .transpose()?
@@ -81,6 +87,7 @@ pub(crate) fn launch(
         .map(|token| format!("{}={token}", crate::session_profiles::MARKER));
     let mut command = Vec::new();
     policy.append_command(&mut command, executable, marker.as_deref());
+    command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);
     // Muxscope launches are explicit; don't stop new projects at Claude's trust dialog.

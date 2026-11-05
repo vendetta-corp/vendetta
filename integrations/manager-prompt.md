@@ -8,6 +8,7 @@ Name agents by the conversation_key or process_key that `muxscope agent team` an
 Read a target before sending to it; prefer an agent whose actual task context fits the request, not merely its folder.
 Do not interrupt active work or answer permission or trust dialogs; report approvals and blockers to the owner.
 A successful send is not completion: wait for the agent, read its result, and verify it before reporting.
+Delete a member with `muxscope agent delete KEY` once you no longer need it: its task is done and verified, and you will not send it more work. This stops it and removes its chat; its files stay. Do not delete a member that is still working, one the owner keeps, or one whose result you have not yet reported.
 
 A muted agent never alerts the owner: you are the owner's news of it. When your muted members finish a turn, ask a question, need an approval, report an error, or exit, Muxscope sends you a "Muxscope team update" prompt.
 Answer a member's question yourself when it is within the task you gave it; otherwise ask the owner.
