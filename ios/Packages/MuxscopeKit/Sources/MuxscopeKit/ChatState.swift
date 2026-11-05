@@ -33,13 +33,20 @@ public struct RequestResult: Equatable, Sendable {
     public var message: String?
     /// The request reached Muxscope but nobody knows whether it took effect.
     public var uncertain = false
+    /// Why the worker refused it for a project machine; `message` says so for
+    /// people. Nothing reached the machine, so it is never uncertain.
+    public var refusal: WireRefusal?
 
-    public init(request: String, ok: Bool, value: JSON = .null, message: String? = nil, uncertain: Bool = false) {
+    public init(
+        request: String, ok: Bool, value: JSON = .null, message: String? = nil, uncertain: Bool = false,
+        refusal: WireRefusal? = nil
+    ) {
         self.request = request
         self.ok = ok
         self.value = value
         self.message = message
-        self.uncertain = uncertain
+        self.refusal = ok ? nil : refusal
+        self.uncertain = uncertain && self.refusal == nil
     }
 }
 
@@ -232,9 +239,11 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "send_failed":
             guard let client = frame["client_id"].string else { return [] }
             let message = frame["message"].string ?? "Not sent"
+            let refusal = WireRefusal(frame: frame)
             updateLocal(clientId: client) {
                 $0.delivery = .failed
                 $0.error = message
+                $0.refusal = refusal
             }
             return [.sendFailed(clientId: client, message: message)]
         case "toast":
@@ -273,7 +282,9 @@ public struct ChatState: Codable, Equatable, Sendable {
             let ok = frame["ok"].bool == true
             return [
                 .result(
-                    RequestResult(request: request, ok: ok, message: ok ? nil : frame["message"].string ?? "Request failed"))
+                    RequestResult(
+                        request: request, ok: ok, message: ok ? nil : frame["message"].string ?? "Request failed",
+                        refusal: WireRefusal(frame: frame)))
             ]
         case "page_result":
             // A page's saved state, or a pin; `data` is absent when nothing was saved.
@@ -283,7 +294,8 @@ public struct ChatState: Codable, Equatable, Sendable {
                 .result(
                     RequestResult(
                         request: request, ok: ok, value: frame["data"],
-                        message: ok ? nil : frame["message"].string ?? "Request failed"))
+                        message: ok ? nil : frame["message"].string ?? "Request failed",
+                        refusal: WireRefusal(frame: frame)))
             ]
         case "schedule_result", "task_result", "agents_result":
             guard let request = frame["request"].string else { return [] }
@@ -293,7 +305,7 @@ public struct ChatState: Codable, Equatable, Sendable {
                     RequestResult(
                         request: request, ok: ok, value: frame["value"],
                         message: ok ? nil : frame["message"].string ?? "Request failed",
-                        uncertain: frame["uncertain"].bool == true))
+                        uncertain: frame["uncertain"].bool == true, refusal: WireRefusal(frame: frame)))
             ]
         case "push_registered":
             return [.pushRegistered]

@@ -19,6 +19,8 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     public var kept: Bool
     /// When auto-delete will remove this stopped conversation; only while it would.
     public var deletesMs: Int64?
+    /// The project machine the agent runs in; nil for the computer's own.
+    public var machine: WireAgentMachine?
 
     public init(wire: WireHistoryEntry) {
         id = wire.id
@@ -32,16 +34,18 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         conversationKey = wire.conversation_key
         kept = wire.kept
         deletesMs = exited && !wire.kept ? wire.deletes_ms : nil
+        machine = wire.machine
     }
 
     /// The entry as shown beside its chat: the chat's topic events are newer
-    /// than the history read, so keeping follows them, and a chat live again,
+    /// than the history read, so keeping and its machine follow them, and a chat live again,
     /// or one this device is resuming, is no longer deleted.
     public func following(_ chat: Topic?, resuming: Bool = false) -> HistoryEntry {
         var entry = self
         if let chat {
             entry.kept = chat.kept
             entry.deletesMs = chat.deletesMs
+            entry.machine = chat.machine
             if chat.state != .exited { entry.deletesMs = nil }
         }
         if !exited || resuming { entry.deletesMs = nil }
