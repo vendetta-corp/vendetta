@@ -34,6 +34,10 @@ pub struct FinalReference {
     pub offset: u64,
     pub device: u64,
     pub inode: u64,
+    /// The project machine whose transcript `path` is: the host reads it only
+    /// through that machine, never opening `path` itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 impl FinalReference {
@@ -52,7 +56,11 @@ impl FinalReference {
                 && self.path.is_absolute()
                 && self.path.as_os_str().len() <= MAX_CURSOR_BYTES
                 && self.digest.len() == 64
-                && self.digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                && self.digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && self
+                    .machine
+                    .as_deref()
+                    .is_none_or(crate::valid_machine_name),
             "Invalid final reference"
         );
         Ok(())
@@ -215,6 +223,7 @@ mod tests {
             offset: 1,
             device: 2,
             inode: 3,
+            machine: None,
         }
     }
 
@@ -243,9 +252,24 @@ mod tests {
                 digest: "zz".into(),
                 ..reference()
             },
+            FinalReference {
+                machine: Some("Not A Name".into()),
+                ..reference()
+            },
         ] {
             assert!(bad.validate().is_err());
         }
+        let machine = FinalReference {
+            machine: Some("groceries".into()),
+            ..reference()
+        };
+        machine.validate().unwrap();
+        let value = serde_json::to_value(&machine).unwrap();
+        assert_eq!(value["machine"], "groceries");
+        assert_eq!(
+            serde_json::from_value::<FinalReference>(value).unwrap(),
+            machine
+        );
     }
 
     #[test]

@@ -15,19 +15,32 @@ pub fn process_key(boot: &str, provider: &str, pid: u32, start: &str) -> String 
     serialized_key("process", &[boot, provider, &pid, start])
 }
 
-pub fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
-    let mut rest = key.strip_prefix("muxscope:process:v1")?;
-    let mut parts = [""; 4];
+/// The values of a [`serialized_key`] of `kind` with exactly `N` of them.
+fn serialized_parts<'a, const N: usize>(key: &'a str, kind: &str) -> Option<[&'a str; N]> {
+    let mut rest = key
+        .strip_prefix("muxscope:")?
+        .strip_prefix(kind)?
+        .strip_prefix(":v1")?;
+    let mut parts = [""; N];
     for part in &mut parts {
         let (length, value) = rest.strip_prefix('/')?.split_once(':')?;
+        if length.is_empty() || (length.len() > 1 && length.starts_with('0')) {
+            return None;
+        }
         let (value, remaining) = value.split_at_checked(length.parse().ok()?)?;
         *part = value;
         rest = remaining;
     }
+    rest.is_empty().then_some(parts)
+}
+
+/// A host process key: never a machine's, whose processes `/proc` here does
+/// not describe.
+pub fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
+    let parts = serialized_parts::<4>(key, "process")?;
     let pid = parts[2].parse::<u32>().ok()?;
     let start = parts[3].parse::<u64>().ok()?;
-    (rest.is_empty()
-        && !parts[1].is_empty()
+    (!parts[1].is_empty()
         && pid > 0
         && start > 0
         && parts[2..]
@@ -49,6 +62,46 @@ pub fn conversation_key(
     } else {
         serialized_key("conversation", &[provider, session_id])
     }
+}
+
+/// Whether `name` can name a project machine: what a container name allows,
+/// lowercase, at most 63 bytes.
+pub fn valid_machine_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 63
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'.' | b'-')
+        })
+}
+
+/// A key naming one of a machine's own process or conversation keys, which
+/// the host wraps around every key that machine reports. `None` for an
+/// invalid name or anything but a process or conversation key inside.
+pub fn machine_key(name: &str, inner: &str) -> Option<String> {
+    (valid_machine_name(name) && inner_key(inner))
+        .then(|| serialized_key("machine", &[name, inner]))
+}
+
+/// The machine and its own key, for a [`machine_key`].
+pub fn machine_identity(key: &str) -> Option<(&str, &str)> {
+    let [name, inner] = serialized_parts::<2>(key, "machine")?;
+    (valid_machine_name(name) && inner_key(inner)).then_some((name, inner))
+}
+
+fn inner_key(key: &str) -> bool {
+    process_identity(key).is_some() || serialized_parts::<2>(key, "conversation").is_some()
+}
+
+/// The provider a process, conversation, or machine key names.
+pub fn key_provider(key: &str) -> Option<crate::Provider> {
+    let key = machine_identity(key).map_or(key, |(_, inner)| inner);
+    let provider = match process_identity(key) {
+        Some((_, provider, _, _)) => provider,
+        None => serialized_parts::<2>(key, "conversation")?[0],
+    };
+    crate::Provider::parse(provider)
 }
 
 #[cfg(test)]
@@ -82,5 +135,45 @@ mod tests {
             conversation_key("b", "omp", 7, "9", "abc"),
             serialized_key("conversation", &["omp", "abc"])
         );
+    }
+
+    #[test]
+    fn machine_keys_wrap_a_machines_own_keys_and_never_read_as_host_processes() {
+        let process = process_key("boot", "claude", 170, "100");
+        let conversation = conversation_key("boot", "claude", 170, "100", "s-1");
+        for inner in [&process, &conversation] {
+            let key = machine_key("groceries", inner).unwrap();
+            assert!(key.starts_with("muxscope:machine:v1/9:groceries/"));
+            assert_eq!(machine_identity(&key), Some(("groceries", inner.as_str())));
+            assert_eq!(process_identity(&key), None);
+            assert_eq!(key_provider(&key), Some(crate::Provider::Claude));
+            // No nesting: a machine's key is never another machine's inner key.
+            assert_eq!(machine_key("other", &key), None);
+        }
+        assert_eq!(key_provider(&process), Some(crate::Provider::Claude));
+        assert_eq!(key_provider(&conversation), Some(crate::Provider::Claude));
+        assert_eq!(key_provider("muxscope:conversation:v1/4:nope/1:s"), None);
+        for name in ["", "Groceries", "-x", "a b", "a/b", &"a".repeat(64)] {
+            assert_eq!(machine_key(name, &process), None, "{name:?}");
+        }
+        assert_eq!(machine_key("groceries", "not a key"), None);
+        for bad in [
+            format!(
+                "muxscope:machine:v1/9:groceries/{}:{process}x",
+                process.len()
+            ),
+            format!(
+                "muxscope:machine:v1/9:Groceries/{}:{process}",
+                process.len()
+            ),
+            format!(
+                "muxscope:machine:v1/09:groceries/{}:{process}",
+                process.len()
+            ),
+            "muxscope:machine:v1/9:groceries/6:abcdef".to_owned(),
+            "muxscope:machine:v2/9:groceries/1:x".to_owned(),
+        ] {
+            assert_eq!(machine_identity(&bad), None, "{bad}");
+        }
     }
 }

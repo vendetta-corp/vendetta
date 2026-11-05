@@ -159,6 +159,11 @@ Alerts when an agent finishes, asks, needs approval, or fails, in the HUD, on yo
 desktop, or on your phone through [ntfy](https://ntfy.sh).
 [Notifications](docs/notifications.md)
 
+### Project machines
+
+Run a project's agents in a Docker or Podman container on a private clone, with every
+surface above unchanged. [Machines](docs/machines.md)
+
 ## Is it for you?
 
 **Muxscope fits if** you run several coding agents at once, you live in a terminal, you

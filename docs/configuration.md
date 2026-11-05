@@ -39,6 +39,7 @@ columns = [
 `[layout]` places and sizes the chooser's panels; see [Layout](chooser.md#layout).
 `[auto_delete]` deletes stopped conversations after a while, except those you keep;
 see [Auto-delete](chooser.md#auto-delete).
+`[machines]` runs listed projects' agents in containers; see [Machines](machines.md).
 
 `icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when
 your terminal runs on another machine.

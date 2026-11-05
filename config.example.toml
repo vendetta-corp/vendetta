@@ -473,6 +473,18 @@ after = "72h" # 1m to 6d, as 3d, 72h, 1d12h, or 90m; history keeps seven days
 projects = [] # regexes over project names; empty means every project
 skip_projects = [] # regexes; a match is never auto-deleted, whatever projects says
 
+# Project machines (docs/machines.md): a listed project runs its agents in a container
+# on a private clone. Projects not listed stay local.
+# [machines]
+# runtime = "docker" # or "podman" (rootless)
+# memory = "2g"      # each machine's limit
+# image = "muxscope-machine"
+# prefix = "muxscope-"
+#
+# [machines.projects.groceries]
+# repo = "~/projects/groceries"
+# memory = "1g"
+
 [keys]
 # Omitted actions keep their defaults. [] unbinds an action.
 jump_digits = "0123456789"

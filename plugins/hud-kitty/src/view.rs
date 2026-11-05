@@ -175,6 +175,7 @@ mod tests {
                 window_name: "tab".into(),
             }],
             muted: false,
+            machine: None,
         }
     }
 

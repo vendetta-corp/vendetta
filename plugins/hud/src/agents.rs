@@ -169,6 +169,7 @@ mod tests {
                 window_name: "Agents".into(),
             }],
             muted: false,
+            machine: None,
         }
     }
 

@@ -81,6 +81,41 @@ pub struct AgentInfo {
     /// Its alerts reach the owner nowhere, or its manager instead.
     #[serde(default)]
     pub muted: bool,
+    /// The project machine it runs in; absent for the host's own agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<Machine>,
+}
+
+/// Whether a project machine can be reached, as its agents' entries say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineState {
+    /// Its container runs and its link answers.
+    #[default]
+    Running,
+    /// Its container is stopped: its agents are exited until resumed.
+    Stopped,
+    /// Its container runs but its link is down: the state shown is the last
+    /// one reported, and writes are refused.
+    Unreachable,
+    /// The container runtime cannot be used (missing, daemon gone, denied).
+    Unavailable,
+}
+
+/// A machine agent's place, in the machine's own terms. Its entry's `pid` is 0
+/// and its host tmux fields are empty: `pid`, `pane`, `window`, and `session`
+/// here are the machine's own, meaningless on the host, and `host_pane` is the
+/// host pane attached to the machine's tmux, which navigation selects first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Machine {
+    pub name: String,
+    pub state: MachineState,
+    pub pid: u32,
+    pub pane: String,
+    pub window: String,
+    pub session: String,
+    pub host_pane: Option<String>,
 }
 
 impl AgentInfo {
@@ -96,5 +131,41 @@ impl AgentInfo {
         } else {
             self.sessions.clone()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_machine_agent_entry_parses_with_pid_zero_and_no_host_pane() {
+        let entry = json!({
+            "provider": "claude", "title": "groceries", "state": "idle", "pid": 0,
+            "process_key": "muxscope:machine:v1/9:groceries/5:inner", "pane": "", "window": "",
+            "tmux_session_id": "", "sessions": [],
+            "machine": {"name": "groceries", "state": "unreachable", "pid": 170,
+                "pane": "%1", "window": "@1", "session": "$0", "host_pane": null}
+        });
+        let agent: AgentInfo = serde_json::from_value(entry).unwrap();
+        let machine = agent.machine.clone().unwrap();
+        assert_eq!(agent.pid, 0);
+        assert_eq!(machine.state, MachineState::Unreachable);
+        assert_eq!(machine.pid, 170);
+        assert_eq!(machine.host_pane, None);
+        let local: AgentInfo =
+            serde_json::from_value(json!({"provider": "codex", "pid": 42})).unwrap();
+        assert_eq!(local.machine, None);
+        assert!(
+            serde_json::to_value(&local)
+                .unwrap()
+                .get("machine")
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::to_value(&agent).unwrap()["machine"]["state"],
+            "unreachable"
+        );
     }
 }

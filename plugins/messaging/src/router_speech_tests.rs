@@ -39,6 +39,7 @@ fn final_reference(directory: &Path, name: &str) -> muxscope_protocol::FinalRefe
         offset: 0,
         device: 0,
         inode: 0,
+        machine: None,
     }
 }
 

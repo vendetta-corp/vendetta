@@ -74,6 +74,7 @@ mod tests {
             window_name: "tab".into(),
             sessions: Vec::new(),
             muted: false,
+            machine: None,
         }
     }
 
