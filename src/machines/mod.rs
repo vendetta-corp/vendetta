@@ -4,10 +4,10 @@
 //! about them there (`route`). `docs/machines.md` is the guide; the protocol's
 //! "Project machines" section is the contract.
 
-// The link that uses the rest follows.
-#![allow(dead_code)]
 pub mod cli;
+pub mod link;
 pub mod report;
+pub mod route;
 pub mod runtime;
 
 use anyhow::{Context, Result, ensure};

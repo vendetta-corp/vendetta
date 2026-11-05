@@ -27,13 +27,32 @@ pub(crate) fn directory() -> PathBuf {
 }
 
 pub(crate) fn conversation(entry: &Entry) -> String {
-    crate::mcp_control::conversation_key(
+    let key = crate::mcp_control::conversation_key(
         &entry.boot,
         &entry.provider,
         entry.pid,
         &entry.process_start,
         &entry.session_id,
-    )
+    );
+    in_machine(entry, key)
+}
+
+/// The entry's process key; a machine's entry's, wrapped with its name.
+pub(crate) fn process(entry: &Entry) -> String {
+    let key = crate::mcp_control::process_key(
+        &entry.boot,
+        &entry.provider,
+        entry.pid,
+        &entry.process_start,
+    );
+    in_machine(entry, key)
+}
+
+fn in_machine(entry: &Entry, key: String) -> String {
+    match crate::machines::route::entry_machine(entry) {
+        Some(name) => muxscope_protocol::machine_key(name, &key).unwrap_or(key),
+        None => key,
+    }
 }
 
 fn private_directory(path: &Path) -> Result<File> {
@@ -254,12 +273,7 @@ pub(crate) fn bound(directory: &Path, entry: &Entry) -> Result<Vec<(TopicRef, Pl
         Err(error) => return Err(error.into()),
     };
     let conversation = conversation(entry);
-    let process = crate::mcp_control::process_key(
-        &entry.boot,
-        &entry.provider,
-        entry.pid,
-        &entry.process_start,
-    );
+    let process = process(entry);
     let mut topics = Vec::new();
     for file in files {
         let file = file?;
@@ -356,12 +370,7 @@ pub(crate) fn prepare(
                 id: format!("{}-{nonce}-{}", std::process::id(), requests.len()),
                 entry: entry.clone(),
                 conversation_key: conversation(entry),
-                process_key: crate::mcp_control::process_key(
-                    &entry.boot,
-                    &entry.provider,
-                    entry.pid,
-                    &entry.process_start,
-                ),
+                process_key: process(entry),
                 topics,
                 state: State::Prepared,
             };

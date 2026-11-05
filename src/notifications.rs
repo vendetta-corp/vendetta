@@ -593,6 +593,10 @@ fn run(
             if crate::personal_hub::configured(&config) {
                 server.watch_tasks(config.personal_hub.vault.clone());
             }
+            // Project machines: linked here, listed and reached through this socket.
+            if std::env::var_os(crate::machines::INSIDE_ENV).is_none() {
+                crate::machines::link::start(config_path.clone(), server.publisher());
+            }
             if let Some(transcription) = &config.transcription {
                 server.serve_transcription(
                     muxscope_transcription::create(transcription)?,

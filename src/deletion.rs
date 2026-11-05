@@ -355,6 +355,10 @@ impl Deletion {
                 "Local close was not confirmed; topic and chat cleanup remains blocked"
             );
             for (entry, _) in &self.entries {
+                // A machine's entry is in its own history, which it deleted.
+                if crate::machines::route::entry_machine(entry).is_some() {
+                    continue;
+                }
                 let mut exited = entry.clone();
                 exited.exited = true;
                 crate::history::delete(&exited)?;
@@ -422,14 +426,7 @@ impl Deletion {
         let processes: Vec<String> = fresh
             .entries
             .iter()
-            .map(|(entry, _)| {
-                crate::mcp_control::process_key(
-                    &entry.boot,
-                    &entry.provider,
-                    entry.pid,
-                    &entry.process_start,
-                )
-            })
+            .map(|(entry, _)| crate::lifecycle::process(entry))
             .collect();
         let _ = crate::kept::update(|kept| {
             crate::kept::forget(kept, |key| {

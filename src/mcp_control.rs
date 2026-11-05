@@ -151,6 +151,14 @@ pub struct Control {
     /// What Muxscope sends in its own name (a brief, a team change or
     /// update), while it sends it.
     sending_as: Option<crate::prompts::Origin>,
+    /// This connection's handles for machine agents and entries.
+    machine_handles: crate::machines::route::Handles,
+    /// How deep in its own calls this control is: only a caller's own call,
+    /// at depth 0, reaches machines; the host's calls for it stay local.
+    depth: u32,
+    /// Never reach machines: the worker's relay and auto-delete, whose
+    /// machines run their own.
+    local_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -727,7 +735,70 @@ impl Control {
             relay: false,
             prompts: crate::prompts::installed(),
             sending_as: None,
+            machine_handles: Default::default(),
+            depth: 0,
+            local_only: false,
         }
+    }
+
+    /// Keeps this control to the host's own agents.
+    pub(crate) fn local_only(mut self) -> Self {
+        self.local_only = true;
+        self
+    }
+
+    pub(crate) fn owner_caller(&self) -> bool {
+        self.is_owner()
+    }
+
+    pub(crate) fn supervised_caller(&self) -> bool {
+        self.supervised.as_ref().is_some_and(|check| check())
+    }
+
+    /// Whether an agent makes this call: a socket peer that is not the owner
+    /// and that an agent runs.
+    pub(crate) fn agent_caller(&mut self) -> bool {
+        self.peer.is_some() && !self.is_owner() && self.launcher().is_some()
+    }
+
+    pub(crate) fn machine_handles(&self) -> &crate::machines::route::Handles {
+        &self.machine_handles
+    }
+
+    pub(crate) fn machine_handle(&mut self, target: crate::machines::route::Target) -> String {
+        let namespace = self.namespace.clone();
+        self.machine_handles.handle(&namespace, target)
+    }
+
+    /// The host's panes, from this call's scan.
+    pub(crate) fn host_panes(&mut self) -> Result<Vec<Pane>> {
+        Ok(self.snapshot()?.1)
+    }
+
+    /// The next scan reads the host afresh.
+    pub(crate) fn forget_scan(&mut self) {
+        self.recent = None;
+        self.scope = None;
+    }
+
+    pub(crate) fn server_key(&self) -> Result<String> {
+        self.host.server_key()
+    }
+
+    /// Opens a pane in `project`'s Agents window running `command`: a
+    /// machine's attach pane, which runs no agent of the host's.
+    pub(crate) fn place_attach(&self, cwd: &str, project: &str, command: &[&str]) -> Result<()> {
+        self.host
+            .place(
+                cwd,
+                crate::host::LaunchDestination::New { name: project },
+                command,
+            )
+            .map(drop)
+    }
+
+    pub(crate) fn carry_out_deletion(&self, plan: &crate::deletion::Deletion) -> Result<()> {
+        crate::deletion::Deletion::carry_out(plan, &self.host, self.caller())
     }
 
     /// Let plugin processes supervised by this worker use the plugin-only
@@ -2766,6 +2837,21 @@ impl Control {
     }
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        self.depth += 1;
+        let result = if self.depth == 1 && !self.local_only {
+            match crate::machines::route::route(self, name, &arguments) {
+                Ok(Some(result)) => Ok(result),
+                Ok(None) => self.call_host(name, arguments),
+                Err(error) => Err(error),
+            }
+        } else {
+            self.call_host(name, arguments)
+        };
+        self.depth -= 1;
+        result
+    }
+
+    fn call_host(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match name {
             "hub_snapshot"
             | "hub_mutate"
