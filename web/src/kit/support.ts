@@ -67,7 +67,7 @@ export class Backoff {
 /** A real tmux project session an agent can start in. */
 export type ProjectSession = Wire.Project;
 
-/** Projects a new agent can start in, one per name and sorted, as the server lists them. */
+/** Projects a new agent can start in, one per name, most recently used first, as the server lists them. */
 export function parseProjects(value: unknown): ProjectSession[] {
   return (value as { sessions?: Wire.Project[] }).sessions ?? [];
 }

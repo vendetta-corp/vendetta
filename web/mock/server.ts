@@ -534,6 +534,37 @@ let schedules: J[] = [
 let schedulerRunning = true;
 
 /** Test hooks: how long a request waits before it is handled, by "<type>.<action>" or "<type>"; "launch", how long a started or resumed agent takes to appear; "brief", how long a new manager takes its brief; and "narration", how far apart narration pieces come. */
+/** The projects `agents projects` lists, most recently used first. */
+const PROJECTS = [
+  { name: "muxscope", cwd: "/home/me/projects/muxscope" },
+  { name: "peak-coach", cwd: "/home/me/projects/peak-coach" },
+  { name: "homelab", cwd: "/home/me/infra/homelab" },
+  { name: "dot", cwd: "/home/me/projects/dot" },
+  { name: "acme-art.shop", cwd: "/home/me/projects/acme-art.shop" },
+  { name: "kernel-notes", cwd: "/home/me/notes/kernel-notes" },
+  { name: "coffee-roaster", cwd: "/home/me/projects/coffee-roaster" },
+  { name: "photos", cwd: "/home/me/media/photos" },
+  { name: "tax-2026", cwd: "/home/me/paperwork/tax-2026" },
+  { name: "garden-planner", cwd: "/home/me/projects/garden-planner" },
+  { name: "router-firmware", cwd: "/home/me/infra/router-firmware" },
+  { name: "recipes", cwd: "/home/me/notes/recipes" },
+  { name: "bike-telemetry", cwd: "/home/me/projects/bike-telemetry" },
+];
+
+/** `agents options`, as the worker's defaults list them, with a team model and effort configured for Claude. */
+const LAUNCH_OPTIONS = {
+  default_provider: "claude",
+  providers: [
+    { provider: "claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], team: { model: "sonnet", effort: "high" } },
+    { provider: "codex", models: [], efforts: ["minimal", "low", "medium", "high", "xhigh"], team: {} },
+    { provider: "omp", models: [], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], team: {} },
+    { provider: "opencode", models: [], efforts: [], team: {} },
+  ],
+};
+
+/** The `create` requests the mock took, in order, as `/launches` lists them. */
+const launches: J[] = [];
+
 const delays: Record<string, number> = {};
 /** Test hook: requests refused with this message, by "<type>.<action>"; "narrate" fails after `after` pieces; "brief" and "notice" leave a new manager without its brief, or a manager untold of its team's change, for this reason. */
 const failures: Record<string, { message: string; after: number }> = {};
@@ -590,6 +621,7 @@ function scheduleFrom(args: J, previous?: J): J | string {
 // Tests start each case from the same fixtures: GET /reset restores them and drops connections.
 const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts });
 function reset() {
+  launches.length = 0;
   groups.splice(0, groups.length, ...structuredClone(initial.groups));
   for (const k of Object.keys(topics)) delete topics[k];
   Object.assign(topics, structuredClone(initial.topics));
@@ -2003,16 +2035,10 @@ function handle(ws: any, frame: J) {
           return ok({});
         }
         case "projects":
-          return ok({
-            sessions: process.env.MOCK_DEMO
-              ? groups.map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` }))
-              : [
-                  { name: "acme-art.shop", cwd: "/home/me/projects/acme-art.shop" },
-                  { name: "dot", cwd: "/home/me/projects/dot" },
-                  { name: "muxscope", cwd: "/home/me/projects/muxscope" },
-                  { name: "peak-coach", cwd: "/home/me/projects/peak-coach" },
-                ],
-          });
+          // Most recently used first, as the chooser ranks them: never alphabetical.
+          return ok({ sessions: process.env.MOCK_DEMO ? groups.map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })) : PROJECTS });
+        case "options":
+          return ok(LAUNCH_OPTIONS);
         case "history":
           return ok({ entries: historyEntries() });
         case "rename": {
@@ -2146,10 +2172,17 @@ function handle(ws: any, frame: J) {
           const args = frame.args ?? {};
           const managing = args.manager === true;
           if (!managing && (args.members !== undefined || args.task !== undefined)) return fail("members and task need manager");
+          // As the worker checks a launch's model and effort.
+          const launching = LAUNCH_OPTIONS.providers.find((p) => p.provider === (args.provider ?? LAUNCH_OPTIONS.default_provider));
+          if (args.model !== undefined && (typeof args.model !== "string" || !/^[^\s-]\S{0,255}$/.test(args.model))) return fail("model must be one word of at most 256 bytes, not starting with -");
+          if (args.effort !== undefined && !launching?.efforts.includes(args.effort)) {
+            return fail(launching?.efforts.length ? `${launching.provider}'s effort is one of ${launching.efforts.join(", ")}` : `${launching?.provider ?? "provider"} takes no effort at launch`);
+          }
           const team = managing ? chatsOf(args.members ?? []) : [];
           if (!team) return fail("A chosen chat has no agent conversation");
           const refused = teamRefusal(undefined, team);
           if (refused) return fail(refused);
+          launches.push(structuredClone(args));
           const project = args.project ?? "project";
           const g = groups.find((x) => x.name === project) ?? { id: "g-" + newId(), name: project };
           if (!groups.includes(g)) {
@@ -2419,6 +2452,10 @@ Bun.serve({
         emit({ type: "topic", topic: topics[id] });
       }
       return new Response("added");
+    }
+    if (url.pathname === "/launches") {
+      // The arguments of every agent the mock started, in order.
+      return Response.json(launches);
     }
     if (url.pathname === "/missed") {
       // A reply the client never received, as if its event were lost.

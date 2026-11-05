@@ -4379,7 +4379,7 @@ test("selects agents and starts a manager for them with a request", async ({ pag
   await expect(dialog.getByRole("radiogroup", { name: "Type" })).toHaveCount(0);
   await expect(dialog.getByRole("list", { name: "Team" }).getByRole("listitem")).toHaveText([/Checkout copy/, /Product photos/]);
   // It starts where the first of them runs.
-  await expect(dialog.getByRole("radio", { name: /acme-art\.shop/ })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByRole("option", { name: /acme-art\.shop/ })).toHaveAttribute("aria-selected", "true");
   await dialog.getByLabel("Request").fill("Ship the spring sale.\nKeep the copy short.");
   await dialog.getByRole("button", { name: "Start manager" }).click();
   await expect(dialog).toHaveCount(0);
@@ -4495,7 +4495,7 @@ test("chooses an agent or a manager in the new-agent flow, a manager starting on
   await expect(dialog).toContainText("No agents yet");
   await expect(dialog.getByRole("button", { name: "Start manager" })).toBeDisabled();
   // Picking its project starts nothing: the request comes first.
-  await dialog.getByRole("radio", { name: /^dot/ }).click();
+  await dialog.getByRole("option", { name: /^dot/ }).click();
   await expect(page.locator(".toast")).toHaveCount(0);
   await dialog.getByLabel("Request").fill("Set up the dotfiles repo.");
   // Started, but without its brief: a warning, not an error.
@@ -4505,4 +4505,122 @@ test("chooses an agent or a manager in the new-agent flow, a manager starting on
   await expect(dialog).toHaveCount(0);
   const manager = projectGroup(page, "dot").locator(".row:not(.row--launch)", { hasText: "New manager" });
   await expect(manager.getByRole("img", { name: "Manager of 0 agents" })).toBeVisible();
+});
+
+/** The `create` arguments the mock took, in order. */
+async function launched(): Promise<Record<string, unknown>[]> {
+  return (await fetch(`${MOCK}/launches`)).json();
+}
+
+/** A segmented choice's options and the one that is on. */
+async function segments(dialog: ReturnType<Page["getByRole"]>, name: string) {
+  const group = dialog.getByRole("radiogroup", { name, exact: true });
+  return { options: await group.getByRole("radio").allTextContents(), on: await group.getByRole("radio", { checked: true }).textContent() };
+}
+
+test("starts an agent on a model and effort of its provider's, sending only what was chosen", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog", { name: "New agent" });
+  // The server's default provider, Claude, suggests its models.
+  await expect(dialog.getByRole("radiogroup", { name: "Model" })).toBeVisible();
+  expect(await segments(dialog, "Model")).toEqual({ options: ["Default", "opus", "sonnet", "haiku", "Other…"], on: "Default" });
+  expect(await segments(dialog, "Effort")).toEqual({ options: ["Default", "low", "medium", "high", "xhigh", "max"], on: "Default" });
+  // A provider keeps only what it has: an effort it takes, never another's model.
+  await dialog.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "high", exact: true }).click();
+  await dialog.getByRole("radio", { name: "opus" }).click();
+  await dialog.getByRole("radio", { name: "Codex" }).click();
+  expect(await segments(dialog, "Model")).toEqual({ options: ["Default", "Other…"], on: "Default" });
+  expect(await segments(dialog, "Effort")).toEqual({ options: ["Default", "minimal", "low", "medium", "high", "xhigh"], on: "high" });
+  await dialog.getByRole("radio", { name: "OMP" }).click();
+  expect((await segments(dialog, "Effort")).on).toBe("high");
+  await dialog.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "max" }).click();
+  await dialog.getByRole("radio", { name: "Codex" }).click();
+  expect((await segments(dialog, "Effort")).on).toBe("Default");
+  // OpenCode takes no effort.
+  await dialog.getByRole("radio", { name: "OpenCode" }).click();
+  await expect(dialog.getByRole("radiogroup", { name: "Effort" })).toHaveCount(0);
+  // Any other model can be typed, as one word.
+  await dialog.getByRole("radio", { name: "Claude" }).click();
+  await dialog.getByRole("radio", { name: "Other…" }).click();
+  const model = dialog.getByLabel("Model name");
+  await expect(model).toBeFocused();
+  await model.fill("two words");
+  await expect(dialog.getByText("A model name is one word.")).toBeVisible();
+  await dialog.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "xhigh" }).click();
+  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await expect(dialog).toBeVisible();
+  expect(await launched()).toEqual([]);
+  await model.fill("claude-opus-4-1");
+  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await expect(page.locator(".toast")).toContainText("Starting an agent in dot");
+  expect(await launched()).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "claude-opus-4-1", effort: "xhigh" }]);
+  // Left on its defaults, it sends neither.
+  await page.getByRole("button", { name: "New agent" }).click();
+  await expect(dialog.getByRole("radiogroup", { name: "Model" })).toBeVisible();
+  expect((await segments(dialog, "Model")).on).toBe("Default");
+  await dialog.getByRole("radiogroup", { name: "Provider" }).getByRole("radio", { name: "Default" }).click();
+  await dialog.locator(".project-option", { hasText: "dot" }).click();
+  await expect.poll(async () => (await launched()).length).toBe(2);
+  expect((await launched())[1]).toEqual({ project: "dot", cwd: "/home/me/projects/dot" });
+});
+
+test("starts a manager on a model and effort, and says what its own agents run on", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
+  await expect(dialog).toContainText("Agents it starts run on sonnet, high effort unless it picks others.");
+  await dialog.getByRole("radio", { name: "Codex" }).click();
+  await expect(dialog).not.toContainText("Agents it starts run on");
+  await dialog.getByRole("radio", { name: "Claude" }).click();
+  await dialog.getByRole("radio", { name: "haiku" }).click();
+  await dialog.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "low" }).click();
+  await dialog.getByRole("option", { name: /^dot/ }).click();
+  await dialog.getByRole("button", { name: "Start manager" }).click();
+  await expect(page.locator(".toast")).toContainText("Started a manager in dot");
+  expect(await launched()).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "haiku", effort: "low", manager: true }]);
+});
+
+test("finds a project by name or folder from the keyboard, most recently used first", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog");
+  const find = dialog.getByRole("combobox", { name: "Find a project" });
+  await expect(find).toBeFocused();
+  const names = dialog.locator(".project-option__name");
+  const highlighted = dialog.getByRole("option", { selected: true }).locator(".project-option__name");
+  // The server's order, never alphabetical.
+  await expect(names.first()).toHaveText("muxscope");
+  expect((await names.allTextContents()).slice(0, 4)).toEqual(["muxscope", "peak-coach", "homelab", "dot"]);
+  await expect(dialog.getByRole("option", { name: /^peak-coach/ })).toContainText("~/projects/peak-coach");
+  await expect(dialog.getByRole("option", { name: /^peak-coach/ })).toContainText("1 live");
+  // Names starting with it, then names with it, then folders.
+  await find.fill("CO");
+  await expect(names).toHaveText(["coffee-roaster", "muxscope", "peak-coach"]);
+  await expect(highlighted).toHaveText("coffee-roaster");
+  await find.fill("infra");
+  await expect(names).toHaveText(["homelab", "router-firmware"]);
+  await find.fill("~/notes");
+  await expect(names).toHaveText(["kernel-notes", "recipes"]);
+  await find.fill("co");
+  await find.press("ArrowDown");
+  await find.press("ArrowDown");
+  await find.press("ArrowDown");
+  await expect(highlighted).toHaveText("peak-coach");
+  await find.press("ArrowUp");
+  await expect(highlighted).toHaveText("muxscope");
+  await expect(find).toHaveAttribute("aria-activedescendant", (await dialog.getByRole("option", { selected: true }).getAttribute("id"))!);
+  await find.press("ArrowDown");
+  await find.press("Enter");
+  await expect(page.locator(".toast")).toContainText("Starting an agent in peak-coach");
+  expect((await launched()).map((l) => l.project)).toEqual(["peak-coach"]);
+  // For a manager, Enter picks where it starts, and only Start manager starts it.
+  await page.getByRole("button", { name: "New agent" }).click();
+  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
+  await find.fill("rout");
+  await find.press("Enter");
+  await expect(dialog.getByRole("option", { name: /^router-firmware/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog).toBeVisible();
+  expect(await launched()).toHaveLength(1);
 });
