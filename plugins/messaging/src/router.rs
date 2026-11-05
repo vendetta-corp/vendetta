@@ -2121,9 +2121,11 @@ impl Router {
                 && entry["session_id"]
                     .as_str()
                     .is_some_and(|id| bounded(id, 8192))
-                && entry["cwd"]
-                    .as_str()
-                    .is_some_and(|cwd| Path::new(cwd).is_absolute())
+                // A machine's entry names no folder here; its machine resumes it.
+                && (muxscope_protocol::machine_identity(&key).is_some()
+                    || entry["cwd"]
+                        .as_str()
+                        .is_some_and(|cwd| Path::new(cwd).is_absolute()))
                 && entry["process_key"]
                     .as_str()
                     .is_some_and(|key| bounded(key, 8192)),
@@ -2206,7 +2208,12 @@ impl Router {
         loop {
             self.active()?;
             let agents = self.discover()?;
-            if let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) {
+            // A machine's listing can lag its receipt: wait for the very
+            // process it names.
+            if let Some(agent) = agents.iter().find(|agent| {
+                agent.conversation_key == key
+                    && (matches!(resumed, Resumed::Host { .. }) || resumed.matches(agent))
+            }) {
                 ensure!(
                     unique(&agents, agent) && agent.provider == provider,
                     "Resumed identity is ambiguous; inspect the terminal"
@@ -5636,7 +5643,12 @@ impl Router {
             } else {
                 self.archive(index).map(|_| ())
             };
-            if result.is_err() {
+            if let Err(error) = &result {
+                // A machine that cannot answer now is waited for: nothing
+                // reached it, and the topic is reconciled once it can.
+                if machines::refused(error).is_some() {
+                    continue;
+                }
                 failed = true;
                 let key = self.state.topics[index].conversation_key.clone();
                 self.state.idle_observations.remove(&key);
@@ -6982,8 +6994,13 @@ impl Router {
         );
         let key = self.state.topics[index].conversation_key.clone();
         if let Some(agent) = self.handles.get(&key).cloned() {
-            if !self.drain(index, &agent)? {
-                return Ok(false);
+            match self.drain(index, &agent) {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                // A stopped or unreachable machine cannot hand over the rest of
+                // its transcript yet: the topic waits for it, untouched.
+                Err(error) if machines::refused(&error).is_some() => return Ok(false),
+                Err(error) => return Err(error),
             }
         } else if !self.state.topics[index].progress.is_empty() {
             // Handles are deliberately not persisted; never discard a partial reply after restart.
@@ -8493,6 +8510,12 @@ mod tests {
         machine_files: HashMap<String, Vec<u8>>,
         /// The receipt `resume_agent` gives instead of a host terminal's.
         resume_receipt: Option<Value>,
+        /// Listings `list_agents` gives first, one per call, before `agents`.
+        listings: std::collections::VecDeque<Vec<Value>>,
+        /// Listings queued once `resume_agent` runs, as a lagging machine's.
+        listings_after_resume: Vec<Vec<Value>>,
+        /// The worker refuses reading transcripts with this text.
+        refuse_reads: Option<String>,
         /// The worker's fired alerts, newest first.
         alerts: Vec<Value>,
         /// The worker's tracked prompts, as `prompts` lists them.
@@ -10987,6 +11010,11 @@ mod tests {
         let backend = Backend::script(move |name, args| {
             let mut harness = control_harness.lock();
             harness.calls.push((name.into(), args.clone()));
+            if let Some(refusal) = &harness.refuse_reads
+                && name == "read_agent_messages"
+            {
+                bail!("{refusal}");
+            }
             if let Some(refusal) = &harness.machine_refusal
                 && matches!(
                     name,
@@ -11107,6 +11135,9 @@ mod tests {
                 }
                 "list_agents" => {
                     ensure!(!harness.fail_discovery, "discovery unavailable");
+                    if let Some(listing) = harness.listings.pop_front() {
+                        return Ok(json!({"agents":listing}));
+                    }
                     Ok(json!({"agents":harness.agents}))
                 }
                 "idle_agent_status" => Ok(json!({
@@ -11128,6 +11159,8 @@ mod tests {
                         harness.agents = agents;
                     }
                     ensure!(!harness.fail_resume, "Lost restore receipt");
+                    let lagging = std::mem::take(&mut harness.listings_after_resume);
+                    harness.listings.extend(lagging);
                     if let Some(receipt) = &harness.resume_receipt {
                         return Ok(receipt.clone());
                     }
@@ -14218,7 +14251,8 @@ mod tests {
         update(&mut router, &harness, 1, "/stop", false);
         router.tick().unwrap();
         harness.lock().history[0]["id"] = json!("archive-m");
-        harness.lock().history[0]["cwd"] = json!("/state/machines/groceries/groceries");
+        // The worker blanks a machine entry's folder: it names nothing here.
+        harness.lock().history[0]["cwd"] = json!("");
         // Refused: nothing started, and the topic takes the next prompt.
         harness.lock().machine_refusal = Some(REFUSAL.into());
         update(&mut router, &harness, 2, "continue", false);
@@ -14244,6 +14278,52 @@ mod tests {
         router.tick().unwrap();
         assert!(harness.lock().calls.iter().any(|(name, args)| {
             name == "send_message" && args == &json!({"id":"machine-171","text":"continue again"})
+        }));
+    }
+
+    #[test]
+    fn a_stopped_machines_topic_waits_for_its_transcript_without_failing_ticks() {
+        let (_directory, harness, mut router) = machine_fixture("idle", false);
+        {
+            let mut h = harness.lock();
+            let mut exited = h.agents.remove(0);
+            exited["exited"] = json!(true);
+            h.history.push(exited);
+            h.refuse_reads = Some("machine_stopped: The machine groceries is stopped.".into());
+        }
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert!(
+            !router.state.topics[0].closed,
+            "closed before its transcript was read"
+        );
+        // Once the machine answers, the topic is closed as any exited agent's.
+        harness.lock().refuse_reads = None;
+        router.tick().unwrap();
+        assert!(router.state.topics[0].closed);
+    }
+
+    #[test]
+    fn a_machine_resume_waits_for_the_process_its_receipt_names() {
+        let (_directory, harness, mut router) = machine_fixture("idle", true);
+        update(&mut router, &harness, 1, "/stop", false);
+        router.tick().unwrap();
+        harness.lock().history[0]["id"] = json!("archive-m");
+        harness.lock().history[0]["cwd"] = json!("");
+        let stale = machine_agent("idle", 172);
+        let resumed = machine_agent("idle", 171);
+        {
+            let mut h = harness.lock();
+            h.resume_receipt = Some(json!({"machine":{"name":"groceries","state":"running"},
+                "process_key":resumed["process_key"],"conversation_key":resumed["conversation_key"]}));
+            h.resumed_agents = Some(vec![resumed]);
+        }
+        update(&mut router, &harness, 2, "continue", false);
+        // The machine's listing lags the receipt by a few reads.
+        harness.lock().listings_after_resume = (0..4).map(|_| vec![stale.clone()]).collect();
+        router.tick().unwrap();
+        assert!(harness.lock().calls.iter().any(|(name, args)| {
+            name == "send_message" && args == &json!({"id":"machine-171","text":"continue"})
         }));
     }
 
