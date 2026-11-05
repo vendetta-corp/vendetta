@@ -150,10 +150,15 @@ enum Action {
         #[arg(long)]
         host: Option<String>,
     },
-    /// Open the live agent in an exact tmux pane, such as %12, on the client.
+    /// Open the live agent in an exact tmux pane, such as %12, or a machine's
+    /// agent by its process key, on the client.
     AgentFocus {
         /// The agent's exact tmux pane, such as %12.
-        pane: String,
+        #[arg(required_unless_present = "agent", conflicts_with = "agent")]
+        pane: Option<String>,
+        /// A machine agent's process key, for an agent with no host pane of its own.
+        #[arg(long, value_name = "KEY")]
+        agent: Option<String>,
     },
     /// Open the live agent a muxscope://conversation/… link names, in the
     /// terminal you are at.
@@ -369,9 +374,11 @@ fn main() -> Result<()> {
             navigation::focus_master(&hosts, client.as_deref(), &config.master.project)
         }
         Some(Action::LastAgent) => navigation::focus_previous_agent(&hosts, cli.client.as_deref()),
-        Some(Action::AgentFocus { pane }) => {
-            navigation::focus_agent(&hosts, cli.client.as_deref(), &pane)
-        }
+        Some(Action::AgentFocus { pane, agent }) => match (pane, agent) {
+            (_, Some(key)) => navigation::focus_machine_agent(&hosts, cli.client.as_deref(), &key),
+            (Some(pane), None) => navigation::focus_agent(&hosts, cli.client.as_deref(), &pane),
+            (None, None) => anyhow::bail!("Name a pane or --agent"),
+        },
         Some(Action::Open { link }) => open::command(&hosts, cli.client.as_deref(), &link),
         Some(Action::MasterStart) => {
             anyhow::ensure!(

@@ -13,6 +13,7 @@ host. Everything it creates is removed by exact name; nothing is pruned.
 Usage: tests/machines.py [--runtime docker|podman] [--keep]
 """
 import argparse
+import base64
 import contextlib
 import json
 import os
@@ -103,6 +104,17 @@ def wait(predicate, what, timeout=60, every=.25):
             return value
         assert time.monotonic() < deadline, f'Timed out: {what}'
         time.sleep(every)
+
+
+def tiny_png():
+    """A valid 1x1 PNG."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(b'\x00\x00\x00\x00\xff')) + chunk(b'IEND', b''))
 
 
 def machine_agents(control):
@@ -233,6 +245,37 @@ json.dump(data, open(path, "w"))
             history = client.call('read_agent_history', {'id': handle})
             assert any('hello machine' in m['text'] for m in history['messages'] if m['owner']), history
             print('PASS send_message and read_agent_messages through the link')
+
+            # Images and pages are the machine's to load: they arrive as bytes.
+            png = tiny_png()
+            run([*inside, 'sh', '-c', f'printf "%s" "{png.hex()}" | python3 -c "import sys;'
+                 f'sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))" > {clone}/plot.png'])
+            cursor = client.call('read_agent_messages', {'id': handle})['cursor']
+            client.call('send_message', {'id': handle, 'text': 'please send image'})
+
+            def imaged():
+                read = client.call('read_agent_messages', {'id': handle, 'cursor': cursor})
+                return next((m for m in read['messages'] if m.get('images')), None)
+            message = wait(imaged, 'a reply with its image', timeout=120)
+            assert message['images'][0]['mime_type'] == 'image/png' and not message.get('image_refs'), message
+            image = client.call('read_agent_file_image', {'id': handle, 'path': f'{clone}/plot.png'})
+            assert image['image']['mime_type'] == 'image/png', image
+            pages = '/home/agent/.local/state/muxscope/pages'
+            run([*inside, 'sh', '-c', f'mkdir -p {pages} && echo "<p>hi</p>" > {pages}/plan.html'])
+            page = client.call('read_agent_page', {'id': handle, 'page': 'plan'})
+            assert base64.b64decode(page['data']).startswith(b'<p>hi'), page
+            assert client.call('read_agent_page', {'id': handle, 'page': '../x'}, error=True)
+            print('PASS reply images, /photo files, and pages come from the machine as bytes')
+
+            wait(lambda: any(a['process_key'] == agent['process_key'] and a['state'] == 'idle'
+                             for a in machine_agents(client)), 'idle before an image', timeout=120)
+            sent = client.call('send_image', {'id': handle, 'text': 'look at this', 'images': [
+                {'mime_type': 'image/png', 'data': base64.b64encode(png).decode()}]})
+            assert sent.get('rejected') is not True, sent
+            wait(lambda: any(m['owner'] and 'private local image file' in m['text']
+                             for m in client.call('read_agent_history', {'id': handle})['messages']),
+                 'the photo prompt inside', timeout=60)
+            print('PASS send_image reaches a Claude machine agent as a private file inside the machine')
 
             schedule = {'id': 'machine-run', 'on_demand': True, 'new': True, 'provider': 'claude',
                         'cwd': str(repo), 'tmux_session': name, 'prompt': 'scheduled hello'}

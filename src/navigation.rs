@@ -27,6 +27,27 @@ pub(crate) fn focus_agent(hosts: &Hosts, viewport: Option<&str>, pane: &str) -> 
     hosts.show(viewport, &target.location())
 }
 
+/// Open a machine's agent: the worker opens or finds the host pane attached
+/// to the machine and selects the agent inside; this shows that pane.
+pub(crate) fn focus_machine_agent(hosts: &Hosts, viewport: Option<&str>, key: &str) -> Result<()> {
+    let client =
+        muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "agent-focus")
+            .context("Opening a machine's agent needs the worker")?;
+    let focused = client.call(
+        "focus_machine_agent",
+        serde_json::json!({"process_key": key}),
+    )?;
+    let pane = focused["host_pane"]
+        .as_str()
+        .context("The worker named no attach pane")?;
+    let target = hosts
+        .panes()?
+        .into_iter()
+        .find(|candidate| !candidate.dead && candidate.id == pane)
+        .with_context(|| format!("The attach pane {pane} is gone"))?;
+    hosts.show(viewport, &target.location())
+}
+
 /// Open the most recently focused live agent other than the viewport's pane.
 pub(crate) fn focus_previous_agent(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
     let viewport = hosts.current_viewport(viewport)?;

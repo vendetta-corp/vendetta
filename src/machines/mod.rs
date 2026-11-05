@@ -5,6 +5,7 @@
 //! "Project machines" section is the contract.
 
 pub mod cli;
+pub mod inside;
 pub mod link;
 pub mod report;
 pub mod route;
