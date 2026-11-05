@@ -13,29 +13,60 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use muxscope_protocol::{Event, Frame, MachineState, Topic, Uncertain};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     io::{BufReader, Write},
     path::PathBuf,
     process::{Child, ChildStdin, Stdio},
     sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-        mpsc::{self, SyncSender},
+        Arc, Condvar, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, SyncSender, TrySendError},
     },
     thread,
     time::{Duration, Instant},
 };
 
-type Reply = std::result::Result<Value, String>;
+/// The most a link may have queued for its reporter before it is closed.
+const MAX_QUEUED: usize = 64 * 1024 * 1024;
+/// A write to the reporter that takes longer closes the link.
+const WRITE_DEADLINE: Duration = Duration::from_secs(15);
+/// A link that reads nothing this long, pings included, is closed.
+const SILENCE: Duration = Duration::from_secs(30);
+/// Each listing refresh's calls take at most this long.
+const REFRESH_CALL: Duration = Duration::from_secs(10);
+/// Refreshes, and the events they publish, are at least this far apart.
+const REFRESH_GAP: Duration = Duration::from_millis(300);
+/// The most entries of a machine's listing the host keeps.
+const MAX_AGENTS: usize = 500;
+const MAX_HISTORY: usize = 2000;
+/// The most transcript events a machine passes on per refresh.
+const MAX_TRANSCRIPTS: usize = 64;
+
+/// A call's answer: a result, the machine's error (certain), or an end of
+/// the link or channel after the call was written (uncertain).
+enum Reply {
+    Done(Value),
+    Refused(String),
+    Uncertain(String),
+}
 
 /// One running reporter.
 struct Conn {
     child: Mutex<Child>,
-    stdin: Mutex<ChildStdin>,
+    /// Lines for the writer thread, the only one that touches stdin, so no
+    /// caller ever blocks on a reporter that stopped reading.
+    queue: SyncSender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+    /// When the writer started the write still under way.
+    writing_since: Arc<Mutex<Option<Instant>>>,
+    /// When the reporter last said anything.
+    last_read: Mutex<Instant>,
     /// Requests and ops awaiting their answer, by channel and id (channel 0: ops).
     pending: Mutex<HashMap<(u32, u64), SyncSender<Reply>>>,
     /// Channels opened, said hello, and free for a call.
     free: Mutex<Vec<u32>>,
+    /// Channel numbers the reporter closed, to open again.
+    spare: Mutex<Vec<u32>>,
     next_channel: AtomicU32,
     next_id: AtomicU64,
     closed: AtomicBool,
@@ -48,14 +79,46 @@ const EVENTS: u32 = 0;
 const OPS: u32 = u32::MAX;
 
 impl Conn {
+    /// Queues one line. A reporter that stops reading backs the queue up,
+    /// which closes the link rather than block the caller.
     fn write(&self, down: &Down) -> Result<()> {
         ensure!(!self.closed.load(Ordering::Acquire), "The link is down");
         let mut line = serde_json::to_vec(down)?;
         line.push(b'\n');
-        let mut stdin = self.stdin.lock().unwrap();
-        stdin.write_all(&line)?;
-        stdin.flush()?;
-        Ok(())
+        let size = line.len();
+        if self.queued.fetch_add(size, Ordering::AcqRel) + size > MAX_QUEUED {
+            self.queued.fetch_sub(size, Ordering::AcqRel);
+            self.close();
+            bail!("machine_unreachable: the machine stopped reading its link");
+        }
+        match self.queue.try_send(line) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+                self.queued.fetch_sub(size, Ordering::AcqRel);
+                self.close();
+                bail!("machine_unreachable: the machine stopped reading its link")
+            }
+        }
+    }
+
+    /// Whether the reporter stopped reading or answering.
+    fn stalled(&self) -> bool {
+        self.stalled_for(WRITE_DEADLINE, SILENCE)
+    }
+
+    fn stalled_for(&self, write: Duration, silence: Duration) -> bool {
+        let writing = self
+            .writing_since
+            .lock()
+            .unwrap()
+            .is_some_and(|since| since.elapsed() > write);
+        writing || self.last_read.lock().unwrap().elapsed() > silence
+    }
+
+    /// Asks the reporter for a sign of life; its answer counts as reading.
+    fn ping(&self) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let _ = self.write(&Down::Op { id, op: Op::Ping });
     }
 
     /// Fails every waiting call: they may have reached the machine, so
@@ -66,7 +129,7 @@ impl Conn {
         }
         let _ = self.child.lock().unwrap().kill();
         for (_, waiter) in self.pending.lock().unwrap().drain() {
-            let _ = waiter.try_send(Err("The machine's link ended".into()));
+            let _ = waiter.try_send(Reply::Uncertain("The machine's link ended".into()));
         }
     }
 
@@ -80,7 +143,8 @@ impl Conn {
             .collect();
         for key in keys {
             if let Some(waiter) = pending.remove(&key) {
-                let _ = waiter.try_send(Err(error.to_owned()));
+                // Written, then the channel ended: it may have run.
+                let _ = waiter.try_send(Reply::Uncertain(error.to_owned()));
             }
         }
     }
@@ -92,9 +156,9 @@ impl Conn {
         timeout: Duration,
     ) -> Result<Value> {
         match receiver.recv_timeout(timeout) {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(error)) if self.closed.load(Ordering::Acquire) => Err(Uncertain(error).into()),
-            Ok(Err(error)) => Err(anyhow!(error)),
+            Ok(Reply::Done(value)) => Ok(value),
+            Ok(Reply::Refused(error)) => Err(anyhow!(error)),
+            Ok(Reply::Uncertain(error)) => Err(Uncertain(error).into()),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&key);
                 Err(Uncertain("The machine did not answer in time".into()).into())
@@ -120,6 +184,8 @@ impl Conn {
         self.wait((c, id), receiver, timeout)
     }
 
+    /// Opens channel `c` and says hello on it. Nothing the caller asked for
+    /// has been sent yet, so a failure here is certain.
     fn open(&self, c: u32) -> Result<()> {
         self.write(&Down::Open { c })?;
         self.request(
@@ -129,6 +195,10 @@ impl Conn {
             Duration::from_secs(10),
         )
         .map(drop)
+        .map_err(|error| {
+            let _ = self.write(&Down::Close { c });
+            certain(error)
+        })
     }
 
     fn lease(self: &Arc<Self>) -> Result<Lease> {
@@ -136,8 +206,21 @@ impl Conn {
         let c = match free {
             Some(c) => c,
             None => {
-                let c = self.next_channel.fetch_add(1, Ordering::Relaxed);
-                ensure!(c < MAX_CHANNELS + 1024, "Too many machine channels");
+                let spare = self.spare.lock().unwrap().pop();
+                let c = match spare {
+                    Some(c) => c,
+                    None => {
+                        let c = self.next_channel.fetch_add(1, Ordering::Relaxed);
+                        if c >= MAX_CHANNELS {
+                            // Every channel is busy or stuck: start over.
+                            self.close();
+                            bail!(
+                                "machine_unreachable: the machine's link ran out of channels; relinking"
+                            );
+                        }
+                        c
+                    }
+                };
                 self.open(c)?;
                 c
             }
@@ -147,6 +230,14 @@ impl Conn {
             c,
             healthy: true,
         })
+    }
+
+    /// The reporter closed channel `c`: its number may be opened again.
+    fn closed_channel(&self, c: u32) {
+        let mut spare = self.spare.lock().unwrap();
+        if c != EVENTS && !spare.contains(&c) && !self.free.lock().unwrap().contains(&c) {
+            spare.push(c);
+        }
     }
 
     fn op(&self, op: Op) -> Result<Value> {
@@ -205,8 +296,42 @@ pub struct Link {
     conn: Mutex<Option<Arc<Conn>>>,
     /// When the reporter may be started again, after one ended.
     retry: Mutex<(Instant, Duration)>,
-    /// Its agents as last listed, shown while its link is down.
-    agents: Mutex<Vec<Value>>,
+    /// Its listings as last read, which the host serves without waiting on
+    /// the machine, and shows while its link is down.
+    snapshot: Mutex<Snapshot>,
+    /// What changed since the last refresh, and the signal to refresh.
+    dirty: (Mutex<Dirty>, Condvar),
+}
+
+/// A machine's listings, as its own worker returned them (keys unwrapped).
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    pub agents: Vec<Value>,
+    pub history: Option<Vec<Value>>,
+    pub teams: Vec<Value>,
+    pub prompts: Vec<Value>,
+    pub overview: Option<Value>,
+}
+
+#[derive(Default)]
+struct Dirty {
+    agents: bool,
+    history: bool,
+    teams: bool,
+    prompts: bool,
+    transcripts: BTreeSet<String>,
+}
+
+impl Dirty {
+    fn all() -> Self {
+        Self {
+            agents: true,
+            history: true,
+            teams: true,
+            prompts: true,
+            transcripts: BTreeSet::new(),
+        }
+    }
 }
 
 impl Link {
@@ -220,16 +345,111 @@ impl Link {
             }),
             conn: Mutex::new(None),
             retry: Mutex::new((Instant::now(), Duration::from_secs(1))),
-            agents: Mutex::default(),
+            snapshot: Mutex::default(),
+            dirty: (Mutex::new(Dirty::all()), Condvar::new()),
         }
     }
 
-    pub fn last_agents(&self) -> Vec<Value> {
-        self.agents.lock().unwrap().clone()
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot.lock().unwrap().clone()
     }
 
-    pub fn remember_agents(&self, agents: Vec<Value>) {
-        *self.agents.lock().unwrap() = agents;
+    /// A machine's event: what to refresh, never passed on as it came.
+    fn machine_event(&self, event: Event) {
+        let mut dirty = self.dirty.0.lock().unwrap();
+        match event {
+            Event::Transcript { process_key } => {
+                if dirty.transcripts.len() < MAX_TRANSCRIPTS {
+                    dirty.transcripts.insert(process_key);
+                }
+            }
+            Event::Agents => dirty.agents = true,
+            Event::History => dirty.history = true,
+            Event::Teams => dirty.teams = true,
+            Event::Prompts => dirty.prompts = true,
+            Event::Resync => {
+                let transcripts = std::mem::take(&mut dirty.transcripts);
+                *dirty = Dirty::all();
+                dirty.transcripts = transcripts;
+            }
+            _ => return,
+        }
+        self.dirty.1.notify_one();
+    }
+
+    /// Rereads what changed, right now, and publishes what differs.
+    pub fn refresh_now(&self, links: &Links, history: bool) {
+        let dirty = Dirty {
+            agents: true,
+            history,
+            teams: false,
+            prompts: false,
+            transcripts: BTreeSet::new(),
+        };
+        self.refresh(links, dirty);
+    }
+
+    fn refresh(&self, links: &Links, dirty: Dirty) {
+        let read = |method: &str, params: Value, field: &str, cap: usize| -> Option<Vec<Value>> {
+            let listing = self.call(method, params, REFRESH_CALL).ok()?;
+            let mut entries = listing[field].as_array().cloned().unwrap_or_default();
+            entries.truncate(cap);
+            Some(entries)
+        };
+        let mut events = Vec::new();
+        if dirty.agents
+            && let Some(agents) = read("list_agents", json!({}), "agents", MAX_AGENTS)
+        {
+            let mut snapshot = self.snapshot.lock().unwrap();
+            if snapshot.agents != agents {
+                snapshot.agents = agents;
+                events.push(Event::Agents);
+            }
+        }
+        if dirty.history
+            && let Some(history) = read(
+                "list_history",
+                json!({"limit": MAX_HISTORY}),
+                "entries",
+                MAX_HISTORY,
+            )
+        {
+            let mut snapshot = self.snapshot.lock().unwrap();
+            if snapshot.history.as_ref() != Some(&history) {
+                super::route::save_history(&self.machine, &history);
+                snapshot.history = Some(history);
+                events.push(Event::History);
+            }
+        }
+        if (dirty.agents || dirty.history)
+            && let Ok(overview) = self.call("overview", json!({}), REFRESH_CALL)
+        {
+            self.snapshot.lock().unwrap().overview = Some(overview);
+        }
+        if dirty.teams
+            && let Some(teams) = read("teams", json!({}), "teams", MAX_AGENTS)
+        {
+            let mut snapshot = self.snapshot.lock().unwrap();
+            if snapshot.teams != teams {
+                snapshot.teams = teams;
+                events.push(Event::Teams);
+            }
+        }
+        if dirty.prompts
+            && let Some(prompts) = read("prompts", json!({}), "prompts", 256)
+        {
+            let mut snapshot = self.snapshot.lock().unwrap();
+            if snapshot.prompts != prompts {
+                snapshot.prompts = prompts;
+                events.push(Event::Prompts);
+            }
+        }
+        for key in dirty.transcripts {
+            if let Some(process_key) = muxscope_protocol::machine_key(&self.machine.name, &key) {
+                events.push(Event::Transcript { process_key });
+            }
+        }
+        links.publish_all(&events);
     }
 
     pub fn known(&self) -> Known {
@@ -372,8 +592,13 @@ impl Link {
 }
 
 fn spawn(runtime: &Runtime, container: &str) -> Result<(Arc<Conn>, std::process::ChildStdout)> {
-    let mut child = runtime
-        .command(&runtime.reporter_arguments(container))
+    spawn_command(runtime.command(&runtime.reporter_arguments(container)))
+}
+
+fn spawn_command(
+    mut command: std::process::Command,
+) -> Result<(Arc<Conn>, std::process::ChildStdout)> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -381,19 +606,49 @@ fn spawn(runtime: &Runtime, container: &str) -> Result<(Arc<Conn>, std::process:
         .context("Starting the machine's reporter")?;
     let stdin = child.stdin.take().context("No reporter stdin")?;
     let stdout = child.stdout.take().context("No reporter stdout")?;
-    Ok((
-        Arc::new(Conn {
-            child: Mutex::new(child),
-            stdin: Mutex::new(stdin),
-            pending: Mutex::default(),
-            free: Mutex::default(),
-            next_channel: AtomicU32::new(1),
-            next_id: AtomicU64::new(1),
-            closed: AtomicBool::new(false),
-            hello: Mutex::new(None),
-        }),
-        stdout,
-    ))
+    let (queue, lines) = mpsc::sync_channel::<Vec<u8>>(1024);
+    let queued = Arc::new(AtomicUsize::new(0));
+    let writing_since = Arc::new(Mutex::new(None));
+    let conn = Arc::new(Conn {
+        child: Mutex::new(child),
+        queue,
+        queued: queued.clone(),
+        writing_since: writing_since.clone(),
+        last_read: Mutex::new(Instant::now()),
+        pending: Mutex::default(),
+        free: Mutex::default(),
+        spare: Mutex::default(),
+        next_channel: AtomicU32::new(1),
+        next_id: AtomicU64::new(1),
+        closed: AtomicBool::new(false),
+        hello: Mutex::new(None),
+    });
+    let weak = Arc::downgrade(&conn);
+    thread::spawn(move || write_lines(stdin, lines, queued, writing_since, weak));
+    Ok((conn, stdout))
+}
+
+/// The writer thread: it alone blocks on the reporter's stdin, and the
+/// supervisor closes a link whose write takes too long.
+fn write_lines(
+    mut stdin: ChildStdin,
+    lines: mpsc::Receiver<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+    writing_since: Arc<Mutex<Option<Instant>>>,
+    conn: Weak<Conn>,
+) {
+    for line in lines {
+        *writing_since.lock().unwrap() = Some(Instant::now());
+        let written = stdin.write_all(&line).and_then(|()| stdin.flush());
+        *writing_since.lock().unwrap() = None;
+        queued.fetch_sub(line.len(), Ordering::AcqRel);
+        if written.is_err() {
+            if let Some(conn) = conn.upgrade() {
+                conn.close();
+            }
+            return;
+        }
+    }
 }
 
 /// Reads one reporter until it ends.
@@ -402,6 +657,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
     let mut reader = BufReader::new(stdout);
     let result = (|| -> Result<()> {
         let first = read_line(&mut reader)?.context("The reporter ended before saying hello")?;
+        *conn.last_read.lock().unwrap() = Instant::now();
         let Up::Hello(hello) = serde_json::from_slice(&first).context("Invalid reporter hello")?
         else {
             bail!("The reporter did not say hello first");
@@ -429,6 +685,10 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
             })
         };
         *link.retry.lock().unwrap() = (Instant::now(), Duration::from_secs(1));
+        {
+            let (link, links, conn) = (link.clone(), links.clone(), conn.clone());
+            thread::spawn(move || refresh_loop(&link, &links, &conn));
+        }
         link.set(
             &links,
             Known {
@@ -439,24 +699,26 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
         );
         let mut events = Some(events);
         while let Some(line) = read_line(&mut reader)? {
+            *conn.last_read.lock().unwrap() = Instant::now();
             match serde_json::from_slice::<Up>(&line).context("Invalid link line")? {
                 Up::Hello(_) => bail!("The reporter said hello twice"),
                 Up::Frame { c, frame } => match frame {
                     Frame::Response { id, result, error } => {
                         if let Some(waiter) = conn.pending.lock().unwrap().remove(&(c, id)) {
                             let reply = match (result, error) {
-                                (_, Some(error)) => Err(error),
-                                (Some(result), None) => Ok(result),
-                                (None, None) => Ok(Value::Null),
+                                (_, Some(error)) => Reply::Refused(error),
+                                (Some(result), None) => Reply::Done(result),
+                                (None, None) => Reply::Done(Value::Null),
                             };
                             let _ = waiter.try_send(reply);
                         }
                     }
-                    Frame::Event { event, .. } if c == EVENTS => links.machine_event(&name, event),
+                    Frame::Event { event, .. } if c == EVENTS => link.machine_event(event),
                     _ => {}
                 },
                 Up::Closed { c, error } => {
                     conn.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
+                    conn.closed_channel(c);
                     if c == EVENTS {
                         bail!("The machine's event channel closed");
                     }
@@ -464,8 +726,8 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                 Up::Result { id, ok, error } => {
                     if let Some(waiter) = conn.pending.lock().unwrap().remove(&(OPS, id)) {
                         let _ = waiter.try_send(match error {
-                            Some(error) => Err(error),
-                            None => Ok(ok.unwrap_or(Value::Null)),
+                            Some(error) => Reply::Refused(error),
+                            None => Reply::Done(ok.unwrap_or(Value::Null)),
                         });
                     }
                 }
@@ -498,7 +760,50 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
             image: link.known().image,
         },
     );
-    links.publish_all(&[Event::Resync]);
+}
+
+/// Keeps a linked machine's snapshot current: what its events said changed,
+/// and everything every few seconds, at most once per [`REFRESH_GAP`].
+fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
+    let mut last = Instant::now() - REFRESH_GAP;
+    while !conn.closed.load(Ordering::Acquire) {
+        let dirty = {
+            let (lock, signal) = &link.dirty;
+            let mut dirty = lock.lock().unwrap();
+            let idle = !(dirty.agents
+                || dirty.history
+                || dirty.teams
+                || dirty.prompts
+                || !dirty.transcripts.is_empty());
+            if idle {
+                dirty = signal
+                    .wait_timeout(dirty, Duration::from_secs(5))
+                    .unwrap()
+                    .0;
+            }
+            let mut taken = std::mem::take(&mut *dirty);
+            if idle && !taken.agents && !taken.history && taken.transcripts.is_empty() {
+                // Nothing said it changed: reread all now and then anyway.
+                taken = Dirty::all();
+            }
+            taken
+        };
+        thread::sleep(REFRESH_GAP.saturating_sub(last.elapsed()));
+        last = Instant::now();
+        if conn.closed.load(Ordering::Acquire) {
+            break;
+        }
+        link.refresh(links, dirty);
+    }
+}
+
+/// A failure before anything was written: certain, whatever it says.
+pub fn certain(error: anyhow::Error) -> anyhow::Error {
+    if muxscope_protocol::uncertain(&error) {
+        anyhow!("{error:#}")
+    } else {
+        error
+    }
 }
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
@@ -539,27 +844,6 @@ impl Links {
         for event in events {
             (self.publish)(event);
         }
-    }
-
-    /// A machine's own event, as the host's: keys wrapped, unknown ones dropped.
-    fn machine_event(&self, name: &str, event: Event) {
-        let event = match event {
-            Event::Transcript { process_key } => {
-                match muxscope_protocol::machine_key(name, &process_key) {
-                    Some(process_key) => Event::Transcript { process_key },
-                    None => return,
-                }
-            }
-            Event::Agents
-            | Event::History
-            | Event::Prompts
-            | Event::Alerts
-            | Event::Teams
-            | Event::Canvas
-            | Event::Resync => event,
-            _ => return,
-        };
-        (self.publish)(&event);
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<Link>> {
@@ -605,7 +889,18 @@ impl Links {
         let link = self
             .get(name)
             .with_context(|| format!("No machine {name}"))?;
-        if link.known().state != Some(MachineState::Running) {
+        let known = link.known();
+        if known.state == Some(MachineState::Unreachable)
+            && known
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("paused"))
+        {
+            bail!("machine_unreachable: {}", known.error.unwrap_or_default());
+        }
+        // Relink at once, whatever the backoff says.
+        *link.retry.lock().unwrap() = (Instant::now(), Duration::from_secs(1));
+        if known.state != Some(MachineState::Running) {
             let context = super::cli::Machines {
                 instance: super::instance(&muxscope_protocol::state_directory()),
                 state: muxscope_protocol::state_directory(),
@@ -650,14 +945,27 @@ impl Links {
                 return;
             }
         };
+        // One runtime call for every machine, so a slow runtime costs one deadline.
+        let names: Vec<String> = self
+            .all()
+            .iter()
+            .map(|link| link.machine.container.clone())
+            .collect();
+        let containers = match runtime.inspect_all(&names) {
+            Ok(containers) => containers,
+            Err(error) => {
+                self.mark_unavailable(format!("{error:#}"));
+                return;
+            }
+        };
         for link in self.all() {
-            let known = match runtime.inspect(&link.machine.container) {
-                Ok(None) => Known {
+            let known = match containers.get(&link.machine.container) {
+                None => Known {
                     state: None,
                     error: None,
                     image: String::new(),
                 },
-                Ok(Some(container))
+                Some(container)
                     if container.instance != instance || container.machine != link.machine.name =>
                 {
                     Known {
@@ -666,11 +974,20 @@ impl Links {
                             "{} belongs to another Muxscope",
                             link.machine.container
                         )),
-                        image: container.image,
+                        image: container.image.clone(),
                     }
                 }
-                Ok(Some(container)) => match container.status {
+                Some(container) => match container.status {
                     Status::Running => {
+                        let live = link.conn.lock().unwrap().clone();
+                        if let Some(conn) = &live {
+                            if conn.stalled() {
+                                // It stopped reading or answering: relink.
+                                conn.close();
+                            } else {
+                                conn.ping();
+                            }
+                        }
                         link.ensure_conn(self, &runtime);
                         let conn = link.conn.lock().unwrap().clone();
                         let up = conn.is_some_and(|conn| {
@@ -685,22 +1002,25 @@ impl Links {
                                 MachineState::Unreachable
                             }),
                             error: if up { None } else { current.error },
-                            image: container.image,
+                            image: container.image.clone(),
                         }
                     }
-                    Status::Stopped | Status::Busy => {
+                    Status::Stopped => {
                         link.drop_conn();
                         Known {
                             state: Some(MachineState::Stopped),
                             error: None,
-                            image: container.image,
+                            image: container.image.clone(),
                         }
                     }
-                },
-                Err(error) => Known {
-                    state: Some(MachineState::Unavailable),
-                    error: Some(format!("{error:#}")),
-                    image: String::new(),
+                    Status::Busy => Known {
+                        state: Some(MachineState::Unreachable),
+                        error: Some(format!(
+                            "{} is paused, restarting, or being removed",
+                            link.machine.container
+                        )),
+                        image: container.image.clone(),
+                    },
                 },
             };
             link.set(self, known);
@@ -719,5 +1039,87 @@ impl Links {
                 },
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reporter that never reads or writes.
+    fn deaf() -> Arc<Conn> {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("30");
+        spawn_command(command).unwrap().0
+    }
+
+    #[test]
+    fn a_reporter_that_stops_reading_or_answering_reads_as_stalled() {
+        let conn = deaf();
+        assert!(!conn.stalled_for(Duration::from_secs(60), Duration::from_secs(60)));
+        // More than the pipe holds: the writer blocks, callers do not.
+        let started = Instant::now();
+        for id in 0..4 {
+            conn.write(&Down::Frame {
+                c: 1,
+                frame: Frame::Request {
+                    id,
+                    method: "x".repeat(1 << 20),
+                    params: Value::Null,
+                },
+            })
+            .unwrap();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "a write blocked its caller"
+        );
+        thread::sleep(Duration::from_millis(300));
+        assert!(conn.stalled_for(Duration::from_millis(100), Duration::from_secs(60)));
+        assert!(conn.stalled_for(Duration::from_secs(60), Duration::from_millis(100)));
+        conn.close();
+    }
+
+    #[test]
+    fn a_call_written_before_its_channel_ended_is_uncertain() {
+        let conn = deaf();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        conn.pending.lock().unwrap().insert((3, 1), sender);
+        conn.fail_channel(3, "Channel closed");
+        let error = conn
+            .wait((3, 1), receiver, Duration::from_secs(1))
+            .unwrap_err();
+        assert!(muxscope_protocol::uncertain(&error));
+        // The machine's own refusal is certain.
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender
+            .try_send(Reply::Refused("machine says no".into()))
+            .ok();
+        let error = conn
+            .wait((3, 2), receiver, Duration::from_secs(1))
+            .unwrap_err();
+        assert!(!muxscope_protocol::uncertain(&error));
+        assert!(!muxscope_protocol::uncertain(&certain(
+            Uncertain("x".into()).into()
+        )));
+        conn.close();
+    }
+
+    #[test]
+    fn a_link_out_of_channels_closes_to_relink() {
+        let conn = deaf();
+        conn.next_channel.store(MAX_CHANNELS, Ordering::Relaxed);
+        let error = conn.lease().err().unwrap();
+        assert!(
+            error.to_string().starts_with("machine_unreachable"),
+            "{error}"
+        );
+        assert!(conn.closed.load(Ordering::Acquire));
+        // Numbers the reporter closed are opened again before new ones.
+        let conn = deaf();
+        conn.closed_channel(5);
+        conn.closed_channel(5);
+        assert_eq!(*conn.spare.lock().unwrap(), [5]);
+        conn.close();
     }
 }
