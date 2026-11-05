@@ -132,8 +132,10 @@ def sudo(args):
     command, rest = args[0], args[1:]
     if command == 'useradd':
         name = rest[-1]
-        # The test's own ids, so the home it makes is the new user's.
-        uid, gid = os.getuid(), os.getgid()
+        uids = [int(line.split(':')[2]) for line in lines('passwd')]
+        uid = gid = max([60000, *uids]) + 1
+        # It cannot chown: the test's files read as this uid's (System::file_uid).
+        (ROOT / '.stand-in-file-owner').write_text(str(uid))
         write_lines('passwd', [*lines('passwd'), f'{name}:x:{uid}:{gid}::/home/{name}:/bin/bash'])
         write_lines('group', [*lines('group'), f'{name}:x:{gid}:'])
         if not (BASE / 'no-subids').exists():

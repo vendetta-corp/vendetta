@@ -34,7 +34,8 @@ class Fixture:
         for folder in ('etc', 'home', 'tmp', 'var/tmp', 'proc'):
             (self.root / folder).mkdir(parents=True)
         (self.root / 'etc/passwd').write_text(
-            'root:x:0:0::/root:/bin/bash\nbob:x:60010:60010::/home/bob:/bin/bash\n')
+            'root:x:0:0::/root:/bin/bash\nbob:x:60010:60010::/home/bob:/bin/bash\n'
+            f'owner:x:{os.getuid()}:{os.getgid()}::/home/owner:/bin/bash\n')
         (self.root / 'etc/group').write_text('root:x:0:\nbob:x:60010:\ndocker:x:958:owner\n')
         (self.root / 'etc/subuid').write_text('owner:100000:65536\n')
         (self.root / 'etc/subgid').write_text('owner:100000:65536\n')
@@ -143,6 +144,10 @@ def scenario(fixture):
     check(fixture.actions() == [], 'a dry run changed something')
     check(not fixture.registry.exists(), 'a dry run wrote the registry')
 
+    # The owner's own user is never an instance.
+    refused = fixture.run('add', 'owner', ok=False)
+    check('is you' in refused.stderr, refused.stderr)
+
     # A user Muxscope did not add is never adopted.
     refused = fixture.run('add', 'bob', ok=False)
     check('not an instance Muxscope added' in refused.stderr, refused.stderr)
@@ -227,9 +232,23 @@ def scenario(fixture):
     check(json.loads((fixture.base / 'serve.json').read_text())['Web'] == {}, 'serve left')
     fixture.stop_workers()  # the stand-in's processes are not in the fake /proc
 
+    # A gone user's uid that someone else now has is never acted on.
+    fixture.run('add', 'dan', '--port', str(port), '--no-pair')
+    fixture.actions()
+    fixture.stop_workers()
+    passwd = fixture.root / 'etc/passwd'
+    passwd.write_text(passwd.read_text().replace('dan:x:', 'eve:x:'))
+    (fixture.root / 'tmp/tmux-dan').mkdir()
+    refused = fixture.run('remove', 'dan', '--confirm', 'dan', ok=False)
+    check('now belongs to eve' in refused.stderr, refused.stderr)
+    ran = fixture.actions()
+    check(not any(word in command for command in ran for word in ('pkill', 'rm ', 'userdel')),
+          f'acted on a reused uid: {ran}')
+    check((fixture.root / 'tmp/tmux-dan').exists(), 'deleted a reused uid\'s file')
+
     # Without ranges from useradd, add gives one; --keep-home archives as root.
     (fixture.base / 'no-subids').touch()
-    fixture.run('add', 'cat', '--port', str(port), '--no-pair')
+    fixture.run('add', 'cat', '--port', str(free_port()), '--no-pair')
     ran = fixture.actions()
     check(any(command.startswith('sudo usermod --add-subuids') for command in ran), ran)
     fixture.run('remove', 'cat', '--keep-home', '--confirm', 'cat')
