@@ -102,7 +102,17 @@ impl System {
             .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
     }
 
+    /// Ask for the sudo password once, up front, unless sudo needs none:
+    /// `sudo -v` asks even then where some sudoers entries need one.
     pub(crate) fn validate_sudo(&self) -> Result<()> {
+        let quiet = Command::new(self.program("sudo"))
+            .args(["-n", "true"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        if quiet.success() {
+            return Ok(());
+        }
         let status = Command::new(self.program("sudo")).arg("-v").status()?;
         ensure!(status.success(), "sudo is needed to manage instances");
         Ok(())
