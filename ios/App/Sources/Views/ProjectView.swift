@@ -10,6 +10,8 @@ struct ProjectView: View {
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
     @State private var newAgent = false
+    /// Managers whose teams are folded, as the chat list keeps them.
+    @AppStorage(FoldedTeams.storageKey) private var foldedRaw = ""
 
     var body: some View {
         let section = model.pins.arrange(model.listing.tree(starting: model.resumingTopics, project: project)).sections
@@ -108,8 +110,17 @@ struct ProjectView: View {
     /// A chat, and its team's members beneath it.
     @ViewBuilder
     private func team(_ row: TreeRow) -> some View {
-        ChatListRow(topic: row.topic, title: row.topic.title) { stopping = $0 }
-        ForEach(row.members) { ChatListRow(topic: $0, title: $0.title, nested: true) { stopping = $0 } }
+        let folded = FoldedTeams(foldedRaw).contains(row.id)
+        let fold = TeamFold(row: row, folded: folded) {
+            Haptics.select()
+            var folds = FoldedTeams(foldedRaw)
+            folds.toggle(row.id)
+            withAnimation(.snappy) { foldedRaw = folds.raw }
+        }
+        ChatListRow(topic: row.topic, title: row.topic.title, team: fold) { stopping = $0 }
+        ForEach(row.shownMembers(folded: folded, searching: false)) {
+            ChatListRow(topic: $0, title: $0.title, nested: true) { stopping = $0 }
+        }
     }
 
     /// Tasks, schedules, and a new agent for this project, one tap away.

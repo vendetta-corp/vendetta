@@ -104,3 +104,49 @@ final class ListingTests: XCTestCase {
         XCTAssertEqual(gone.unread, 0)
     }
 }
+
+final class FoldedTeamTests: XCTestCase {
+    func team(_ states: [AgentState]) -> TreeRow {
+        TreeRow(
+            topic: Topic(id: "lead", title: "Lead", state: .idle, manager: true),
+            members: states.enumerated().map { Topic(id: "m\($0.offset)", title: "Member", state: $0.element, managedBy: "lead") })
+    }
+
+    /// Teams start unfolded; folding is kept per manager, one per line.
+    func testFoldedTeamsAreKeptPerManager() {
+        var folds = FoldedTeams()
+        XCTAssertFalse(folds.contains("lead"))
+        folds.toggle("lead")
+        folds.toggle("other")
+        XCTAssertEqual(FoldedTeams(folds.raw), folds)
+        XCTAssertEqual(folds.raw, "lead\nother")
+        folds.toggle("lead")
+        XCTAssertFalse(folds.contains("lead"))
+        XCTAssertTrue(FoldedTeams(folds.raw).contains("other"))
+        XCTAssertEqual(FoldedTeams("").managers, [])
+    }
+
+    /// A folded team shows no members and says what it hides; searching
+    /// shows every matching member whatever the fold.
+    func testAFoldedTeamHidesItsMembersExceptWhileSearching() {
+        let row = team([.running, .idle])
+        XCTAssertEqual(row.shownMembers(folded: false, searching: false).map(\.id), ["m0", "m1"])
+        XCTAssertEqual(row.shownMembers(folded: true, searching: false), [])
+        XCTAssertEqual(row.shownMembers(folded: true, searching: true).map(\.id), ["m0", "m1"])
+        XCTAssertNil(row.hidden(folded: false, searching: false))
+        XCTAssertNil(row.hidden(folded: true, searching: true))
+        XCTAssertEqual(row.hidden(folded: true, searching: false), HiddenTeam(count: 2, waiting: 0, attention: nil))
+        XCTAssertNil(TreeRow(topic: Topic(id: "lead", title: "Lead", manager: true)).hidden(folded: true, searching: false))
+    }
+
+    /// A hidden member waiting on the owner surfaces on its manager, the
+    /// most urgent first.
+    func testAFoldedTeamSurfacesMembersThatNeedTheOwner() {
+        XCTAssertEqual(
+            team([.idle, .question, .running]).hidden(folded: true, searching: false),
+            HiddenTeam(count: 3, waiting: 1, attention: .question))
+        XCTAssertEqual(
+            team([.question, .approval, .exited]).hidden(folded: true, searching: false),
+            HiddenTeam(count: 3, waiting: 2, attention: .approval))
+    }
+}
