@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
 use system::{
-    Artifacts, BINARIES, Cmd, Group, Passwd, Range, SERVICE, Serve, System, Wait, as_user,
+    Artifacts, BINARIES, Cmd, Group, Passwd, Range, SERVICE, Safety, Serve, System, Wait, as_user,
     user_systemctl,
 };
 
@@ -110,6 +110,17 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::List { json } = command {
         return list(&system, &directory, json);
     }
+    let safety = system.safety()?;
+    if let Command::Add { name, .. }
+    | Command::Login { name }
+    | Command::Pair { name }
+    | Command::Remove { name, .. }
+    | Command::Update {
+        name: Some(name), ..
+    } = &command
+    {
+        safety.check_name(name).map_err(anyhow::Error::msg)?;
+    }
     let store = Store::open(&directory)?;
     match command {
         Command::Add {
@@ -183,6 +194,9 @@ fn registered(system: &System, store: &Store, name: &str) -> Result<(Instance, P
         user.uid,
         instance.uid
     );
+    let safety = system.safety()?;
+    safety.check_name(name).map_err(anyhow::Error::msg)?;
+    safety.check_uid(user.uid).map_err(anyhow::Error::msg)?;
     Ok((instance, user))
 }
 
@@ -233,6 +247,7 @@ impl Step {
 #[derive(Debug, Default)]
 struct Seen {
     entry: Option<Instance>,
+    passwd: Vec<Passwd>,
     user: Option<Passwd>,
     groups: Vec<Group>,
     subuid: Vec<Range>,
@@ -261,7 +276,8 @@ fn observe(
     archive: Option<&str>,
 ) -> Result<Seen> {
     let entry = store.load()?.get(name).cloned();
-    let user = system.passwd()?.into_iter().find(|user| user.name == name);
+    let passwd = system.passwd()?;
+    let user = passwd.iter().find(|user| user.name == name).cloned();
     let uid = user
         .as_ref()
         .map(|user| user.uid)
@@ -306,6 +322,7 @@ fn observe(
         archive_exists: archive.is_some_and(|path| system.exists(path)),
         entry,
         user,
+        passwd,
     })
 }
 
@@ -319,6 +336,7 @@ struct Plan<'a> {
     no_pair: bool,
     claude: bool,
     keep_home: Option<String>,
+    safety: &'a Safety,
 }
 
 impl Plan<'_> {
@@ -426,7 +444,58 @@ impl Plan<'_> {
         )
     }
 
+    /// Every step but the user's creation stops on a uid no step may name.
     fn add(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
+        let mut steps = self.add_steps(seen, ran);
+        if let Some(user) = &seen.user
+            && let Err(reason) = self.safety.check_uid(user.uid)
+        {
+            block(&mut steps, &reason);
+        }
+        steps
+    }
+
+    fn update(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
+        let mut steps = self.update_steps(seen, ran);
+        let reason = match &seen.user {
+            None => Some(format!("The Linux user {} does not exist", self.name)),
+            Some(user) => self.safety.check_uid(user.uid).err(),
+        };
+        if let Some(reason) = reason {
+            block(&mut steps, &reason);
+        }
+        steps
+    }
+
+    /// With the user gone, its recorded uid is acted on only while no one
+    /// else has it: a reused uid's processes and files are another person's.
+    fn remove(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
+        let mut steps = self.remove_steps(seen, ran);
+        let uid = seen
+            .user
+            .as_ref()
+            .map(|user| user.uid)
+            .or(seen.entry.as_ref().and_then(|e| e.uid));
+        let reused = || {
+            seen.user.is_none().then(|| {
+                let uid = uid?;
+                let other = seen.passwd.iter().find(|user| user.uid == uid)?;
+                Some(format!(
+                    "{}'s uid {uid} now belongs to {}; refusing to act on it",
+                    self.name, other.name
+                ))
+            })?
+        };
+        let reason = uid
+            .and_then(|uid| self.safety.check_uid(uid).err())
+            .or_else(reused);
+        if let Some(reason) = reason {
+            block(&mut steps, &reason);
+        }
+        steps
+    }
+
+    fn add_steps(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
         let name = self.name;
         let home = self.home();
         let user = seen.user.as_ref();
@@ -530,7 +599,7 @@ impl Plan<'_> {
         steps
     }
 
-    fn update(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
+    fn update_steps(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
         vec![
             self.copy(seen, ran),
             self.setup(seen, ran),
@@ -548,7 +617,7 @@ impl Plan<'_> {
         ]
     }
 
-    fn remove(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
+    fn remove_steps(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
         let name = self.name;
         let home = self.home();
         let uid = seen
@@ -681,6 +750,15 @@ impl Plan<'_> {
             Step::new("forget", ran_once(ran, "forget"), Vec::new()).internal(Internal::Forget),
         );
         steps
+    }
+}
+
+/// Stop every step not yet done.
+fn block(steps: &mut [Step], reason: &str) {
+    for step in steps {
+        if step.status != Status::Done {
+            step.status = Status::Blocked(reason.to_owned());
+        }
     }
 }
 
@@ -937,6 +1015,8 @@ fn add(
         valid_name(name),
         "An instance name is a lowercase Linux user name: a letter, then letters, digits, - or _"
     );
+    let safety = system.safety()?;
+    safety.check_name(name).map_err(anyhow::Error::msg)?;
     let registry = store.load()?;
     let entry = registry.get(name).cloned();
     let existing = system.passwd()?.into_iter().find(|user| user.name == name);
@@ -976,6 +1056,7 @@ fn add(
         no_pair,
         claude: false,
         keep_home: None,
+        safety: &safety,
     };
     if dry {
         let seen = observe(system, store, name, Some(port), true, None)?;
@@ -1047,6 +1128,7 @@ fn update(
     dry: bool,
 ) -> Result<()> {
     let artifacts = Artifacts::find(&system.source)?;
+    let safety = system.safety()?;
     let registry: Registry = store.load()?;
     let chosen: Vec<Instance> = match only {
         Some(name) => vec![
@@ -1083,6 +1165,7 @@ fn update(
                 no_pair: true,
                 claude,
                 keep_home: None,
+                safety: &safety,
             };
             let seen = observe(system, store, name, Some(instance.port), dry, None)?;
             if dry {
@@ -1146,6 +1229,8 @@ fn remove(
             user.uid
         );
     }
+    let safety = system.safety()?;
+    safety.check_name(name).map_err(anyhow::Error::msg)?;
     let archive = keep_home.then(|| {
         format!(
             "/home/{name}.removed-{}",
@@ -1161,6 +1246,7 @@ fn remove(
         no_pair: true,
         claude: false,
         keep_home: archive.clone(),
+        safety: &safety,
     };
     let seen = observe(system, store, name, None, true, archive.as_deref())?;
     if dry {
@@ -1355,7 +1441,103 @@ mod tests {
             no_pair: false,
             claude: false,
             keep_home: None,
+            safety: &SAFETY,
         }
+    }
+
+    static SAFETY: Safety = Safety {
+        owner_uid: 1000,
+        owner_name: None,
+        uid_min: 1000,
+    };
+
+    fn blocked(steps: &[Step]) -> Vec<&'static str> {
+        steps
+            .iter()
+            .filter(|step| matches!(step.status, Status::Blocked(_)))
+            .map(|step| step.name)
+            .collect()
+    }
+
+    #[test]
+    fn root_the_owner_and_system_uids_block_every_step() {
+        let artifacts = artifacts();
+        for uid in [0, 1000, 999] {
+            let mut seen = made(&artifacts);
+            seen.user.as_mut().unwrap().uid = uid;
+            seen.entry.as_mut().unwrap().uid = Some(uid);
+            seen.linger = false;
+            seen.processes = 1;
+            let plan = plan(&artifacts);
+            let add = plan.add(&seen, &HashSet::new());
+            assert!(blocked(&add).contains(&"linger"), "add, uid {uid}");
+            let update = plan.update(&seen, &HashSet::new());
+            assert!(
+                update
+                    .iter()
+                    .all(|step| matches!(step.status, Status::Done | Status::Blocked(_))),
+                "update, uid {uid}"
+            );
+            assert!(blocked(&update).contains(&"restart"), "update, uid {uid}");
+            let remove = plan.remove(&seen, &HashSet::new());
+            for name in ["processes", "subids", "user", "home"] {
+                assert!(blocked(&remove).contains(&name), "remove {name}, uid {uid}");
+            }
+        }
+        let mut seen = made(&artifacts);
+        seen.linger = false;
+        assert!(blocked(&plan(&artifacts).add(&seen, &HashSet::new())).is_empty());
+    }
+
+    #[test]
+    fn a_gone_users_uid_is_acted_on_only_while_no_one_has_it() {
+        let artifacts = artifacts();
+        let mut seen = made(&artifacts);
+        seen.user = None;
+        seen.processes = 2;
+        seen.temporary = vec!["/tmp/tmux-1001".into()];
+        seen.passwd = vec![Passwd {
+            name: "eve".into(),
+            ..user()
+        }];
+        let steps = plan(&artifacts).remove(&seen, &HashSet::new());
+        for name in ["processes", "files"] {
+            let step = steps.iter().find(|step| step.name == name).unwrap();
+            assert!(
+                matches!(&step.status, Status::Blocked(reason) if reason.contains("belongs to eve")),
+                "{name}: {:?}",
+                step.status
+            );
+        }
+        seen.passwd.clear();
+        seen.subuid.clear();
+        seen.subgid.clear();
+        let steps = plan(&artifacts).remove(&seen, &HashSet::new());
+        assert!(blocked(&steps).is_empty(), "{:?}", blocked(&steps));
+        assert_eq!(steps[3].name, "processes");
+        assert_eq!(steps[3].status, Status::Todo);
+    }
+
+    #[test]
+    fn safety_refuses_root_the_owner_system_uids_and_the_owners_name() {
+        let safety = Safety {
+            owner_uid: 1000,
+            owner_name: Some("owner".into()),
+            uid_min: 1000,
+        };
+        assert!(safety.check_uid(0).is_err());
+        assert!(safety.check_uid(1000).is_err());
+        assert!(safety.check_uid(999).is_err());
+        assert!(safety.check_uid(1001).is_ok());
+        assert!(safety.check_name("owner").is_err());
+        assert!(safety.check_name("ana").is_ok());
+        // Root stays refused even where login.defs sets no floor.
+        let floorless = Safety {
+            uid_min: 0,
+            ..safety
+        };
+        assert!(floorless.check_uid(0).is_err());
+        assert!(floorless.check_uid(5).is_ok());
     }
 
     fn user() -> Passwd {

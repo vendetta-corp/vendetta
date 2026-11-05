@@ -193,7 +193,42 @@ impl System {
     /// The owner and mode of a path, without following a link.
     pub(crate) fn stat(&self, logical: &str) -> Option<(u32, u32)> {
         let meta = fs::symlink_metadata(self.path(logical)).ok()?;
-        Some((meta.uid(), meta.mode() & 0o7777))
+        Some((self.file_uid(meta.uid()), meta.mode() & 0o7777))
+    }
+
+    /// A file's owner. Under a test root the stand-in cannot chown, so the
+    /// test user's files read as the uid its last `useradd` recorded.
+    fn file_uid(&self, uid: u32) -> u32 {
+        if self.root == Path::new("/") || uid != muxscope_protocol::process::uid() {
+            return uid;
+        }
+        fs::read_to_string(self.path("/.stand-in-file-owner"))
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .unwrap_or(uid)
+    }
+
+    /// What no step may act on: root, the owner, system users.
+    pub(crate) fn safety(&self) -> Result<Safety> {
+        let owner_uid = muxscope_protocol::process::uid();
+        let owner_name = self
+            .passwd()?
+            .into_iter()
+            .find(|user| user.uid == owner_uid)
+            .map(|user| user.name)
+            .or_else(|| std::env::var("USER").ok().filter(|name| !name.is_empty()));
+        let uid_min = read_lines(&self.path("/etc/login.defs"))?
+            .iter()
+            .find_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next() == Some("UID_MIN")).then(|| words.next()?.parse().ok())?
+            })
+            .unwrap_or(1000);
+        Ok(Safety {
+            owner_uid,
+            owner_name,
+            uid_min,
+        })
     }
 
     pub(crate) fn exists(&self, logical: &str) -> bool {
@@ -253,7 +288,10 @@ impl System {
                 continue;
             };
             for entry in entries.flatten() {
-                if entry.metadata().is_ok_and(|meta| meta.uid() == uid) {
+                if entry
+                    .metadata()
+                    .is_ok_and(|meta| self.file_uid(meta.uid()) == uid)
+                {
                     found.push(format!(
                         "{directory}/{}",
                         entry.file_name().to_string_lossy()
@@ -339,6 +377,42 @@ pub(crate) fn endpoint_up(port: u16) -> bool {
     }
     let mut start = [0; 5];
     stream.read_exact(&mut start).is_ok() && &start == b"HTTP/"
+}
+
+/// The users and uids no instance step may name.
+#[derive(Debug, Clone)]
+pub(crate) struct Safety {
+    pub(crate) owner_uid: u32,
+    pub(crate) owner_name: Option<String>,
+    /// `UID_MIN` from login.defs: below it are system users.
+    pub(crate) uid_min: u32,
+}
+
+impl Safety {
+    pub(crate) fn check_name(&self, name: &str) -> Result<(), String> {
+        if self.owner_name.as_deref() == Some(name) {
+            return Err(format!(
+                "{name} is you; an instance is another person's user"
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_uid(&self, uid: u32) -> Result<(), String> {
+        if uid == 0 {
+            return Err("uid 0 is root; refusing".into());
+        }
+        if uid == self.owner_uid {
+            return Err(format!("uid {uid} is yours; refusing"));
+        }
+        if uid < self.uid_min {
+            return Err(format!(
+                "uid {uid} is a system user's (below UID_MIN {}); refusing",
+                self.uid_min
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone)]
