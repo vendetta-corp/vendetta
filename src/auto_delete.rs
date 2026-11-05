@@ -590,7 +590,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 if control.is_none() {
                     control = crate::host::open(Some(tmux_socket.clone()))
                         .ok()
-                        .map(crate::mcp_control::Control::new);
+                        .map(|host| crate::mcp_control::Control::new(host).local_only());
                 }
                 let Some(control) = control.as_mut() else {
                     continue;

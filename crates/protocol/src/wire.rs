@@ -66,6 +66,9 @@ pub enum Event {
     Actions,
     /// A submitted prompt was read or dropped; reread `prompts`.
     Prompts,
+    /// A project machine started or stopped, or its link or runtime changed;
+    /// reread `list_machines`.
+    Machines,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -85,6 +88,7 @@ impl Event {
             Self::Teams => Topic::Teams,
             Self::Actions => Topic::Actions,
             Self::Prompts => Topic::Prompts,
+            Self::Machines => Topic::Machines,
             Self::Resync => Topic::Resync,
         }
     }
@@ -105,6 +109,7 @@ pub enum Topic {
     Teams,
     Actions,
     Prompts,
+    Machines,
     Resync,
 }
 

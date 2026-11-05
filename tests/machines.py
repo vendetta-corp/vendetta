@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Project machines end to end, on owned containers only.
+
+An owned host worker on an owned tmux server links an owned machine
+(`muxscope-test-*` container, volumes, and image) whose Claude talks to a
+synthetic loopback model inside the container. Checks: discovery never lists the
+container's processes, launch puts the agent inside with one attach pane on the
+host, list/send/read/screen/focus through the host, history with wrapped keys,
+stop and resume through the link, the reporter's restart, deletion with the plan
+as planned, fetch and update, and that the clone's git config never runs on the
+host. Everything it creates is removed by exact name; nothing is pruned.
+
+Usage: tests/machines.py [--runtime docker|podman] [--keep]
+"""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket as sockets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / 'target/release/muxscope'
+MODEL = Path(__file__).resolve().parent / 'machine_model.py'
+KEY = 'sk-ant-api03-' + 'x' * 80
+
+# A supervised plugin that relays the test's connections to the worker, so the
+# test may call what only the owner's chooser and plugins may.
+RELAY = r'''
+import os, socket, sys, threading, tomllib, json
+with open(os.environ["MUXSCOPE_CONFIG"], "rb") as file:
+    path = tomllib.load(file)["plugins"]["relay"]["listen"]
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+stream = control.makefile()
+control.sendall(b'{"type":"request","id":1,"method":"hello","params":{"plugin":"relay","protocol":1}}\n'); stream.readline()
+control.sendall(b'{"type":"request","id":2,"method":"report_health","params":{"state":"running"}}\n'); stream.readline()
+def pipe(source, target):
+    try:
+        while True:
+            data = source.recv(1 << 20)
+            if not data: break
+            target.sendall(data)
+    except OSError: pass
+    for end in (source, target):
+        try: end.shutdown(socket.SHUT_RDWR)
+        except OSError: pass
+server = socket.socket(socket.AF_UNIX); server.bind(path); server.listen(8)
+while True:
+    client, _ = server.accept()
+    upstream = socket.socket(socket.AF_UNIX); upstream.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+    threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
+    threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
+'''
+
+
+class Owner(owned_worker.Control):
+    """A control connection through the relay plugin: the owner's rights."""
+
+    def __init__(self, path):
+        self.path = path
+        super().__init__({}, 'owner')
+
+    def connect(self):
+        deadline = time.monotonic() + 30
+        while True:
+            self.socket = sockets.socket(sockets.AF_UNIX)
+            try:
+                self.socket.connect(str(self.path))
+                break
+            except OSError:
+                self.socket.close()
+                assert time.monotonic() < deadline, 'The relay plugin did not start'
+                time.sleep(.1)
+        self.socket.setblocking(False)
+        self.buffer = bytearray()
+        self.sequence = 0
+        self.call('hello', {'plugin': 'owner', 'protocol': 1})
+
+
+def run(command, **kwargs):
+    kwargs.setdefault('check', True)
+    kwargs.setdefault('capture_output', True)
+    kwargs.setdefault('text', True)
+    kwargs.setdefault('timeout', 120)
+    return subprocess.run(command, **kwargs)
+
+
+def wait(predicate, what, timeout=60, every=.25):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = predicate()
+        if value:
+            return value
+        assert time.monotonic() < deadline, f'Timed out: {what}'
+        time.sleep(every)
+
+
+def machine_agents(control):
+    return [agent for agent in control.call('list_agents')['agents'] if agent.get('machine')]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
+    parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
+    options = parser.parse_args()
+    runtime = options.runtime
+    assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
+    assert shutil.which(runtime), f'{runtime} is not installed'
+    prefix = f'muxscope-test-{os.getpid()}-'
+    name = 'demo'
+    container = prefix + name
+    scratch = Path(tempfile.mkdtemp(prefix='muxscope-machines-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    env = dict(os.environ)
+    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+        env.pop(variable, None)
+    # Unix socket paths are short; the runtime folder stays in /tmp.
+    runtime_dir = Path(tempfile.mkdtemp(prefix='mxm-'))
+    env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
+               XDG_RUNTIME_DIR=str(runtime_dir))
+    tmux_socket = runtime_dir / 'tmux.sock'
+    repo = scratch / name
+    marker = scratch / 'MARKER'
+    relay_socket = runtime_dir / 'relay.sock'
+    (scratch / 'relay.py').write_text(RELAY)
+    config = scratch / 'config.toml'
+    config.write_text(owned_worker.tmux_table(tmux_socket) + f'''
+[machines]
+runtime = "{runtime}"
+image = "muxscope-test-machine"
+prefix = "{prefix}"
+memory = "1g"
+
+[machines.projects.{name}]
+repo = "{repo}"
+
+[plugins.relay]
+command = ["{sys.executable}", "{scratch / 'relay.py'}"]
+listen = "{relay_socket}"
+''')
+    cli = [str(BINARY), '--config', str(config), 'machine']
+    tag = None
+    try:
+        run(['git', 'init', '-q', '-b', 'main', str(repo)])
+        run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
+             '--allow-empty', '-m', 'init'])
+        run([*cli, 'image', 'build'], env=env, timeout=900)
+        tag = json.loads((scratch / 'state/muxscope/machines/image.json').read_text())['tag']
+        run([*cli, 'create', name], env=env)
+        print('PASS image build and machine create')
+
+        clone = scratch / 'state/muxscope/machines' / name / name
+        inbox = clone.parent / 'inbox'
+        shutil.copy(MODEL, inbox / 'model.py')
+        inside = [runtime, 'exec', container]
+        wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name], check=False).returncode == 0,
+             'the machine\'s tmux session')
+        run([*inside, 'sh', '-c', f'nohup python3 {inbox}/model.py 127.0.0.1 8765 >/tmp/model.log 2>&1 &'])
+        for variable, value in (('ANTHROPIC_API_KEY', KEY), ('ANTHROPIC_BASE_URL', 'http://127.0.0.1:8765'),
+                                ('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1')):
+            run([*inside, 'tmux', '-L', 'muxscope', 'set-environment', '-g', variable, value])
+        run([*inside, 'python3', '-c', f'''
+import json, os
+path = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json")
+data = json.load(open(path))
+data["customApiKeyResponses"] = {{"approved": ["{KEY[-20:]}"], "rejected": []}}
+json.dump(data, open(path, "w"))
+'''])
+        # The clone's config is the container's: a host git that read it would touch MARKER.
+        run([*inside, 'git', '-C', str(clone), 'config', 'core.fsmonitor', f'touch {marker}'])
+        for hook in ('post-receive', 'pre-receive', 'post-update', 'reference-transaction', 'post-checkout'):
+            path = clone / '.git/hooks' / hook
+            # Inside, the marker's folder does not exist; the hook still succeeds.
+            path.write_text(f'#!/bin/sh\ntouch {marker} 2>/dev/null\nexit 0\n')
+            path.chmod(0o755)
+
+        run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
+             '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
+        with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
+            client = owned_worker.Control(env)
+            owner = Owner(relay_socket)
+            machines = wait(lambda: [m for m in owner.call('list_machines')['machines']
+                                     if m['state'] == 'running'], 'the machine to link')
+            assert machines[0]['name'] == name and machines[0]['image_current'], machines
+            print('PASS the worker links the running machine (list_machines)')
+
+            receipt = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)},
+                                 timeout=240)
+            assert receipt['machine']['name'] == name, receipt
+            agent = wait(lambda: next((a for a in machine_agents(owner) if a['state'] == 'idle'), None),
+                         'the machine agent to idle', timeout=120)
+            assert agent['pid'] == 0 and agent['pane'] == '' and agent['sessions'] == [], agent
+            assert agent['machine']['pid'] > 0 and agent['machine']['pane'].startswith('%'), agent
+            assert agent['process_key'].startswith(f'muxscope:machine:v1/{len(name)}:{name}/'), agent
+            assert agent['project'] == name, agent
+            # The container's processes never show as the host's own agents.
+            assert all(a.get('machine') for a in owner.call('list_agents')['agents']
+                       if a['provider'] == 'claude'), 'a container process was listed as a host agent'
+            print('PASS create_agent in a machine project starts the agent inside, listed with machine')
+
+            host_panes = run(['tmux', '-S', str(tmux_socket), 'list-panes', '-a', '-F',
+                              '#{pane_id} #{window_name} #{pane_start_command}'], env=env).stdout
+            assert 'attach-session' in host_panes and 'Agents' in host_panes, host_panes
+            print('PASS the host project\'s Agents window has the attach pane')
+
+            handle = next(a['id'] for a in machine_agents(client) if a['process_key'] == agent['process_key'])
+            cursor = client.call('read_agent_messages', {'id': handle})['cursor']
+            sent = client.call('send_message', {'id': handle, 'text': 'hello machine'})
+            assert 'error' not in sent, sent
+
+            def replied():
+                listed = [a for a in machine_agents(client) if a['process_key'] == agent['process_key']]
+                if not listed or listed[0]['state'] != 'idle':
+                    return None
+                read = client.call('read_agent_messages', {'id': handle, 'cursor': cursor})
+                return any('SYNTHETIC REPLY' in m.get('text', '') for m in read['messages']) and read
+            read = wait(replied, 'the machine agent\'s reply', timeout=120)
+            assert all(m.get('final_reference', {}).get('machine') == name
+                       for m in read['messages'] if m.get('final_reference')), read
+            history = client.call('read_agent_history', {'id': handle})
+            assert any('hello machine' in m['text'] for m in history['messages'] if m['owner']), history
+            print('PASS send_message and read_agent_messages through the link')
+
+            screen = owner.call('screen', {'id': next(a['id'] for a in machine_agents(owner)
+                                                      if a['process_key'] == agent['process_key'])})
+            assert screen['rows'] > 0 and screen['lines'], screen
+            print('PASS screen accepts a machine agent\'s id')
+
+            focus = owner.call('focus_machine_agent', {'process_key': agent['process_key']})
+            assert focus['host_pane'].startswith('%') and focus['process_key'] == agent['process_key'], focus
+            print('PASS focus_machine_agent names the attach pane')
+
+            history = owner.call('list_history')['entries']
+            ours = [e for e in history if e.get('machine')]
+            assert ours and all(e['process_key'].startswith('muxscope:machine:v1/') for e in ours), ours
+            print('PASS list_history entries of the machine carry wrapped keys and machine')
+
+            # The reporter ends: the machine reads unreachable, then links again.
+            run(['pkill', '-f', f'exec --interactive {container} muxscope machine-report'], check=False)
+            wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'running'
+                 and machine_agents(owner), 'the link to come back', timeout=60)
+            print('PASS a link that ends is restarted')
+
+            run([*cli, 'stop', name], env=env)
+            wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped', 'stopped')
+            assert not machine_agents(owner)
+            entry = wait(lambda: next((e for e in owner.call('list_history')['entries']
+                                       if e.get('machine') and e['conversation_key'] == agent['conversation_key']),
+                                      None), 'the stopped conversation in history')
+            assert entry['exited'] and entry['machine']['state'] == 'stopped', entry
+            refused = client.call('send_message', {'id': handle, 'text': 'x'}, error=True)
+            assert refused.startswith('machine_stopped'), refused
+            print('PASS a stopped machine\'s conversation reads exited from the host\'s copy')
+
+            resumed = owner.call('resume_agent', {'id': entry['id']}, timeout=240)
+            assert resumed['machine']['name'] == name and resumed['process_key'], resumed
+            wait(lambda: any(a['process_key'] == resumed['process_key'] for a in machine_agents(owner)),
+                 'the resumed agent', timeout=120)
+            print('PASS resume_agent starts the machine and its receipt has machine and process_key')
+
+            live = next(a for a in machine_agents(owner) if a['process_key'] == resumed['process_key'])
+            closed = owner.call('close_agent', {'id': live['id']}, timeout=120)
+            assert closed, closed
+            entry = wait(lambda: next((e for e in owner.call('list_history')['entries']
+                                       if e.get('machine') and e['exited']
+                                       and e['conversation_key'] == agent['conversation_key']), None),
+                         'the closed conversation', timeout=60)
+            plan = owner.call('plan_history_deletion', {'id': entry['id']})
+            assert plan['plan']['machine'] == name and plan['conversation_key'] == agent['conversation_key'], plan
+            owner.call('delete_history', {'plan': plan['plan']})
+            assert not any(e['conversation_key'] == agent['conversation_key']
+                           for e in owner.call('list_history')['entries']), 'the deleted entry is still listed'
+            print('PASS delete_history takes the plan exactly as plan_history_deletion returned it')
+
+            refused = owner.call('create_agent', {'project': name, 'provider': 'claude',
+                                                  'placement': 'terminal'}, error=True)
+            assert refused.startswith('machine_unsupported'), refused
+            print('PASS machine-unsupported launches are refused with their reason')
+
+        run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',
+             'switch', '-q', '-c', 'agent/work'], check=False)
+        run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',
+             'commit', '-q', '--allow-empty', '-m', 'work'], check=False)
+        run([*cli, 'fetch', name], env=env)
+        assert run(['git', '-C', str(repo), 'rev-parse', 'refs/remotes/machine/agent/work']).stdout.strip()
+        run([*cli, 'update', name, 'main'], env=env)
+        assert run([*inside, 'git', '-C', str(clone), 'rev-parse', 'refs/remotes/owner/main']).stdout.strip()
+        run([*cli, 'status', name], env=env)
+        assert not marker.exists(), 'the host ran something that read the clone\'s git config'
+        print('PASS fetch and update move branches without the host running the clone\'s config')
+    finally:
+        run([runtime, 'rm', '--force', container], check=False)
+        for volume in (f'{container}-claude', f'{container}-state'):
+            run([runtime, 'volume', 'rm', volume], check=False)
+        if tag:
+            run([runtime, 'image', 'rm', tag], check=False)
+        run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
+        shutil.rmtree(runtime_dir, ignore_errors=True)
+        if not options.keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+        left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
+        assert container not in left, f'{container} was left behind'
+
+
+if __name__ == '__main__':
+    main()

@@ -199,6 +199,12 @@ impl Server {
         &self.path
     }
 
+    /// Publishes events from elsewhere in the worker, such as its machines'.
+    pub(crate) fn publisher(&self) -> Box<dyn Fn(&Event) + Send + Sync> {
+        let hub = self.hub.clone();
+        Box::new(move |event| hub.lock().unwrap().publish(event))
+    }
+
     /// Publish `tasks` events when this personal hub vault's tasks or inbox change.
     pub(crate) fn watch_tasks(&self, vault: PathBuf) {
         self.hub.lock().unwrap().vault = Some(vault);

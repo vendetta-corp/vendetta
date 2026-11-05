@@ -170,7 +170,11 @@ fn deliver<T>(
     if control.is_none() {
         *control = crate::host::open(Some(tmux_socket.to_path_buf()))
             .ok()
-            .map(|host| crate::mcp_control::Control::new(host).for_relay());
+            .map(|host| {
+                crate::mcp_control::Control::new(host)
+                    .for_relay()
+                    .local_only()
+            });
     }
     let refused = match control.as_mut() {
         Some(control) => control.tell_team_update(&batch.manager, &notice(&events)),
