@@ -51,9 +51,9 @@ a manager starts begin muted, and the manager relays what you need.
 **New Agent** starts an agent, or a manager with your request, in any project: most
 recently used first, or searched by name and folder. Choose its model and effort, or
 leave the provider's own; agents a manager starts run on `[harnesses.PROVIDER] team`'s
-unless it picks others. On the iPhone, a manager's team button folds its members under
-it, remembered on the device; folded, it marks any member waiting on a question or
-approval.
+unless it picks others. A manager's team folds under it (its team button on the
+iPhone, its chevron on the web), remembered on the device; folded, it marks any member
+waiting on a question or approval.
 
 Agents link other chats, or one reply in one, as `muxscope://conversation/…` links,
 as a manager does for its team's results. Tapping or clicking one opens that chat, scrolls to the
