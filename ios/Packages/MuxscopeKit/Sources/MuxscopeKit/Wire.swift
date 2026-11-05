@@ -475,6 +475,29 @@ public struct WireGroup: Codable, Equatable, Sendable {
 	}
 }
 
+/// Whether a project machine can be reached (docs/machines.md).
+public enum WireMachineState: String, Codable, Equatable, Sendable {
+	case running
+	/// Its container is stopped: its conversations are exited until resumed.
+	case stopped
+	/// Its container runs but Muxscope cannot reach it: the state shown is the
+	/// last one reported, and the agent takes no input until it is back.
+	case unreachable
+	/// The container runtime cannot be used.
+	case unavailable
+}
+
+/// The project machine an agent runs in; absent for the computer's own.
+public struct WireAgentMachine: Codable, Equatable, Sendable {
+	public let name: String
+	public let state: WireMachineState
+
+	public init(name: String, state: WireMachineState) {
+		self.name = name
+		self.state = state
+	}
+}
+
 /// What an agent is doing, from the router's leading status symbol.
 public enum WireTopicState: String, Codable, Equatable, Sendable {
 	case approval
@@ -561,8 +584,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// When auto-delete will remove this stopped conversation; absent while
 	/// it is live, kept, otherwise exempt, or auto-delete is off.
 	public let deletes_ms: Int64?
+	/// The project machine the agent runs in; absent for the computer's own.
+	public let machine: WireAgentMachine?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, deletes_ms: Int64?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -578,6 +603,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.muted = muted
 		self.kept = kept
 		self.deletes_ms = deletes_ms
+		self.machine = machine
 	}
 }
 
@@ -680,8 +706,10 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	public let kept: Bool
 	/// When auto-delete will remove this stopped conversation.
 	public let deletes_ms: Int64?
+	/// The project machine the agent runs in; absent for the computer's own.
+	public let machine: WireAgentMachine?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -692,6 +720,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 		self.conversation_key = conversation_key
 		self.kept = kept
 		self.deletes_ms = deletes_ms
+		self.machine = machine
 	}
 }
 
@@ -792,11 +821,13 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	public let kept: Bool
 	/// When auto-delete will remove this stopped conversation.
 	public let deletes_ms: Int64?
+	/// The project machine the agent runs in; absent for the computer's own.
+	public let machine: WireAgentMachine?
 	/// A live agent's newest prompts, replies, and in-between text, oldest
 	/// first, when it has a transcript.
 	public let peek: [WireOverviewMessage]?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, peek: [WireOverviewMessage]?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, peek: [WireOverviewMessage]?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -808,6 +839,7 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 		self.conversation_key = conversation_key
 		self.kept = kept
 		self.deletes_ms = deletes_ms
+		self.machine = machine
 		self.peek = peek
 	}
 }
@@ -970,9 +1002,11 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 	public let kept: Bool
 	/// When auto-delete will remove this stopped conversation.
 	public let deletes_ms: Int64?
+	/// The project machine the agent runs in; absent for the computer's own.
+	public let machine: WireAgentMachine?
 	public let peek: [WireOverviewMessage]?
 
-	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, kept: Bool, deletes_ms: Int64?, peek: [WireOverviewMessage]?) {
+	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, peek: [WireOverviewMessage]?) {
 		self.key = key
 		self.title = title
 		self.provider = provider
@@ -991,6 +1025,7 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 		self.exited = exited
 		self.kept = kept
 		self.deletes_ms = deletes_ms
+		self.machine = machine
 		self.peek = peek
 	}
 }
@@ -1152,4 +1187,14 @@ public struct WireScreen: Codable, Equatable, Sendable {
 		self.lines = lines
 		self.unavailable = unavailable
 	}
+}
+
+/// Why the worker refused a request about a project machine, before
+/// anything reached it: `send_failed` and `*_result` carry it as `reason`
+/// beside a `message` for people.
+public enum WireRefusal: String, Codable, Equatable, Sendable {
+	case stopped = "machine_stopped"
+	case unreachable = "machine_unreachable"
+	case unavailable = "machine_unavailable"
+	case unsupported = "machine_unsupported"
 }

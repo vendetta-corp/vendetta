@@ -33,6 +33,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         muted: false,
         kept: false,
         deletes_ms: None,
+        machine: None,
     }
 }
 

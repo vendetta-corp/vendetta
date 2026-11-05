@@ -66,6 +66,8 @@ pub(super) struct History {
     kept: HashSet<String>,
     /// When auto-delete will remove each stopped conversation it would.
     deletes: HashMap<String, i64>,
+    /// The project machine of each conversation that ran in one.
+    machines: HashMap<String, crate::app_wire::AgentMachine>,
 }
 
 impl Observed {
@@ -171,13 +173,15 @@ impl Router {
             .muted
             .iter()
             .chain(&history.kept)
-            .chain(history.deletes.keys());
+            .chain(history.deletes.keys())
+            .chain(history.machines.keys());
         Some(
             keys.map(|key| {
                 let flags = Flags {
                     muted: history.muted.contains(key),
                     kept: history.kept.contains(key),
                     deletes_ms: history.deletes.get(key).copied(),
+                    machine: history.machines.get(key).cloned(),
                 };
                 (key.clone(), flags)
             })
@@ -212,6 +216,15 @@ impl Router {
                 deletes: entries
                     .iter()
                     .filter_map(|entry| Some((key(entry)?, entry["deletes_ms"].as_i64()?)))
+                    .collect(),
+                machines: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        Some((
+                            key(entry)?,
+                            crate::app_wire::AgentMachine::from_entry(entry)?,
+                        ))
+                    })
                     .collect(),
             });
         }

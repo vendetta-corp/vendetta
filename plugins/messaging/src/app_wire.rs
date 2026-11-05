@@ -474,6 +474,92 @@ pub struct Group {
     pub name: String,
 }
 
+/// Whether a project machine can be reached (docs/machines.md).
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineState {
+    Running,
+    /// Its container is stopped: its conversations are exited until resumed.
+    Stopped,
+    /// Its container runs but Muxscope cannot reach it: the state shown is the
+    /// last one reported, and the agent takes no input until it is back.
+    Unreachable,
+    /// The container runtime cannot be used.
+    Unavailable,
+}
+
+/// The project machine an agent runs in; absent for the computer's own.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentMachine {
+    pub name: String,
+    pub state: MachineState,
+}
+
+impl AgentMachine {
+    /// A worker entry's `machine`, when it names a valid machine.
+    pub(crate) fn from_entry(entry: &serde_json::Value) -> Option<Self> {
+        let machine = entry.get("machine")?;
+        let name = machine["name"].as_str()?;
+        muxscope_protocol::valid_machine_name(name).then(|| Self {
+            name: name.to_owned(),
+            state: serde_json::from_value(machine["state"].clone())
+                .unwrap_or(MachineState::Unreachable),
+        })
+    }
+}
+
+/// Why the worker refused a request about a project machine, before
+/// anything reached it: `send_failed` and `*_result` carry it as `reason`
+/// beside a `message` for people.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    #[serde(rename = "machine_stopped")]
+    Stopped,
+    #[serde(rename = "machine_unreachable")]
+    Unreachable,
+    #[serde(rename = "machine_unavailable")]
+    Unavailable,
+    #[serde(rename = "machine_unsupported")]
+    Unsupported,
+}
+
+impl Refusal {
+    /// The reason and sentence of a worker error whose text starts with a
+    /// refusal code and `: ` (docs/protocol.md, "Project machines").
+    pub(crate) fn parse(text: &str) -> Option<(Self, &str)> {
+        let (code, sentence) = text.split_once(": ")?;
+        let reason = match code {
+            "machine_stopped" => Self::Stopped,
+            "machine_unreachable" => Self::Unreachable,
+            "machine_unavailable" => Self::Unavailable,
+            "machine_unsupported" => Self::Unsupported,
+            _ => return None,
+        };
+        let sentence = sentence.trim();
+        Some((
+            reason,
+            if sentence.is_empty() {
+                reason.sentence()
+            } else {
+                sentence
+            },
+        ))
+    }
+
+    /// What to tell people when the worker gave no sentence.
+    pub(crate) fn sentence(self) -> &'static str {
+        match self {
+            Self::Stopped => "This agent's machine is stopped.",
+            Self::Unreachable => "This agent's machine cannot be reached right now.",
+            Self::Unavailable => "The container runtime for this machine cannot be used.",
+            Self::Unsupported => "Project machines do not support this.",
+        }
+    }
+}
+
 /// An agent chat.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -512,6 +598,9 @@ pub struct Topic {
     /// it is live, kept, otherwise exempt, or auto-delete is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
+    /// The project machine the agent runs in; absent for the computer's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<AgentMachine>,
 }
 
 /// A page pinned to a chat, as its file now is.
@@ -631,6 +720,9 @@ pub struct HistoryEntry {
     /// When auto-delete will remove this stopped conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
+    /// The project machine the agent runs in; absent for the computer's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<AgentMachine>,
 }
 
 /// A project a new agent can start in. `projects` lists them most recently
@@ -722,6 +814,9 @@ pub struct OverviewAgent {
     /// When auto-delete will remove this stopped conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
+    /// The project machine the agent runs in; absent for the computer's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<AgentMachine>,
     /// A live agent's newest prompts, replies, and in-between text, oldest
     /// first, when it has a transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -889,6 +984,9 @@ pub struct CanvasWindow {
     /// When auto-delete will remove this stopped conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
+    /// The project machine the agent runs in; absent for the computer's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<AgentMachine>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peek: Vec<OverviewMessage>,
 }

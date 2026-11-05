@@ -1635,6 +1635,48 @@ fn a_chat_is_muted_as_its_router_reports_and_devices_hear_each_change() {
     assert_eq!(muted_events(&state, start), [true, false, true, false]);
 }
 
+#[test]
+fn a_machine_agents_chat_shows_its_machine_and_devices_hear_its_state_change() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let machines = |state: &State, from: u64| -> Vec<Value> {
+        state
+            .events_after(&state.epoch, from)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "topic")
+            .map(|event| event["topic"]["machine"].clone())
+            .collect()
+    };
+    let report = |machine: Option<wire::MachineState>| {
+        vec![crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "muxscope:machine:v1/9:groceries/4:abcd".to_owned(),
+            machine: machine.map(|state| wire::AgentMachine {
+                name: "groceries".into(),
+                state,
+            }),
+            ..Default::default()
+        }]
+    };
+    let start = state.seq;
+    state.set_chats(report(Some(wire::MachineState::Running)));
+    state.set_chats(report(Some(wire::MachineState::Running)));
+    state.set_chats(report(Some(wire::MachineState::Unreachable)));
+    assert_eq!(
+        machines(&state, start),
+        [
+            json!({"name": "groceries", "state": "running"}),
+            json!({"name": "groceries", "state": "unreachable"}),
+        ]
+    );
+    state.set_chats(report(None));
+    assert_eq!(machines(&state, start).last(), Some(&Value::Null));
+    assert_eq!(state.wire_topic(state.topic(&chat).unwrap()).machine, None);
+}
+
 /// Applies an event to a client's copy of one message, as the kits do.
 fn applied(copy: &mut Value, event: &Value) -> bool {
     match event["type"].as_str() {
