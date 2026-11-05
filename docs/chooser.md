@@ -82,8 +82,8 @@ not be told; the footer says why.
 | Enter | Open the selection; restore an exited conversation; on a project, go into its agents |
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Explicit hint mode |
-| / | Search names, paths, commands, providers, states |
-| Esc | Leave search; clear search and filters and show every project, including those with no agent |
+| / | Search names, paths, commands, providers, states; in the projects view, the list you are in: the projects by name, or one project's agents. Enter keeps the filter and the selection where they are |
+| Esc | Leave search; in a project's agents, back to the projects; otherwise clear search and filters and show every project, including those with no agent |
 | c | Cycle view: all → agents → each provider |
 | ! | Only agents that need you |
 | e | Hide or show exited conversations in the tree and history; remembered |
