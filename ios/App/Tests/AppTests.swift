@@ -47,7 +47,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(online)
         let tree = model.state.tree()
         XCTAssertEqual(tree.master?.id, "t-master")
-        XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop", "peak-coach"])
+        XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop", "peak-coach", "groceries"])
+        // An agent in a project machine names it; local agents have none.
+        XCTAssertEqual(model.state.topics["t-grocery"]?.machine, WireAgentMachine(name: "groceries", state: .running))
+        XCTAssertNil(model.state.topics["t-running"]?.machine)
         // A running chat carries the tool calls in flight, newest current.
         let running = model.state.topics["t-running"]?.currentTool
         XCTAssertEqual(running?.call, ToolCall(name: "Bash", detail: "cargo test -p scheduler retry -- --test-threads=1"))
@@ -55,6 +58,23 @@ final class AppModelTests: XCTestCase {
         // One thinking after a call keeps it, done.
         XCTAssertEqual(model.state.topics["t-thinking"]?.currentTool?.call, ToolCall(name: "Read", detail: "src/cart/totals.ts", done: true))
         XCTAssertNil(model.state.topics["t-master"]?.currentTool)
+    }
+
+    func testASendRefusedForAStoppedMachineSaysWhyAndIsNotSentAgain() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        model.send(text: "Restock coffee", topic: "t-pantry")
+        let refused = await wait {
+            model.state.messages["t-pantry"]?.contains { $0.text == "Restock coffee" && $0.delivery == .failed } == true
+        }
+        XCTAssertTrue(refused)
+        let message = try XCTUnwrap(model.state.messages["t-pantry"]?.last { $0.text == "Restock coffee" })
+        XCTAssertEqual(message.refusal, .stopped)
+        XCTAssertEqual(message.error, MockSocket.machineStopped)
+        XCTAssertFalse(message.offersSendAgain)
+        model.resend(message)
+        XCTAssertEqual(model.state.messages["t-pantry"]?.filter { $0.text == "Restock coffee" }.count, 1)
     }
 
     func testSendingConfirmsDeliveryAndShowsTheReply() async throws {
@@ -1125,7 +1145,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(UserDefaults.standard.bool(forKey: AppModel.canvasExitedKey))
         XCTAssertEqual(MockSocket.exitedSent["canvas"], true)
         let canvas = try XCTUnwrap(model.canvas)
-        XCTAssertEqual(Set(canvas.windows.filter { $0.exited == true }.map(\.key)), ["conv-docs", "conv-coach", "conv-tesla"])
+        XCTAssertEqual(Set(canvas.windows.filter { $0.exited == true }.map(\.key)), ["conv-docs", "conv-coach", "conv-tesla", "conv-t-pantry"])
         let tesla = try XCTUnwrap(canvas.windows.first { $0.key == "conv-tesla" })
         XCTAssertEqual(tesla.project, "xdealer")
         XCTAssertNil(tesla.topic)
