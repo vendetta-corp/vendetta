@@ -1415,6 +1415,7 @@ struct CanvasWindowView: View, Equatable {
             // Its chat's topic events are newer than the board's read.
             let kept = topic?.kept ?? window.kept
             KeptMark(kept: kept, size: bar * 0.34)
+            MachineMark(machine: topic.map(\.machine) ?? window.machine, size: bar * 0.34)
             if ended {
                 Text("Ended")
                     .font(.system(size: bar * 0.32, weight: .semibold))
@@ -1468,6 +1469,11 @@ struct CanvasWindowView: View, Equatable {
                 dark: dark, detailed: detailed)
         } else if ended {
             PeekBody(peek: window.peek ?? [], zoom: zoom, note: "Ended · latest messages", empty: "This conversation has ended.")
+        } else if !window.terminal, let machine = window.machine, let state = machine.stateLabel {
+            // A machine that is not running has no screen to read.
+            PeekBody(
+                peek: window.peek ?? [], zoom: zoom, note: "Machine \(state) · latest messages",
+                empty: "\(machine.name) is \(state), so its screen can't be read.")
         } else {
             PeekBody(
                 peek: window.peek ?? [], zoom: zoom,
@@ -2031,6 +2037,7 @@ struct CanvasPrompt: View {
                         Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if let topic { MutedMark(topic: topic) }
                         KeptMark(kept: topic?.kept ?? window.kept)
+                        MachineMark(machine: topic.map(\.machine) ?? window.machine)
                     }
                     HStack(spacing: 4) {
                         Text([state.label, window.project].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1)

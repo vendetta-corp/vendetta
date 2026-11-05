@@ -1257,6 +1257,7 @@ struct TopicRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: 32)
+                        .opacity(topic.machine?.dimmed == true ? 0.55 : 1)
                     UnreadBadge(count: unread, muted: topic.muted)
                 }
                 HStack(spacing: 6) {
@@ -1264,6 +1265,7 @@ struct TopicRow: View {
                     if team == nil { ManagerMark(topic: topic) }
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
+                    MachineMark(machine: topic.machine)
                 }
                 DeletesIn(deletesMs: topic.deletesMs)
                 if topic.state.needsAttention {
@@ -1290,6 +1292,7 @@ struct TopicRow: View {
     func compact(latest: Message?, unread: Int) -> some View {
         HStack(spacing: 12) {
             AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: nested ? 42 : 52)
+                .opacity(topic.machine?.dimmed == true ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)
@@ -1298,6 +1301,7 @@ struct TopicRow: View {
                     if team == nil { ManagerMark(topic: topic) }
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
+                    MachineMark(machine: topic.machine)
                     if let busy = model.renaming.contains(topic.id) ? "Renaming"
                         : model.muting.contains(topic.id) ? "Muting"
                         : model.keeping.contains(topic.id) ? (topic.kept ? "No longer keeping" : "Keeping") : nil
@@ -1458,6 +1462,31 @@ struct KeptMark: View {
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Kept")
                 .accessibilityIdentifier("kept-mark")
+        }
+    }
+}
+
+/// The project machine an agent runs in: a box and its name, dimmed with its
+/// state when the machine is not running. Nothing for the computer's own agents.
+struct MachineMark: View {
+    var machine: WireAgentMachine?
+    var size: CGFloat? = nil
+
+    var body: some View {
+        if let machine {
+            HStack(spacing: 2) {
+                Image(systemName: machine.dimmed ? "shippingbox" : "shippingbox.fill")
+                Text(machine.stateLabel.map { "\(machine.name) · \($0)" } ?? machine.name)
+                    .lineLimit(1)
+            }
+            .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
+            .foregroundStyle(.secondary)
+            .opacity(machine.dimmed ? 0.6 : 1)
+            // The title keeps its room first.
+            .layoutPriority(-1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(machine.accessibilityLabel)
+            .accessibilityIdentifier("machine-mark")
         }
     }
 }

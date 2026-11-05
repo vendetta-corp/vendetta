@@ -185,12 +185,13 @@ struct HistoryRow: View {
         HStack(spacing: 12) {
             AgentAvatar(
                 name: entry.title, state: state, picture: entry.topic.flatMap { model.listing.topics[$0]?.picture }, size: 44)
-                .opacity(exited ? 0.55 : 1)
+                .opacity(exited || entry.machine?.dimmed == true ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
                         .foregroundStyle(exited ? Color.secondary : Color.primary)
                     KeptMark(kept: entry.kept)
+                    MachineMark(machine: entry.machine)
                     if model.keeping.contains(model.keepKey(entry)) {
                         Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
                             .accessibilityLabel(entry.kept ? "No longer keeping" : "Keeping")
@@ -1168,6 +1169,7 @@ struct OverviewLists: View {
         let chat = agent.topic.flatMap { model.listing.topics[$0] }
         let kept = chat?.kept ?? agent.kept
         let deletes = exited && !kept ? chat.map(\.deletesMs) ?? agent.deletes_ms : nil
+        let machine = chat.map(\.machine) ?? agent.machine
         return Button {
             if let topic = agent.topic, model.listing.topics[topic] != nil, !exited {
                 model.push(.topic(topic))
@@ -1176,7 +1178,7 @@ struct OverviewLists: View {
                     wire: WireHistoryEntry(
                         id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
                         updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept,
-                        deletes_ms: deletes, machine: agent.machine))
+                        deletes_ms: deletes, machine: machine))
             } else if let topic = agent.topic, model.listing.topics[topic] != nil {
                 model.push(.topic(topic))
             }
@@ -1185,12 +1187,13 @@ struct OverviewLists: View {
                 AgentAvatar(
                     name: agent.title, state: state, picture: agent.topic.flatMap { model.listing.topics[$0]?.picture },
                     size: 36)
-                    .opacity(exited ? 0.55 : 1)
+                    .opacity(exited || machine?.dimmed == true ? 0.55 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
                         if let chat { MutedMark(topic: chat) }
                         KeptMark(kept: kept)
+                        MachineMark(machine: machine)
                         Spacer(minLength: 4)
                         Text(Overview.ago(agent.updated_ms)).font(.caption).foregroundStyle(.secondary)
                     }

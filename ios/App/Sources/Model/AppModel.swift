@@ -788,6 +788,8 @@ final class AppModel {
     /// attachments are gone stays as it was, never dropped. A refused one
     /// stays as it was.
     func resend(_ message: Message) {
+        // One refused for its project machine says why instead.
+        guard message.offersSendAgain else { return }
         switch message.delivery {
         case .failed:
             guard let client = message.clientId else { return }
