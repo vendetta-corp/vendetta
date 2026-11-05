@@ -161,7 +161,12 @@ impl Window {
             state: text("state"),
             updated_ms: number("updated_ms", 0),
             pane: text("pane"),
-            pid: u32::try_from(number("pid", 0)).unwrap_or_default(),
+            // A machine agent is known by its handle, as the tree lists it.
+            pid: if value["machine"].is_object() {
+                crate::machines_ui::handle(&text("process_key"))
+            } else {
+                u32::try_from(number("pid", 0)).unwrap_or_default()
+            },
             process_key: text("process_key"),
             conversation_key: text("conversation_key"),
             muted: value["muted"] == true,

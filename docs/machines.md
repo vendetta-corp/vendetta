@@ -111,7 +111,8 @@ reach your machines.
   host manager cannot have machine members, nor the other way.
 - No Master, no session profiles, and only providers the image has (Claude).
 - No terminal placement: machine agents always run in the machine's tmux.
-- The chooser's preview is read-only. Its interactive key opens the agent instead.
+- The chooser's preview is read-only; Enter opens the agent. Machine agents and projects carry
+  a machine badge, and a stopped or unreachable machine's agents show that state, dimmed.
 - A schedule in a machine project starts a new agent each run; reusing schedules stay on
   the host.
 - An agent's `muxscope alert` and `muxscope timer` stay inside its machine, the board
