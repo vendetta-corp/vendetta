@@ -353,7 +353,7 @@ absent for the host's own:
 Every agent method above works for a machine agent: the host forwards it to the
 machine, after its own caller checks, and the machine's worker applies the same guards
 as for its own agents. `list_agents`, `list_history`, `teams`, `prompts` (a machine's
-prompt ids are strings, `NAME:<id>`), and `overview` merge the host's entries with each
+prompt ids are strings, `NAME:<id>`, and their `origin` has no `conversation_key`), and `overview` merge the host's entries with each
 machine's. The `canvas`, `alerts`, and auto-delete cover the host's own agents only.
 
 - `create_agent` in a machine project starts the machine if it is stopped, starts the

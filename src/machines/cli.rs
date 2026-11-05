@@ -136,7 +136,8 @@ impl Machines {
         Ok(Some(container))
     }
 
-    fn run(&self, machine: &Machine) -> Result<()> {
+    /// The image new containers run, once it is known to exist.
+    fn image(&self) -> Result<Built> {
         let built = self
             .built()?
             .context("No machine image yet: run muxscope machine image build")?;
@@ -145,6 +146,11 @@ impl Machines {
             "The image {} is gone: run muxscope machine image build",
             built.tag
         );
+        Ok(built)
+    }
+
+    fn run(&self, machine: &Machine) -> Result<()> {
+        let built = self.image()?;
         self.runtime.checked(
             &self
                 .runtime
@@ -418,6 +424,8 @@ pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
 
 fn recreate(context: &Machines, machine: &Machine, stop: bool) -> Result<()> {
     let container = context.owned(machine)?.context("No such machine")?;
+    // Before anything goes: a missing image would leave no container at all.
+    context.image()?;
     if container.status == Status::Running {
         ensure!(stop, "{} runs: stop it first, or pass --stop", machine.name);
         context
@@ -554,16 +562,40 @@ fn update(context: &Machines, machine: &Machine, reference: Option<&str>) -> Res
 }
 
 fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -> Result<()> {
+    let container = context.owned(machine)?;
     if purge {
-        let left = unfetched(machine)?;
-        ensure!(
-            left.is_empty() || force,
-            "Not fetched yet: {}. Run muxscope machine fetch {}, or pass --force",
-            left.join(", "),
-            machine.name
-        );
+        // Stopped first, so nothing commits after the check.
+        if container
+            .as_ref()
+            .is_some_and(|container| container.status != Status::Stopped)
+        {
+            context
+                .runtime
+                .checked(&strings(&["stop", &machine.container]), "Stopping")?;
+        }
+        match unfetched(machine) {
+            Ok(left) => ensure!(
+                left.is_empty() || force,
+                "Not fetched yet: {}. Run muxscope machine fetch {}, or pass --force",
+                left.join(", "),
+                machine.name
+            ),
+            Err(error) => ensure!(
+                force,
+                "Cannot tell which branches were fetched ({error:#}); pass --force to purge anyway"
+            ),
+        }
+        for volume in [&machine.claude_volume, &machine.state_volume] {
+            if let Some((instance, owner)) = context.runtime.volume_owner(volume)? {
+                ensure!(
+                    instance == context.instance && owner == machine.name,
+                    "The volume {volume} was not made by this Muxscope for machine {}; leaving everything alone",
+                    machine.name
+                );
+            }
+        }
     }
-    if context.owned(machine)?.is_some() {
+    if container.is_some() {
         context.runtime.checked(
             &strings(&["rm", "--force", &machine.container]),
             "Removing the container",
@@ -571,7 +603,7 @@ fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -> Re
     }
     if purge {
         for volume in [&machine.claude_volume, &machine.state_volume] {
-            if context.runtime.volume_exists(volume)? {
+            if context.runtime.volume_owner(volume)?.is_some() {
                 context
                     .runtime
                     .checked(&strings(&["volume", "rm", volume]), "Removing a volume")?;

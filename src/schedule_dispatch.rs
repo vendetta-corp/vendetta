@@ -463,10 +463,16 @@ fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let agent = loop {
         let fresh = listed(&client).map_err(|error| uncertain(error, receipt.clone()))?;
+        // The agent this run's create_agent started: its pane in the machine.
+        let started = receipt["launch"]["machine"]["pane"]
+            .as_str()
+            .unwrap_or_default();
         if let Some(agent) = fresh.into_iter().find(|agent| {
             agent["process_key"]
                 .as_str()
                 .is_some_and(|key| !before.contains(key))
+                && !started.is_empty()
+                && agent["machine"]["pane"] == started
                 && agent["state"] == "idle"
         }) {
             break agent;

@@ -524,7 +524,11 @@ fn serve(
                 "prompts" => {
                     let prompts = hub.lock().unwrap().prompts.clone();
                     let list = prompts.lock().unwrap().list();
-                    Ok(json!({ "prompts": list }))
+                    let mut listed = serde_json::to_value(list)?;
+                    if let Some(listed) = listed.as_array_mut() {
+                        listed.extend(crate::machines::route::machine_prompts());
+                    }
+                    Ok(json!({ "prompts": listed }))
                 }
                 "canvas_move" | "canvas_tidy" | "canvas_color" => {
                     let result = control.call(&method, params);

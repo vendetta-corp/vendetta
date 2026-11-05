@@ -103,6 +103,15 @@ fn valid_image(image: &str) -> bool {
         })
 }
 
+/// Names of the host's own files beside machines' folders and clones.
+const RESERVED: [&str; 5] = [
+    "inbox",
+    "history.json",
+    "history.tmp",
+    "image.json",
+    "image.tmp",
+];
+
 pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
     ensure!(
         valid_prefix(&settings.prefix),
@@ -129,6 +138,10 @@ pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
         ensure!(
             muxscope_protocol::valid_machine_name(name),
             "machines.projects.{name}: a machine name is 1 to 63 of a-z, 0-9, '_', '.', '-', starting with a letter or digit"
+        );
+        ensure!(
+            !RESERVED.contains(&name.as_str()),
+            "machines.projects.{name}: that name is one of Muxscope's own files there"
         );
         ensure!(
             name != master_project,
@@ -260,6 +273,9 @@ mod tests {
             "memory = \"64m\"",
             "[projects.Groceries]\nrepo = \"/r\"",
             "[projects.master]\nrepo = \"/r\"",
+            "[projects.inbox]\nrepo = \"/r\"",
+            "[projects.\"history.json\"]\nrepo = \"/r\"",
+            "[projects.\"image.json\"]\nrepo = \"/r\"",
             "[projects.g]\nrepo = \"\"",
             "[projects.g]\nrepo = \"/r\"\nmemory = \"1t\"",
         ] {
