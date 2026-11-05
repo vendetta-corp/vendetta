@@ -7,7 +7,8 @@ and the Master all use the same launcher, unless you ask for a
 [terminal window](chooser.md#without-a-host) instead.
 
 - **`n`** opens a form seeded with the selected project and directory, and the
-  `[harnesses] default` provider. You can pick an omp or Claude capability profile.
+  `[harnesses] default` provider. You can pick an omp or Claude capability profile,
+  and a model and effort: ←/→ cycles the provider's suggested models, or type any.
   Codex, omp, Claude Code, and OpenCode can be launched. Gemini and Aider are only
   discovered when you start them yourself.
 - **`N`** creates an ordinary tmux session (a name and an existing directory)
@@ -41,12 +42,15 @@ args = ["--dangerously-bypass-approvals-and-sandbox"]
 args = ["--approval-mode=yolo"]
 [harnesses.claude]
 args = ["--dangerously-skip-permissions"]
+models = ["opus", "sonnet", "haiku"]   # offered at creation; any other may be typed
 [harnesses.opencode]
 args = []
 env = { OPENCODE_PERMISSION = '"allow"' }
 ```
 
-These are the defaults.
+These are the defaults. A model and effort chosen at creation are part of the launch:
+a restore starts the conversation on them again. Efforts are Claude's `low` to `max`,
+Codex's `minimal` to `xhigh`, and omp's `off` to `max`; OpenCode takes none.
 
 - `args` are passed literally, and `env` applies only to the launched process.
 - `args = []` or `env = {}` removes an injection; an omitted field keeps its default.

@@ -41,6 +41,8 @@ enum Input {
     Project,
     Folder,
     Profile,
+    Model,
+    Effort,
     Request,
 }
 
@@ -50,6 +52,11 @@ pub struct Dialog {
     cwd: String,
     profiles: Vec<Profile>,
     profile: usize,
+    /// The model, typed or picked from the provider's suggestions; empty is
+    /// the provider's default.
+    model: String,
+    /// The provider's effort, 1-based; 0 is its default.
+    effort: usize,
     field: usize,
     confirming: bool,
     dispatched: bool,
@@ -77,6 +84,8 @@ impl Dialog {
             cwd,
             profiles,
             profile: 0,
+            model: String::new(),
+            effort: 0,
             field: 0,
             confirming: false,
             dispatched: false,
@@ -126,6 +135,47 @@ impl Dialog {
             .position(|candidate| *candidate == provider)
             .unwrap_or(0);
         self.profile = 0;
+        self.model.clear();
+        self.effort = 0;
+    }
+
+    fn efforts(&self) -> &'static [&'static str] {
+        crate::harnesses::efforts(PROVIDERS[self.provider])
+    }
+
+    /// Switches provider, keeping the effort when the new one has it too.
+    /// Models are each provider's own, so the model goes back to default.
+    fn switch_provider(&mut self, backwards: bool) {
+        let effort = self
+            .effort
+            .checked_sub(1)
+            .and_then(|index| self.efforts().get(index).copied());
+        let count = PROVIDERS.len();
+        self.provider = (self.provider + if backwards { count - 1 } else { 1 }) % count;
+        self.profile = 0;
+        self.model.clear();
+        self.effort = effort
+            .and_then(|effort| self.efforts().iter().position(|e| *e == effort))
+            .map_or(0, |index| index + 1);
+    }
+
+    /// The next suggested model after the current one, or before it; the
+    /// provider's default is first.
+    fn cycle_model(&mut self, backwards: bool) {
+        let mut choices = vec![""];
+        choices.extend(
+            crate::harnesses::models(PROVIDERS[self.provider])
+                .iter()
+                .map(String::as_str),
+        );
+        let count = choices.len();
+        let next = match choices.iter().position(|choice| *choice == self.model) {
+            Some(index) => (index + if backwards { count - 1 } else { 1 }) % count,
+            // A typed model leaves the list where it starts.
+            None if backwards => count - 1,
+            None => 0,
+        };
+        self.model = choices[next].to_owned();
     }
 
     fn profiles(&self) -> impl Iterator<Item = &Profile> {
@@ -143,7 +193,11 @@ impl Dialog {
             Input::Project,
             Input::Folder,
             Input::Profile,
+            Input::Model,
         ];
+        if !self.efforts().is_empty() {
+            inputs.push(Input::Effort);
+        }
         if self.members.is_empty() {
             inputs.push(Input::Type);
         }
@@ -188,7 +242,27 @@ impl Dialog {
             let profile = self.profiles().nth(self.profile - 1).ok_or_else(|| {
                 anyhow::anyhow!("Selected profile is unavailable for this provider")
             })?;
+            anyhow::ensure!(
+                profile.model.is_none() || self.model.trim().is_empty(),
+                "The profile {} names its model; leave Model on the default",
+                profile.name
+            );
             value["session_profile"] = serde_json::to_value(profile)?;
+        }
+        let model = self.model.trim();
+        if !model.is_empty() {
+            anyhow::ensure!(
+                !model.starts_with('-') && !model.chars().any(char::is_whitespace),
+                "A model is one word, not starting with -"
+            );
+            value["model"] = model.into();
+        }
+        if let Some(effort) = self
+            .effort
+            .checked_sub(1)
+            .and_then(|index| self.efforts().get(index))
+        {
+            value["effort"] = (*effort).into();
         }
         if self.manager {
             value["manager"] = true.into();
@@ -259,6 +333,7 @@ impl Dialog {
         match self.input() {
             Input::Project if !self.terminal => self.project.push_str(&dialog::pasted_line(text)),
             Input::Folder => self.cwd.push_str(&dialog::pasted_line(text)),
+            Input::Model => self.model.push_str(dialog::pasted_line(text).trim()),
             // A request may span lines; other control characters never reach it.
             Input::Request => self.task.extend(
                 text.replace("\r\n", "\n")
@@ -358,7 +433,10 @@ impl Dialog {
             return false;
         }
         let input = self.input();
-        let editing = matches!(input, Input::Project | Input::Folder | Input::Request);
+        let editing = matches!(
+            input,
+            Input::Project | Input::Folder | Input::Model | Input::Request
+        );
         if editing
             && let KeyCode::Char(c) = key.code
             && !key
@@ -376,6 +454,9 @@ impl Dialog {
                 Input::Folder => {
                     self.cwd.pop();
                 }
+                Input::Model => {
+                    self.model.pop();
+                }
                 Input::Request => {
                     self.task.pop();
                 }
@@ -386,6 +467,7 @@ impl Dialog {
             },
             Some(Action::ClearInput) if editing => match input {
                 Input::Folder => self.cwd.clear(),
+                Input::Model => self.model.clear(),
                 Input::Request => self.task.clear(),
                 _ if !self.terminal => self.project.clear(),
                 _ => {}
@@ -400,11 +482,11 @@ impl Dialog {
                         self.manager = !self.manager;
                         self.error.clear();
                     }
-                    Input::Provider => {
-                        let count = PROVIDERS.len();
-                        self.provider =
-                            (self.provider + if backwards { count - 1 } else { 1 }) % count;
-                        self.profile = 0;
+                    Input::Provider => self.switch_provider(backwards),
+                    Input::Model => self.cycle_model(backwards),
+                    Input::Effort => {
+                        let count = self.efforts().len() + 1;
+                        self.effort = (self.effort + if backwards { count - 1 } else { 1 }) % count;
                     }
                     Input::Profile => {
                         let count = self.profiles().count() + 1;
@@ -434,6 +516,11 @@ impl Dialog {
             .map_or("Existing environment", |profile| profile.name.as_str());
         let terminal_project =
             format!("{} · new terminal window", crate::codex::project(&self.cwd));
+        let effort = self
+            .effort
+            .checked_sub(1)
+            .and_then(|index| self.efforts().get(index).copied())
+            .unwrap_or("Default");
         let provider = dialog::provider_name(PROVIDERS[self.provider]);
         let editing = !self.confirming && !self.dispatched;
         let inputs = self.inputs();
@@ -455,6 +542,14 @@ impl Dialog {
                 Input::Project => dialog::Field::text("Project", &self.project),
                 Input::Folder => dialog::Field::text("Folder", &self.cwd).path(),
                 Input::Profile => dialog::Field::choice("Profile", profile),
+                Input::Model if self.model.is_empty() && focused != Some(index) => {
+                    dialog::Field::choice("Model", "Default")
+                }
+                Input::Model if self.model.is_empty() => {
+                    dialog::Field::choice("Model", "Default · or type one")
+                }
+                Input::Model => dialog::Field::text("Model", &self.model),
+                Input::Effort => dialog::Field::choice("Effort", effort),
                 Input::Request if self.task.is_empty() && focused != Some(index) => {
                     dialog::Field::fixed("Request", "optional: what it should do first")
                 }
@@ -695,6 +790,72 @@ mod tests {
         assert_eq!(dialog.error, "Enter a project name");
     }
 
+    #[test]
+    fn model_and_effort_follow_the_provider() {
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+        dialog.seed_provider(Provider::Claude);
+        let at = |dialog: &Dialog, wanted| {
+            dialog
+                .inputs()
+                .iter()
+                .position(|input| *input == wanted)
+                .unwrap()
+        };
+        let args = dialog.arguments().unwrap();
+        assert!(args.get("model").is_none() && args.get("effort").is_none());
+        // Suggestions cycle from the provider's default, both ways.
+        dialog.field = at(&dialog, Input::Model);
+        press(&mut dialog, KeyCode::Right);
+        assert_eq!(dialog.model, "opus");
+        press(&mut dialog, KeyCode::Left);
+        assert_eq!(dialog.model, "");
+        press(&mut dialog, KeyCode::Left);
+        assert_eq!(dialog.model, "haiku");
+        // Any other model may be typed.
+        press(&mut dialog, KeyCode::Backspace);
+        assert_eq!(dialog.model, "haik");
+        dialog.model.clear();
+        dialog.paste("-x");
+        assert!(dialog.arguments().is_err());
+        dialog.model = "claude-fable-5-1".into();
+        dialog.field = at(&dialog, Input::Effort);
+        press(&mut dialog, KeyCode::Right);
+        press(&mut dialog, KeyCode::Right);
+        press(&mut dialog, KeyCode::Right);
+        let args = dialog.arguments().unwrap();
+        assert_eq!(
+            (&args["model"], &args["effort"]),
+            (&"claude-fable-5-1".into(), &"high".into())
+        );
+        // Another provider keeps an effort it has, never the model.
+        dialog.field = 0;
+        press(&mut dialog, KeyCode::Right);
+        assert_eq!(PROVIDERS[dialog.provider], Provider::OpenCode);
+        assert!(!dialog.inputs().contains(&Input::Effort));
+        assert!(dialog.arguments().unwrap().get("effort").is_none());
+        assert_eq!(dialog.model, "");
+        press(&mut dialog, KeyCode::Right);
+        assert_eq!(PROVIDERS[dialog.provider], Provider::Codex);
+        assert!(dialog.arguments().unwrap().get("effort").is_none());
+        dialog.seed_provider(Provider::Omp);
+        dialog.effort = 5;
+        dialog.field = 0;
+        press(&mut dialog, KeyCode::Left);
+        assert_eq!(dialog.arguments().unwrap()["effort"], "high");
+        // A profile that names its model leaves Model on the default.
+        let profile = Profile {
+            name: "fast".into(),
+            model: Some("haiku".into()),
+            provider: crate::session_profiles::Provider::Claude,
+            ..Default::default()
+        };
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![profile]);
+        dialog.seed_provider(Provider::Claude);
+        dialog.profile = 1;
+        dialog.model = "opus".into();
+        assert!(dialog.arguments().is_err());
+    }
+
     fn press(dialog: &mut Dialog, code: KeyCode) -> bool {
         dialog.key(
             KeyEvent::new(code, KeyModifiers::empty()),
@@ -712,10 +873,10 @@ mod tests {
             .inputs()
             .iter()
             .position(|input| *input == Input::Type);
-        assert_eq!(typed, Some(4));
+        assert_eq!(typed, Some(6));
         assert!(!dialog.inputs().contains(&Input::Request));
         assert!(dialog.arguments().unwrap().get("manager").is_none());
-        dialog.field = 4;
+        dialog.field = 6;
         press(&mut dialog, KeyCode::Right);
         assert!(dialog.manager());
         assert_eq!(dialog.inputs().last(), Some(&Input::Request));
@@ -731,7 +892,7 @@ mod tests {
         assert_eq!(dialog.task, "Plan the\nrelease ");
         assert_eq!(dialog.arguments().unwrap()["task"], "Plan the\nrelease");
         // Back to an ordinary agent: the request stays unsent.
-        dialog.field = 4;
+        dialog.field = 6;
         press(&mut dialog, KeyCode::Left);
         assert!(!dialog.manager());
         let args = dialog.arguments().unwrap();
@@ -758,7 +919,7 @@ mod tests {
             serde_json::json!(["omp:one", "codex:two"])
         );
         let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
-        window.field = 4;
+        window.field = 6;
         press(&mut window, KeyCode::Right);
         assert!(!window.manager());
         assert!(

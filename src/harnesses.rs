@@ -232,6 +232,13 @@ pub(crate) fn efforts(provider: Provider) -> &'static [&'static str] {
     }
 }
 
+/// The models offered for a provider's new agents.
+pub(crate) fn models(provider: Provider) -> &'static [String] {
+    settings()
+        .harness(provider)
+        .map_or(&[], |harness| harness.models.as_slice())
+}
+
 fn valid_model(model: &str) -> bool {
     !model.trim().is_empty()
         && model.len() <= 256
