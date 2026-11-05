@@ -125,7 +125,7 @@ def as_user(args):
 
 
 def sudo(args):
-    if args == ['-v']:
+    if args in (['-v'], ['-n', 'true']):
         return 0
     if args[0] == '-u':
         return as_user(args)
