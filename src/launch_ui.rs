@@ -1640,11 +1640,11 @@ mod tests {
     #[test]
     fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
         let receipt = serde_json::json!({
-            "machine": {"name": "g", "state": "running"},
+            "machine": {"name": "g", "state": "running", "target": "$9:@9.%9", "pane": "%9"},
             "process_key": "muxscope:machine:v1/1:g/5:inner",
-            "server_key": "machine-tmux,9",
-            "target": "$9:@9.%9",
-            "pane": "%9",
+            "server_key": "host,1",
+            "target": "$1:@2.%41",
+            "pane": "%41",
         });
         let mut asked = None;
         let opened = launched(&receipt, |key| {

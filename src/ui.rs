@@ -5707,10 +5707,16 @@ fn restored(
     open_machine: impl FnOnce(&str) -> Result<TerminalRef>,
 ) -> Result<TerminalRef> {
     if receipt["machine"].is_object() {
-        let key = receipt["process_key"]
-            .as_str()
-            .context("Restore receipt has no process_key")?;
-        return open_machine(key);
+        if let Some(key) = receipt["process_key"].as_str() {
+            return open_machine(key);
+        }
+        // Not listed yet: the host attach pane the receipt names, as the machine last selected it.
+        anyhow::ensure!(
+            receipt["target"]
+                .as_str()
+                .is_some_and(|target| !target.is_empty()),
+            "It resumed in its machine, which has no attach pane open here yet"
+        );
     }
     let field = |key: &str| {
         receipt[key]
@@ -10558,6 +10564,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(host.target, "$1:@1.%1");
+
+        // Resumed but not listed yet: the host attach pane its receipt names.
+        let unlisted = serde_json::json!({
+            "machine": {"name": "project", "target": "$9:@9.%9"},
+            "process_key": null, "server_key": "host,1", "target": "$1:@2.%41",
+        });
+        let opened = restored(&unlisted, |_| panic!("no key to focus")).unwrap();
+        assert_eq!(opened.target, "$1:@2.%41");
+        let detached = serde_json::json!({
+            "machine": {"name": "project"}, "process_key": null,
+            "server_key": "", "target": "",
+        });
+        assert!(restored(&detached, |_| panic!("no key to focus")).is_err());
     }
 
     #[test]
