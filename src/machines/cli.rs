@@ -1,0 +1,688 @@
+//! `muxscope machine …`: building the image and creating, starting, stopping,
+//! and removing project machines, and moving branches in and out of their
+//! clones. The host never runs git inside a clone: it only fetches from one
+//! (upload-pack, which git keeps safe for untrusted repositories) and hands
+//! one a bundle the machine fetches itself.
+
+use super::{
+    LABEL_INSTANCE, LABEL_MACHINE, Machine, Settings,
+    runtime::{Runtime, Status, strings},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{
+    path::{Path, PathBuf},
+    process::Command as Process,
+    time::Duration,
+};
+
+const DOCKERFILE: &str = include_str!("../../integrations/machine/Dockerfile");
+const ENTRYPOINT: &str = include_str!("../../integrations/machine/entrypoint.sh");
+
+#[derive(clap::Subcommand)]
+pub enum Command {
+    /// The machine image.
+    Image {
+        #[command(subcommand)]
+        command: ImageCommand,
+    },
+    /// Clone the project, create its volumes, and start its container.
+    Create { name: String },
+    /// Start a stopped machine.
+    Start { name: String },
+    /// Stop a machine; its agents end and resume later.
+    Stop { name: String },
+    /// Move a stopped machine onto the current image, keeping its volumes and clone.
+    Recreate {
+        name: String,
+        /// Stop it first if it runs.
+        #[arg(long)]
+        stop: bool,
+    },
+    /// Remove a machine's container.
+    Remove {
+        name: String,
+        /// Also delete its volumes (login, transcripts, history) and its clone.
+        #[arg(long)]
+        purge: bool,
+        /// With --purge, even when branches were not fetched.
+        #[arg(long, requires = "purge")]
+        force: bool,
+    },
+    /// State, image, memory, and unfetched branches.
+    Status {
+        name: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run claude inside, to /login with your subscription.
+    Login { name: String },
+    /// Bring the machine's branches into your repo as refs/remotes/machine/*.
+    Fetch { name: String },
+    /// Send a branch of your repo into the machine as refs/remotes/owner/*.
+    Update {
+        name: String,
+        /// The branch; your current one by default.
+        reference: Option<String>,
+    },
+    /// A shell in the machine's clone.
+    Shell { name: String },
+}
+
+#[derive(clap::Subcommand)]
+pub enum ImageCommand {
+    /// Build the image with this install's muxscope and muxscope-host-tmux.
+    Build {
+        /// The Claude Code version to pin.
+        #[arg(long)]
+        claude: Option<String>,
+    },
+}
+
+/// What `image build` made last: the tag new and recreated machines run.
+#[derive(Serialize, Deserialize)]
+pub struct Built {
+    pub tag: String,
+    pub id: String,
+}
+
+pub struct Machines {
+    pub settings: Settings,
+    pub runtime: Runtime,
+    pub state: PathBuf,
+    pub instance: String,
+}
+
+impl Machines {
+    pub fn load(config: Option<PathBuf>) -> Result<Self> {
+        let settings = super::settings(config)?;
+        let state = muxscope_protocol::state_directory();
+        Ok(Self {
+            runtime: Runtime::new(&settings)?,
+            instance: super::instance(&state),
+            settings,
+            state,
+        })
+    }
+
+    pub fn machine(&self, name: &str) -> Result<Machine> {
+        Machine::new(&self.settings, name, &self.state)
+    }
+
+    fn built_path(&self) -> PathBuf {
+        self.state.join("machines/image.json")
+    }
+
+    pub fn built(&self) -> Result<Option<Built>> {
+        match std::fs::read(self.built_path()) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The container, refused unless this instance made it for this machine.
+    pub fn owned(&self, machine: &Machine) -> Result<Option<super::runtime::Container>> {
+        let Some(container) = self.runtime.inspect(&machine.container)? else {
+            return Ok(None);
+        };
+        ensure!(
+            container.instance == self.instance && container.machine == machine.name,
+            "{} was not made by this Muxscope for machine {}; leaving it alone",
+            machine.container,
+            machine.name
+        );
+        Ok(Some(container))
+    }
+
+    fn run(&self, machine: &Machine) -> Result<()> {
+        let built = self
+            .built()?
+            .context("No machine image yet: run muxscope machine image build")?;
+        ensure!(
+            self.runtime.image_id(&built.tag)?.is_some(),
+            "The image {} is gone: run muxscope machine image build",
+            built.tag
+        );
+        self.runtime.checked(
+            &self
+                .runtime
+                .run_arguments(machine, &built.tag, &self.instance),
+            "Starting the container",
+        )?;
+        Ok(())
+    }
+}
+
+pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+    let context = Machines::load(config)?;
+    match command {
+        Command::Image {
+            command: ImageCommand::Build { claude },
+        } => build(&context, claude.as_deref()),
+        Command::Create { name } => create(&context, &context.machine(&name)?),
+        Command::Start { name } => {
+            let machine = context.machine(&name)?;
+            start(&context, &machine)?;
+            println!("Started {name}");
+            Ok(())
+        }
+        Command::Stop { name } => {
+            let machine = context.machine(&name)?;
+            context.owned(&machine)?.context("No such machine")?;
+            context
+                .runtime
+                .checked(&strings(&["stop", &machine.container]), "Stopping")?;
+            println!("Stopped {name}");
+            Ok(())
+        }
+        Command::Recreate { name, stop } => recreate(&context, &context.machine(&name)?, stop),
+        Command::Remove { name, purge, force } => {
+            remove(&context, &context.machine(&name)?, purge, force)
+        }
+        Command::Status { name, json } => status(&context, name.as_deref(), json),
+        Command::Login { name } => {
+            let machine = running(&context, &name)?;
+            interactive(&context, &machine, &["claude"])
+        }
+        Command::Shell { name } => {
+            let machine = running(&context, &name)?;
+            interactive(&context, &machine, &["bash"])
+        }
+        Command::Fetch { name } => {
+            let machine = context.machine(&name)?;
+            let fetched = fetch(&machine)?;
+            println!("Fetched {fetched} branches into refs/remotes/machine/");
+            Ok(())
+        }
+        Command::Update { name, reference } => {
+            let machine = running(&context, &name)?;
+            let branch = update(&context, &machine, reference.as_deref())?;
+            println!("Sent {branch} to {name} as refs/remotes/owner/{branch}");
+            Ok(())
+        }
+    }
+}
+
+fn running(context: &Machines, name: &str) -> Result<Machine> {
+    let machine = context.machine(name)?;
+    let container = context.owned(&machine)?.context("No such machine")?;
+    ensure!(
+        container.status == Status::Running,
+        "{name} is not running: muxscope machine start {name}"
+    );
+    Ok(machine)
+}
+
+fn interactive(context: &Machines, machine: &Machine, command: &[&str]) -> Result<()> {
+    let status = context
+        .runtime
+        .command(
+            &context
+                .runtime
+                .exec_arguments(&machine.container, &machine.clone, true, command),
+        )
+        .status()?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+/// The build context's files, and a tag naming them.
+fn build_context(directory: &Path) -> Result<String> {
+    use sha2::Digest;
+    let executable = std::env::current_exe()?;
+    let bin = executable.parent().context("No install directory")?;
+    let mut hash = sha2::Sha256::new();
+    std::fs::create_dir_all(directory)?;
+    for (name, bytes) in [
+        ("Dockerfile", DOCKERFILE.as_bytes().to_vec()),
+        ("entrypoint.sh", ENTRYPOINT.as_bytes().to_vec()),
+        ("muxscope", std::fs::read(&executable)?),
+        (
+            "muxscope-host-tmux",
+            std::fs::read(bin.join("muxscope-host-tmux"))
+                .context("muxscope-host-tmux is not installed beside muxscope")?,
+        ),
+    ] {
+        hash.update(name.as_bytes());
+        hash.update(&bytes);
+        let path = directory.join(name);
+        std::fs::write(&path, &bytes)?;
+        if name != "Dockerfile" {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    let digest = hash.finalize();
+    Ok(digest[..6]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
+    let directory = context
+        .state
+        .join(format!("machines/.build-{}", std::process::id()));
+    let result = (|| {
+        let hash = build_context(&directory)?;
+        let tag = format!(
+            "{}:{}-{hash}{}",
+            context.settings.image,
+            env!("CARGO_PKG_VERSION"),
+            claude
+                .map(|version| format!("-claude{version}"))
+                .unwrap_or_default()
+        );
+        let status = context
+            .runtime
+            .command(&context.runtime.build_arguments(&tag, &directory, claude))
+            .status()?;
+        ensure!(status.success(), "The image build failed");
+        // A host glibc newer than the image's shows here, not in a machine.
+        let check = context.runtime.output(
+            &strings(&["run", "--rm", "--entrypoint", "muxscope", &tag, "--version"]),
+            Duration::from_secs(60),
+        )?;
+        if !check.status.success() {
+            let _ = context
+                .runtime
+                .output(&strings(&["image", "rm", &tag]), Duration::from_secs(60));
+            bail!(
+                "muxscope does not run in the image: {}",
+                check.stderr.trim()
+            );
+        }
+        let id = context
+            .runtime
+            .image_id(&tag)?
+            .context("The built image is missing")?;
+        let built = Built {
+            tag: tag.clone(),
+            id,
+        };
+        write_private(&context.built_path(), &serde_json::to_vec_pretty(&built)?)?;
+        println!("Built {tag}");
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&directory);
+    result
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    std::fs::create_dir_all(path.parent().context("No parent")?)?;
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, bytes)?;
+    std::fs::rename(temporary, path)?;
+    Ok(())
+}
+
+/// Git in the owner's repository: trusted, never inside a clone.
+fn git(repo: &Path) -> Process {
+    let mut command = Process::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_CONFIG_PARAMETERS");
+    command
+}
+
+fn checked(mut command: Process, what: &str) -> Result<String> {
+    let output = command
+        .output()
+        .with_context(|| format!("Run git for {what}"))?;
+    ensure!(
+        output.status.success(),
+        "{what} failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn create(context: &Machines, machine: &Machine) -> Result<()> {
+    ensure!(
+        context.owned(machine)?.is_none() && context.runtime.inspect(&machine.container)?.is_none(),
+        "{} already exists",
+        machine.container
+    );
+    for volume in [&machine.claude_volume, &machine.state_volume] {
+        ensure!(
+            !context.runtime.volume_exists(volume)?,
+            "The volume {volume} already exists"
+        );
+    }
+    ensure!(
+        !machine.clone.exists(),
+        "{} already exists",
+        machine.clone.display()
+    );
+    ensure!(
+        context.built()?.is_some(),
+        "No machine image yet: run muxscope machine image build"
+    );
+    std::fs::create_dir_all(&machine.directory)?;
+    std::fs::create_dir_all(&machine.inbox)?;
+    // --no-hardlinks: the container is the owner's uid and must not share
+    // object files with the owner's repository.
+    let mut clone = Process::new("git");
+    clone
+        .args(["clone", "--quiet", "--no-hardlinks", "--no-tags", "--"])
+        .arg(&machine.repo)
+        .arg(&machine.clone)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    checked(clone, "Cloning the project")?;
+    for volume in [&machine.claude_volume, &machine.state_volume] {
+        context.runtime.checked(
+            &strings(&[
+                "volume",
+                "create",
+                &format!("--label={LABEL_MACHINE}={}", machine.name),
+                &format!("--label={LABEL_INSTANCE}={}", context.instance),
+                volume,
+            ]),
+            "Creating a volume",
+        )?;
+    }
+    context.run(machine)?;
+    println!(
+        "Created {}: muxscope machine login {} to sign Claude in",
+        machine.name, machine.name
+    );
+    Ok(())
+}
+
+pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
+    let container = context.owned(machine)?.with_context(|| {
+        format!(
+            "No machine {}: muxscope machine create {}",
+            machine.name, machine.name
+        )
+    })?;
+    if container.status != Status::Running {
+        context
+            .runtime
+            .checked(&strings(&["start", &machine.container]), "Starting")?;
+    }
+    Ok(())
+}
+
+fn recreate(context: &Machines, machine: &Machine, stop: bool) -> Result<()> {
+    let container = context.owned(machine)?.context("No such machine")?;
+    if container.status == Status::Running {
+        ensure!(stop, "{} runs: stop it first, or pass --stop", machine.name);
+        context
+            .runtime
+            .checked(&strings(&["stop", &machine.container]), "Stopping")?;
+    }
+    context.runtime.checked(
+        &strings(&["rm", &machine.container]),
+        "Removing the container",
+    )?;
+    context.run(machine)?;
+    println!("Recreated {}", machine.name);
+    Ok(())
+}
+
+/// Branches in the clone whose commits the owner's repo does not have:
+/// work that removing the clone would lose.
+fn unfetched(machine: &Machine) -> Result<Vec<String>> {
+    if !machine.clone.exists() {
+        return Ok(Vec::new());
+    }
+    let clone = format!("file://{}", machine.clone.display());
+    let mut remote = git(&machine.repo);
+    remote.args([
+        "-c",
+        "protocol.file.allow=always",
+        "ls-remote",
+        "--heads",
+        &clone,
+    ]);
+    let heads = checked(remote, "Listing the machine's branches")?;
+    let mut left = Vec::new();
+    for line in heads.lines() {
+        let Some((sha, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let Some(name) = name.strip_prefix("refs/heads/") else {
+            continue;
+        };
+        if !sha.len().eq(&40) && !sha.len().eq(&64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let mut known = git(&machine.repo);
+        known.args(["cat-file", "-e", &format!("{sha}^{{commit}}")]);
+        if !known.output().is_ok_and(|output| output.status.success()) {
+            left.push(name.to_owned());
+        }
+    }
+    Ok(left)
+}
+
+/// Fetches every branch of the clone. Upload-pack runs in the clone, which
+/// git treats as safe: it ignores the clone's hooks and fsmonitor.
+pub fn fetch(machine: &Machine) -> Result<usize> {
+    ensure!(machine.clone.exists(), "{} has no clone", machine.name);
+    let clone = format!("file://{}", machine.clone.display());
+    let mut command = git(&machine.repo);
+    command.args([
+        "-c",
+        "protocol.file.allow=always",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--prune",
+        &clone,
+        "+refs/heads/*:refs/remotes/machine/*",
+    ]);
+    checked(command, "Fetching")?;
+    let mut count = git(&machine.repo);
+    count.args(["for-each-ref", "--format=x", "refs/remotes/machine/"]);
+    Ok(checked(count, "Counting")?.lines().count())
+}
+
+fn valid_branch(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 200
+        && !branch.starts_with(['-', '.', '/'])
+        && !branch.ends_with(['/', '.'])
+        && !branch.contains("..")
+        && !branch.contains("//")
+        && branch
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/_.-".contains(&byte))
+}
+
+/// Bundles the owner's branch into the inbox, where the machine fetches it
+/// itself; the host never pushes into the clone, whose hooks would run.
+fn update(context: &Machines, machine: &Machine, reference: Option<&str>) -> Result<String> {
+    let branch = match reference {
+        Some(branch) => branch.to_owned(),
+        None => {
+            let mut head = git(&machine.repo);
+            head.args(["symbolic-ref", "--short", "HEAD"]);
+            checked(head, "Reading your current branch")?
+                .trim()
+                .to_owned()
+        }
+    };
+    ensure!(valid_branch(&branch), "Not a plain branch name: {branch}");
+    let bundle = machine
+        .inbox
+        .join(format!("{}.bundle", branch.replace('/', "--")));
+    let mut create = git(&machine.repo);
+    create
+        .args(["bundle", "create", "--quiet"])
+        .arg(&bundle)
+        .arg(format!("refs/heads/{branch}"));
+    checked(create, "Bundling your branch")?;
+    let bundle_path = bundle.display().to_string();
+    let clone = machine.clone.display().to_string();
+    let refspec = format!("+refs/heads/{branch}:refs/remotes/owner/{branch}");
+    let result = context.runtime.checked(
+        &context.runtime.exec_arguments(
+            &machine.container,
+            &machine.clone,
+            false,
+            &[
+                "git",
+                "-C",
+                &clone,
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                &bundle_path,
+                &refspec,
+            ],
+        ),
+        "The machine's fetch",
+    );
+    let _ = std::fs::remove_file(&bundle);
+    result?;
+    Ok(branch)
+}
+
+fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -> Result<()> {
+    if purge {
+        let left = unfetched(machine)?;
+        ensure!(
+            left.is_empty() || force,
+            "Not fetched yet: {}. Run muxscope machine fetch {}, or pass --force",
+            left.join(", "),
+            machine.name
+        );
+    }
+    if context.owned(machine)?.is_some() {
+        context.runtime.checked(
+            &strings(&["rm", "--force", &machine.container]),
+            "Removing the container",
+        )?;
+    }
+    if purge {
+        for volume in [&machine.claude_volume, &machine.state_volume] {
+            if context.runtime.volume_exists(volume)? {
+                context
+                    .runtime
+                    .checked(&strings(&["volume", "rm", volume]), "Removing a volume")?;
+            }
+        }
+        if machine.directory.exists() {
+            std::fs::remove_dir_all(&machine.directory)?;
+        }
+    }
+    println!(
+        "Removed {}{}",
+        machine.name,
+        if purge {
+            " with its volumes and clone"
+        } else {
+            ""
+        }
+    );
+    Ok(())
+}
+
+fn status(context: &Machines, name: Option<&str>, json_output: bool) -> Result<()> {
+    let built = context.built()?;
+    let names: Vec<String> = match name {
+        Some(name) => vec![name.to_owned()],
+        None => context.settings.projects.keys().cloned().collect(),
+    };
+    let mut entries = Vec::new();
+    for name in names {
+        let machine = context.machine(&name)?;
+        let (state, current, error) = match context.owned(&machine) {
+            Ok(None) => ("absent", false, None),
+            Ok(Some(container)) => (
+                match container.status {
+                    Status::Running => "running",
+                    Status::Stopped => "stopped",
+                    Status::Busy => "busy",
+                },
+                built
+                    .as_ref()
+                    .is_some_and(|built| built.id == container.image),
+                None,
+            ),
+            Err(error) => ("unavailable", false, Some(format!("{error:#}"))),
+        };
+        let unfetched = unfetched(&machine).unwrap_or_default();
+        entries.push(json!({
+            "name": name, "state": state, "image_current": current,
+            "memory": machine.memory, "repo": machine.repo, "clone": machine.clone,
+            "unfetched": unfetched, "error": error,
+        }));
+    }
+    if json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({"machines": entries}))?
+        );
+        return Ok(());
+    }
+    for entry in &entries {
+        println!(
+            "{}\t{}\t{}\tmemory {}{}",
+            entry["name"].as_str().unwrap_or_default(),
+            entry["state"].as_str().unwrap_or_default(),
+            if entry["image_current"] == true {
+                "image current"
+            } else {
+                "image stale"
+            },
+            entry["memory"].as_str().unwrap_or_default(),
+            entry["unfetched"]
+                .as_array()
+                .filter(|left| !left.is_empty())
+                .map(|left| format!(
+                    "\tunfetched: {}",
+                    left.iter()
+                        .filter_map(|b| b.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+                .unwrap_or_default(),
+        );
+        if let Some(error) = entry["error"].as_str() {
+            println!("\t{error}");
+        }
+    }
+    if !entries.is_empty() {
+        println!("Never cd into a clone on the host: its git config belongs to the machine.");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branches_sent_in_are_plain_names() {
+        for good in ["main", "agent/feature-1", "v1.2"] {
+            assert!(valid_branch(good), "{good}");
+        }
+        for bad in [
+            "", "-x", "a..b", "a b", "a/", ".a", "a//b", "a:b", "a~1", "HEAD^",
+        ] {
+            assert!(!valid_branch(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_shipped_image_has_no_sudo_and_names_its_machine() {
+        assert!(
+            !DOCKERFILE
+                .lines()
+                .filter(|line| !line.trim_start().starts_with('#'))
+                .any(|line| line.contains("sudo"))
+        );
+        assert!(DOCKERFILE.contains("chmod ug-s"));
+        assert!(ENTRYPOINT.contains("MUXSCOPE_MACHINE"));
+        assert!(ENTRYPOINT.contains("hud = false"));
+    }
+}

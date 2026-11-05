@@ -4,8 +4,9 @@
 //! about them there (`route`). `docs/machines.md` is the guide; the protocol's
 //! "Project machines" section is the contract.
 
-// The CLI and the link that use these follow.
+// The link that uses the rest follows.
 #![allow(dead_code)]
+pub mod cli;
 pub mod runtime;
 
 use anyhow::{Context, Result, ensure};
@@ -160,11 +161,6 @@ impl Machine {
             .get(name)
             .with_context(|| format!("No machine {name} in [machines.projects]"))?;
         let repo = expand_home(&project.repo);
-        let repo_name = repo
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty() && *name != "." && *name != "..")
-            .with_context(|| format!("machines.projects.{name}: repo has no folder name"))?;
         let directory = state.join("machines").join(name);
         let container = format!("{}{name}", settings.prefix);
         Ok(Self {
@@ -173,7 +169,8 @@ impl Machine {
             state_volume: format!("{container}-state"),
             container,
             repo: repo.clone(),
-            clone: directory.join(repo_name),
+            // Named after the machine, so the project inside is named as on the host.
+            clone: directory.join(name),
             inbox: directory.join("inbox"),
             directory,
             memory: project
@@ -217,8 +214,8 @@ pub fn instance(state: &Path) -> String {
 }
 
 /// The current settings, read afresh, so config changes apply without a restart.
-pub fn settings() -> Result<Settings> {
-    Ok(crate::config::Config::load(None)?.machines)
+pub fn settings(config: Option<PathBuf>) -> Result<Settings> {
+    Ok(crate::config::Config::load(config)?.machines)
 }
 
 #[cfg(test)]
@@ -272,7 +269,6 @@ mod tests {
         assert_eq!(machine.container, "muxscope-groceries");
         assert_eq!(machine.claude_volume, "muxscope-groceries-claude");
         assert_eq!(machine.state_volume, "muxscope-groceries-state");
-        // The clone's folder is the repo's name, so the project is named alike inside.
         assert_eq!(
             machine.clone,
             Path::new("/state/machines/groceries/groceries")

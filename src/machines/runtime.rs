@@ -259,6 +259,7 @@ impl Runtime {
             format!("--volume={inbox}:{inbox}:ro"),
             format!("--workdir={clone}"),
             format!("--env=MUXSCOPE_PROJECT_DIR={clone}"),
+            format!("--env={}={}", super::INSIDE_ENV, machine.name),
         ]);
         if self.kind == Kind::Podman {
             // The owner is uid 1000 inside, so the clone's files stay theirs.
@@ -388,6 +389,7 @@ mod tests {
                 "--volume=/state/machines/groceries/inbox:/state/machines/groceries/inbox:ro",
                 "--workdir=/state/machines/groceries/groceries",
                 "--env=MUXSCOPE_PROJECT_DIR=/state/machines/groceries/groceries",
+                "--env=MUXSCOPE_MACHINE=groceries",
                 "img:1",
             ]
         );
