@@ -221,6 +221,9 @@ enum Action {
     },
     #[command(hide = true)]
     ClaudeBridge,
+    /// Inside a machine: the host worker's link to this machine's worker.
+    #[command(hide = true)]
+    MachineReport,
     /// Record a lifecycle hook from stdin. Silent and always exits successfully.
     Hook {
         #[arg(long, value_enum, default_value = "codex")]
@@ -242,6 +245,9 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     if matches!(cli.command, Some(Action::ClaudeBridge)) {
         return claude_bridge::run();
+    }
+    if matches!(cli.command, Some(Action::MachineReport)) {
+        return machines::report::run();
     }
     if let Some(Action::Alert {
         text,

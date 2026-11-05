@@ -7,6 +7,7 @@
 // The link that uses the rest follows.
 #![allow(dead_code)]
 pub mod cli;
+pub mod report;
 pub mod runtime;
 
 use anyhow::{Context, Result, ensure};

@@ -135,45 +135,12 @@ impl Runtime {
 
     /// Runs one runtime call, killing it past `deadline`.
     pub fn output(&self, arguments: &[String], deadline: Duration) -> Result<Output> {
-        let mut child = self
-            .command(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .with_context(|| format!("Run {}", self.program.display()))?;
-        let mut stdout = child.stdout.take().context("No stdout")?;
-        let mut stderr = child.stderr.take().context("No stderr")?;
-        let out = std::thread::spawn(move || {
-            let mut text = Vec::new();
-            let _ = (&mut stdout).take(16 << 20).read_to_end(&mut text);
-            text
-        });
-        let err = std::thread::spawn(move || {
-            let mut text = Vec::new();
-            let _ = (&mut stderr).take(1 << 20).read_to_end(&mut text);
-            text
-        });
-        let end = Instant::now() + deadline;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() > end {
-                let _ = child.kill();
-                let _ = child.wait();
-                bail!(
-                    "{} {} timed out",
-                    self.kind.program(),
-                    arguments.first().map(String::as_str).unwrap_or("")
-                );
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        Ok(Output {
-            status,
-            stdout: String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned(),
-            stderr: String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned(),
+        bounded(self.command(arguments), deadline).with_context(|| {
+            format!(
+                "{} {}",
+                self.kind.program(),
+                arguments.first().map(String::as_str).unwrap_or("")
+            )
         })
     }
 
@@ -331,6 +298,46 @@ impl Runtime {
         arguments.extend(command.iter().map(|part| part.to_string()));
         arguments
     }
+}
+
+/// Runs `command` with no input, killing it past `deadline`; its output is
+/// bounded too.
+pub fn bounded(mut command: Command, deadline: Duration) -> Result<Output> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("Run {}", command.get_program().to_string_lossy()))?;
+    let mut stdout = child.stdout.take().context("No stdout")?;
+    let mut stderr = child.stderr.take().context("No stderr")?;
+    let out = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = (&mut stdout).take(16 << 20).read_to_end(&mut text);
+        text
+    });
+    let err = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = (&mut stderr).take(1 << 20).read_to_end(&mut text);
+        text
+    });
+    let end = Instant::now() + deadline;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("timed out");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    Ok(Output {
+        status,
+        stdout: String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned(),
+        stderr: String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned(),
+    })
 }
 
 pub fn strings(parts: &[&str]) -> Vec<String> {
