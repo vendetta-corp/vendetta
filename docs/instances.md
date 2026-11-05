@@ -24,7 +24,8 @@ Every step checks before it acts, so rerunning a command that failed finishes it
   `libvirt`), no password, home mode 0700, lingering so the worker runs without a login,
   and a subuid/subgid range for rootless Podman.
 - Your installed `muxscope`, `muxscope-messaging`, `muxscope-host-tmux`, web client, and
-  Claude Code version, copied into their home. Claude then updates itself there.
+  Claude Code version, copied into their home. Claude runs it as its native install
+  and updates itself there (`claude doctor` notes the install method as unknown).
 - A config with the next free app port from 8744 and a `public_url` on your tailnet host
   (from your own `[plugins.messaging.app] public_url`, or `--tailnet-host`), the Master
   (with `--dangerously-skip-permissions`, as yours), the Claude Mod, and the skills.
@@ -35,8 +36,10 @@ Messaging bots for them are not set up; they can add their own to their config.
 Local users can read each other's `/proc/*/cmdline` unless `/proc` is mounted
 `hidepid=2`.
 
-`update` copies only what changed, refreshes the Mod, skills, and service, keeps their
-config, and restarts their worker; their agents keep running. `--claude` also copies your
+Their scheduler and notify worker (which serves the app endpoint) are
+`muxscope-schedule.service` and `muxscope-notify.service` in their user manager.
+`update` copies only what changed, refreshes the Mod, skills, and units, keeps their
+config, and restarts both workers; their agents keep running. `--claude` also copies your
 current Claude Code.
 
 `remove` lists what goes and asks you to type the name (`--confirm NAME` without a
