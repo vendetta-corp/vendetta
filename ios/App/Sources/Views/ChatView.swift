@@ -306,6 +306,7 @@ struct ChatView: View {
                         if let info {
                             MutedMark(topic: info)
                             KeptMark(kept: info.kept)
+                            MachineMark(machine: info.machine)
                         }
                         if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
                             : model.interrupting.contains(topic) ? "Interrupting"

@@ -134,7 +134,7 @@ struct MessageRow: View, Equatable {
             if message.receipt == .dropped, model.canResend(message) {
                 Button { model.resendDropped(message) } label: { Label("Resend", systemImage: "arrow.clockwise") }
             }
-            if message.delivery == .failed || message.delivery == .rejected {
+            if message.offersSendAgain {
                 Button { model.resend(message) } label: { Label("Send again", systemImage: "arrow.clockwise") }
             }
             if message.delivery == .failed {
@@ -237,6 +237,12 @@ struct DeliveryMark: View {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Accepted")
         case .rejected:
             Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Rejected")
+        case .failed where message.refusal != nil:
+            // Refused for its project machine before anything reached it: the
+            // worker's sentence, never a resend.
+            Label(message.error ?? "Not sent", systemImage: "exclamationmark.circle.fill")
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("delivery-refused")
         case .failed:
             let unconfirmed = message.error == ChatState.unconfirmed
             Button {
