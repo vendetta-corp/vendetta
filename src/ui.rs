@@ -628,6 +628,8 @@ struct App {
     tasks_screen: Option<crate::tasks_ui::Screen>,
     overview: Option<crate::overview_ui::Screen>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
+    /// A manager's "Team model & effort".
+    team_dialog: Option<crate::launch_ui::TeamDialog>,
     session_dialog: Option<crate::session_ui::Dialog>,
     launched_target: Option<TerminalRef>,
     // The project the chooser was opened from keeps its header even without agents.
@@ -869,6 +871,7 @@ impl App {
             tasks_screen: None,
             overview: None,
             launch_dialog: None,
+            team_dialog: None,
             session_dialog: None,
             launched_target: None,
             origin_project: None,
@@ -933,6 +936,10 @@ impl App {
                 .as_ref()
                 .is_some_and(|dialog| dialog.busy())
             || self
+                .team_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.busy())
+            || self
                 .schedule_manager
                 .as_ref()
                 .is_some_and(|manager| manager.busy())
@@ -948,6 +955,7 @@ impl App {
         self.interaction = None;
         self.session_dialog = None;
         self.launch_dialog = None;
+        self.team_dialog = None;
         self.schedule_manager = None;
         self.tasks_screen = None;
         self.overview = None;
@@ -3438,6 +3446,35 @@ impl App {
         self.mode = Mode::Absorb { manager, members };
     }
 
+    /// The manager whose team model and effort the team choice key changes:
+    /// the selection's one manager.
+    fn team_choice_manager(&self) -> Result<TeamAgent, String> {
+        let mut managers: Vec<_> = self
+            .selected_team_agents()
+            .into_iter()
+            .filter(|agent| agent.manager)
+            .collect();
+        match managers.len() {
+            1 => Ok(managers.remove(0)),
+            0 => Err(format!(
+                "{} sets a manager's team model and effort; select a manager.",
+                self.config.keys.label(Action::TeamChoice)
+            )),
+            _ => Err("The selection shows several managers; select the one to change.".into()),
+        }
+    }
+
+    /// Opens the selected manager's "Team model & effort".
+    fn team_choice_dialog(&mut self, hosts: &Hosts) {
+        match self.team_choice_manager() {
+            Ok(manager) => {
+                self.team_dialog =
+                    Some(crate::launch_ui::TeamDialog::new(manager.key, manager.name).load(hosts));
+            }
+            Err(error) => self.error = error,
+        }
+    }
+
     /// Asks to release the tagged agents, or else the selection's, from
     /// their teams; a manager among them stops managing.
     /// Whether a row's agent, or any of a tab's, is muted.
@@ -3997,6 +4034,8 @@ impl App {
                 dialog.draw(frame, &self.config.keys);
             } else if let Some(dialog) = &self.launch_dialog {
                 dialog.draw(frame, &self.config.keys);
+            } else if let Some(dialog) = &self.team_dialog {
+                dialog.draw(frame, &self.config.keys);
             }
             return;
         }
@@ -4291,6 +4330,7 @@ impl App {
                 (Action::Attention, "waiting"),
                 (Action::Tag, "select"),
                 (Action::Release, "release from team"),
+                (Action::TeamChoice, "team model & effort"),
                 (Action::Mute, self.mute_hint()),
                 (Action::Keep, self.keep_hint()),
                 (Action::Stop, "stop"),
@@ -4311,6 +4351,9 @@ impl App {
                             .selected_team_agents()
                             .iter()
                             .any(|agent| agent.manager || agent.managed_by.is_some()))
+                    // The team's model and effort only on a manager.
+                    && (*action != Action::TeamChoice
+                        || self.selected_team_agents().iter().any(|agent| agent.manager))
             })
             .map(|(action, label)| (self.config.keys.label(action), label));
             crate::dialog::hint_text(hints)
@@ -4359,6 +4402,8 @@ impl App {
         if let Some(dialog) = &self.session_dialog {
             dialog.draw(frame, &self.config.keys);
         } else if let Some(dialog) = &self.launch_dialog {
+            dialog.draw(frame, &self.config.keys);
+        } else if let Some(dialog) = &self.team_dialog {
             dialog.draw(frame, &self.config.keys);
         }
     }
@@ -5827,6 +5872,12 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 app.attention_only = false;
                 app.focus = Focus::Tree;
             }
+            if let Some(dialog) = &mut app.team_dialog
+                && let Some(notice) = dialog.poll()
+            {
+                app.notice = notice;
+                app.team_dialog = None;
+            }
             if !matches!(
                 app.mode,
                 Mode::Jump { .. }
@@ -6007,6 +6058,18 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
                         if dialog.key(key, &app.config.keys, &hosts) {
                             app.launch_dialog = None;
+                        }
+                    }
+                    Event::Paste(text) => dialog.paste(&text),
+                    _ => {}
+                }
+                continue;
+            }
+            if let Some(dialog) = &mut app.team_dialog {
+                match event {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        if dialog.key(key, &app.config.keys, &hosts) {
+                            app.team_dialog = None;
                         }
                     }
                     Event::Paste(text) => dialog.paste(&text),
@@ -6749,6 +6812,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 Some(Action::Mute) => app.toggle_mute(hosts.socket(), true),
                 Some(Action::Keep) => app.toggle_keep(hosts.socket(), true),
                 Some(Action::Release) => app.release_mode(),
+                Some(Action::TeamChoice) => app.team_choice_dialog(&hosts),
                 Some(Action::Rename) => {
                     if let Some((key, input)) = app.name_subject() {
                         app.mode = Mode::Name { key, input };
@@ -7271,6 +7335,39 @@ mod tests {
             "{}",
             app.error
         );
+    }
+
+    #[test]
+    fn the_team_choice_key_opens_on_a_manager_only() {
+        let mut app = team_fixture();
+        app.selected = row_of(&app, "Fix A");
+        let refusal = app.team_choice_manager().unwrap_err();
+        assert_eq!(
+            refusal,
+            "E sets a manager's team model and effort; select a manager."
+        );
+        let offered = |screen: String| {
+            screen
+                .replace('\u{a0}', " ")
+                .contains("E team model & effort")
+        };
+        assert!(!offered(rendered(&mut app, 220, 40)));
+        app.selected = row_of(&app, "Lead");
+        let manager = app.team_choice_manager().unwrap();
+        assert_eq!(
+            (manager.key.as_str(), manager.name.as_str()),
+            ("k-200", "Lead")
+        );
+        // The footer offers it on a manager.
+        assert!(offered(rendered(&mut app, 220, 40)));
+        app.team_dialog = Some(crate::launch_ui::TeamDialog::new(manager.key, manager.name));
+        let screen = rendered(&mut app, 120, 30);
+        assert!(screen.contains("Team model & effort"), "{screen}");
+        assert!(screen.contains("Manager"), "{screen}");
+        assert!(screen.contains("Lead"), "{screen}");
+        // With no save under way, the Master key closes it.
+        app.focus_master();
+        assert!(app.team_dialog.is_none());
     }
 
     #[test]

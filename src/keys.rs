@@ -81,6 +81,7 @@ actions! {
     Release: "Release the selected or tagged agents from their manager; a manager's team dissolves" => ["M"],
     Mute: "Mute or unmute the selected or tagged agents; muted, only their own alerts and timers reach you" => ["d"],
     Keep: "Keep the selected or tagged conversations, or stop keeping them; auto-delete never deletes a kept one" => ["P"],
+    TeamChoice: "Team model & effort: what the selected manager's new agents run on, by provider" => ["E"],
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
@@ -377,7 +378,11 @@ impl<'de> Deserialize<'de> for Keys {
         }
         // The team keys yield to a tree action already bound to theirs; the
         // board's own keys share them.
-        for (action, key) in [(Action::Absorb, "m"), (Action::Release, "M")] {
+        for (action, key) in [
+            (Action::Absorb, "m"),
+            (Action::Release, "M"),
+            (Action::TeamChoice, "E"),
+        ] {
             if !overrides.bindings.contains_key(&action)
                 && overrides
                     .bindings
@@ -615,6 +620,7 @@ impl Keys {
                     Release,
                     Mute,
                     Keep,
+                    TeamChoice,
                     Native,
                 ],
             ),
@@ -832,6 +838,31 @@ mod tests {
         let keys: Keys = toml::from_str("absorb = ['A']\nrelease = []").unwrap();
         assert_eq!(keys.action(char('A')), Some(Action::Absorb));
         assert_eq!(keys.action(char('M')), None);
+    }
+
+    #[test]
+    fn team_choice_defaults_to_capital_e_in_the_tree_and_yields_to_a_custom_e() {
+        let keys = Keys::default();
+        let e = KeyEvent::new(KeyCode::Char('E'), KeyModifiers::SHIFT);
+        assert_eq!(keys.action(e), Some(Action::TeamChoice));
+        assert_eq!(keys.board_action(e), None);
+        assert_eq!(Action::TeamChoice.key(), "team_choice");
+        // A capital never starts a hint; the lowercase e stays the exited key.
+        assert_eq!(
+            keys.action(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::empty())),
+            Some(Action::Exited)
+        );
+        let legacy: Keys = toml::from_str("down = ['E']").unwrap();
+        assert_eq!(legacy.label(Action::TeamChoice), "");
+        assert_eq!(legacy.action(e), Some(Action::Down));
+        let keys: Keys = toml::from_str("team_choice = ['Ctrl+e']").unwrap();
+        assert_eq!(keys.label(Action::TeamChoice), "Ctrl+e");
+        assert!(
+            Keys::default()
+                .sections()
+                .iter()
+                .any(|(title, rows)| *title == "Manage" && rows.iter().any(|(key, _)| key == "E"))
+        );
     }
 
     #[test]

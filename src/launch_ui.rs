@@ -43,7 +43,84 @@ enum Input {
     Profile,
     Model,
     Effort,
+    TeamModel,
+    TeamEffort,
     Request,
+}
+
+/// The provider's suggested model after `current`, or before it; the
+/// provider's default, empty, is first. A typed model leaves the list where
+/// it starts.
+fn cycled_model(provider: Provider, current: &str, backwards: bool) -> String {
+    let mut choices = vec![""];
+    choices.extend(
+        crate::harnesses::models(provider)
+            .iter()
+            .map(String::as_str),
+    );
+    let count = choices.len();
+    let next = match choices.iter().position(|choice| *choice == current) {
+        Some(index) => cycled(index, count, backwards),
+        None if backwards => count - 1,
+        None => 0,
+    };
+    choices[next].to_owned()
+}
+
+/// The next of `count` choices after `index`, or before it, wrapping.
+fn cycled(index: usize, count: usize, backwards: bool) -> usize {
+    (index + if backwards { count - 1 } else { 1 }) % count
+}
+
+/// A provider's effort, 1-based; 0 is its default.
+fn effort_name(provider: Provider, effort: usize) -> Option<&'static str> {
+    effort
+        .checked_sub(1)
+        .and_then(|index| crate::harnesses::efforts(provider).get(index).copied())
+}
+
+/// `effort`'s place among `provider`'s efforts, 1-based; 0 when it has none
+/// such.
+fn effort_index(provider: Provider, effort: Option<&str>) -> usize {
+    effort
+        .and_then(|effort| {
+            crate::harnesses::efforts(provider)
+                .iter()
+                .position(|known| *known == effort)
+        })
+        .map_or(0, |index| index + 1)
+}
+
+/// A typed model, refused unless it is one word not starting with -.
+fn checked_model(model: &str) -> anyhow::Result<Option<&str>> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        !model.starts_with('-') && !model.chars().any(char::is_whitespace),
+        "A model is one word, not starting with -"
+    );
+    Ok(Some(model))
+}
+
+/// "Default", naming `[harnesses.PROVIDER] team`'s fallback when it has one.
+fn team_default(fallback: Option<&str>) -> String {
+    fallback.map_or_else(
+        || "Default".to_owned(),
+        |value| format!("Default ({value})"),
+    )
+}
+
+/// An empty model field's text: its default, and when focused that one may
+/// be typed.
+fn default_model(fallback: Option<&str>, focused: bool) -> String {
+    let default = team_default(fallback);
+    if focused {
+        format!("{default} · or type one")
+    } else {
+        default
+    }
 }
 
 pub struct Dialog {
@@ -57,6 +134,11 @@ pub struct Dialog {
     model: String,
     /// The provider's effort, 1-based; 0 is its default.
     effort: usize,
+    /// A new manager's team model for the provider; empty leaves it to
+    /// `[harnesses.PROVIDER] team`.
+    team_model: String,
+    /// A new manager's team effort, 1-based; 0 leaves it to the config.
+    team_effort: usize,
     field: usize,
     confirming: bool,
     dispatched: bool,
@@ -86,6 +168,8 @@ impl Dialog {
             profile: 0,
             model: String::new(),
             effort: 0,
+            team_model: String::new(),
+            team_effort: 0,
             field: 0,
             confirming: false,
             dispatched: false,
@@ -137,45 +221,30 @@ impl Dialog {
         self.profile = 0;
         self.model.clear();
         self.effort = 0;
+        self.team_model.clear();
+        self.team_effort = 0;
     }
 
     fn efforts(&self) -> &'static [&'static str] {
         crate::harnesses::efforts(PROVIDERS[self.provider])
     }
 
-    /// Switches provider, keeping the effort when the new one has it too.
-    /// Models are each provider's own, so the model goes back to default.
+    /// Switches provider, keeping the efforts when the new one has them too.
+    /// Models are each provider's own, so the models go back to default.
     fn switch_provider(&mut self, backwards: bool) {
-        let effort = self
-            .effort
-            .checked_sub(1)
-            .and_then(|index| self.efforts().get(index).copied());
-        let count = PROVIDERS.len();
-        self.provider = (self.provider + if backwards { count - 1 } else { 1 }) % count;
+        let old = PROVIDERS[self.provider];
+        self.provider = cycled(self.provider, PROVIDERS.len(), backwards);
+        let new = PROVIDERS[self.provider];
         self.profile = 0;
         self.model.clear();
-        self.effort = effort
-            .and_then(|effort| self.efforts().iter().position(|e| *e == effort))
-            .map_or(0, |index| index + 1);
+        self.team_model.clear();
+        self.effort = effort_index(new, effort_name(old, self.effort));
+        self.team_effort = effort_index(new, effort_name(old, self.team_effort));
     }
 
-    /// The next suggested model after the current one, or before it; the
-    /// provider's default is first.
-    fn cycle_model(&mut self, backwards: bool) {
-        let mut choices = vec![""];
-        choices.extend(
-            crate::harnesses::models(PROVIDERS[self.provider])
-                .iter()
-                .map(String::as_str),
-        );
-        let count = choices.len();
-        let next = match choices.iter().position(|choice| *choice == self.model) {
-            Some(index) => (index + if backwards { count - 1 } else { 1 }) % count,
-            // A typed model leaves the list where it starts.
-            None if backwards => count - 1,
-            None => 0,
-        };
-        self.model = choices[next].to_owned();
+    /// Whether the dialog asks for a new manager's team model and effort.
+    fn asks_team(&self) -> bool {
+        self.manager && !self.terminal
     }
 
     fn profiles(&self) -> impl Iterator<Item = &Profile> {
@@ -200,6 +269,12 @@ impl Dialog {
         }
         if self.members.is_empty() {
             inputs.push(Input::Type);
+        }
+        if self.asks_team() {
+            inputs.push(Input::TeamModel);
+            if !self.efforts().is_empty() {
+                inputs.push(Input::TeamEffort);
+            }
         }
         if self.manager {
             inputs.push(Input::Request);
@@ -249,23 +324,28 @@ impl Dialog {
             );
             value["session_profile"] = serde_json::to_value(profile)?;
         }
-        let model = self.model.trim();
-        if !model.is_empty() {
-            anyhow::ensure!(
-                !model.starts_with('-') && !model.chars().any(char::is_whitespace),
-                "A model is one word, not starting with -"
-            );
+        let provider = PROVIDERS[self.provider];
+        if let Some(model) = checked_model(&self.model)? {
             value["model"] = model.into();
         }
-        if let Some(effort) = self
-            .effort
-            .checked_sub(1)
-            .and_then(|index| self.efforts().get(index))
-        {
-            value["effort"] = (*effort).into();
+        if let Some(effort) = effort_name(provider, self.effort) {
+            value["effort"] = effort.into();
         }
         if self.manager {
             value["manager"] = true.into();
+            // Only what was chosen; the rest stays the config's.
+            let mut team = serde_json::Map::new();
+            if let Some(model) = checked_model(&self.team_model)
+                .map_err(|error| anyhow::anyhow!("Team model: {error}"))?
+            {
+                team.insert("model".into(), model.into());
+            }
+            if let Some(effort) = effort_name(provider, self.team_effort) {
+                team.insert("effort".into(), effort.into());
+            }
+            if !team.is_empty() {
+                value["team"] = serde_json::json!({provider.as_str(): team});
+            }
             if !self.members.is_empty() {
                 value["members"] = self
                     .members
@@ -334,6 +414,7 @@ impl Dialog {
             Input::Project if !self.terminal => self.project.push_str(&dialog::pasted_line(text)),
             Input::Folder => self.cwd.push_str(&dialog::pasted_line(text)),
             Input::Model => self.model.push_str(dialog::pasted_line(text).trim()),
+            Input::TeamModel => self.team_model.push_str(dialog::pasted_line(text).trim()),
             // A request may span lines; other control characters never reach it.
             Input::Request => self.task.extend(
                 text.replace("\r\n", "\n")
@@ -435,7 +516,7 @@ impl Dialog {
         let input = self.input();
         let editing = matches!(
             input,
-            Input::Project | Input::Folder | Input::Model | Input::Request
+            Input::Project | Input::Folder | Input::Model | Input::TeamModel | Input::Request
         );
         if editing
             && let KeyCode::Char(c) = key.code
@@ -457,6 +538,9 @@ impl Dialog {
                 Input::Model => {
                     self.model.pop();
                 }
+                Input::TeamModel => {
+                    self.team_model.pop();
+                }
                 Input::Request => {
                     self.task.pop();
                 }
@@ -468,6 +552,7 @@ impl Dialog {
             Some(Action::ClearInput) if editing => match input {
                 Input::Folder => self.cwd.clear(),
                 Input::Model => self.model.clear(),
+                Input::TeamModel => self.team_model.clear(),
                 Input::Request => self.task.clear(),
                 _ if !self.terminal => self.project.clear(),
                 _ => {}
@@ -483,15 +568,22 @@ impl Dialog {
                         self.error.clear();
                     }
                     Input::Provider => self.switch_provider(backwards),
-                    Input::Model => self.cycle_model(backwards),
+                    Input::Model => {
+                        self.model = cycled_model(PROVIDERS[self.provider], &self.model, backwards);
+                    }
+                    Input::TeamModel => {
+                        self.team_model =
+                            cycled_model(PROVIDERS[self.provider], &self.team_model, backwards);
+                    }
                     Input::Effort => {
-                        let count = self.efforts().len() + 1;
-                        self.effort = (self.effort + if backwards { count - 1 } else { 1 }) % count;
+                        self.effort = cycled(self.effort, self.efforts().len() + 1, backwards);
+                    }
+                    Input::TeamEffort => {
+                        self.team_effort =
+                            cycled(self.team_effort, self.efforts().len() + 1, backwards);
                     }
                     Input::Profile => {
-                        let count = self.profiles().count() + 1;
-                        self.profile =
-                            (self.profile + if backwards { count - 1 } else { 1 }) % count;
+                        self.profile = cycled(self.profile, self.profiles().count() + 1, backwards);
                     }
                     _ => {}
                 }
@@ -516,15 +608,18 @@ impl Dialog {
             .map_or("Existing environment", |profile| profile.name.as_str());
         let terminal_project =
             format!("{} · new terminal window", crate::codex::project(&self.cwd));
-        let effort = self
-            .effort
-            .checked_sub(1)
-            .and_then(|index| self.efforts().get(index).copied())
-            .unwrap_or("Default");
+        let effort = effort_name(PROVIDERS[self.provider], self.effort).unwrap_or("Default");
+        let fallback = crate::harnesses::team(PROVIDERS[self.provider]);
+        let team_effort = effort_name(PROVIDERS[self.provider], self.team_effort)
+            .map_or_else(|| team_default(fallback.effort.as_deref()), str::to_owned);
         let provider = dialog::provider_name(PROVIDERS[self.provider]);
         let editing = !self.confirming && !self.dispatched;
         let inputs = self.inputs();
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
+        let team_model = default_model(
+            fallback.model.as_deref(),
+            focused.is_some_and(|index| inputs[index] == Input::TeamModel),
+        );
         let fields: Vec<_> = inputs
             .iter()
             .enumerate()
@@ -550,6 +645,11 @@ impl Dialog {
                 }
                 Input::Model => dialog::Field::text("Model", &self.model),
                 Input::Effort => dialog::Field::choice("Effort", effort),
+                Input::TeamModel if self.team_model.is_empty() => {
+                    dialog::Field::choice("Team model", &team_model)
+                }
+                Input::TeamModel => dialog::Field::text("Team model", &self.team_model),
+                Input::TeamEffort => dialog::Field::choice("Team effort", &team_effort),
                 Input::Request if self.task.is_empty() && focused != Some(index) => {
                     dialog::Field::fixed("Request", "optional: what it should do first")
                 }
@@ -695,6 +795,349 @@ impl Dialog {
             ])
         };
         frame.render_widget(Paragraph::new(hints), areas[5]);
+    }
+}
+
+/// The fields of a manager's "Team model & effort".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TeamInput {
+    Provider,
+    Model,
+    Effort,
+}
+
+type Reply = Result<serde_json::Value, String>;
+
+/// "Team model & effort": what the agents an existing manager creates run
+/// on, one provider at a time, read from and saved to its team.
+pub struct TeamDialog {
+    /// The manager's conversation.
+    manager: String,
+    name: String,
+    provider: usize,
+    /// The provider's team model; empty leaves it to the config.
+    model: String,
+    /// Its team effort, 1-based; 0 leaves it to the config.
+    effort: usize,
+    field: usize,
+    /// Each provider's choice, as `team` or the last save gave them; `None`
+    /// until the worker answers.
+    choices: Option<serde_json::Value>,
+    loading: Option<mpsc::Receiver<Reply>>,
+    saving: Option<mpsc::Receiver<Reply>>,
+    error: String,
+}
+
+/// Runs one worker call on the chooser's connection, off its thread.
+fn call(
+    hosts: &Hosts,
+    method: &'static str,
+    arguments: serde_json::Value,
+) -> mpsc::Receiver<Reply> {
+    let (sender, receiver) = mpsc::channel();
+    let hosts = hosts.clone();
+    std::thread::spawn(move || {
+        let result = crate::server::shared(hosts.socket())
+            .and_then(|server| server.call(method, arguments))
+            .map_err(|error| error.to_string());
+        let _ = sender.send(result);
+    });
+    receiver
+}
+
+impl TeamDialog {
+    /// The dialog for `manager`, named `name`, on the default provider; its
+    /// fields fill once the worker reads its team.
+    pub fn new(manager: String, name: String) -> Self {
+        Self {
+            manager,
+            name,
+            provider: PROVIDERS
+                .iter()
+                .position(|provider| *provider == crate::harnesses::default_provider())
+                .unwrap_or(0),
+            model: String::new(),
+            effort: 0,
+            field: 0,
+            choices: None,
+            loading: None,
+            saving: None,
+            error: String::new(),
+        }
+    }
+
+    /// Reads the manager's team from the worker.
+    pub fn load(mut self, hosts: &Hosts) -> Self {
+        self.loading = Some(call(
+            hosts,
+            "team",
+            serde_json::json!({"manager": self.manager}),
+        ));
+        self
+    }
+
+    /// Whether a save is under way, which nothing cancels.
+    pub(crate) fn busy(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    fn provider(&self) -> Provider {
+        PROVIDERS[self.provider]
+    }
+
+    fn inputs(&self) -> Vec<TeamInput> {
+        let mut inputs = vec![TeamInput::Provider, TeamInput::Model];
+        if !crate::harnesses::efforts(self.provider()).is_empty() {
+            inputs.push(TeamInput::Effort);
+        }
+        inputs
+    }
+
+    fn input(&self) -> TeamInput {
+        let inputs = self.inputs();
+        inputs[self.field.min(inputs.len() - 1)]
+    }
+
+    /// Takes the team's choices and shows the provider's.
+    fn take_choices(&mut self, choices: serde_json::Value) {
+        self.choices = Some(choices);
+        self.prefill();
+    }
+
+    /// The fields from the selected provider's choice.
+    fn prefill(&mut self) {
+        let provider = self.provider();
+        let choice = &self.choices.as_ref().unwrap_or(&serde_json::Value::Null)[provider.as_str()];
+        self.model = choice["model"].as_str().unwrap_or_default().to_owned();
+        self.effort = effort_index(provider, choice["effort"].as_str());
+    }
+
+    /// The `set_team_choice` call for the shown provider: its whole pair, a
+    /// default part left out.
+    fn arguments(&self) -> anyhow::Result<serde_json::Value> {
+        let provider = self.provider();
+        let mut value = serde_json::json!({"manager": self.manager, "provider": provider.as_str()});
+        if let Some(model) = checked_model(&self.model)? {
+            value["model"] = model.into();
+        }
+        if let Some(effort) = effort_name(provider, self.effort) {
+            value["effort"] = effort.into();
+        }
+        Ok(value)
+    }
+
+    /// What a provider's agents run on, as a saved choice says.
+    fn described(provider: Provider, choice: &serde_json::Value) -> String {
+        let fallback = crate::harnesses::team(provider);
+        let part = |name: &str, fallback: Option<&str>| {
+            choice[name]
+                .as_str()
+                .map_or_else(|| team_default(fallback).to_lowercase(), str::to_owned)
+        };
+        let mut text = format!("model {}", part("model", fallback.model.as_deref()));
+        if !crate::harnesses::efforts(provider).is_empty() {
+            text.push_str(&format!(
+                ", effort {}",
+                part("effort", fallback.effort.as_deref())
+            ));
+        }
+        text
+    }
+
+    /// A finished save's notice for the footer, which closes the dialog;
+    /// the team read in, or a refusal, keeps it open.
+    pub fn poll(&mut self) -> Option<String> {
+        let received =
+            |receiver: &Option<mpsc::Receiver<Reply>>| match receiver.as_ref()?.try_recv() {
+                Ok(reply) => Some(reply),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("the chooser lost its call to the worker".into()))
+                }
+            };
+        if let Some(reply) = received(&self.loading) {
+            self.loading = None;
+            match reply {
+                Ok(team) => self.take_choices(team["choices"].clone()),
+                Err(error) => self.error = format!("Could not read its team: {error}"),
+            }
+        }
+        let reply = received(&self.saving)?;
+        self.saving = None;
+        match reply {
+            Ok(reply) => {
+                let provider = self.provider();
+                Some(format!(
+                    "{}'s new {} agents run on {}.",
+                    self.name,
+                    dialog::provider_name(provider),
+                    Self::described(provider, &reply["choices"][provider.as_str()])
+                ))
+            }
+            Err(error) => {
+                self.error = format!("Not saved: {error}");
+                None
+            }
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if self.saving.is_none() && self.choices.is_some() && self.input() == TeamInput::Model {
+            self.model.push_str(dialog::pasted_line(text).trim());
+            self.error.clear();
+        }
+    }
+
+    /// Returns true when the dialog closes; never while a save is under way.
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys, hosts: &Hosts) -> bool {
+        if self.saving.is_some() {
+            return false;
+        }
+        let action = keys.action(key);
+        if matches!(action, Some(Action::Cancel | Action::Abort)) {
+            return true;
+        }
+        // Nothing changes before the team is known.
+        if self.choices.is_none() {
+            return false;
+        }
+        let input = self.input();
+        if input == TeamInput::Model
+            && let KeyCode::Char(c) = key.code
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            self.paste(&c.to_string());
+            return false;
+        }
+        let count = self.inputs().len();
+        match action {
+            Some(Action::NextProject) => {
+                self.field = cycled(self.field.min(count - 1), count, false)
+            }
+            Some(Action::PreviousProject) => {
+                self.field = cycled(self.field.min(count - 1), count, true);
+            }
+            Some(Action::Backspace) if input == TeamInput::Model => {
+                self.model.pop();
+            }
+            Some(Action::ClearInput) if input == TeamInput::Model => self.model.clear(),
+            Some(Action::Expand | Action::Down | Action::Collapse | Action::Up) => {
+                let backwards = matches!(action, Some(Action::Collapse | Action::Up));
+                match input {
+                    TeamInput::Provider => {
+                        self.provider = cycled(self.provider, PROVIDERS.len(), backwards);
+                        self.prefill();
+                    }
+                    TeamInput::Model => {
+                        self.model = cycled_model(self.provider(), &self.model, backwards);
+                    }
+                    TeamInput::Effort => {
+                        let count = crate::harnesses::efforts(self.provider()).len() + 1;
+                        self.effort = cycled(self.effort, count, backwards);
+                    }
+                }
+                self.error.clear();
+            }
+            Some(Action::Confirm) => match self.arguments() {
+                Ok(arguments) => {
+                    self.error.clear();
+                    self.saving = Some(call(hosts, "set_team_choice", arguments));
+                }
+                Err(error) => self.error = error.to_string(),
+            },
+            _ => {}
+        }
+        false
+    }
+
+    pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
+        let provider = self.provider();
+        let fallback = crate::harnesses::team(provider);
+        let inputs = self.inputs();
+        let loaded = self.choices.is_some();
+        let editing = loaded && self.saving.is_none();
+        let focused = editing.then(|| self.field.min(inputs.len() - 1));
+        let model = default_model(
+            fallback.model.as_deref(),
+            focused.is_some_and(|index| inputs[index] == TeamInput::Model),
+        );
+        let effort = effort_name(provider, self.effort)
+            .map_or_else(|| team_default(fallback.effort.as_deref()), str::to_owned);
+        let mut fields = vec![dialog::Field::fixed("Manager", &self.name)];
+        fields.extend(inputs.iter().map(|input| match input {
+            TeamInput::Provider => {
+                dialog::Field::choice("Provider", dialog::provider_name(provider))
+            }
+            TeamInput::Model if !loaded => dialog::Field::fixed("Model", "…"),
+            TeamInput::Model if self.model.is_empty() => dialog::Field::choice("Model", &model),
+            TeamInput::Model => dialog::Field::text("Model", &self.model),
+            TeamInput::Effort if !loaded => dialog::Field::fixed("Effort", "…"),
+            TeamInput::Effort => dialog::Field::choice("Effort", &effort),
+        }));
+        let (status, tone) = if self.saving.is_some() {
+            ("Saving…".to_owned(), dialog::Tone::Info)
+        } else if !self.error.is_empty() {
+            (self.error.clone(), dialog::Tone::Bad)
+        } else if self.loading.is_some() {
+            ("Reading its team…".to_owned(), dialog::Tone::Info)
+        } else {
+            (
+                format!(
+                    "The {} agents {} creates run on these unless it names its own; Default is the configuration's.",
+                    dialog::provider_name(provider),
+                    self.name
+                ),
+                dialog::Tone::Info,
+            )
+        };
+        let width = dialog::width_for(frame.area().width, 76);
+        let status = dialog::status(&status, tone);
+        let status_height = status.line_count(width.saturating_sub(4)) as u16;
+        let field_height = fields.len() as u16;
+        let inner = dialog::modal(
+            frame,
+            "Team model & effort",
+            width,
+            field_height + status_height + 5,
+        );
+        let areas = Layout::vertical([
+            Constraint::Length(field_height),
+            Constraint::Length(1),
+            Constraint::Length(status_height),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+        frame.render_widget(
+            Paragraph::new(dialog::fields(
+                &fields,
+                focused.map(|index| index + 1),
+                editing,
+                areas[0].width,
+            )),
+            areas[0],
+        );
+        frame.render_widget(status, areas[2]);
+        let hints = if self.saving.is_some() {
+            dialog::hints(&[(String::from("…"), "saving")])
+        } else if !loaded {
+            dialog::action_hints(keys, &[(Action::Cancel, "close")])
+        } else {
+            let choices = format!(
+                "{}/{}",
+                keys.label(Action::Collapse),
+                keys.label(Action::Expand)
+            );
+            dialog::hints(&[
+                (keys.label(Action::Confirm), "save"),
+                (keys.label(Action::Cancel), "cancel"),
+                (keys.label(Action::NextProject), "next field"),
+                (choices, "change choice"),
+            ])
+        };
+        frame.render_widget(Paragraph::new(hints), areas[4]);
     }
 }
 
@@ -897,6 +1340,234 @@ mod tests {
         assert!(!dialog.manager());
         let args = dialog.arguments().unwrap();
         assert!(args.get("manager").is_none() && args.get("task").is_none());
+    }
+
+    #[test]
+    fn a_new_manager_takes_its_teams_model_and_effort() {
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+        dialog.seed_provider(Provider::Claude);
+        let at = |dialog: &Dialog, wanted| {
+            dialog
+                .inputs()
+                .iter()
+                .position(|input| *input == wanted)
+                .unwrap()
+        };
+        // An agent has no team.
+        assert!(!dialog.inputs().contains(&Input::TeamModel));
+        dialog.field = at(&dialog, Input::Type);
+        press(&mut dialog, KeyCode::Right);
+        assert!(dialog.manager());
+        let type_at = at(&dialog, Input::Type);
+        assert_eq!(
+            dialog.inputs()[type_at..],
+            [
+                Input::Type,
+                Input::TeamModel,
+                Input::TeamEffort,
+                Input::Request
+            ]
+        );
+        // Left to the config, nothing is sent.
+        assert!(dialog.arguments().unwrap().get("team").is_none());
+        // The model cycles the suggestions or is typed; the effort cycles.
+        dialog.field = at(&dialog, Input::TeamModel);
+        press(&mut dialog, KeyCode::Right);
+        assert_eq!(dialog.team_model, "opus");
+        assert_eq!(dialog.model, "", "the manager's own model moved");
+        assert_eq!(
+            dialog.arguments().unwrap()["team"],
+            serde_json::json!({"claude": {"model": "opus"}})
+        );
+        press(&mut dialog, KeyCode::Backspace);
+        press(&mut dialog, KeyCode::Char('x'));
+        dialog.field = at(&dialog, Input::TeamEffort);
+        press(&mut dialog, KeyCode::Left);
+        assert_eq!(
+            dialog.arguments().unwrap()["team"],
+            serde_json::json!({"claude": {"model": "opux", "effort": "max"}})
+        );
+        assert!(dialog.arguments().unwrap().get("effort").is_none());
+        dialog.team_model = "-x".into();
+        assert!(
+            dialog
+                .arguments()
+                .unwrap_err()
+                .to_string()
+                .starts_with("Team model:")
+        );
+        dialog.team_model.clear();
+        // Only the effort.
+        assert_eq!(
+            dialog.arguments().unwrap()["team"],
+            serde_json::json!({"claude": {"effort": "max"}})
+        );
+        // Another provider keeps an effort it has, never the model.
+        dialog.team_model = "opus".into();
+        dialog.field = 0;
+        press(&mut dialog, KeyCode::Left);
+        assert_eq!(PROVIDERS[dialog.provider], Provider::Omp);
+        assert_eq!(dialog.team_model, "");
+        assert_eq!(
+            dialog.arguments().unwrap()["team"],
+            serde_json::json!({"omp": {"effort": "max"}})
+        );
+        // A provider with no efforts hides the team effort.
+        dialog.seed_provider(Provider::OpenCode);
+        assert!(dialog.inputs().contains(&Input::TeamModel));
+        assert!(!dialog.inputs().contains(&Input::TeamEffort));
+        assert!(dialog.arguments().unwrap().get("team").is_none());
+        // Back to an agent: the team stays unsent.
+        dialog.team_model = "big".into();
+        dialog.field = at(&dialog, Input::Type);
+        press(&mut dialog, KeyCode::Left);
+        assert!(!dialog.inputs().contains(&Input::TeamModel));
+        assert!(dialog.arguments().unwrap().get("team").is_none());
+        // A terminal window starts no manager, so asks no team.
+        let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+        window.manager = true;
+        assert!(!window.inputs().contains(&Input::TeamModel));
+        assert_eq!(team_default(Some("high")), "Default (high)");
+        assert_eq!(team_default(None), "Default");
+    }
+
+    #[test]
+    fn a_new_managers_team_fields_render_after_its_type() {
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+        dialog.seed_provider(Provider::Claude);
+        dialog.manager = true;
+        let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+        let line = |label: &str| {
+            screen
+                .lines()
+                .position(|line| line.contains(label))
+                .unwrap_or_else(|| panic!("no {label}: {screen}"))
+        };
+        assert!(line("Type") < line("Team model"));
+        assert!(line("Team model") < line("Team effort"));
+        assert!(line("Team effort") < line("Request"));
+        assert!(
+            screen
+                .lines()
+                .nth(line("Team effort"))
+                .unwrap()
+                .contains("Default")
+        );
+    }
+
+    fn rendered(draw: impl FnOnce(&mut Frame)) -> String {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        terminal.draw(draw).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn press_team(dialog: &mut TeamDialog, code: KeyCode) -> bool {
+        dialog.key(
+            KeyEvent::new(code, KeyModifiers::empty()),
+            &Keys::default(),
+            &Hosts::new("/unused".into()),
+        )
+    }
+
+    #[test]
+    fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
+        let mut dialog = TeamDialog::new("k-1".into(), "Lead".into());
+        // The configured default provider first.
+        assert_eq!(dialog.provider(), crate::harnesses::default_provider());
+        assert_eq!(dialog.provider(), Provider::Claude);
+        // Nothing changes or saves before the team is read.
+        press_team(&mut dialog, KeyCode::Right);
+        press_team(&mut dialog, KeyCode::Enter);
+        assert!(!dialog.busy() && dialog.provider() == Provider::Claude);
+        assert!(rendered(|frame| dialog.draw(frame, &Keys::default())).contains("…"));
+        dialog.take_choices(serde_json::json!({
+            "claude": {"model": "opus", "effort": "high"},
+            "omp": {"effort": "low"},
+        }));
+        assert_eq!((dialog.model.as_str(), dialog.effort), ("opus", 3));
+        assert_eq!(
+            dialog.arguments().unwrap(),
+            serde_json::json!({"manager": "k-1", "provider": "claude", "model": "opus", "effort": "high"})
+        );
+        // Another provider shows its own choice; one with none, the defaults.
+        press_team(&mut dialog, KeyCode::Left);
+        assert_eq!(dialog.provider(), Provider::Omp);
+        assert_eq!((dialog.model.as_str(), dialog.effort), ("", 3));
+        assert_eq!(
+            dialog.arguments().unwrap(),
+            serde_json::json!({"manager": "k-1", "provider": "omp", "effort": "low"})
+        );
+        press_team(&mut dialog, KeyCode::Left);
+        assert_eq!(dialog.provider(), Provider::Codex);
+        assert_eq!(
+            dialog.arguments().unwrap(),
+            serde_json::json!({"manager": "k-1", "provider": "codex"})
+        );
+        // OpenCode takes no effort, so shows none.
+        press_team(&mut dialog, KeyCode::Left);
+        assert_eq!(dialog.provider(), Provider::OpenCode);
+        assert!(!dialog.inputs().contains(&TeamInput::Effort));
+        let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+        assert!(!screen.contains("Effort"), "{screen}");
+        // Back on Claude: the model is typed, the effort cycled to default.
+        press_team(&mut dialog, KeyCode::Left);
+        assert_eq!(dialog.provider(), Provider::Claude);
+        press_team(&mut dialog, KeyCode::Tab);
+        press_team(&mut dialog, KeyCode::Backspace);
+        press_team(&mut dialog, KeyCode::Char('x'));
+        dialog.paste("-y");
+        assert_eq!(dialog.model, "opux-y");
+        press_team(&mut dialog, KeyCode::Tab);
+        for _ in 0..3 {
+            press_team(&mut dialog, KeyCode::Left);
+        }
+        assert_eq!(dialog.effort, 0);
+        let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+        assert!(screen.contains("Default"), "{screen}");
+        assert_eq!(
+            dialog.arguments().unwrap(),
+            serde_json::json!({"manager": "k-1", "provider": "claude", "model": "opux-y"})
+        );
+        // A refusal keeps the dialog and its values; nothing cancels a save.
+        let (sender, receiver) = mpsc::channel();
+        dialog.saving = Some(receiver);
+        assert!(!press_team(&mut dialog, KeyCode::Esc));
+        sender
+            .send(Err("claude's effort is one of low".into()))
+            .unwrap();
+        assert_eq!(dialog.poll(), None);
+        assert!(!dialog.busy());
+        assert_eq!(dialog.error, "Not saved: claude's effort is one of low");
+        assert_eq!(dialog.model, "opux-y");
+        let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+        assert!(screen.contains("Not saved"), "{screen}");
+        // A save closes it with what the provider's agents now run on.
+        let (sender, receiver) = mpsc::channel();
+        dialog.saving = Some(receiver);
+        sender
+            .send(Ok(
+                serde_json::json!({"manager": "k-1", "choices": {"claude": {"model": "opux-y"}}}),
+            ))
+            .unwrap();
+        assert_eq!(
+            dialog.poll().as_deref(),
+            Some("Lead's new Claude Code agents run on model opux-y, effort default.")
+        );
+        // A model that is no word is refused before anything is sent.
+        dialog.model = "two words".into();
+        press_team(&mut dialog, KeyCode::Enter);
+        assert!(!dialog.busy());
+        assert_eq!(dialog.error, "A model is one word, not starting with -");
+        assert!(press_team(&mut dialog, KeyCode::Esc));
     }
 
     #[test]
