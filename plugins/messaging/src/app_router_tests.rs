@@ -1744,3 +1744,37 @@ fn app_albums_go_without_waiting_for_more_members() {
     assert_eq!(images, [tiny_png(1), tiny_png(2), tiny_png(3)]);
     assert!(sent.1["text"].as_str().unwrap().contains("compare these"));
 }
+
+#[test]
+fn app_history_over_its_budget_shows_on_a_later_tick() {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    let mut history = Vec::new();
+    for index in 0..6u8 {
+        let path = directory.path().join(format!("plot-{index}.png"));
+        fs::write(&path, tiny_png(index)).unwrap();
+        history.push(json!({
+            "owner": false,
+            "text": format!("Reply {index} ![plot]({})", path.display()),
+            "ts_ms": 1_700_000_000_000_i64 + i64::from(index),
+            "key": u64::from(index),
+            "anchor": format!("{index:016x}"),
+        }));
+    }
+    harness.lock().transcript_history = history;
+    router.tick().unwrap();
+    let shown = |hub: &crate::app::Hub| {
+        app_messages(hub)
+            .into_iter()
+            .filter(|message| message["history"] == true)
+            .count()
+    };
+    assert_eq!(shown(&hub), 0, "the first tick copies only its budget");
+    router.tick().unwrap();
+    assert_eq!(harness.lock().history_reads, 2);
+    assert_eq!(shown(&hub), 6);
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .all(|message| message["blobs"].as_array().is_some_and(|blobs| blobs.len() == 1))
+    );
+}

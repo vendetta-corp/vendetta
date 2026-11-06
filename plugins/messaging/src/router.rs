@@ -3265,6 +3265,7 @@ impl Router {
     /// Polling and draining are bounded. Failed discovery never authorizes closing topics.
     pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
+        self.transport.new_tick();
         self.apply_events();
         self.deliver_alerts();
         self.deliver_receipts();
@@ -6486,7 +6487,12 @@ impl Router {
                 self.transport.show_history(destination, &entries)
             });
         if let Err(error) = result {
-            eprintln!("Conversation history unavailable for an app topic: {error:#}");
+            if error.downcast_ref::<super::HistoryDeferred>().is_some() {
+                // Over this tick's budget: shown on a later one.
+                self.history_shown.remove(&agent.conversation_key);
+            } else {
+                eprintln!("Conversation history unavailable for an app topic: {error:#}");
+            }
         }
     }
 

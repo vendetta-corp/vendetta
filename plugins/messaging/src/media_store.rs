@@ -72,6 +72,17 @@ struct Index {
     blobs: BTreeMap<String, Meta>,
     #[serde(default)]
     exports: VecDeque<Export>,
+    /// Files a history backfill could not keep, as they were then: not
+    /// tried again while unchanged.
+    #[serde(default)]
+    refused: VecDeque<RefusedFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct RefusedFile {
+    path: PathBuf,
+    size: u64,
+    modified_ns: i128,
 }
 
 /// What a reply's file was exported as.
@@ -476,6 +487,35 @@ impl Store {
                 duration: None,
                 duration_ms: export.duration_ms,
             }),
+        })
+    }
+
+    /// Whether a history backfill already found this file, as it is now,
+    /// unfit to keep.
+    pub(crate) fn was_refused(&self, path: &Path, size: u64, modified_ns: i128) -> bool {
+        self.index.refused.iter().any(|refused| {
+            refused.path == path && refused.size == size && refused.modified_ns == modified_ns
+        })
+    }
+
+    pub(crate) fn record_refused(
+        &mut self,
+        path: &Path,
+        size: u64,
+        modified_ns: i128,
+    ) -> Result<()> {
+        let refused = RefusedFile {
+            path: path.to_owned(),
+            size,
+            modified_ns,
+        };
+        self.apply("", |index| {
+            index.refused.retain(|known| known.path != refused.path);
+            index.refused.push_back(refused);
+            while index.refused.len() > MAX_EXPORTS {
+                index.refused.pop_front();
+            }
+            Ok(())
         })
     }
 
