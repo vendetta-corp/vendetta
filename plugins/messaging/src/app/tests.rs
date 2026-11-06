@@ -2092,7 +2092,9 @@ fn marks_name_media_of_the_message_they_reply_to() {
     };
     let (first, second) = (&sent[0], &sent[1]);
     let error = send(&first.id, &second.blobs[0].id).unwrap_err();
-    assert!(error.to_string().contains("does not have"), "{error}");
+    assert!(error.to_string().contains("they reply to"), "{error}");
+    // After a restart the reply may be gone; what the chat showed still counts.
+    assert!(send("1700000000000999", &second.blobs[0].id).is_ok());
     assert!(send(&format!("{}~0", first.id), &first.blobs[0].id).is_err());
     let id = send(&first.id, &first.blobs[0].id).unwrap();
     let state = hub.lock();

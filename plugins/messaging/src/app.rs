@@ -3535,10 +3535,11 @@ impl Hub {
         self.changed.notify_all();
     }
 
-    /// Checks a marked send against what the chat shows: the replied-to
-    /// message when the server holds it, live or as a history copy, else
-    /// (after a restart) the kept copies shown in this chat. Then words the
-    /// block for the agent.
+    /// Checks a marked send against what the chat shows: every marked photo
+    /// or video is a kept copy this chat showed, live or in a history copy,
+    /// and when the server still holds the replied-to message, at least one
+    /// is on it (a reply's photos and videos are messages of their own). Then
+    /// words the block for the agent.
     fn marked(&self, state: &State, input: &OwnerInput) -> Result<Marked> {
         use crate::marks;
         ensure!(input.page.is_none(), "A page sends text alone");
@@ -3561,11 +3562,10 @@ impl Hub {
                 video || meta.mime.starts_with("image/"),
                 "Only photos and videos take marks"
             );
-            let shown = match held {
-                Some(message) => message.blobs.iter().any(|blob| blob.id == *id),
-                None => media.shown_in(id, input.topic.as_deref()),
-            };
-            ensure!(shown, "A mark names media that message does not have");
+            ensure!(
+                media.shown_in(id, input.topic.as_deref()),
+                "A mark names media this chat did not show"
+            );
             known.insert(
                 id.clone(),
                 marks::Media {
@@ -3579,6 +3579,13 @@ impl Hub {
                 media
                     .blob_ref(id)
                     .context("That photo or video is no longer kept")?,
+            );
+        }
+        if let Some(message) = held {
+            ensure!(
+                ids.iter()
+                    .any(|id| message.blobs.iter().any(|blob| blob.id == *id)),
+                "Marks name media of the message they reply to"
             );
         }
         ensure!(
