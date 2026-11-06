@@ -344,13 +344,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // Videos stream from MUX_MEDIA, an http server with the test videos.
             let blob = frame["blob"].string ?? ""
             let request = frame["request"]
+            Self.mediaAsks[blob, default: 0] += 1
             if blob == "m-vid-gone" {
                 push(["type": "media_result", "request": request, "ok": false, "gone": true, "message": "This video is no longer kept"])
-            } else if let base = ProcessInfo.processInfo.environment["MUX_MEDIA"], let file = Self.videoFiles[blob] {
+            } else if let base = Self.mediaURL ?? ProcessInfo.processInfo.environment["MUX_MEDIA"], let file = Self.videoFiles[blob] {
                 Self.mediaRequests += 1
                 push([
                     "type": "media_result", "request": request, "ok": true,
-                    "url": .string(base.hasPrefix("file:") ? "\(base)/\(file)" : "\(base)/\(file)?grant=\(Self.mediaRequests)"),
+                    "url": .string(Self.mediaURL ?? (base.hasPrefix("file:") ? "\(base)/\(file)" : "\(base)/\(file)?grant=\(Self.mediaRequests)")),
                     "expires_ms": .number(Date().timeIntervalSince1970 * 1000 + 3_600_000),
                 ])
             } else {
@@ -1046,6 +1047,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// The media chat's videos, by blob, as files under MUX_MEDIA.
     static let videoFiles = ["m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov"]
     nonisolated(unsafe) static var mediaRequests = 0
+    /// `media` requests by blob, for tests.
+    nonisolated(unsafe) static var mediaAsks: [String: Int] = [:]
+    /// The one video tests serve for every video, in place of MUX_MEDIA.
+    nonisolated(unsafe) static var mediaURL: String?
     /// Marked sends as they came, and switches tests use to refuse them.
     nonisolated(unsafe) static var markedSends: [JSON] = []
     nonisolated(unsafe) static var rejectsMarks = false

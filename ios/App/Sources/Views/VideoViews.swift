@@ -339,12 +339,14 @@ struct VideoTile: View {
     let blob: Blob
     /// Alone in its message, so it may play in place.
     var inline: Bool
-    /// Opens it full screen at a time, playing if it was.
-    var open: (Double, Bool) -> Void
+    /// Opens it full screen at a time, playing if it was, with its player when it has one.
+    var open: (Double, Bool, VideoPlayback?) -> Void
     @State private var poster: UIImage?
     @State private var playback: VideoPlayback?
     /// Muxscope said the copy is gone when asked for it.
     @State private var gone = false
+    /// Its player is full screen: kept as it is while the viewer covers the tile.
+    @State private var handedOff = false
 
     var body: some View {
         ZStack {
@@ -373,7 +375,10 @@ struct VideoTile: View {
                 poster = await Posters.poster(blob, model: model)
                 if case .gone? = model.mediaGrants[blob.id] { gone = true }
             }
+            .onAppear { handedOff = false }
             .onDisappear {
+                // Covered by the viewer that has its player: not gone, just out of sight.
+                guard !handedOff else { return }
                 playback?.stop()
                 playback = nil
             }
@@ -387,7 +392,7 @@ struct VideoTile: View {
             self.playback = playback
             Task { await playback.start(model: model, play: true) }
         } else {
-            open(0, false)
+            open(0, false, nil)
         }
     }
 
@@ -450,10 +455,9 @@ struct VideoTile: View {
     /// Full screen, in the corner, its target clear of the play glyph in the middle.
     private var expandButton: some View {
         TileButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Full screen") {
-            let time = playback?.time ?? 0
-            let playing = playback?.playing ?? false
-            playback?.pause()
-            open(time, playing)
+            // The player goes full screen as it is: same item and time, still playing.
+            handedOff = playback != nil
+            open(playback?.time ?? 0, playback?.playing ?? false, playback)
         }
         .padding(2)
         .accessibilityIdentifier("video-expand")
