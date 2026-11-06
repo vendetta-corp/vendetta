@@ -11,12 +11,14 @@ gives its chat an emoji and an image picture, pins a page to it, opens it by
 its web link, saves and loads the page's state, sends from the page, sounds
 alerts from the agent and from outside every agent, runs, rings, and cancels
 timers from the app and the agent, stops that agent through the app, deletes
-the exited conversation from history with its app chat and picture, and
-revokes the device.
+the exited conversation from history with its app chat and picture, streams
+an owner photo's byte ranges through a media URL, and revokes the device,
+which ends that URL.
 """
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -626,6 +628,39 @@ def stop_agent(agents, client, seen, chat, pid):
     print('PASS the canvas shows an ended agent when asked for ended ones')
 
 
+def owner_media(client, port):
+    """An owner photo is kept under its content hash; a media URL streams its
+    byte ranges on one keep-alive connection without headers or cookies."""
+    photo = png(16)
+    client.send({'type': 'send', 'client_id': 'smoke-photo', 'topic': None, 'attachments': [
+        {'kind': 'photo', 'mime': 'image/png', 'data': base64.b64encode(photo).decode()}]})
+    shown = client.until(lambda f: f['type'] == 'message' and f['message'].get('client_id') == 'smoke-photo',
+                         'the photo message')['message']
+    blob = shown['blobs'][0]
+    assert blob['id'] == 'm-' + hashlib.sha256(photo).hexdigest()[:32], blob
+    assert (blob['width'], blob['height'], blob['size']) == (16, 16, len(photo)), blob
+    client.send({'type': 'media', 'request': 'smoke-media', 'blob': blob['id']})
+    granted = client.until(lambda f: f['type'] == 'media_result' and f['request'] == 'smoke-media', 'media')
+    assert granted['ok'] and granted['url'].startswith('/media/'), granted
+    client.send({'type': 'media', 'request': 'smoke-gone', 'blob': 'm-' + '0' * 32})
+    gone = client.until(lambda f: f['type'] == 'media_result' and f['request'] == 'smoke-gone', 'gone media')
+    assert not gone['ok'] and gone['gone'], gone
+    stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+    for headers, status, body in (({'Range': 'bytes=0-1'}, 206, photo[:2]), ({'Range': 'bytes=2-'}, 206, photo[2:]),
+                                  ({}, 200, photo), ({'Range': f'bytes={len(photo)}-'}, 416, b'')):
+        stream.request('GET', granted['url'], headers=headers)
+        response = stream.getresponse()
+        assert (response.status, response.read()) == (status, body), (headers, response.status)
+        if status != 416:
+            assert response.getheader('Content-Type') == 'image/png', response.getheaders()
+    stream.request('GET', '/media/not-a-token/x.png')
+    response = stream.getresponse()
+    assert response.status == 404 and response.read() == b''
+    stream.close()
+    print('PASS an owner photo is kept by content and its media URL streams byte ranges')
+    return granted['url']
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
@@ -702,6 +737,7 @@ def main():
             client.until(lambda f: f['type'] == 'pong', 'pong')
 
             delete_history(client, env, root, binary)
+            media_url = owner_media(client, port)
 
             # Missed events arrive as one batch after the welcome.
             behind = Client(port)
@@ -730,6 +766,11 @@ def main():
                            capture_output=True, check=True)
             assert client.until(lambda f: f['type'] == 'error', 'revocation')['code'] == 'unauthorized'
             client.close()
+            revoked = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            revoked.request('GET', media_url, headers={'Range': 'bytes=0-1'})
+            assert revoked.getresponse().status == 404, 'a revoked device kept its media URL'
+            revoked.close()
+            print('PASS revoking the device ends its media URLs')
             print('app transport smoke passed')
         except BaseException:
             log.flush()

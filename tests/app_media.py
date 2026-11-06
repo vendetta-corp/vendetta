@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Videos and marks through the app endpoint, against real OMP.
+
+After cargo build --release --locked:
+    python3 tests/app_media.py
+An owned worker supervises the real messaging plugin and the tmux host for an
+owned tmux server, where real OMP runs with an isolated configuration and an
+owned loopback model whose reply links a photo and a committed fixture video.
+The test pairs with the app endpoint; checks the reply's `image` and `video`
+messages and their kept copies; streams the video's byte ranges over the
+plugin's loopback port on one keep-alive connection; sends marks on the video
+and the photo with two pictures, and checks the exact prompt and images the
+model receives; restarts the plugin and checks the history copies carry the
+same media and marks, and that marks still go, by the kept copies, to a reply
+the plugin no longer holds; and that revoking the device ends its media URL.
+"""
+import argparse
+import base64
+import hashlib
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+
+from app_transport import Client, free_port, png, wait_for
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / 'fixtures/media/tiny.mp4'
+MEDIA_PROMPT = 'OWNED_MEDIA_PLEASE'
+
+
+def text_of(message):
+    content = message.get('content')
+    if isinstance(content, str):
+        return content
+    return '\n'.join(block.get('text', '') for block in content or []
+                     if isinstance(block, dict) and block.get('type') == 'text')
+
+
+def images_of(message):
+    content = message.get('content')
+    return [block for block in content or [] if isinstance(block, dict) and block.get('type') == 'image_url']
+
+
+def clock(ms):
+    hours, rest = divmod(ms, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    seconds, millis = divmod(rest, 1000)
+    return f'{hours}:{minutes:02}:{seconds:02}.{millis:03}' if hours else f'{minutes}:{seconds:02}.{millis:03}'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--omp', default=shutil.which('omp'))
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    args = parser.parse_args()
+    assert args.omp, 'Install OMP or pass --omp /path/to/omp'
+    binary = args.binary.resolve(strict=True)
+    plugin = binary.parent / 'muxscope-messaging'
+    assert plugin.is_file(), 'Build muxscope-messaging beside muxscope'
+    received = []
+
+    with tempfile.TemporaryDirectory(prefix='muxscope-app-media-', dir='/tmp') as temporary:
+        root = Path(temporary)
+        out = root / 'project/out'
+        out.mkdir(parents=True)
+        (root / 'project/.git').mkdir()
+        video_path, photo_path = out / 'intro.mp4', out / 'plot.png'
+        shutil.copyfile(FIXTURE, video_path)
+        photo_path.write_bytes(png(8))
+        media_reply = f'Here is the intro: ![plot]({photo_path}) and [the video]({video_path})'
+
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                prompt = next((m for m in reversed(request['messages']) if m['role'] == 'user'), {})
+                text = text_of(prompt)
+                if 'Muxscope marks: ' in text:
+                    received.append(prompt)
+                    reply = 'Marks noted.'
+                elif MEDIA_PROMPT in text:
+                    reply = media_reply
+                else:
+                    reply = 'Owned short reply.'
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                for delta, finish in (({'role': 'assistant', 'content': reply}, None), ({}, 'stop')):
+                    chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'fixture',
+                             'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]}
+                    self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                    self.wfile.flush()
+                self.wfile.write(b'data: [DONE]\n\n')
+                self.wfile.flush()
+
+        env = dict(os.environ)
+        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'MUXSCOPE_CONFIG'):
+            env.pop(key, None)
+        for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+                         'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
+            directory = root / variable.lower()
+            directory.mkdir(mode=0o700)
+            env[variable] = str(directory)
+        for name in ('agent', 'sessions'):
+            (root / name).mkdir()
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        (root / 'agent/config.yml').write_text(
+            'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
+        (root / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
+            'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'api': 'openai-completions', 'models': [{
+                'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text', 'image'],
+                'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
+                'contextWindow': 128000, 'maxTokens': 65536,
+            }],
+        }}}))
+        # Isolate provider configuration and state without repurposing HOME/CODEX_HOME.
+        env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), TERM='xterm-256color')
+        port = free_port()
+        tmux_socket = root / 'tmux.sock'
+        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+            f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
+            f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+            f'public_url = "wss://example.invalid:{port}/v1"\n')
+        tmux = ['tmux', '-S', str(tmux_socket)]
+        notify = [str(binary), '--socket', str(tmux_socket), 'notify']
+        log = (root / 'worker.log').open('w')
+        worker = subprocess.Popen(notify + ['run'], env=env, stdin=subprocess.DEVNULL,
+                                  stdout=log, stderr=subprocess.STDOUT)
+
+        def cli(*arguments):
+            done = subprocess.run([str(binary), 'agent', *arguments], env=env, capture_output=True,
+                                  text=True, timeout=60)
+            assert done.returncode == 0, (arguments, done.stdout, done.stderr)
+            return json.loads(done.stdout)
+
+        def connect():
+            client = Client(port)
+            client.send({'type': 'hello', 'token': token})
+            snapshot = client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
+            return client, snapshot
+
+        def running():
+            return 'messaging=running' in subprocess.run(
+                notify + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout
+
+        try:
+            wait_for(running, 'messaging plugin running', timeout=30)
+            subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-omp', '-x', '140', '-y', '40',
+                                   args.omp, '--cwd', str(root / 'project'),
+                                   '--session-dir', str(root / 'sessions'), '--no-extensions',
+                                   '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read',
+                                   '--thinking', 'off', '--system-prompt', 'Owned loopback fixture.',
+                                   '-e', str(ROOT / 'integrations/omp.ts'),
+                                   '--provider', 'openai', '--model', 'fixture'],
+                           env=env, check=True)
+            pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True,
+                                     text=True, timeout=20, check=True).stdout
+            code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
+            client = Client(port)
+            client.send({'type': 'pair', 'code': code, 'device_name': 'Owned test device'})
+            token = client.until(lambda f: f['type'] == 'paired', 'paired')['token']
+            client.close()
+            client, _ = connect()
+
+            agent = wait_for(lambda: next((a for a in cli('list')['agents']
+                                           if a['state'] in ('idle', 'input')), None),
+                             'OMP did not become ready', timeout=60)
+            key = agent['process_key']
+            # A chat comes once OMP names its conversation, after its first turn.
+            assert cli('send', key, 'Owned first prompt.')['submitted'] is True
+            agent = wait_for(lambda: next((a for a in cli('list')['agents']
+                                           if a['process_key'] == key and a['session_id']
+                                           and a['state'] in ('idle', 'input')), None),
+                             'OMP did not finish its first turn', timeout=60)
+            conversation = agent['conversation_key']
+            seen = []
+            counter = iter(range(1000))
+
+            def request(kind, done, **fields):
+                name = f'r{next(counter)}'
+                client.send({'type': kind, 'request': name, **fields})
+                return client.until(lambda f: seen.append(f) or (
+                    f['type'] in (done, 'error') and name in (f.get('request'), f.get('id'))), f'{kind} reply')
+
+            def chat_of():
+                reply = request('agents', 'agents_result', action='history')
+                return next((e.get('topic') for e in reply['value']['entries']
+                             if e['conversation_key'] == conversation), None)
+
+            chat = wait_for(chat_of, 'the agent got no app chat', timeout=30)
+
+            def message(predicate, description, timeout=60):
+                found = next((f['message'] for f in seen if f['type'] == 'message' and predicate(f['message'])), None)
+                return found or client.until(lambda f: seen.append(f) or (
+                    f['type'] == 'message' and predicate(f['message'])), description, timeout)['message']
+
+            # The reply's photo and video come as messages of their own after its text.
+            client.send({'type': 'send', 'client_id': 'owned-media', 'topic': chat, 'text': MEDIA_PROMPT})
+            reply = message(lambda m: m.get('topic') == chat and m['format'] == 'markdown'
+                            and m['text'] == media_reply, 'the reply did not arrive')
+            image = message(lambda m: m.get('topic') == chat and m['kind'] == 'image', 'no image message')
+            video = message(lambda m: m.get('topic') == chat and m['kind'] == 'video', 'no video message')
+            photo_blob, video_blob = image['blobs'][0], video['blobs'][0]
+            fixture = FIXTURE.read_bytes()
+            assert re.fullmatch(r'm-[0-9a-f]{32}', video_blob['id']), video_blob
+            assert video_blob['id'] == 'm-' + hashlib.sha256(fixture).hexdigest()[:32], video_blob
+            assert (video_blob['mime'], video_blob['size'], video_blob['width'], video_blob['height']) == \
+                ('video/mp4', len(fixture), 160, 90), video_blob
+            duration = video_blob['duration_ms']
+            assert 900 <= duration <= 1100, video_blob
+            assert video_blob['file_name'] == 'intro.mp4'
+            assert photo_blob['id'] == 'm-' + hashlib.sha256(photo_path.read_bytes()).hexdigest()[:32]
+            anchor = reply['anchor']
+            assert len(video['same']) == 1 and video['same'][0].startswith('r'), video
+            print('PASS a final reply sends its photo and video as messages with kept copies')
+
+            # Images still come whole; videos stream.
+            def fetch(blob):
+                name = f'r{next(counter)}'
+                client.send({'type': 'fetch', 'request': name, 'blob': blob})
+                return client.until(lambda f: seen.append(f) or (f['type'] == 'blob' and f['blob'] == blob)
+                                    or (f['type'] == 'error' and f.get('id') == name), 'fetch reply')
+
+            fetched = fetch(photo_blob['id'])
+            assert base64.b64decode(fetched['data']) == photo_path.read_bytes(), fetched
+            refused = fetch(video_blob['id'])
+            assert refused['type'] == 'error' and 'media' in refused['message'], refused
+            granted = request('media', 'media_result', blob=video_blob['id'])
+            assert granted['ok'] and granted['url'].startswith('/media/') and granted['url'].endswith('/intro.mp4'), granted
+            assert granted['expires_ms'] > time.time() * 1000 + 3500 * 1000, granted
+            unknown = request('media', 'media_result', blob='m-' + '0' * 32)
+            assert not unknown['ok'] and unknown['gone'], unknown
+            url = granted['url']
+            stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+
+            def get(method='GET', **headers):
+                stream.request(method, url, headers=headers)
+                response = stream.getresponse()
+                return response.status, dict(response.getheaders()), response.read()
+
+            status, headers, body = get(Range='bytes=0-1')
+            assert (status, body, headers['Content-Range']) == (206, fixture[:2], f'bytes 0-1/{len(fixture)}'), headers
+            assert headers['Content-Type'] == 'video/mp4' and headers['Accept-Ranges'] == 'bytes', headers
+            status, headers, body = get(Range='bytes=2-')
+            assert (status, body) == (206, fixture[2:]), (status, len(body))
+            status, headers, body = get(Range='bytes=-100')
+            assert (status, body) == (206, fixture[-100:]), status
+            status, headers, body = get()
+            assert (status, body) == (200, fixture), status
+            status, headers, body = get('HEAD')
+            assert (status, body, headers['Content-Length']) == (200, b'', str(len(fixture))), headers
+            status, headers, _ = get(Range=f'bytes={len(fixture)}-')
+            assert (status, headers['Content-Range']) == (416, f'bytes */{len(fixture)}'), headers
+            stream.close()
+            print('PASS the video streams byte ranges on one keep-alive connection, HEAD and 416 included')
+
+            # The agent rewrites its file: the message still plays what it showed.
+            video_path.write_bytes(b'rewritten by the agent')
+            stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            assert get(Range='bytes=0-1')[2] == fixture[:2]
+
+            # Marks on the video and the photo, with a picture of the frame and of the photo.
+            pictures = [png(4), png(6)]
+            marks = [
+                {'number': 1, 'blob': video_blob['id'], 'note': 'Logo pops in too early', 'at_ms': 500,
+                 'rect': {'x': 0.25, 'y': 0.5, 'w': 0.5, 'h': 0.25}},
+                {'number': 2, 'blob': video_blob['id'], 'note': 'Make this part "slower"',
+                 'start_ms': 100, 'end_ms': 900},
+                {'number': 3, 'blob': photo_blob['id'], 'note': 'Label overlaps\nthe axis',
+                 'rect': {'x': 0.125, 'y': 0.25, 'w': 0.5, 'h': 0.5}},
+            ]
+
+            def send_marks(client_id, reply_to, marks):
+                client.send({'type': 'send', 'client_id': client_id, 'topic': chat, 'text': 'Fix these.',
+                             'reply_to': reply_to, 'marks': marks, 'attachments': [
+                                 {'kind': 'photo', 'mime': 'image/png', 'data': base64.b64encode(p).decode(),
+                                  'marks': [number]} for p, number in zip(pictures, (1, 3))]})
+                return client.until(lambda f: seen.append(f) or (f['type'] in ('sent', 'send_failed')
+                                                                 and f['client_id'] == client_id), 'send reply')
+
+            # Refused whole: a mark past the video's end sends nothing.
+            late = [dict(marks[0]), dict(marks[1], end_ms=duration + 1), marks[2]]
+            failed = send_marks('owned-late', video['id'], late)
+            assert failed['type'] == 'send_failed' and 'segment' in failed['message'], failed
+            sent = send_marks('owned-marks', video['id'], marks)
+            assert sent['type'] == 'sent', sent
+            wait_for(lambda: received, 'the model did not receive the marked prompt', timeout=60)
+            prompt = received[0]
+            media_dir = next(Path(env['XDG_STATE_HOME']).rglob('media/index.json')).parent
+            pinned_video = media_dir / (hashlib.sha256(fixture).hexdigest() + '.mp4')
+            pinned_photo = media_dir / (hashlib.sha256(photo_path.read_bytes()).hexdigest() + '.png')
+            assert pinned_video.read_bytes() == fixture and pinned_photo.is_file()
+            expected = (
+                'Fix these.\n\n'
+                'Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. '
+                'Images 1-2 below show where each mark is, with its number, not its note.\n\n'
+                'Video 1 intro.mp4\n'
+                f'- Sent from: {video_path}\n'
+                f'- Pinned copy: {pinned_video} (what the owner saw)\n'
+                f'- 160x90, {clock(duration)} ({duration} ms)\n'
+                '- Mark 1 at 0:00.500 (500 ms); rectangle x 0.2500-0.7500, y 0.5000-0.7500 '
+                '(pixels 40,45 to 120,68); image 1. Note: "Logo pops in too early"\n'
+                '- Mark 2 from 0:00.100 to 0:00.900 (100-900 ms). Note: "Make this part \\"slower\\""\n\n'
+                'Photo 2 plot.png\n'
+                f'- Sent from: {photo_path}\n'
+                f'- Pinned copy: {pinned_photo} (what the owner saw)\n'
+                '- 8x8\n'
+                '- Mark 3 rectangle x 0.1250-0.6250, y 0.2500-0.7500 (pixels 1,2 to 5,6); image 2. '
+                'Note: "Label overlaps\\nthe axis"'
+            )
+            assert text_of(prompt) == expected, f'{text_of(prompt)!r}\n!=\n{expected!r}'
+            images = images_of(prompt)
+            assert len(images) == 2 and all(i['image_url']['url'].startswith('data:image/') for i in images), images
+            print('PASS the marked prompt reaches the agent with both pictures as native images:')
+            print(text_of(prompt))
+
+            owner = message(lambda m: m['id'] == sent['id'], 'the marked message')
+            assert owner['kind'] == 'text' and 'blobs' not in owner, owner
+            assert [m['blob'] for m in owner['marks']] == [video_blob['id']] * 2 + [photo_blob['id']]
+            assert [b['id'] for b in owner['marked']] == [video_blob['id'], photo_blob['id']], owner
+            print("PASS the owner's message keeps its marks and the media they mark")
+
+            # A restarted plugin holds none of these messages; its history copies
+            # carry the same media and marks, and marks still go by the kept copies.
+            client.close()
+            stream.close()
+
+            def plugin_pid():
+                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'muxscope-messag'],
+                                          capture_output=True, text=True).stdout.split()
+                return int(children[0]) if children else None
+
+            killed = plugin_pid()
+            assert killed
+            os.kill(killed, signal.SIGKILL)
+            wait_for(lambda: plugin_pid() not in (None, killed), 'the plugin was not restarted', timeout=60)
+            wait_for(running, 'messaging plugin restarted', timeout=60)
+
+            def history():
+                nonlocal client
+                try:
+                    client, snapshot = connect()
+                except (OSError, EOFError, AssertionError):
+                    return None
+                held = [m for m in snapshot['messages'] if m.get('topic') == chat and m.get('history')]
+                try:
+                    frame = client.until(lambda f: f['type'] == 'messages', 'history', timeout=15)
+                    held += frame.get('messages', [])
+                except AssertionError:
+                    pass
+                copy = next((m for m in held if m['text'] == media_reply), None)
+                marked = next((m for m in held if m.get('marks')), None)
+                return copy and marked and (copy, marked)
+
+            copy, marked = wait_for(history, 'the restarted plugin showed no history', timeout=90)
+            assert [b['id'] for b in copy['blobs']] == [photo_blob['id'], video_blob['id']], copy
+            assert copy['anchor'] == anchor and set(video['same']) <= set(copy['same']), copy
+            assert marked['text'] == 'Fix these.', marked
+            assert marked['marked'] == owner['marked'], (marked['marked'], owner['marked'])
+            assert [m['note'] for m in marked['marks']] == [m['note'] for m in marks], marked
+            assert marked['marks'][1] == owner['marks'][1], marked
+            assert set(marked['same']) & set(owner['same']), (marked['same'], owner['same'])
+            print('PASS history copies carry the reply\'s media and the marks, keyed as the live messages')
+
+            seen.clear()
+            received.clear()
+            sent = send_marks('owned-again', copy['id'], marks)
+            assert sent['type'] == 'sent', sent
+            wait_for(lambda: received, 'marks on the history copy did not reach the agent', timeout=60)
+            received.clear()
+            gone = send_marks('owned-gone', video['id'], marks)
+            assert gone['type'] == 'sent', gone
+            wait_for(lambda: received, 'marks on a message no longer held did not reach the agent', timeout=60)
+            print('PASS marks go from a history copy, and from a message the plugin no longer holds')
+
+            # Revoking the device ends its media URLs at once.
+            granted = request('media', 'media_result', blob=video_blob['id'])
+            stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            url = granted['url']
+            assert get(Range='bytes=0-1')[0] == 206
+            devices = json.loads(subprocess.run([str(plugin), 'app', 'devices'], env=env,
+                                                capture_output=True, text=True, check=True).stdout)
+            subprocess.run([str(plugin), 'app', 'revoke', '--', devices[0]['id']], env=env,
+                           capture_output=True, check=True)
+            assert get(Range='bytes=0-1')[0] == 404
+            stream.close()
+            client.close()
+            print('PASS revoking the device ends its media URL')
+            print('app media smoke passed')
+        except BaseException:
+            log.flush()
+            print((root / 'worker.log').read_text()[-4000:])
+            raise
+        finally:
+            subprocess.run(tmux + ['kill-server'], env=env, capture_output=True, timeout=10)
+            subprocess.run(notify + ['stop'], env=env, capture_output=True, timeout=30)
+            worker.wait(timeout=30)
+            server.shutdown()
+
+
+if __name__ == '__main__':
+    main()
