@@ -9,6 +9,7 @@ use serde_json::json;
 use std::{
     path::PathBuf,
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
@@ -19,6 +20,15 @@ use std::{
 /// Longer than a whole recording's deadline, so the worker's answer arrives.
 const REPLY_TIME: Duration = TOTAL_TIME.saturating_add(Duration::from_secs(30));
 const STOP_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Closes a call's connection when the caller stops waiting for it.
+struct Closing(Arc<Client>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
 
 pub struct Worker {
     /// The plugin name the connection introduces itself with.
@@ -50,10 +60,12 @@ impl Transcriber for Worker {
         stop: &AtomicBool,
     ) -> Result<Transcript> {
         ensure!(!stop.load(Ordering::Relaxed), "Transcription cancelled");
-        let client = Client::connect(&self.control, &self.plugin)?;
+        let client = Arc::new(Client::connect(&self.control, &self.plugin)?);
         let audio = STANDARD.encode(audio.into_bytes());
         let (sender, reply) = mpsc::channel();
-        // Shutdown never waits for the service; the call ends with its connection.
+        // A stop closes the connection: the waiting thread wakes at once, and
+        // the worker sees its caller leave and stops the service.
+        let _closing = Closing(client.clone());
         thread::Builder::new()
             .name("transcription".into())
             .spawn(move || {
