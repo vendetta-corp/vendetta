@@ -418,8 +418,11 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
 /// in parentheses.
 fn pinned_id(pinned: &str) -> Option<(String, Option<String>)> {
     let id = |hex: &str| {
-        (hex.len() >= 32 && hex[..32].bytes().all(|b| b.is_ascii_hexdigit()))
-            .then(|| format!("{}{}", crate::media_store::PREFIX, &hex[..32]))
+        // `get` rather than slicing: byte 32 may fall inside a character.
+        let hex = hex.get(..32)?;
+        hex.bytes()
+            .all(|b| b.is_ascii_hexdigit())
+            .then(|| format!("{}{hex}", crate::media_store::PREFIX))
     };
     if let Some(inner) = pinned
         .strip_suffix(')')
@@ -672,6 +675,78 @@ Photo 2 plot.png
             "Just text".to_owned(),
         ] {
             assert!(parse(&broken).is_none(), "{broken}");
+        }
+    }
+
+    /// A small seeded generator, so a failure repeats.
+    pub(crate) struct Random(u64);
+
+    impl Random {
+        pub(crate) fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        pub(crate) fn below(&mut self, bound: u64) -> u64 {
+            self.next() % bound.max(1)
+        }
+
+        /// Any UTF-8, weighted toward what the block is made of.
+        pub(crate) fn text(&mut self, length: usize) -> String {
+            const PIECES: [&str; 14] = [
+                "0", "a", "f", "-", ".", " ", "\n", "\"", "(", ")", "/", "x", "é", "😀",
+            ];
+            (0..length)
+                .map(|_| match self.below(4) {
+                    0 => char::from_u32({
+                        let code = self.below(0x11_0000);
+                        code as u32
+                    })
+                    .unwrap_or('?')
+                    .to_string(),
+                    _ => PIECES[self.below(PIECES.len() as u64) as usize].to_owned(),
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn reading_back_never_panics_on_any_text() {
+        // Byte 32 of a pinned copy's name inside a character.
+        let hex = "0123456789abcdef0123456789abcde";
+        for pinned in [
+            format!("/state/media/{hex}é.mp4 (what the owner saw)"),
+            format!("kept by Muxscope, not readable in your machine (m-{hex}é)"),
+        ] {
+            let block = format!(
+                "{START}the owner marked 1 thing you sent.\n\nVideo 1 a.mp4\n- Pinned copy: {pinned}\n- 2x2, 0:00.010 (10 ms)\n- Mark 1 at 0:00.001 (1 ms). Note: \"n\""
+            );
+            assert!(parse(&block).is_none());
+        }
+        let mut random = Random(0x9e37_79b9_7f4a_7c15);
+        let rendered = render(&sample(), &items(), &[vec![1], vec![3]]);
+        let characters: Vec<char> = rendered.chars().collect();
+        for _ in 0..20_000 {
+            // Random text, and the real block with random edits at random places.
+            let length = random.below(200) as usize;
+            let _ = parse(&format!("{START}{}", random.text(length)));
+            let mut edited = characters.clone();
+            for _ in 0..=random.below(4) {
+                let at = random.below(edited.len() as u64 + 1) as usize;
+                match random.below(3) {
+                    0 if at < edited.len() => {
+                        edited.remove(at);
+                    }
+                    _ => {
+                        let count = 1 + random.below(3) as usize;
+                        let insert: Vec<char> = random.text(count).chars().collect();
+                        edited.splice(at..at, insert);
+                    }
+                }
+            }
+            let _ = parse(&edited.iter().collect::<String>());
         }
     }
 
