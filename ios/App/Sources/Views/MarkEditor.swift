@@ -14,7 +14,7 @@ struct MarkEditor: View {
     @State private var draft: MarkDraft
     @State private var tool: MarkTool = .box
     @State private var selected: String?
-    @State private var noting: NoteTarget?
+    @FocusState private var writing: Bool
     @State private var composing = false
     @State private var sending = false
     @State private var problem: String?
@@ -27,12 +27,19 @@ struct MarkEditor: View {
     @State private var scrubbing = false
     @State private var strips: [String: [UIImage]] = [:]
 
-    private var message: String { items.first?.message ?? "" }
+    /// The draft's key: the run of messages the media came in.
+    private var message: String { items.first?.group ?? "" }
+
+    /// What the marks reply to: the message of the first mark's media, so the
+    /// message replied to carries a mark.
+    private var replyTo: String {
+        draft.marks.first.flatMap { mark in items.first { $0.id == mark.blob }?.message } ?? items.first?.message ?? ""
+    }
 
     init(items: [MediaItem], start: String, time: Double = 0, draft: MarkDraft? = nil) {
         self.items = items
         _current = State(initialValue: start)
-        let message = items.first?.message ?? ""
+        let message = items.first?.group ?? ""
         _draft = State(initialValue: draft ?? MarkDraft(message: message, topic: items.first?.topic, blobs: items.map(\.id)))
         var videos: [String: VideoPlayback] = [:]
         var times: [String: Double] = [:]
@@ -84,6 +91,7 @@ struct MarkEditor: View {
                         save()
                     }
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if pictures[key] == nil && !(isVideo && pictures.keys.contains { $0.hasPrefix(current + "@") }) {
                         ProgressView().tint(.white)
@@ -91,6 +99,7 @@ struct MarkEditor: View {
                 }
                 if isVideo { videoControls }
                 tools
+                noteField
                 list
             }
             .background(Color.black)
@@ -128,17 +137,6 @@ struct MarkEditor: View {
         .onDisappear {
             videos.values.forEach { $0.stop() }
         }
-        .sheet(item: $noting) { target in
-            NoteSheet(number: target.number, summary: target.summary, note: draft.mark(target.id)?.note ?? "") { note in
-                guard var mark = draft.mark(target.id) else { return }
-                mark.note = note
-                draft.update(mark)
-                save()
-            } delete: {
-                remove(target.id)
-            }
-            .presentationDetents([.height(300), .large])
-        }
         .sheet(isPresented: $composing) {
             SendMarksSheet(draft: $draft, sending: sending, problem: problem) {
                 Task { await send() }
@@ -160,6 +158,7 @@ struct MarkEditor: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
+        .frame(height: 64)
         .background(Color(white: 0.08))
     }
 
@@ -232,7 +231,7 @@ struct MarkEditor: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .labelStyle(.titleAndIcon)
+            .labelStyle(.titleOnly)
             if let id = selected, let mark = draft.mark(id), case .segment(let start, let end) = mark.time {
                 HStack {
                     Text("Segment \(mark.number): \(MarkFormat.time(start))–\(MarkFormat.time(end))")
@@ -270,14 +269,7 @@ struct MarkEditor: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("marks-tool")
-            if let selected, let mark = draft.mark(selected) {
-                Button {
-                    noting = NoteTarget(mark: mark)
-                } label: {
-                    Image(systemName: "text.bubble")
-                }
-                .accessibilityLabel("Edit note")
-                .accessibilityIdentifier("marks-note")
+            if let selected, draft.mark(selected) != nil {
                 Button(role: .destructive) {
                     remove(selected)
                 } label: {
@@ -289,6 +281,56 @@ struct MarkEditor: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+
+    /// As tall as its rows, up to a few, so the picture keeps the room.
+    private var listHeight: CGFloat {
+        draft.marks.isEmpty ? 52 : min(CGFloat(draft.marks.count) * 56, isVideo ? 112 : 168)
+    }
+
+    /// The selected mark's note, written under the picture so its place stays in view.
+    @ViewBuilder
+    private var noteField: some View {
+        if let id = selected, let mark = draft.mark(id) {
+            HStack(alignment: .top, spacing: 10) {
+                NumberBadge(number: mark.number, selected: true)
+                    .padding(.top, 6)
+                TextField(
+                    "Note for mark \(mark.number): what should change here?",
+                    text: Binding(
+                        get: { draft.mark(id)?.note ?? "" },
+                        set: { value in
+                            guard var mark = draft.mark(id) else { return }
+                            mark.note = String(value.prefix(Mark.maxNote))
+                            draft.update(mark)
+                            save()
+                        }),
+                    axis: .vertical
+                )
+                .lineLimit(1...4)
+                .focused($writing)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("note-field")
+                if writing {
+                    Button("Done") { writing = false }
+                        .accessibilityIdentifier("note-done")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        } else {
+            Text(draft.marks.isEmpty ? " " : "Select a mark to write its note.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+        }
+    }
+
+    private func edit(_ mark: Mark) {
+        selected = mark.id
+        writing = true
     }
 
     private var list: some View {
@@ -307,14 +349,14 @@ struct MarkEditor: View {
                             .contentShape(Rectangle())
                             .onTapGesture { jump(to: mark) }
                             .contextMenu {
-                                Button { noting = NoteTarget(mark: mark) } label: { Label("Edit Note", systemImage: "text.bubble") }
+                                Button { edit(mark) } label: { Label("Edit Note", systemImage: "text.bubble") }
                                 Button(role: .destructive) { remove(mark.id) } label: { Label("Delete", systemImage: "trash") }
                             }
                         Divider().padding(.leading, 48)
                     }
                 }
             }
-            .frame(maxHeight: 190)
+            .frame(height: listHeight)
             .background(Color(white: 0.08))
             .onChange(of: selected) { _, id in
                 if let id { withAnimation { proxy.scrollTo(id) } }
@@ -349,7 +391,7 @@ struct MarkEditor: View {
         selected = mark.id
         save()
         Haptics.select()
-        noting = NoteTarget(mark: mark)
+        writing = true
     }
 
     private func addFrameMark() {
@@ -358,7 +400,7 @@ struct MarkEditor: View {
         selected = mark.id
         save()
         Haptics.select()
-        noting = NoteTarget(mark: mark)
+        writing = true
     }
 
     private func addSegment(from start: Double) {
@@ -369,7 +411,7 @@ struct MarkEditor: View {
         selected = mark.id
         save()
         Haptics.select()
-        noting = NoteTarget(mark: mark)
+        writing = true
     }
 
     private func setSegment(_ id: String, start: Int, end: Int) {
@@ -473,7 +515,7 @@ struct MarkEditor: View {
         }
         guard
             model.postMarks(
-                text: draft.text, topic: draft.topic, replyTo: message, marks: draft.marks, marked: marked, pictures: attachments)
+                text: draft.text, topic: draft.topic, replyTo: replyTo, marks: draft.marks, marked: marked, pictures: attachments)
         else { return }
         model.setMarkDraft(nil, for: message)
         composing = false
@@ -491,81 +533,6 @@ struct MarkEditor: View {
         if let image = pictures[blob.id] { return image }
         guard let url = await model.blobURL(blob.id) else { return nil }
         return UIImage(contentsOfFile: url.path)
-    }
-}
-
-struct NoteTarget: Identifiable {
-    let id: String
-    let number: Int
-    let summary: String
-
-    init(mark: Mark) {
-        id = mark.id
-        number = mark.number
-        summary = mark.summary
-    }
-}
-
-/// A mark's note: what the agent should do there.
-struct NoteSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let number: Int
-    let summary: String
-    @State var note: String
-    var done: (String) -> Void
-    var delete: () -> Void
-    @FocusState private var focused: Bool
-
-    init(number: Int, summary: String, note: String, done: @escaping (String) -> Void, delete: @escaping () -> Void) {
-        self.number = number
-        self.summary = summary
-        _note = State(initialValue: note)
-        self.done = done
-        self.delete = delete
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    NumberBadge(number: number)
-                    Text(summary).font(.subheadline).foregroundStyle(.secondary)
-                }
-                TextField("What should change here?", text: $note, axis: .vertical)
-                    .lineLimit(3...8)
-                    .focused($focused)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("note-field")
-                HStack {
-                    Text("Not drawn on the picture; the agent reads it.")
-                    Spacer()
-                    Text("\(note.count)/\(Mark.maxNote)").monospacedDigit()
-                        .foregroundStyle(note.count > Mark.maxNote ? Color.red : .secondary)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding()
-            .navigationTitle("Note")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Delete Mark", role: .destructive) {
-                        delete()
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        done(String(note.prefix(Mark.maxNote)))
-                        dismiss()
-                    }
-                    .accessibilityIdentifier("note-done")
-                }
-            }
-        }
-        .onAppear { focused = true }
     }
 }
 
@@ -668,8 +635,14 @@ private struct StripThumb: View {
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
+                } else if item.blob.isImage {
+                    BlobLoader(blob: item.blob, thumbnail: Thumbnails.grid) { url, _ in
+                        if let url, let image = Thumbnails.image(url, pixels: Thumbnails.grid) {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        }
+                    }
                 } else {
-                    Image(systemName: item.blob.isVideo ? "video" : "photo").foregroundStyle(.secondary)
+                    Image(systemName: "video").foregroundStyle(.secondary)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))

@@ -344,6 +344,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "blob", "blob": .string(blob), "mime": "image/jpeg", "data": .string(picture.base64EncodedString())])
                 return
             }
+            // The media chat's photos: smaller, each its own, so marks on them read.
+            if blob.hasPrefix("m-img") {
+                push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(Self.mediaPhoto(blob).base64EncodedString())])
+                return
+            }
             // Larger than the screen, like a phone photo, with a marker to judge the fit.
             let size = CGSize(width: 3000, height: 2000)
             let format = UIGraphicsImageRendererFormat()
@@ -1002,10 +1007,32 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         "m-vid-intro": ["id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4"],
         "m-vid-portrait": ["id": "m-vid-portrait", "mime": "video/quicktime", "size": 1_642_491, "width": 720, "height": 1280, "duration_ms": 4000, "file_name": "portrait.mov"],
         "m-vid-gone": ["id": "m-vid-gone", "mime": "video/mp4", "size": 900_000, "width": 1280, "height": 720, "duration_ms": 9000, "file_name": "draft.mp4"],
-        "m-img-hero": ["id": "m-img-hero", "mime": "image/png", "size": 100, "width": 3000, "height": 2000, "file_name": "hero.png"],
-        "m-img-frame": ["id": "m-img-frame", "mime": "image/png", "size": 100, "width": 3000, "height": 2000, "file_name": "frame.png"],
-        "m-img-plot": ["id": "m-img-plot", "mime": "image/png", "size": 100, "width": 3000, "height": 2000, "file_name": "plot.png"],
+        "m-img-hero": ["id": "m-img-hero", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "hero.png"],
+        "m-img-frame": ["id": "m-img-frame", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "frame.png"],
+        "m-img-plot": ["id": "m-img-plot", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "plot.png"],
     ]
+
+    static func mediaPhoto(_ blob: String) -> Data {
+        let size = CGSize(width: 1500, height: 1000)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            let colors: [String: UIColor] = ["m-img-hero": .systemTeal, "m-img-frame": .systemIndigo, "m-img-plot": .darkGray]
+            (colors[blob] ?? .systemGray).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.white.setFill()
+            switch blob {
+            case "m-img-plot":
+                for index in 0..<10 {
+                    let height = CGFloat(120 + (index * 73) % 600)
+                    context.fill(CGRect(x: 150 + CGFloat(index) * 120, y: 900 - height, width: 80, height: height))
+                }
+            default:
+                context.fill(CGRect(x: 120, y: 120, width: 700, height: 110))
+                context.cgContext.fillEllipse(in: CGRect(x: 850, y: 350, width: 450, height: 450))
+            }
+        }
+    }
 
     /// Keeps a marked send's pictures where a test can look at them, and says what came.
     static func keepMarked(_ frame: JSON) {
@@ -1135,7 +1162,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let album = String(UInt64(base + 2.1 * 60_000) * 1000 + 34)
         let marks: [JSON] = [
             ["number": 1, "blob": "m-img-hero", "note": "The headline is too close to the edge",
-             "rect": ["x": .number(0.08), "y": .number(0.1), "w": .number(0.4), "h": .number(0.25)]],
+             "rect": ["x": .number(0.06), "y": .number(0.09), "w": .number(0.51), "h": .number(0.17)]],
             ["number": 2, "blob": "m-vid-portrait", "note": "This logo should fade in, not pop", "at_ms": 1000,
              "stroke": ["width": .number(0.04), "points": [[.number(0.2), .number(0.3)], [.number(0.5), .number(0.35)], [.number(0.7), .number(0.5)]]]],
             ["number": 3, "blob": "m-vid-portrait", "note": "Slow this part down", "start_ms": 2000, "end_ms": 3200],

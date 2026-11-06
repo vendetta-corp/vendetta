@@ -261,7 +261,7 @@ final class ScrubberView: UIView {
         if lock {
             var view = superview
             while let current = view {
-                if let scroll = current as? UIScrollView {
+                if let scroll = current as? UIScrollView, !scroll.isDragging, !scroll.isDecelerating {
                     locked.append((scroll, scroll.isScrollEnabled))
                     scroll.isScrollEnabled = false
                 }
@@ -297,48 +297,59 @@ struct VideoTile: View {
     var open: (Double) -> Void
     @State private var poster: UIImage?
     @State private var playback: VideoPlayback?
+    /// Muxscope said the copy is gone when asked for it.
+    @State private var gone = false
 
     var body: some View {
-        Color(uiColor: .secondarySystemBackground)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay {
-                if let playback, playback.phase != .loading || playback.playing {
-                    PlayerSurface(player: playback.player, fill: true)
-                } else if let poster = poster ?? Posters.cached(blob.id) {
-                    Image(uiImage: poster).resizable().scaledToFill()
-                }
+        ZStack {
+            // A button, so a tap and assistive technologies both reach it.
+            Button(action: tap) {
+                Color(uiColor: .secondarySystemBackground)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay {
+                        if let playback, playback.phase != .loading || playback.playing {
+                            PlayerSurface(player: playback.player, fill: true)
+                        } else if let poster = poster ?? Posters.cached(blob.id) {
+                            Image(uiImage: poster).resizable().scaledToFill()
+                        }
+                    }
+                    .clipped()
+                    .contentShape(Rectangle())
             }
-            .clipped()
-            .overlay { overlay }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if let playback {
-                    playback.toggle()
-                } else if inline && !staticMessages && !blob.isGone {
-                    let playback = VideoPlayback(blob: blob)
-                    self.playback = playback
-                    Task { await playback.start(model: model, play: true) }
-                } else {
-                    open(0)
-                }
-            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Video, \(MarkFormat.duration(blob.durationMs ?? 0))")
+            .accessibilityHint(inline ? "Plays here" : "Opens the video")
+            .accessibilityIdentifier("video-\(blob.id)")
+            overlay
+        }
             .task(id: "\(blob.id) \(model.isOnline)") {
                 guard !staticMessages, poster == nil, !blob.isGone, model.isOnline else { return }
                 poster = await Posters.poster(blob, model: model)
+                if case .gone? = model.mediaGrants[blob.id] { gone = true }
             }
             .onDisappear {
                 playback?.stop()
                 playback = nil
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Video, \(MarkFormat.duration(blob.durationMs ?? 0))")
-            .accessibilityIdentifier("video-\(blob.id)")
+    }
+
+    private func tap() {
+        if let playback {
+            playback.toggle()
+        } else if inline && !staticMessages && !blob.isGone && !gone {
+            let playback = VideoPlayback(blob: blob)
+            self.playback = playback
+            Task { await playback.start(model: model, play: true) }
+        } else {
+            open(0)
+        }
     }
 
     @ViewBuilder
     private var overlay: some View {
-        if blob.isGone {
+        if blob.isGone || gone {
             Label("No longer kept", systemImage: "video.slash").font(.caption).foregroundStyle(.secondary)
+                .allowsHitTesting(false)
         } else if let playback {
             ZStack {
                 if case .gone(let message) = playback.phase {
@@ -376,6 +387,7 @@ struct VideoTile: View {
                     }
                     .frame(height: 2)
                 }
+                .allowsHitTesting(false)
             }
         } else {
             ZStack {
@@ -404,6 +416,7 @@ struct PlayGlyph: View {
             .offset(x: size * 0.04)
             .frame(width: size, height: size)
             .background(.black.opacity(0.45), in: Circle())
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }
@@ -418,6 +431,7 @@ struct DurationPill: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(.black.opacity(0.55), in: Capsule())
+            .allowsHitTesting(false)
     }
 }
 
@@ -659,26 +673,20 @@ struct FrameMarks: View {
         let aspect: Double
         let selected: String?
 
-        final class View: UIView {
+        final class View: DrawingView {
             var marks: [Mark] = []
             var aspect: Double = 1
             var selected: String?
 
             override func draw(_ rect: CGRect) {
-                guard let context = UIGraphicsGetCurrentContext() else { return }
+                guard let context = UIGraphicsGetCurrentContext(), bounds.width > 1, bounds.height > 1, aspect > 0, aspect.isFinite
+                else { return }
                 let fitted = AVMakeRect(aspectRatio: CGSize(width: aspect, height: 1), insideRect: bounds)
                 MarkDrawing.draw(marks, in: fitted, context: context, selected: selected)
             }
         }
 
-        func makeUIView(context: Context) -> View {
-            let view = View()
-            view.isOpaque = false
-            view.backgroundColor = .clear
-            view.contentMode = .redraw
-            view.isUserInteractionEnabled = false
-            return view
-        }
+        func makeUIView(context: Context) -> View { View() }
 
         func updateUIView(_ view: View, context: Context) {
             guard view.marks != marks || view.aspect != aspect || view.selected != selected else { return }

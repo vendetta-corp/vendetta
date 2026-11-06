@@ -41,7 +41,7 @@ struct MediaViewer: View {
     }
 
     private func shownMarks(_ item: MediaItem) -> [Mark] {
-        (marks ?? model.markDrafts[item.message]?.marks ?? []).filter { $0.blob == item.id }
+        (marks ?? model.markDrafts[item.group]?.marks ?? []).filter { $0.blob == item.id }
     }
 
     var body: some View {
@@ -78,7 +78,7 @@ struct MediaViewer: View {
                                 players[item.id]?.pause()
                                 marking = MarkStart(item: item, time: players[item.id]?.time ?? 0)
                             } label: {
-                                let count = model.markDrafts[item.message]?.marks.count ?? 0
+                                let count = model.markDrafts[item.group]?.marks.count ?? 0
                                 Label(count > 0 ? "Marks (\(count))" : "Mark", systemImage: "highlighter")
                             }
                             .accessibilityIdentifier("viewer-mark")
@@ -102,7 +102,7 @@ struct MediaViewer: View {
         }
         .onDisappear { players.values.forEach { $0.stop() } }
         .fullScreenCover(item: $marking) { start in
-            MarkEditor(items: items.filter { $0.message == start.item.message }, start: start.item.id, time: start.time)
+            MarkEditor(items: items.filter { $0.group == start.item.group }, start: start.item.id, time: start.time)
                 .environment(model)
         }
         .sheet(item: $sharing) { ActivitySheet(items: [$0.url]).presentationDetents([.medium, .large]) }
@@ -217,80 +217,140 @@ enum MediaFiles {
     static func clear() { try? FileManager.default.removeItem(at: videos) }
 }
 
-/// Pages side by side, swiped like Photos: UIKit's pager, whose scroll view a
-/// scrubber holds still while it is dragged.
-struct MediaPager<Page: View>: UIViewControllerRepresentable {
+/// Pages side by side, swiped like Photos: a paging scroll view of our own,
+/// whose swipe never starts on a scrubber, as a scroll view leaves a slider be.
+struct MediaPager<Page: View>: UIViewRepresentable {
     let ids: [String]
     @Binding var current: String
     @ViewBuilder var page: (String) -> Page
 
-    func makeUIViewController(context: Context) -> UIPageViewController {
-        let pager = UIPageViewController(
-            transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 12])
-        pager.dataSource = context.coordinator
-        pager.delegate = context.coordinator
-        pager.view.backgroundColor = .clear
-        if let first = context.coordinator.controller(current) {
-            pager.setViewControllers([first], direction: .forward, animated: false)
+    static var gap: CGFloat { 12 }
+
+    final class PagerScroll: UIScrollView {
+        var onLayout: (() -> Void)?
+        var settle: (() -> Void)?
+
+        /// Held still mid-swipe, it lands on a page once let go.
+        override var isScrollEnabled: Bool {
+            didSet { if isScrollEnabled, !oldValue { settle?() } }
         }
-        return pager
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onLayout?()
+        }
+
+        override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            if recognizer === panGestureRecognizer {
+                var view = hitTest(recognizer.location(in: self), with: nil)
+                while let current = view, current !== self {
+                    if current is ScrubberView { return false }
+                    view = current.superview
+                }
+            }
+            return super.gestureRecognizerShouldBegin(recognizer)
+        }
     }
 
-    func updateUIViewController(_ pager: UIPageViewController, context: Context) {
+    func makeUIView(context: Context) -> PagerScroll {
+        let scroll = PagerScroll()
+        scroll.isPagingEnabled = true
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.delaysContentTouches = false
+        scroll.backgroundColor = .clear
+        scroll.delegate = context.coordinator
+        scroll.accessibilityIdentifier = "media-pager"
+        context.coordinator.scroll = scroll
+        scroll.onLayout = { [weak coordinator = context.coordinator] in coordinator?.layout() }
+        scroll.settle = { [weak coordinator = context.coordinator] in coordinator?.snap() }
+        return scroll
+    }
+
+    func updateUIView(_ scroll: PagerScroll, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         for (id, host) in coordinator.hosts { host.rootView = AnyView(page(id)) }
-        if let shown = pager.viewControllers?.first as? Host, shown.id != current, let next = coordinator.controller(current) {
-            let forward = (ids.firstIndex(of: current) ?? 0) > (ids.firstIndex(of: shown.id) ?? 0)
-            pager.setViewControllers([next], direction: forward ? .forward : .reverse, animated: false)
-        }
+        if coordinator.shown != nil, coordinator.shown != current { coordinator.show(current, animated: false) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
-    final class Host: UIHostingController<AnyView> {
-        var id = ""
-    }
-
     @MainActor
-    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate {
         var parent: MediaPager
-        var hosts: [String: Host] = [:]
+        weak var scroll: PagerScroll?
+        var hosts: [String: UIHostingController<AnyView>] = [:]
+        var shown: String?
+        private var size: CGSize = .zero
 
         init(parent: MediaPager) { self.parent = parent }
 
-        func controller(_ id: String) -> Host? {
-            guard parent.ids.contains(id) else { return nil }
-            if let host = hosts[id] { return host }
-            let host = Host(rootView: AnyView(parent.page(id)))
-            host.id = id
-            host.view.backgroundColor = .clear
-            hosts[id] = host
-            // Pages far from the one shown are let go.
-            if hosts.count > 5, let index = parent.ids.firstIndex(of: id) {
-                for (other, _) in hosts where abs((parent.ids.firstIndex(of: other) ?? 0) - index) > 2 { hosts[other] = nil }
+        private var pageWidth: CGFloat { (scroll?.bounds.width ?? 0) }
+
+        /// Only a new size lays the pages out again: the pages' own layout must not.
+        func layout() {
+            guard let scroll, scroll.bounds.size != .zero, scroll.bounds.size != size else { return }
+            size = scroll.bounds.size
+            scroll.contentSize = CGSize(width: size.width * CGFloat(parent.ids.count), height: size.height)
+            for (id, host) in hosts { place(host, id) }
+            show(shown ?? parent.current, animated: false)
+        }
+
+        private func place(_ host: UIHostingController<AnyView>, _ id: String) {
+            let index = CGFloat(parent.ids.firstIndex(of: id) ?? 0)
+            // A gap between pages, as Photos has, inside each page's width.
+            host.view.frame = CGRect(x: index * size.width + MediaPager.gap / 2, y: 0, width: size.width - MediaPager.gap, height: size.height)
+        }
+
+        func show(_ id: String, animated: Bool) {
+            guard let scroll, let index = parent.ids.firstIndex(of: id), size != .zero else { return }
+            shown = id
+            scroll.setContentOffset(CGPoint(x: CGFloat(index) * size.width, y: 0), animated: animated)
+            load()
+        }
+
+        /// The page shown and its neighbors are hosted; the rest are let go.
+        private func load() {
+            guard let scroll, let shown, let index = parent.ids.firstIndex(of: shown), size != .zero else { return }
+            let near = Set(parent.ids[max(0, index - 1)...min(parent.ids.count - 1, index + 1)])
+            for (id, host) in hosts where !near.contains(id) {
+                host.view.removeFromSuperview()
+                hosts[id] = nil
             }
-            return host
-        }
-
-        func pageViewController(_ pager: UIPageViewController, viewControllerBefore controller: UIViewController) -> UIViewController? {
-            guard let host = controller as? Host, let index = parent.ids.firstIndex(of: host.id), index > 0 else { return nil }
-            return self.controller(parent.ids[index - 1])
-        }
-
-        func pageViewController(_ pager: UIPageViewController, viewControllerAfter controller: UIViewController) -> UIViewController? {
-            guard let host = controller as? Host, let index = parent.ids.firstIndex(of: host.id), index + 1 < parent.ids.count else {
-                return nil
+            for id in near where hosts[id] == nil {
+                let host = UIHostingController(rootView: AnyView(parent.page(id)))
+                host.view.backgroundColor = .clear
+                host.sizingOptions = []
+                hosts[id] = host
+                place(host, id)
+                scroll.addSubview(host.view)
             }
-            return self.controller(parent.ids[index + 1])
         }
 
-        func pageViewController(
-            _ pager: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController],
-            transitionCompleted completed: Bool
-        ) {
-            guard completed, let host = pager.viewControllers?.first as? Host else { return }
-            parent.current = host.id
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle() }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate { settle() }
+        }
+
+        /// To the nearest page.
+        func snap() {
+            guard let scroll, size.width > 0 else { return }
+            let index = min(max(0, Int((scroll.contentOffset.x / size.width).rounded())), parent.ids.count - 1)
+            scroll.setContentOffset(CGPoint(x: CGFloat(index) * size.width, y: 0), animated: true)
+            settle()
+        }
+
+        private func settle() {
+            guard let scroll, size.width > 0 else { return }
+            let index = Int((scroll.contentOffset.x / size.width).rounded())
+            guard parent.ids.indices.contains(index) else { return }
+            let id = parent.ids[index]
+            shown = id
+            load()
+            if parent.current != id { parent.current = id }
         }
     }
 }

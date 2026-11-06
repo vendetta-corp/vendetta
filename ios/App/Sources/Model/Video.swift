@@ -149,6 +149,12 @@ final class VideoPlayback {
         self.muted = muted
         player.isMuted = muted
         player.actionAtItemEnd = .pause
+    }
+
+    /// Watches the time of the item just set: an observer added before there
+    /// was one does not fire everywhere.
+    private func observe() {
+        if let observer { player.removeTimeObserver(observer) }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time) }
         }
@@ -193,6 +199,8 @@ final class VideoPlayback {
             let item = AVPlayerItem(asset: asset)
             watch(item)
             player.replaceCurrentItem(with: item)
+            observe()
+            awaitReady(item)
             if at > 0 { seek(to: at, exact: true) }
             if play { self.play() }
             scheduleRefresh(expires)
@@ -228,6 +236,30 @@ final class VideoPlayback {
             [weak self] _ in
             MainActor.assumeIsolated {
                 self?.playing = false
+            }
+        }
+    }
+
+    /// Marks the item ready, and starts it if the owner asked to play, once
+    /// it can: a paused player's time observer is quiet until then.
+    private func awaitReady(_ item: AVPlayerItem) {
+        Task { [weak self] in
+            for _ in 0..<200 {
+                guard let self, self.player.currentItem === item else { return }
+                switch item.status {
+                case .readyToPlay:
+                    if self.phase == .loading { self.phase = .ready }
+                    if self.playing, !self.atEnd {
+                        self.player.play()
+                        if self.rate != 1 { self.player.rate = self.rate }
+                    }
+                    return
+                case .failed:
+                    await self.recover()
+                    return
+                default:
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
             }
         }
     }
@@ -377,7 +409,11 @@ enum Posters {
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         return await withCheckedContinuation { continuation in
             generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, image, _, _, _ in
-                continuation.resume(returning: image.map { UIImage(cgImage: $0) })
+                // An empty frame is no frame.
+                let usable = image.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
+                // Decoded once more from JPEG: a plain bitmap whatever the decoder handed back.
+                let normal = usable.flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.92) }.flatMap(UIImage.init(data:))
+                continuation.resume(returning: normal)
             }
         }
     }
@@ -429,6 +465,10 @@ enum MarkDrawing {
 
     /// Draws `marks` over `rect`, the picture's place in the context.
     static func draw(_ marks: [Mark], in rect: CGRect, context: CGContext, selected: String? = nil, scale: CGFloat = 1) {
+        // A view not laid out yet has no room: nothing to draw, and no NaN to draw with.
+        guard !marks.isEmpty, rect.width > 1, rect.height > 1, rect.width.isFinite, rect.height.isFinite,
+            rect.minX.isFinite, rect.minY.isFinite
+        else { return }
         let unit = max(rect.width, rect.height) / 400 * scale
         // A frame or segment mark with no place on the picture shows its number in the corner.
         var corner = CGPoint(x: rect.minX + max(14, 12 * unit), y: rect.minY + max(14, 12 * unit))
@@ -510,5 +550,25 @@ enum MarkDrawing {
         picture = render(image, marks: marks, maxPixels: 1400)
         guard let data = picture.jpegData(compressionQuality: 0.7) else { throw MediaError.unreadable }
         return OutgoingAttachment(kind: .photo, mime: "image/jpeg", data: data, fileName: nil, duration: nil)
+    }
+}
+
+/// A view that draws itself, hidden until it has room: nothing is drawn at zero size.
+class DrawingView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+        isHidden = frame.width < 1 || frame.height < 1
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let empty = bounds.width < 1 || bounds.height < 1 || !bounds.width.isFinite || !bounds.height.isFinite
+        if isHidden != empty { isHidden = empty }
     }
 }

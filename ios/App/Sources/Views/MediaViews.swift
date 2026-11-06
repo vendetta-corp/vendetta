@@ -51,16 +51,32 @@ struct MediaItem: Identifiable, Equatable {
     let blob: Blob
     let message: String
     let topic: String?
+    /// The first message of the run it came in: one sender's messages in a
+    /// row, such as a reply and its photos and videos. Marks cover a run.
+    var group: String
     var id: String { blob.id }
+
+    init(blob: Blob, message: String, topic: String?, group: String? = nil) {
+        self.blob = blob
+        self.message = message
+        self.topic = topic
+        self.group = group ?? message
+    }
 
     /// Every photo and video of `messages`, oldest first, each once.
     static func list(_ messages: [Message]) -> [MediaItem] {
         var seen: Set<String> = []
         var items: [MediaItem] = []
+        var group = ""
+        var sender: Sender?
         for message in messages {
+            if message.from != sender || group.isEmpty {
+                sender = message.from
+                group = message.id
+            }
             for blob in message.media where !seen.contains(blob.id) {
                 seen.insert(blob.id)
-                items.append(MediaItem(blob: blob, message: message.id, topic: message.topic))
+                items.append(MediaItem(blob: blob, message: message.id, topic: message.topic, group: group))
             }
         }
         return items
@@ -343,6 +359,12 @@ struct VideoGridCell: View {
     let blob: Blob
     @State private var poster: UIImage?
 
+    private var gone: Bool {
+        if blob.isGone { return true }
+        if case .gone? = model.mediaGrants[blob.id] { return true }
+        return false
+    }
+
     var body: some View {
         Color(uiColor: .secondarySystemBackground)
             .aspectRatio(1, contentMode: .fit)
@@ -350,11 +372,12 @@ struct VideoGridCell: View {
                 if let poster = poster ?? Posters.cached(blob.id) {
                     Image(uiImage: poster).resizable().scaledToFill()
                 } else {
-                    Image(systemName: blob.isGone ? "video.slash" : "video").foregroundStyle(.secondary)
+                    Image(systemName: gone ? "video.slash" : "video").foregroundStyle(.secondary)
                 }
             }
             .clipped()
             .overlay(alignment: .bottomTrailing) {
+                if !gone {
                 HStack(spacing: 3) {
                     Image(systemName: "play.fill").font(.system(size: 8))
                     Text(MarkFormat.duration(blob.durationMs ?? 0)).font(.caption2.weight(.semibold).monospacedDigit())
@@ -364,6 +387,7 @@ struct VideoGridCell: View {
                 .padding(.vertical, 2)
                 .background(.black.opacity(0.55), in: Capsule())
                 .padding(4)
+                }
             }
             .contentShape(Rectangle())
             .task(id: "\(blob.id) \(model.isOnline)") {
@@ -383,20 +407,10 @@ struct ZoomableImage: UIViewRepresentable {
     var close: () -> Void
 
     /// Marks over the image, zoomed with it.
-    final class MarksOverlay: UIView {
+    final class MarksOverlay: DrawingView {
         var marks: [Mark] = [] {
             didSet { if marks != oldValue { setNeedsDisplay() } }
         }
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            isOpaque = false
-            backgroundColor = .clear
-            isUserInteractionEnabled = false
-            contentMode = .redraw
-        }
-
-        required init?(coder: NSCoder) { fatalError() }
 
         override func draw(_ rect: CGRect) {
             guard let context = UIGraphicsGetCurrentContext() else { return }
