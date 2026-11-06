@@ -42,7 +42,8 @@ import { AlertPlayer } from "./alerts";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
 import { Speaker, VoiceMode } from "./speech";
-import { BlobCache, base64ToBlob, blobToBase64, credentials, persistence, readLocal, writeLocal } from "./storage";
+import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistence, readLocal, writeLocal } from "./storage";
+import { type KeptVoice, boundKept } from "../kit/voice";
 
 const FETCH_PREFIX = "fetch:";
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
@@ -301,6 +302,10 @@ export class AppStore {
   private pageSends = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
   private localUploads = new Map<string, Outgoing[]>();
+  /** The owner's voice notes kept in this browser until Muxscope accepts them, the newest 20 within 7 days. */
+  private kept: KeptVoice[] = [];
+  /** Kept notes are read from storage; until then nothing is written over them. */
+  private keptReady = false;
   /** Sends handed to the connection that Muxscope has not confirmed or refused yet, by client ID. */
   private inFlight = new Set<string>();
   /** Sends whose connection dropped before Muxscope answered: once the next one's missed events are in, those still unconfirmed read as failed. */
@@ -329,6 +334,12 @@ export class AppStore {
       this.server = stored.server;
       this.hasCredentials = true;
     }
+    void keptVoice.load().then((saved) => {
+      const known = new Set(this.kept.map((k) => k.clientId));
+      this.kept = [...saved.filter((k) => !known.has(k.clientId)), ...this.kept];
+      this.keptReady = true;
+      this.saveKept();
+    });
     persistence.load().then((saved) => {
       if (saved && this.state.epoch === "") {
         this.state = saved;
@@ -586,6 +597,8 @@ export class AppStore {
     credentials.clear();
     await persistence.clear();
     await this.blobs.clear();
+    this.kept = [];
+    await keptVoice.save([]);
     this.state = chat.emptyState();
     this.tasks = undefined;
     this.schedules = undefined;
@@ -680,7 +693,18 @@ export class AppStore {
         });
         this.localUploads.delete(client);
       }
+      // A kept voice note follows its message and its attachments' new names, after a reload too.
+      const note = message?.from === "owner" && client ? this.kept.find((k) => k.clientId === client) : undefined;
+      if (note) {
+        const ids = ((message.blobs as { id: string }[] | undefined) ?? (message.blob ? [message.blob as { id: string }] : [])).map((b) => b.id);
+        // Without our upload in memory, the audio is still under its local name.
+        if (!uploads) ids.forEach((id, index) => void this.blobs.blob(`local-${client}-${index}`).then((data) => data && (this.blobs.store(id, data), this.blobs.remove(`local-${client}-${index}`))));
+        note.message = String(message.id);
+        note.blobs = ids;
+        this.saveKept();
+      }
     }
+    this.reconcileKept();
     for (const effect of effects) {
       switch (effect.type) {
         case "resynced":
@@ -844,6 +868,7 @@ export class AppStore {
     });
     this.state = chat.addOutgoing(this.state, { clientId, topic, text, kind, blobs: local, replyTo, page: page?.title });
     if (attachments.length) this.localUploads.set(clientId, attachments);
+    if (kind === "voice") this.keep({ clientId, topic, blobs: local.map((b) => b.id), at: Date.now() });
     this.changed();
     return clientId;
   }
@@ -929,6 +954,7 @@ export class AppStore {
         this.state = chat.discard(this.state, message.clientId);
         this.localUploads.delete(message.clientId);
         for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
+        this.release(message.clientId);
         this.send(message.text, message.topic, message.replyTo, attachments);
       } else if (message.delivery === "rejected") {
         const attachments = await this.savedAttachments(message);
@@ -965,8 +991,41 @@ export class AppStore {
     this.state = chat.discard(this.state, message.clientId);
     this.localUploads.delete(message.clientId);
     for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
+    this.release(message.clientId);
     this.scheduleSave();
     this.changed();
+  }
+
+  // MARK: Kept voice notes
+
+  /** Keeps a voice note's audio in this browser, within the bound: older or surplus notes' audio goes. */
+  private keep(note: KeptVoice) {
+    this.kept.push(note);
+    this.saveKept();
+  }
+
+  /** Stops keeping a note: accepted, discarded, or sent again as another. Its audio stays as any attachment's. */
+  private release(clientId: string) {
+    const before = this.kept.length;
+    this.kept = this.kept.filter((k) => k.clientId !== clientId);
+    if (this.kept.length !== before) this.saveKept();
+  }
+
+  /** Releases notes Muxscope accepted, or that have their transcription, as the chat now says. */
+  private reconcileKept() {
+    for (const note of [...this.kept]) {
+      if (!note.message) continue;
+      const message = chat.find(this.state, note.topic, note.message);
+      if (message && (message.delivery === "accepted" || !!message.transcript)) this.release(note.clientId);
+    }
+  }
+
+  private saveKept() {
+    if (!this.keptReady) return;
+    const { kept, dropped } = boundKept(this.kept, Date.now());
+    this.kept = kept;
+    for (const note of dropped) for (const id of note.blobs) this.blobs.remove(id);
+    void keptVoice.save(kept);
   }
 
   press(button: Choice, message: Message) {

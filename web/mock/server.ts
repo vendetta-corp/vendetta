@@ -614,6 +614,8 @@ const launches: J[] = [];
 const delays: Record<string, number> = {};
 /** Test hook: requests refused with this message, by "<type>.<action>"; "narrate" fails after `after` pieces; "brief" and "notice" leave a new manager without its brief, or a manager untold of its team's change, for this reason. */
 const failures: Record<string, { message: string; after: number; reason?: string }> = {};
+/** Voice notes sent to the mock, in order: their format and a hash of their audio, for tests. */
+const voices: { mime: string; size: number; head: string; hash: string; duration?: number }[] = [];
 /** Test hook: frames of these types close their connection instead of arriving, once each, as a connection that drops mid-upload. */
 const drops = new Set<string>();
 /** Conversations deleted from history, by conversation key. */
@@ -688,6 +690,7 @@ function reset() {
   schedulerRunning = true;
   for (const k of Object.keys(delays)) delete delays[k];
   for (const k of Object.keys(failures)) delete failures[k];
+  voices.length = 0;
   drops.clear();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
@@ -1817,6 +1820,13 @@ function handle(ws: any, frame: J) {
       emit({ type: "message", message: owner });
       later(() => emit({ type: "delivered", id: owner.id }), 300);
       if (kind === "voice") {
+        const audio: string = atts[0].data;
+        voices.push({ mime: atts[0].mime, size: Math.floor((audio.length * 3) / 4), head: Buffer.from(audio.slice(0, 8), "base64").toString("hex").slice(0, 8), hash: sha(audio), duration: atts[0].duration });
+        // `/fail?request=voice` fails its transcription: Muxscope rejects it, as the server does, and nothing reaches the agent.
+        if (failures.voice) {
+          later(() => emit({ type: "outcome", topic, id: owner.id, outcome: "rejected" }), 900);
+          return;
+        }
         later(() => {
           Object.assign(owner, derive({ ...owner, transcript: "This is what the voice note said, transcribed." }));
           emit({ type: "edit", message: owner });
@@ -2683,6 +2693,10 @@ Bun.serve({
         emit({ type: "topic", topic: topics[topic] });
       }
       return new Response(changed.length ? "changed" : "no such machine");
+    }
+    if (url.pathname === "/voices") {
+      // The voice notes sent so far, as `voices` records them.
+      return Response.json(voices);
     }
     if (url.pathname === "/fail") {
       // Refuses a request, as "<type>.<action>", with the given message; a narration ("narrate") first sends `after` pieces.

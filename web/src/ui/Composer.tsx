@@ -6,7 +6,7 @@ import { displayName } from "../kit/chatState";
 import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import { clock } from "../kit/time";
-import { Recorder } from "../model/recorder";
+import { Recorder, type VoiceNote } from "../model/recorder";
 import { type Outgoing, store, useApp } from "../model/store";
 import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
@@ -105,7 +105,7 @@ export function ComposerModes({ topic, queueMode, setQueueMode, compact }: { top
 }
 
 /** Hold to record and release to send; slide left to cancel, or up to lock and keep recording hands-free. */
-function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { recorder: Recorder; onNote: (note: NonNullable<ReturnType<Recorder["finish"]>>) => void; cancelling: boolean; setCancelling: (v: boolean) => void }) {
+function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { recorder: Recorder; onNote: (note: VoiceNote) => void; cancelling: boolean; setCancelling: (v: boolean) => void }) {
   const press = useRef<{ began: number; x: number; y: number; sendsLocked: boolean; settled: boolean } | null>(null);
   const [lift, setLift] = useState(0);
   const [holding, setHolding] = useState(false);
@@ -125,9 +125,7 @@ function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { recorder
     }
   };
   const sendLocked = () => {
-    const note = recorder.finish();
-    if (note) onNote(note);
-    else store.showToast("Too short to send.", true);
+    void recorder.finish().then((note) => (note ? onNote(note) : store.showToast("Too short to send.", true)));
   };
   return (
     <div className={cx("voice-button", holding && "is-holding", cancelling && "is-cancelling", locked && "is-locked")}>
@@ -188,8 +186,7 @@ function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { recorder
             recorder.finish(true);
             store.showToast("Hold to record. Slide up to lock.");
           } else {
-            const note = recorder.finish();
-            if (note) onNote(note);
+            void recorder.finish().then((note) => note && onNote(note));
           }
         }}
         onPointerCancel={() => {
@@ -274,6 +271,17 @@ function mentionMatchesFor(term: string): Mention[] {
   return store.mentions().filter((m) => mentionMatches(m, term)).slice(0, 30);
 }
 
+/** How long a recording may go on, once a minute or less is left: it is sent when this runs out. */
+function TimeLeft({ recorder }: { recorder: Recorder }) {
+  const left = useApp(() => recorder.timeLeft);
+  if (left === undefined) return null;
+  return (
+    <span className="recording__left num" role="timer" aria-label={`${left} ${left === 1 ? "second" : "seconds"} left`} title="Sent when the time runs out">
+      {clock(left)} left
+    </span>
+  );
+}
+
 function RecordingBar({ recorder, cancelling }: { recorder: Recorder; cancelling: boolean }) {
   const elapsed = useApp(() => recorder.elapsed);
   const levels = useApp(() => recorder.levels);
@@ -287,6 +295,7 @@ function RecordingBar({ recorder, cancelling }: { recorder: Recorder; cancelling
       )}
       <span className="recording__dot" aria-hidden />
       <span className="recording__time num">{clock(elapsed)}</span>
+      <TimeLeft recorder={recorder} />
       <span className="recording__wave" aria-hidden>
         {levels.map((l, i) => (
           <span key={i} style={{ height: `${Math.max(10, l * 100)}%`, opacity: 0.35 + (0.65 * i) / levels.length }} />
@@ -317,13 +326,15 @@ export function QuickVoiceNote({ topic, title, onClose }: { topic: string; title
   const levels = useApp(() => recorder.levels);
   const limit = useApp(() => recorder.limitReached);
   const send = useCallback(() => {
-    const note = recorder.finish();
+    const finished = recorder.finish();
     onClose();
-    if (!note) return store.showToast("Too short to send.", true);
-    // A note that fails waits in the chat, ready to send again.
-    if (store.isOnline) store.showToast(`Voice note sent to ${title}`);
-    else store.showToast(`Offline: the voice note waits unsent in ${title}.`, true);
-    store.sendVoice(topic, note);
+    void finished.then((note) => {
+      if (!note) return store.showToast("Too short to send.", true);
+      // A note that fails waits in the chat, ready to send again.
+      if (store.isOnline) store.showToast(`Voice note sent to ${title}`);
+      else store.showToast(`Offline: the voice note waits unsent in ${title}.`, true);
+      store.sendVoice(topic, note);
+    });
   }, [recorder, onClose, title, topic]);
   // Where a note closed unsent waits, as the chat is named when it closes.
   const where = useRef({ topic, title });
@@ -338,10 +349,12 @@ export function QuickVoiceNote({ topic, title, onClose }: { topic: string; title
     return () => {
       open = false;
       // Closed without Send or Delete, as by Escape: what was said waits unsent in the chat.
-      const note = recorder.finish();
-      if (!note) return;
-      store.keepVoice(where.current.topic, note, "Not sent: the voice note was closed");
-      store.showToast(`The voice note waits unsent in ${where.current.title}`);
+      const { topic: at, title: named } = where.current;
+      void recorder.finish().then((note) => {
+        if (!note) return;
+        store.keepVoice(at, note, "Not sent: the voice note was closed");
+        store.showToast(`The voice note waits unsent in ${named}`);
+      });
     };
   }, [recorder, onClose]);
   useEffect(() => {
@@ -371,6 +384,7 @@ export function QuickVoiceNote({ topic, title, onClose }: { topic: string; title
       <div className="recording" role="status" aria-label="Recording">
         <span className="recording__dot" aria-hidden />
         <span className="recording__time num">{clock(elapsed)}</span>
+        <TimeLeft recorder={recorder} />
         <span className="recording__wave" aria-hidden>
           {levels.map((l, i) => (
             <span key={i} style={{ height: `${Math.max(10, l * 100)}%`, opacity: 0.35 + (0.65 * i) / levels.length }} />
@@ -474,10 +488,12 @@ export function Composer({
     setMentioned([]);
     return () => {
       // Leaving the chat while recording keeps what was said, unsent, in the chat.
-      const note = recorder.finish();
-      if (!note) return;
-      store.keepVoice(topic, note, "Not sent: the chat closed while recording", replying.current?.id);
-      store.showToast(`The voice note waits unsent in ${topic ? displayName(store.state, topic) : "Muxscope"}`);
+      const reply = replying.current?.id;
+      void recorder.finish().then((note) => {
+        if (!note) return;
+        store.keepVoice(topic, note, "Not sent: the chat closed while recording", reply);
+        store.showToast(`The voice note waits unsent in ${topic ? displayName(store.state, topic) : "Muxscope"}`);
+      });
     };
   }, [topic, recorder]);
   useEffect(() => store.setDraft(text, topic), [text, topic]);
@@ -499,7 +515,7 @@ export function Composer({
   }, [text, recording]);
 
   const sendNote = useCallback(
-    (note: NonNullable<ReturnType<Recorder["finish"]>>) => {
+    (note: VoiceNote) => {
       store.sendVoice(topic, note, replyTo?.id);
       setReplyTo(undefined);
     },
@@ -507,8 +523,7 @@ export function Composer({
   );
   useEffect(() => {
     if (!limit) return;
-    const note = recorder.finish();
-    if (note) sendNote(note);
+    void recorder.finish().then((note) => note && sendNote(note));
   }, [limit, recorder, sendNote]);
 
   const canSend = !!text.trim() || attachments.length > 0;

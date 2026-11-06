@@ -2,6 +2,7 @@
 // chat history, attachments, and narrated audio in IndexedDB.
 import { createStore, del, get, set, clear, keys } from "idb-keyval";
 import { type ChatState, STATE_VERSION, restoreState } from "../kit/chatState";
+import type { KeptVoice } from "../kit/voice";
 
 const state = createStore("muxscope-state", "kv");
 const blobStore = createStore("muxscope-blobs", "blobs");
@@ -60,6 +61,25 @@ export const persistence = {
       await del("chat", state);
     } catch {
       /* nothing to clear */
+    }
+  },
+};
+
+/** The owner's voice notes this browser keeps until Muxscope accepts them: which, not their audio, which is in the blob store. */
+export const keptVoice = {
+  async load(): Promise<KeptVoice[]> {
+    try {
+      const saved: unknown = await get("keptVoice", state);
+      return Array.isArray(saved) ? saved.filter((k): k is KeptVoice => typeof k?.clientId === "string" && Array.isArray(k.blobs) && typeof k.at === "number") : [];
+    } catch {
+      return [];
+    }
+  },
+  async save(value: KeptVoice[]) {
+    try {
+      await set("keptVoice", value, state);
+    } catch {
+      // The audio is still in the blob store; only its bound is lost.
     }
   },
 };
