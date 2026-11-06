@@ -6,7 +6,8 @@ import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } fro
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { deletesIn, initials } from "../kit/support";
-import { store } from "../model/store";
+import { isManager, memberTag, teamSize } from "../kit/teams";
+import { store, useApp } from "../model/store";
 import { holdFor } from "./press";
 
 export function cx(...names: (string | false | null | undefined)[]): string {
@@ -133,6 +134,48 @@ export function KeptMark({ className }: { className?: string }) {
       <Bookmark size={12} aria-hidden />
     </span>
   );
+}
+
+/** The Manager tag after a manager's name, wherever it shows. */
+export function ManagerTag({ className, title = "Manager: it has a team" }: { className?: string; title?: string }) {
+  return (
+    <span className={cx("team-tag", "team-tag--manager", className)} title={title}>
+      Manager
+    </span>
+  );
+}
+
+/** A member's tag after its name, away from its manager: `↳` and the manager's name, read as "Managed by". */
+export function MemberTag({ name, manager, className }: { name: string; manager?: string; className?: string }) {
+  const content = (
+    <>
+      <span aria-hidden>↳ {name}</span>
+      <span className="visually-hidden">Managed by {name}</span>
+    </>
+  );
+  return manager ? (
+    <a className={cx("team-tag", "team-tag--member", className)} href={`#/topic/${encodeURIComponent(manager)}`} title={`Managed by ${name}. Open its chat`}>
+      {content}
+    </a>
+  ) : (
+    <span className={cx("team-tag", "team-tag--member", className)} title={`Managed by ${name}`}>
+      {content}
+    </span>
+  );
+}
+
+/**
+ * A chat's team tags after its name: Manager on a manager; on a member, its
+ * manager's name, unless it is drawn `nested` beneath that manager. `link`
+ * makes the member tag open the manager's chat, where nothing around it is a link.
+ */
+export function TeamTags({ topic, nested = false, link = false, className }: { topic?: string; nested?: boolean; link?: boolean; className?: string }) {
+  const manager = useApp((s) => isManager(topic ? s.state.topics[topic] : undefined));
+  const size = useApp((s) => (manager && topic ? teamSize(s.state, topic) : 0));
+  const lead = useApp((s) => (nested ? undefined : memberTag(s.state, topic)));
+  const leadId = useApp((s) => (link && lead && topic ? s.state.topics[topic]?.managedBy : undefined));
+  if (manager) return <ManagerTag className={className} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} />;
+  return lead ? <MemberTag name={lead} manager={leadId} className={className} /> : null;
 }
 
 const MACHINE_DOWN: Record<Exclude<MachineState, "running">, string> = {

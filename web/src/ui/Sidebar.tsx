@@ -14,7 +14,7 @@ import { type TeamFold, between, count, foldTeams, inTeams, managerChoices, team
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -50,7 +50,10 @@ function ChatPreview({ topic }: { topic: string }) {
   }, []);
   return (
     <div className="preview" aria-label={`Preview of ${name}`}>
-      <div className="preview__title">{name}</div>
+      <div className="preview__title">
+        <span className="preview__name">{name}</span>
+        <TeamTags topic={topic} />
+      </div>
       <div className="preview__body" ref={ref}>
         {shown.length ? (
           shown.map((m, i) => (
@@ -242,20 +245,6 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
 
 export type ChatActions = ReturnType<typeof useChatActions>;
 
-/** A manager's mark beside its name, with its team's size. */
-function ManagerMark({ topic }: { topic: string }) {
-  const size = useApp((s) => teamSize(s.state, topic));
-  const label = `Manager of ${count(size, "agent")}`;
-  return (
-    <span className="row__manager" role="img" aria-label={label} title={label}>
-      <UsersRound size={12} aria-hidden />
-      <span className="num" aria-hidden>
-        {size}
-      </span>
-    </span>
-  );
-}
-
 /** What a manager's row shows of its team: as primitives, so rows stay memoized. */
 export interface TeamProps {
   /** Members listed beneath the manager; only a manager with some can fold them. */
@@ -330,8 +319,8 @@ export const TopicRow = memo(function TopicRow({
       <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} dim={machineDown(topic.machine)} />
       <span className="row__body">
         <span className="row__top">
-          {topic.manager && !topic.master && <ManagerMark topic={topic.id} />}
           <span className="row__title">{highlight(title, query)}</span>
+          <TeamTags topic={topic.id} nested={depth === 1} className="row__tag" />
           <MachineMark machine={topic.machine} className="row__machine" />
           {topic.muted && <MutedMark className="row__muted" />}
           {topic.kept && <KeptMark className="row__kept" />}
@@ -522,6 +511,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
+            <TeamTags topic={live ? entry.topic : undefined} className="row__tag" />
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
@@ -637,7 +627,10 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           {hits.map((hit) => (
             <a key={`${hit.topic}-${hit.message.id}`} className="hit" href={hit.topic ? `#/topic/${encodeURIComponent(hit.topic)}` : "#/root"}>
               <span className="hit__top">
-                <span className="hit__chat">{hit.topic && state.topics[hit.topic]?.master ? "Master" : chat.displayName(state, hit.topic)}</span>
+                <span className="hit__chat">
+                  <span className="hit__name">{hit.topic && state.topics[hit.topic]?.master ? "Master" : chat.displayName(state, hit.topic)}</span>
+                  <TeamTags topic={hit.topic} />
+                </span>
                 <span className="num muted">{relative(hit.message.ts)}</span>
               </span>
               <span className="hit__text">{highlight(snippet(hit.message.text || hit.message.transcript || "", found.query), found.query)}</span>
@@ -893,7 +886,10 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                   return (
                     <li key={id} className="team-list__item">
                       <Avatar name={name} state={topic?.state} avatar={topic?.avatar} size={22} />
-                      <span className="team-list__name">{name}</span>
+                      <span className="team-list__who">
+                        <span className="team-list__name">{name}</span>
+                        <TeamTags topic={id} />
+                      </span>
                       {where && <span className="team-list__project mono muted">{where}</span>}
                       <Button variant="ghost" size="sm" label={`Remove ${name}`} icon={<X size={14} />} disabled={starting !== null} onClick={() => setMembers(members.filter((m) => m !== id))} />
                     </li>
@@ -1022,13 +1018,16 @@ export function AddToManagerDialog({ members, onClose }: { members: string[]; on
             <button type="button" role="listitem" key={topic.id} className="project-option" disabled={adding !== null} onClick={() => void add(topic.id)}>
               <Avatar name={topic.title} state={topic.state} avatar={topic.avatar} size={28} />
               <span className="project-option__text">
-                <span>{topic.title}</span>
+                <span className="project-option__who">
+                  <span className="project-option__title">{topic.title}</span>
+                  <TeamTags topic={topic.id} />
+                </span>
                 <span className="mono muted">
                   {where ?? "Other"}
                   {topic.manager && ` · manages ${count(size, "agent")}`}
                 </span>
               </span>
-              {adding === topic.id ? <Spinner label={`Adding to ${topic.title}`} /> : topic.manager ? <UsersRound size={16} aria-label="Manager" /> : null}
+              {adding === topic.id ? <Spinner label={`Adding to ${topic.title}`} /> : null}
             </button>
           );
         })}
@@ -1055,7 +1054,10 @@ export function PinsDialog({ onClose }: { onClose: () => void }) {
         {pins[kind].map((id, index) => (
           <li key={id} className="pins__item">
             {kind === "projects" ? <Folder size={15} aria-hidden /> : <Pin size={15} aria-hidden />}
-            <span className="pins__name">{label(id)}</span>
+            <span className="pins__who">
+              <span className="pins__name">{label(id)}</span>
+              {kind === "chats" && <TeamTags topic={id} />}
+            </span>
             <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={index === 0} onClick={() => store.setPins({ ...pins, [kind]: move(pins[kind], index, -1) })} />
             <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={index === pins[kind].length - 1} onClick={() => store.setPins({ ...pins, [kind]: move(pins[kind], index, 1) })} />
             <Button variant="ghost" size="sm" label="Unpin" icon={<X size={15} />} onClick={() => store.setPins({ ...pins, [kind]: pins[kind].filter((x) => x !== id) })} />

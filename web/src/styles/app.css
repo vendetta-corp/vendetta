@@ -1132,7 +1132,7 @@ input[type="range"] {
   min-width: 0;
 }
 .row__title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1148,6 +1148,7 @@ input[type="range"] {
   font-size: var(--text-xs);
   color: var(--color-muted);
   flex: none;
+  margin-left: auto;
   font: 400 var(--text-2xs) / 1 var(--font-mono);
 }
 .row.is-unread .row__time {
@@ -1214,6 +1215,7 @@ input[type="range"] {
   font-size: var(--text-2xs);
   color: var(--color-muted);
   flex: none;
+  margin-left: auto;
 }
 .row__subtitle {
   flex: 1;
@@ -1309,14 +1311,64 @@ span.row__delete {
 .row--launch .row__link {
   cursor: default;
 }
-/* A manager's mark: monochrome, the team's size beside it. */
-.row__manager {
+/*
+ * Team tags after a name: a manager's hairline chip, and a member's manager in
+ * secondary text. A role is meaning, kept quiet: no colour, and the name gives
+ * way before a tag does.
+ */
+.team-tag {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  flex: none;
-  color: var(--color-ink-2);
+  white-space: nowrap;
   font: 500 var(--text-2xs) / 1 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
+  vertical-align: 1px;
+}
+.team-tag--manager {
+  padding: 2px 5px;
+  border-radius: var(--radius-tag);
+  color: var(--color-ink-2);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
+}
+.team-tag--member {
+  color: var(--color-muted);
+  font-weight: 400;
+  text-decoration: none;
+}
+a.team-tag--member:hover {
+  color: var(--color-ink-2);
+  text-decoration: underline;
+}
+/* Inline beside a name in running text. */
+:is(.overview__text strong, .inspector__who h2, .voice-pill__text strong, .voice-panel__who, .schedule-agent__tag, .canvas-prompt__to) .team-tag,
+.schedule-agent__tag {
+  margin-left: 6px;
+}
+.hit__chat,
+.preview__title,
+.team-list__who,
+.pins__who,
+.project-option__who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.team-list__who,
+.pins__who {
+  flex: 1;
+}
+:is(.hit__name, .preview__name, .project-option__title) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-list__name,
+.pins__name {
+  flex: 0 1 auto;
 }
 /* A member sits one level in, on a hairline down from its manager. */
 .row--member {
@@ -1538,6 +1590,7 @@ span.row__delete {
 }
 .hit__chat {
   font-weight: 600;
+  min-width: 0;
 }
 .hit__text {
   font-size: var(--text-xs);
