@@ -57,6 +57,8 @@ pub(crate) struct Options {
     pub narration: Option<crate::narration::Settings>,
     /// Keep each chat's place in a team current from the worker's `teams`.
     pub teams: bool,
+    /// `[plugins.messaging.voice] max_seconds`.
+    pub voice_max_seconds: u32,
 }
 
 struct Shared {
@@ -95,6 +97,10 @@ impl Shared {
                 .hub
                 .transcription
                 .load(std::sync::atomic::Ordering::Relaxed),
+            voice_max_seconds: self
+                .hub
+                .voice_max_seconds
+                .load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 }
@@ -131,6 +137,10 @@ pub(crate) fn start(
             .narration
             .as_ref()
             .is_some_and(|settings| settings.rewrite.is_some());
+    hub.voice_max_seconds.store(
+        options.voice_max_seconds,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let shared = Arc::new(Shared {
         hub,
         narrator,

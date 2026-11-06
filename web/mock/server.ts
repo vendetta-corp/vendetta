@@ -1475,7 +1475,7 @@ function emit(frame: J) {
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
 }
 
-const features = { personal_hub: true, narration: true, narration_rewrite: true };
+const features = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900 };
 
 /** The full state, without transcript history the client already holds by content key. */
 function snapshot(known: Set<string> = new Set()): J {

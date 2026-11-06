@@ -284,7 +284,7 @@ describe("pages", () => {
 });
 
 describe("alerts", () => {
-  const features = { personal_hub: false, narration: false, narration_rewrite: false };
+  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
   const topic = { id: "t1", title: "coach", state: "idle", master: false, read: "0", created_ms: 0 };
   const alert = (id: string, age: number, sound = "alarm") => ({ id, topic: "t1", from: "agent", ts: Date.now() - age, kind: "text", text: "Start the next set", format: "plain", alert: sound });
 
@@ -345,7 +345,7 @@ describe("alerts", () => {
 });
 
 describe("managers and their teams", () => {
-  const features = { personal_hub: false, narration: false, narration_rewrite: false };
+  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
   const topic = (id: string, title: string, fields: Record<string, unknown> = {}) => ({ id, title, state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0, ...fields });
 
   function synced() {

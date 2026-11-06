@@ -79,7 +79,7 @@ final class ChatStateTests: XCTestCase {
     func snapshot(epoch: String = "e1", seq: Int = 5, topics: [JSON]? = nil, messages: [JSON]? = nil) -> JSON {
         [
             "type": "snapshot", "epoch": .string(epoch), "seq": .number(Double(seq)), "device": "d1",
-            "features": ["personal_hub": true, "narration": false, "narration_rewrite": false],
+            "features": ["personal_hub": true, "narration": false, "narration_rewrite": false, "voice_max_seconds": 900],
             "groups": [["id": "g1", "name": "muxscope"], ["id": "g2", "name": "shop"]],
             "topics": .array(
                 topics ?? [

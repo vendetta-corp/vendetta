@@ -110,6 +110,22 @@ default = "omp"
     }
 
     #[test]
+    fn voice_limit_defaults_to_fifteen_minutes_within_bounds() {
+        assert_eq!(parse("").unwrap().settings.voice.max_seconds, 900);
+        let voice = |seconds: u32| {
+            parse(&format!(
+                "[plugins.messaging.voice]\nmax_seconds = {seconds}\n"
+            ))
+        };
+        assert_eq!(voice(60).unwrap().settings.voice.max_seconds, 60);
+        assert_eq!(voice(1800).unwrap().settings.voice.max_seconds, 1800);
+        for seconds in [0, 59, 1801] {
+            assert!(voice(seconds).is_err(), "{seconds}");
+        }
+        assert!(parse("[plugins.messaging.voice]\nseconds = 900\n").is_err());
+    }
+
+    #[test]
     fn plugin_table_rejects_unknown_keys() {
         for raw in [
             "[plugins.messaging]\ntelegramm = {}\n",

@@ -193,6 +193,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Telegram- and app-bound managed OMP/Codex/Claude only; requires saved immutable launch metadata.
 # Manual/older launches, Master, work and dialogs are protected.
 # Pausing is silent; a normal topic message resumes the same conversation.
+# [plugins.messaging.voice]
+# max_seconds = 900 # 60–1800: the most of one voice note, or of one app send's voice, transcribed.
+# Apps stop recording there and send; a longer Telegram or Discord note is cut there, with a notice.
 # [plugins.messaging.progress]
 # commentary = true # Include provider commentary in edited progress messages.
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context. The app always gets it, marked as thinking.

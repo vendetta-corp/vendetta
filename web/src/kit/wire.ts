@@ -443,6 +443,11 @@ export interface Features {
 	narration_rewrite: boolean;
 	/** Voice can be transcribed, which spoken marks need. */
 	transcription?: boolean;
+	/**
+	 * The most voice one send carries, in seconds: one note, or all of a
+	 * marked send's clips together. Clients stop recording there and send.
+	 */
+	voice_max_seconds: number;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */

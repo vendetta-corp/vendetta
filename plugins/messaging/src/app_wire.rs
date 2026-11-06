@@ -762,6 +762,9 @@ pub struct Features {
     /// Voice can be transcribed, which spoken marks need.
     #[serde(default)]
     pub transcription: bool,
+    /// The most voice one send carries, in seconds: one note, or all of a
+    /// marked send's clips together. Clients stop recording there and send.
+    pub voice_max_seconds: u32,
 }
 
 /// The full state, sent when a device cannot resume from its cursor.

@@ -17,7 +17,7 @@ function world(): chat.ChatState {
     epoch: "e1",
     seq: 1,
     device: "d1",
-    features: { personal_hub: false, narration: false, narration_rewrite: false },
+    features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 },
     groups: [
       { id: "g1", name: "muxscope" },
       { id: "g2", name: "shop" },

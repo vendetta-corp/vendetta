@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -253,6 +253,8 @@ pub(crate) struct Hub {
     pub changed: Condvar,
     /// The router can transcribe voice, which spoken marks need.
     pub transcription: AtomicBool,
+    /// `[plugins.messaging.voice] max_seconds`: one note, or one send's voice together.
+    pub voice_max_seconds: AtomicU32,
 }
 
 impl Hub {
@@ -303,6 +305,7 @@ impl Hub {
             media: Mutex::new(media),
             changed: Condvar::new(),
             transcription: AtomicBool::new(false),
+            voice_max_seconds: AtomicU32::new(crate::VoiceSettings::default().max_seconds),
         })
     }
 
