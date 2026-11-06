@@ -304,6 +304,8 @@ struct ChatView: View {
                     HStack(spacing: 6) {
                         Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
                         if let info {
+                            // A member's manager goes on the line below, where it has room.
+                            if info.manager || typeSize.isAccessibilitySize { ManagerLink(topic: info) }
                             MutedMark(topic: info)
                             KeptMark(kept: info.kept)
                             // Its state, if not running, shows beside the chat's below.
@@ -328,6 +330,7 @@ struct ChatView: View {
                                 Circle().fill(state.color).frame(width: 7, height: 7)
                             }
                             Text(state.label)
+                            if !info.manager, info.managedBy != nil { ManagerLink(topic: info, separated: true) }
                             if let machine = info.machine, machine.dimmed {
                                 Text("·")
                                 MachineMark(machine: machine, name: false)
@@ -340,6 +343,7 @@ struct ChatView: View {
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                         .contentTransition(.opacity)
                     }
                 }

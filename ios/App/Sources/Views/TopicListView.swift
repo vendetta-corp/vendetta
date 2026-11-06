@@ -1262,7 +1262,7 @@ struct TopicRow: View {
                 }
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
-                    if team == nil { ManagerMark(topic: topic) }
+                    TeamTagMark(topic: topic, nested: nested)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
                     MachineMark(machine: topic.machine)
@@ -1298,7 +1298,7 @@ struct TopicRow: View {
                     Text(title)
                         .font(.body.weight(unread > 0 ? .semibold : .medium))
                         .lineLimit(1)
-                    if team == nil { ManagerMark(topic: topic) }
+                    TeamTagMark(topic: topic, nested: nested)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
                     MachineMark(machine: topic.machine)
@@ -1435,16 +1435,75 @@ struct TeamFoldActions: ViewModifier {
     }
 }
 
-/// The mark of an agent that manages a team.
-struct ManagerMark: View {
-    var topic: Topic
+/// The tag beside an agent's name: `Manager` on a manager, everywhere; on a
+/// member drawn anywhere but beneath its manager, the manager's name. Nothing
+/// for the Master, an agent in no team, or one whose manager is unknown here.
+struct TeamTagMark: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic?
+    /// A member drawn directly beneath its manager.
+    var nested = false
+    var size: CGFloat? = nil
 
     var body: some View {
-        if topic.manager {
-            Image(systemName: "person.2.fill")
-                .font(.caption)
+        if let topic, let tag = TeamTag.of(topic, in: model.listing.topics, nested: nested) {
+            TeamTagLabel(tag: tag, size: size)
+        }
+    }
+}
+
+/// A chat header's team tag; a member's opens its manager's chat.
+struct ManagerLink: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+    /// After other text on its line, behind a dot.
+    var separated = false
+
+    var body: some View {
+        if let tag = TeamTag.of(topic, in: model.listing.topics) {
+            if case .member = tag, let manager = topic.managedBy {
+                if separated { Text("·") }
+                Button { model.push(.topic(manager)) } label: { TeamTagLabel(tag: tag) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens its manager's chat")
+            } else {
+                TeamTagLabel(tag: tag)
+            }
+        }
+    }
+}
+
+/// A team tag as drawn: the manager's a tinted capsule, a member's its
+/// manager's name in quieter tint. Each keeps its room before the agent's
+/// own name gives up any.
+struct TeamTagLabel: View {
+    var tag: TeamTag
+    var size: CGFloat? = nil
+
+    var body: some View {
+        switch tag {
+        case .manager:
+            Text(tag.text)
+                .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption2.weight(.semibold))
                 .foregroundStyle(.tint)
-                .accessibilityLabel("Manager")
+                .lineLimit(1)
+                .padding(.horizontal, (size ?? 11) * 0.55)
+                .padding(.vertical, (size ?? 11) * 0.12)
+                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                .fixedSize()
+                .layoutPriority(2)
+                .accessibilityLabel(tag.spoken)
+                .accessibilityIdentifier("tag-manager")
+        case .member:
+            Text(tag.text)
+                .font(size.map { .system(size: $0, weight: .medium) } ?? .caption.weight(.medium))
+                .foregroundStyle(Color.accentColor.opacity(0.75))
+                .lineLimit(1)
+                // At most 24 characters: the agent's own name gives way first.
+                .fixedSize()
+                .layoutPriority(1)
+                .accessibilityLabel(tag.spoken)
+                .accessibilityIdentifier("tag-member")
         }
     }
 }
@@ -1671,7 +1730,8 @@ struct SearchHitRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(model.state.displayName(hit.topic)).font(.caption.weight(.semibold))
+                Text(model.state.displayName(hit.topic)).font(.caption.weight(.semibold)).lineLimit(1)
+                TeamTagMark(topic: hit.topic.flatMap { model.listing.topics[$0] }, size: 10)
                 Spacer()
                 Text(hit.message.date, style: .date).font(.caption2).foregroundStyle(.secondary)
             }

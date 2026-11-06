@@ -190,6 +190,7 @@ struct HistoryRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
                         .foregroundStyle(exited ? Color.secondary : Color.primary)
+                    TeamTagMark(topic: entry.topic.flatMap { model.listing.topics[$0] })
                     KeptMark(kept: entry.kept)
                     MachineMark(machine: entry.machine)
                     if model.keeping.contains(model.keepKey(entry)) {
@@ -569,7 +570,10 @@ struct NewAgentSheet: View {
         return HStack(spacing: 12) {
             AgentAvatar(name: title, state: topic?.state, picture: topic?.picture, size: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.body.weight(.medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(title).font(.body.weight(.medium)).lineLimit(1)
+                    TeamTagMark(topic: topic)
+                }
                 if let topic {
                     Text(model.state.projectName(topic)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -924,7 +928,7 @@ struct ManagerPicker: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(topic.title).font(.body.weight(.medium)).lineLimit(1)
                             .foregroundStyle(exited ? Color.secondary : Color.primary)
-                        ManagerMark(topic: topic)
+                        TeamTagMark(topic: topic)
                     }
                     Text(
                         [state.projectName(topic), topic.manager ? (team == 1 ? "1 member" : "\(team) members") : nil]
@@ -962,7 +966,14 @@ struct PinsSheet: View {
                 Section("Chats") {
                     if pins.chats.isEmpty { Text("Pin a chat by swiping it right.").foregroundStyle(.secondary) }
                     ForEach(pins.chats, id: \.self) { chat in
-                        Label(model.state.displayName(chat), systemImage: "bubble.left")
+                        Label {
+                            HStack(spacing: 6) {
+                                Text(model.state.displayName(chat)).lineLimit(1)
+                                TeamTagMark(topic: model.listing.topics[chat])
+                            }
+                        } icon: {
+                            Image(systemName: "bubble.left")
+                        }
                     }
                     .onMove { from, to in model.updatePins { $0.chats.move(fromOffsets: from, toOffset: to) } }
                     .onDelete { offsets in model.updatePins { $0.chats.remove(atOffsets: offsets) } }
@@ -1191,6 +1202,7 @@ struct OverviewLists: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
+                        TeamTagMark(topic: chat)
                         if let chat { MutedMark(topic: chat) }
                         KeptMark(kept: kept)
                         MachineMark(machine: machine)

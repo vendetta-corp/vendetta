@@ -1411,6 +1411,7 @@ struct CanvasWindowView: View, Equatable {
                 .font(.system(size: bar * 0.44, weight: .semibold))
                 .lineLimit(1)
                 .foregroundStyle(.primary)
+            TeamTagMark(topic: topic, size: bar * 0.3)
             if let topic { MutedMark(topic: topic, size: bar * 0.34) }
             // Its chat's topic events are newer than the board's read.
             let kept = topic?.kept ?? window.kept
@@ -2035,6 +2036,7 @@ struct CanvasPrompt: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        TeamTagMark(topic: topic)
                         if let topic { MutedMark(topic: topic) }
                         KeptMark(kept: topic?.kept ?? window.kept)
                         // The project beneath names the machine.
