@@ -291,6 +291,9 @@ final class AppModel {
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
     private(set) var voiceMode: VoiceMode?
+    /// How long a voice note may run, in seconds: Muxscope's limit, recorded
+    /// to and then sent as it is.
+    var voiceLimit = VoiceLimit.standard
     @ObservationIgnored private let factory: SocketFactory
     /// The device's network, watched so a link that came back reconnects at once.
     @ObservationIgnored private let paths: PathSource?
@@ -350,6 +353,7 @@ final class AppModel {
         // A send the app ended before Muxscope answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
         state.failUnconfirmed()
+        keepVoiceNotesBounded()
         speaker.narrate = { [weak self] text, piece in await self?.narrate(text, piece: piece) ?? false }
         if let credentials = keychain.load() {
             server = credentials.server
@@ -570,19 +574,24 @@ final class AppModel {
                 let sent = event["message"]["blobs"].array, !sent.isEmpty
             else { continue }
             // Our own uploads are cached under their server IDs without a
-            // download; the copies kept until Muxscope had them go.
+            // download; the copies kept until Muxscope had them go. A voice
+            // note stays kept until Muxscope accepts it, so Send again finds it.
+            let voice = event["message"]["kind"] == "voice"
             let uploads = localUploads.removeValue(forKey: client)
             for (index, blob) in sent.enumerated() {
                 guard let id = blob["id"].string else { continue }
                 let local = "local-\(client)-\(index)"
                 if let uploads, uploads.indices.contains(index) {
-                    blobs.store(id: id, data: uploads[index].data, mime: uploads[index].mime)
+                    blobs.store(id: id, data: uploads[index].data, mime: uploads[index].mime, keep: voice)
                 } else if !blobs.has(id), let url = blobs.url(local), let data = try? Data(contentsOf: url) {
-                    blobs.store(id: id, data: data, mime: blob["mime"].string ?? "application/octet-stream")
+                    blobs.store(id: id, data: data, mime: blob["mime"].string ?? "application/octet-stream", keep: voice)
                 }
                 blobs.release(local)
             }
+            if voice { keepVoiceNotesBounded() }
         }
+        // Voice notes Muxscope accepted or transcribed need not be kept.
+        for id in KeptVoice.settled(by: events, in: state) { blobs.unkeep(id) }
         for effect in effects {
             switch effect {
             case .paired(let device, let token):
@@ -1016,7 +1025,13 @@ final class AppModel {
         state.discard(clientId: client)
         localUploads[client] = nil
         release(message)
+        for blob in message.blobs where !blob.id.hasPrefix("local-") { blobs.unkeep(blob.id) }
         scheduleSave()
+    }
+
+    /// Kept voice notes beyond the newest few, or older than a week, go to the caches.
+    private func keepVoiceNotesBounded() {
+        for id in KeptVoice.expired(blobs.keptNotes(), now: Date()) { blobs.unkeep(id) }
     }
 
     /// Lets go of the copies of a message's attachments kept until Muxscope had them.

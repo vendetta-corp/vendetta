@@ -441,6 +441,47 @@ final class AppModelTests: XCTestCase {
             kind: .voice, mime: "audio/mp4", data: Data(repeating: 7, count: 2048), fileName: "voice-note.m4a", duration: 3)
     }
 
+    /// A refused voice note stays outside the caches, through a relaunch and
+    /// a cleared cache, so Send again finds it; an accepted one, once its
+    /// transcript lands, moves to the caches.
+    func testARefusedVoiceNoteIsKeptUntilAcceptedAndSendsAgainAfterARelaunch() async throws {
+        let first = model()
+        first.start()
+        _ = await wait { first.isOnline }
+        // Deploy waits on approval: the mock refuses its voice notes, as the router does.
+        first.send(text: "", topic: "t-approval", attachments: [voiceNote()])
+        let refused = await wait {
+            first.state.messages["t-approval"]?.last { $0.kind == .voice }?.delivery == .rejected
+        }
+        XCTAssertTrue(refused)
+        let note = try XCTUnwrap(first.state.messages["t-approval"]?.last { $0.kind == .voice })
+        let blob = try XCTUnwrap(note.blobs.first?.id)
+        XCTAssertFalse(blob.hasPrefix("local-"))
+        XCTAssertTrue(first.blobs.isKept(blob), "kept until accepted")
+        first.send(text: "", topic: "t-running", attachments: [voiceNote()])
+        let accepted = await wait {
+            first.state.messages["t-running"]?.last { $0.kind == .voice && $0.from == .owner }?.transcript != nil
+        }
+        XCTAssertTrue(accepted)
+        let heard = try XCTUnwrap(first.state.messages["t-running"]?.last { $0.kind == .voice && $0.from == .owner }?.blobs.first?.id)
+        XCTAssertNotNil(first.blobs.url(heard), "still on this device to play")
+        XCTAssertFalse(first.blobs.isKept(heard), "accepted, so in the caches")
+        first.flush()
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("blobs"))
+        let second = model()
+        let kept = try XCTUnwrap(second.state.messages["t-approval"]?.last { $0.kind == .voice })
+        XCTAssertEqual(kept.delivery, .rejected)
+        second.start()
+        _ = await wait { second.isOnline }
+        second.toast = nil
+        second.resend(kept)
+        let again = await wait {
+            (second.state.messages["t-approval"]?.filter { $0.kind == .voice && $0.from == .owner }.count ?? 0) >= 2
+        }
+        XCTAssertTrue(again, "sent again from the kept copy")
+        XCTAssertNil(second.toast)
+    }
+
     func testAFailedVoiceNoteSurvivesARelaunchAndAClearedCacheAndSendsAgain() async throws {
         let first = model()
         first.send(text: "", topic: "t-running", attachments: [voiceNote()])

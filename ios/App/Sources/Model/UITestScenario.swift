@@ -14,16 +14,28 @@ struct UITestScenario {
         return UITestScenario(paired: arguments[index + 1] == "paired")
     }
 
+    /// The value after `flag` among the launch arguments.
+    static func argument(_ flag: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
+    }
+
     @MainActor
     func makeModel() -> AppModel {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("uitest-\(UUID().uuidString)")
+        // `-UITestKeepData NAME` keeps the chats and kept files across launches.
+        let name = Self.argument("-UITestKeepData").map { "uitest-\($0)" } ?? "uitest-\(UUID().uuidString)"
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let credentials = paired
             ? StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "mock-device")
             : nil
-        return AppModel(
+        let model = AppModel(
             factory: MockServer(), keychain: MemoryCredentialStore(credentials),
             persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
+        // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
+        if let limit = Self.argument("-UITestVoiceLimit").flatMap(Int.init), limit > 0 { model.voiceLimit = limit }
+        return model
     }
 }
 
@@ -289,6 +301,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let tracked = !marked && !words.hasPrefix("/") && (message["kind"] == "text" || message["kind"] == "voice")
             if tracked { message["receipt"] = "waiting" }
             event(["type": "message", "message": .object(message)])
+            if message["kind"] == "voice", topic == "t-approval" {
+                // As the router: a voice note for an agent awaiting approval is
+                // transcribed but not submitted, and says why.
+                event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "rejected"])
+                event(["type": "message", "message": [
+                    "id": .string(next()), "topic": topic, "from": "agent", "ts": now(), "kind": "text", "format": "plain",
+                    "text": "Your voice note was not submitted: Deploy is waiting for approval.",
+                ]])
+                return
+            }
             event(["type": "delivered", "id": .string(id)])
             event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": rejecting ? "rejected" : "accepted"])
             if message["kind"] == "voice" {

@@ -249,6 +249,38 @@ final class BlobCache: @unchecked Sendable {
         return url
     }
 
+    /// Moves a kept blob to the caches, where the system may clear it.
+    func unkeep(_ id: String) {
+        lock.withLock {
+            let key = safe(id)
+            guard let kept, let url = indexed()[key], url.deletingLastPathComponent().standardizedFileURL == kept.standardizedFileURL
+            else { return }
+            let moved = directory.appendingPathComponent(url.lastPathComponent)
+            try? FileManager.default.removeItem(at: moved)
+            guard (try? FileManager.default.moveItem(at: url, to: moved)) != nil else { return }
+            index?[key] = moved
+        }
+    }
+
+    /// Whether the blob is kept outside the caches.
+    func isKept(_ id: String) -> Bool {
+        guard let kept, let url = url(id) else { return false }
+        return url.deletingLastPathComponent().standardizedFileURL == kept.standardizedFileURL
+    }
+
+    /// The voice notes kept after Muxscope had them, with when each was kept;
+    /// copies not yet sent (`local-…`) are not among them.
+    func keptNotes() -> [(id: String, saved: Date)] {
+        guard let kept else { return [] }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: kept.path)) ?? []
+        return names.compactMap { name in
+            guard !name.hasPrefix("local-"), let dot = name.lastIndex(of: "."), dot > name.startIndex else { return nil }
+            let url = kept.appendingPathComponent(name)
+            let saved = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return (String(name[..<dot]), saved)
+        }
+    }
+
     /// Forgets a blob, as one kept until Muxscope had it.
     func release(_ id: String) {
         lock.withLock {

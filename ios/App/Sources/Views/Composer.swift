@@ -552,6 +552,7 @@ struct VoiceButton: View {
 
     private func begin(locked: Bool) {
         Haptics.select()
+        recorder.limit = TimeInterval(model.voiceLimit)
         recorder.prepare()
         Task {
             if await !recorder.start() {
@@ -632,6 +633,7 @@ struct RecordingBar: View {
             Text(Duration.seconds(recorder.elapsed), format: .time(pattern: .minuteSecond))
                 .font(.body.monospacedDigit())
                 .foregroundStyle(.primary)
+            TimeLeft(recorder: recorder)
             Waveform(levels: recorder.levels, tint: cancelling ? .red : .app)
                 .frame(maxWidth: .infinity)
             if !recorder.locked {
@@ -647,6 +649,26 @@ struct RecordingBar: View {
         .animation(.snappy, value: recorder.locked)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Recording")
+    }
+}
+
+/// The time a recording has left, in its last minute: it is sent as the time runs out.
+struct TimeLeft: View {
+    let recorder: VoiceRecorder
+
+    var body: some View {
+        if let left = recorder.remaining {
+            Text(VoiceLimit.label(left))
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(left <= 10 ? Color.red : Color.orange)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background((left <= 10 ? Color.red : Color.orange).opacity(0.14), in: Capsule())
+                .fixedSize()
+                .contentTransition(.numericText(countsDown: true))
+                .accessibilityLabel("\(left) seconds left; it sends when the time runs out")
+                .accessibilityIdentifier("voice-time-left")
+        }
     }
 }
 
@@ -670,6 +692,7 @@ struct QuickVoiceNote: View {
                     .opacity(recorder.phase == .recording && Int(recorder.elapsed * 2) % 2 == 0 ? 1 : 0.35)
                 Text(Duration.seconds(recorder.elapsed), format: .time(pattern: .minuteSecond))
                     .font(.body.monospacedDigit())
+                TimeLeft(recorder: recorder)
                 Waveform(levels: recorder.levels, tint: .app)
                     .frame(maxWidth: .infinity)
             }
@@ -705,6 +728,7 @@ struct QuickVoiceNote: View {
         }
         .padding(20)
         .task {
+            recorder.limit = TimeInterval(model.voiceLimit)
             if await !recorder.start() {
                 model.toast = .init(text: "Microphone access is needed for voice notes.", isError: true)
                 dismiss()
