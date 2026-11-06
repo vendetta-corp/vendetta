@@ -3041,6 +3041,38 @@ impl Transport for App {
         Some(PROGRESS_UNITS)
     }
 
+    fn show_spoken(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        transcripts: &[(Option<u32>, String)],
+        key: &str,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let Some(message) = state.message_mut(&topic, message_id) else {
+            return Ok(false);
+        };
+        if message.from != Sender::Owner || message.spoken.is_empty() {
+            return Ok(false);
+        }
+        for spoken in &mut message.spoken {
+            spoken.transcript = transcripts
+                .iter()
+                .find(|(mark, _)| *mark == spoken.mark)
+                .map(|(_, text)| text.clone());
+        }
+        message.same.push(key.into());
+        state.emit_edit(&topic, message_id);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(true)
+    }
+
+    fn offer_transcription(&mut self, available: bool) {
+        self.hub.transcription.store(available, Ordering::Relaxed);
+    }
+
     fn show_transcription(
         &mut self,
         destination: &Destination,
@@ -3153,13 +3185,16 @@ impl Transport for App {
                 }
                 message
                     .spoken
-                    .extend(read.voice.notes.into_iter().map(|(mark, transcript)| {
-                        wire::Spoken {
-                            mark: Some(mark),
-                            blob: None,
-                            transcript: Some(transcript),
-                        }
-                    }));
+                    .extend(
+                        read.voice
+                            .notes
+                            .into_iter()
+                            .map(|(mark, transcript)| wire::Spoken {
+                                mark: Some(mark),
+                                blob: None,
+                                transcript: Some(transcript),
+                            }),
+                    );
             }
             if entry.response {
                 // Text between steps shows as a turn's response, like live progress.
@@ -3635,7 +3670,7 @@ pub(crate) struct Attachment {
 /// the agent's prompt carries.
 struct Marked {
     marked: Vec<wire::BlobRef>,
-    block: String,
+    pending: crate::marks::Pending,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -3741,22 +3776,71 @@ impl Hub {
         }
         ensure!(
             input.attachments.iter().all(|attachment| {
-                attachment.kind == AttachmentKind::Photo
-                    && matches!(attachment.mime.as_str(), "image/jpeg" | "image/png")
+                attachment.kind == AttachmentKind::Voice
+                    || (attachment.kind == AttachmentKind::Photo
+                        && matches!(attachment.mime.as_str(), "image/jpeg" | "image/png"))
             }),
-            "Only the marked pictures, JPEG or PNG, go with marks"
+            "Only the marked pictures, JPEG or PNG, and spoken notes go with marks"
         );
-        let total: usize = input
+        let (clips, photos): (Vec<&Attachment>, Vec<&Attachment>) = input
             .attachments
             .iter()
-            .map(|attachment| attachment.bytes.len())
-            .sum();
+            .partition(|attachment| attachment.kind == AttachmentKind::Voice);
+        ensure!(photos.len() <= 10, "At most ten marked pictures");
+        let total: usize = photos.iter().map(|attachment| attachment.bytes.len()).sum();
         ensure!(
             total <= 16 * 1024 * 1024,
             "The marked pictures exceed 16 MiB in all"
         );
-        let pictures: Vec<Vec<u32>> = input
-            .attachments
+        if !clips.is_empty() {
+            use crate::spoken::{SPOKEN_TOTAL_BYTES, SPOKEN_TOTAL_SECONDS};
+            ensure!(
+                self.transcription.load(Ordering::Relaxed),
+                "Voice marks need [transcription] in the Muxscope config"
+            );
+            let mut spoken = HashSet::new();
+            let mut message = 0;
+            for clip in &clips {
+                match clip.marks.as_slice() {
+                    [] => message += 1,
+                    [number] => {
+                        ensure!(
+                            input.marks.iter().any(|mark| mark.number == *number),
+                            "A spoken note names a mark the send does not have"
+                        );
+                        ensure!(spoken.insert(*number), "At most one spoken note per mark");
+                    }
+                    _ => bail!("A spoken note belongs to one mark"),
+                }
+            }
+            ensure!(message <= 1, "At most one spoken message");
+            ensure!(
+                message == 0 || input.text.is_none(),
+                "A spoken message stands in place of text"
+            );
+            ensure!(
+                clips
+                    .iter()
+                    .all(|clip| clip.duration.is_some_and(|seconds| seconds > 0)),
+                "Spoken notes give their duration"
+            );
+            let seconds: u64 = clips
+                .iter()
+                .map(|clip| u64::from(clip.duration.unwrap_or(0)))
+                .sum();
+            ensure!(
+                seconds <= u64::from(SPOKEN_TOTAL_SECONDS),
+                "Spoken notes exceed {} minutes in all",
+                SPOKEN_TOTAL_SECONDS / 60
+            );
+            let bytes: usize = clips.iter().map(|clip| clip.bytes.len()).sum();
+            ensure!(
+                bytes <= SPOKEN_TOTAL_BYTES,
+                "Spoken notes exceed {} MiB in all",
+                SPOKEN_TOTAL_BYTES >> 20
+            );
+        }
+        let pictures: Vec<Vec<u32>> = photos
             .iter()
             .map(|attachment| attachment.marks.clone())
             .collect();
@@ -3795,12 +3879,18 @@ impl Hub {
             })
             .collect();
         Ok(Marked {
-            block: marks::render(&input.marks, &items, &pictures, &marks::Voice::default()),
+            pending: marks::Pending {
+                marks: input.marks.clone(),
+                items,
+                pictures,
+                clips: Vec::new(),
+                heard: None,
+            },
             marked,
         })
     }
 
-    pub(crate) fn submit(&self, input: OwnerInput) -> Result<String> {
+    pub(crate) fn submit(&self, mut input: OwnerInput) -> Result<String> {
         let mut state = self.lock();
         let destination = state
             .destination(input.topic.as_deref())
@@ -3821,14 +3911,20 @@ impl Hub {
         } else {
             Some(self.marked(&state, &input)?)
         };
-        ensure!(input.attachments.len() <= 10, "At most ten attachments");
+        // A marked send's pictures and recordings are counted with its marks.
+        ensure!(
+            marked.is_some() || input.attachments.len() <= 10,
+            "At most ten attachments"
+        );
         let voice = input
             .attachments
             .iter()
             .filter(|attachment| attachment.kind == AttachmentKind::Voice)
             .count();
         ensure!(
-            voice == 0 || (input.attachments.len() == 1 && input.text.is_none()),
+            voice == 0
+                || marked.is_some()
+                || (input.attachments.len() == 1 && input.text.is_none()),
             "A voice note must be sent on its own"
         );
         if let Some(text) = &input.text {
@@ -3939,8 +4035,62 @@ impl Hub {
                 }
             }
         }
+        // A marked send's recordings go with its marks, for the router to
+        // transcribe; they are never sent as voice notes.
+        let clips: Vec<Attachment> = if marked.is_some() {
+            let (clips, pictures) = std::mem::take(&mut input.attachments)
+                .into_iter()
+                .partition(|attachment| attachment.kind == AttachmentKind::Voice);
+            input.attachments = pictures;
+            clips
+        } else {
+            Vec::new()
+        };
+        let mut marked = marked;
         let id = state.next_id();
         let ts = crate::app_devices::now_ms();
+        let mut spoken = Vec::new();
+        for (index, clip) in clips.into_iter().enumerate() {
+            let blob = format!("b{id}v{index}");
+            let mark = clip.marks.first().copied();
+            let size = clip.bytes.len() as u64;
+            spoken.push(wire::Spoken {
+                mark,
+                blob: Some(wire::BlobRef {
+                    id: blob.clone(),
+                    mime: clip.mime.clone(),
+                    size: size as u32,
+                    width: None,
+                    height: None,
+                    file_name: clip.file_name.clone(),
+                    duration: clip.duration,
+                    duration_ms: None,
+                }),
+                transcript: None,
+            });
+            if let Some(marked) = &mut marked {
+                marked.pending.clips.push(crate::marks::Clip {
+                    mark,
+                    voice: RemoteVoice {
+                        id: blob.clone(),
+                        unique_id: blob.clone(),
+                        size: Some(size),
+                        duration: clip.duration.unwrap_or(0),
+                    },
+                });
+            }
+            state.add_blob(
+                blob,
+                Blob {
+                    bytes: Arc::new(clip.bytes),
+                    mime: clip.mime,
+                    owner: true,
+                    topic: input.topic.clone(),
+                    file_name: clip.file_name,
+                    duration: clip.duration,
+                },
+            )?;
+        }
         let group = (input.attachments.len() > 1).then(|| format!("m{id}"));
         let attachment_count = input.attachments.len();
         let mut updates = Vec::new();
@@ -4045,7 +4195,7 @@ impl Hub {
         first.reply_document = reply_document;
         first.reply_voice = reply_voice;
         first.reply_text = reply_text;
-        first.marks = marked.as_ref().map(|marked| marked.block.clone());
+        first.marks = marked.as_ref().map(|marked| marked.pending.clone());
         let kind = match blobs.as_slice() {
             // Marked pictures go to the agent; the message shows the marks.
             _ if marked.is_some() => Kind::Text,
@@ -4066,7 +4216,13 @@ impl Hub {
         if let Some(marked) = marked {
             message.marks = input.marks;
             message.marked = marked.marked;
-            message.same.push(crate::marks::key(&marked.block));
+            message.spoken = spoken;
+            // A spoken send's key comes with its transcripts, once it went.
+            if marked.pending.clips.is_empty() {
+                message
+                    .same
+                    .push(crate::marks::key(&marked.pending.block()));
+            }
         } else {
             message.blobs = blobs.into_iter().map(|(_, blob)| blob).collect();
         }

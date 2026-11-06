@@ -400,7 +400,7 @@ fn app_pushes_are_suppressed_while_the_topic_is_open() {
 fn app_voice_notes_show_their_transcription() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
     router.tick().unwrap();
-    router.transcriber = Some(Box::new(FakeTranscriber {
+    router.transcriber = Some(std::sync::Arc::new(FakeTranscriber {
         harness: harness.clone(),
         text: "spoken app prompt".into(),
     }));
@@ -1777,4 +1777,447 @@ fn app_history_over_its_budget_shows_on_a_later_tick() {
             .iter()
             .all(|message| message["blobs"].as_array().is_some_and(|blobs| blobs.len() == 1))
     );
+}
+
+/// A tiny WAV whose one sample is `tag`, so a scripted transcriber knows it.
+fn tagged_wav(tag: u16) -> Vec<u8> {
+    let mut wav = STANDARD
+        .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+        .unwrap();
+    let end = wav.len();
+    wav[end - 2..].copy_from_slice(&tag.to_le_bytes());
+    wav
+}
+
+/// Answers each recording as its tag says: what it heard, after the gate
+/// opens when it waits, or a failure. Counts how many run at once.
+struct Scripted {
+    says: HashMap<u16, Option<&'static str>>,
+    waits: Vec<u16>,
+    gate: Arc<AtomicBool>,
+    running: Arc<std::sync::atomic::AtomicUsize>,
+    most: Arc<std::sync::atomic::AtomicUsize>,
+    threads: Arc<Mutex<HashSet<String>>>,
+}
+
+impl muxscope_transcription::Transcriber for Scripted {
+    fn transcribe(&self, audio: muxscope_transcription::Audio, stop: &AtomicBool) -> Result<String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let bytes = audio.into_bytes();
+        let tag = u16::from_le_bytes([bytes[bytes.len() - 2], bytes[bytes.len() - 1]]);
+        self.threads
+            .lock()
+            .insert(std::thread::current().name().unwrap_or_default().to_owned());
+        let now = self.running.fetch_add(1, SeqCst) + 1;
+        self.most.fetch_max(now, SeqCst);
+        if self.waits.contains(&tag) {
+            while !self.gate.load(SeqCst) && !stop.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.running.fetch_sub(1, SeqCst);
+        ensure!(!stop.load(SeqCst), "cancelled");
+        self.says[&tag].map(str::to_owned).context("scripted failure")
+    }
+}
+
+struct Spoken {
+    _directory: TempDir,
+    harness: Arc<Mutex<Harness>>,
+    hub: Arc<crate::app::Hub>,
+    router: Router,
+    topic: String,
+    other: String,
+    video: String,
+    video_path: PathBuf,
+    gate: Arc<AtomicBool>,
+    most: Arc<std::sync::atomic::AtomicUsize>,
+    threads: Arc<Mutex<HashSet<String>>>,
+}
+
+/// Two chats, the first showing a kept video, and a scripted transcriber.
+fn spoken_fixture(says: &[(u16, Option<&'static str>)], waits: &[u16]) -> Spoken {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    let mut other = agent("idle");
+    other["id"] = json!("live-b");
+    other["title"] = json!("Other");
+    other["conversation_key"] = json!("conversation-b");
+    other["process_key"] = json!("process-b");
+    other["pane"] = json!("%2");
+    harness.lock().agents.push(other);
+    router.tick().unwrap();
+    let snapshot = hub.lock().snapshot_json();
+    let topic_of = |title: &str| {
+        snapshot["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|topic| topic["title"] == title)
+            .unwrap_or_else(|| panic!("{snapshot}"))["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (topic, other) = (topic_of("Worker"), topic_of("Other"));
+    let video_path = directory.path().join("intro.mp4");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"),
+        &video_path,
+    )
+    .unwrap();
+    let video = {
+        let mut media = hub.media();
+        let staged =
+            crate::media_store::Store::stage_video(media.directory(), &video_path).unwrap();
+        let video = media.commit(staged, Some(&topic)).unwrap();
+        media
+            .record_export(Some(&topic), "a1", &video_path, &video)
+            .unwrap();
+        video
+    };
+    let gate = Arc::new(AtomicBool::new(false));
+    let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let threads = Arc::new(Mutex::new(HashSet::new()));
+    router.transcriber = Some(Arc::new(Scripted {
+        says: says.iter().copied().collect(),
+        waits: waits.to_vec(),
+        gate: gate.clone(),
+        running: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        most: most.clone(),
+        threads: threads.clone(),
+    }));
+    hub.transcription
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    Spoken {
+        _directory: directory,
+        harness,
+        hub,
+        router,
+        topic,
+        other,
+        video,
+        video_path,
+        gate,
+        most,
+        threads,
+    }
+}
+
+fn spoken_marks(video: &str) -> Vec<crate::app_wire::Mark> {
+    vec![
+        crate::app_wire::Mark {
+            number: 1,
+            blob: video.into(),
+            note: String::new(),
+            at_ms: Some(500),
+            start_ms: None,
+            end_ms: None,
+            rect: None,
+            stroke: None,
+        },
+        crate::app_wire::Mark {
+            number: 2,
+            blob: video.into(),
+            note: "note 2".into(),
+            at_ms: None,
+            start_ms: Some(100),
+            end_ms: Some(900),
+            rect: None,
+            stroke: None,
+        },
+    ]
+}
+
+fn clip(tag: u16, marks: Vec<u32>) -> crate::app::Attachment {
+    crate::app::Attachment {
+        kind: crate::app::AttachmentKind::Voice,
+        mime: "audio/wav".into(),
+        bytes: tagged_wav(tag),
+        file_name: None,
+        duration: Some(1),
+        marks,
+    }
+}
+
+fn send_spoken(
+    spoken: &Spoken,
+    text: Option<&str>,
+    attachments: Vec<crate::app::Attachment>,
+) -> Result<String> {
+    spoken.hub.submit(crate::app::OwnerInput {
+        client_id: "spoken".into(),
+        topic: Some(spoken.topic.clone()),
+        text: text.map(str::to_owned),
+        reply_to: Some("1700000000000500".into()),
+        page: None,
+        attachments,
+        marks: spoken_marks(&spoken.video),
+    })
+}
+
+fn sent_to(harness: &Arc<Mutex<Harness>>, agent: &str) -> Vec<String> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, args)| name == "send_message" && args["id"] == agent)
+        .map(|(_, args)| args["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+fn owner_message(hub: &crate::app::Hub, id: &str) -> Value {
+    app_messages(hub)
+        .into_iter()
+        .find(|message| message["id"] == id)
+        .unwrap()
+}
+
+#[test]
+fn app_spoken_marks_are_transcribed_off_the_router_and_reach_the_agent_whole() {
+    let mut spoken = spoken_fixture(
+        &[
+            (1, Some("slow this down")),
+            (2, Some("make the intro calmer")),
+            (3, Some("move the \"logo\"")),
+        ],
+        &[1],
+    );
+    let id = send_spoken(
+        &spoken,
+        None,
+        vec![clip(1, vec![1]), clip(2, Vec::new()), clip(3, vec![2])],
+    )
+    .unwrap();
+    // The owner's message plays its clips now; transcripts come once it went.
+    let message = owner_message(&spoken.hub, &id);
+    assert_eq!(message["text"], "");
+    let clips = message["spoken"].as_array().unwrap();
+    assert_eq!(
+        clips.iter().map(|clip| clip["mark"].clone()).collect::<Vec<_>>(),
+        [json!(1), Value::Null, json!(2)]
+    );
+    assert!(clips.iter().all(|clip| clip["blob"]["mime"] == "audio/wav"
+        && clip["transcript"].is_null()));
+    let mut app =
+        crate::app::App::with_hub(spoken.hub.clone(), Arc::new(AtomicBool::new(false)));
+    for clip in clips {
+        let blob = clip["blob"]["id"].as_str().unwrap();
+        crate::Transport::download_voice(
+            &mut app,
+            &crate::RemoteVoice {
+                id: blob.into(),
+                unique_id: blob.into(),
+                size: None,
+                duration: 1,
+            },
+        )
+        .unwrap();
+    }
+    assert!(message["same"].as_array().is_none_or(Vec::is_empty), "{message}");
+
+    // While clip 1 is slow, the router serves the other chat, and the same
+    // chat's next message waits behind the marked one.
+    for _ in 0..3 {
+        spoken.router.tick().unwrap();
+    }
+    app_text(&spoken.hub, &spoken.other, "elsewhere");
+    app_text(&spoken.hub, &spoken.topic, "after");
+    let started = Instant::now();
+    while spoken.most.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..3 {
+        spoken.router.tick().unwrap();
+    }
+    assert_eq!(sent_to(&spoken.harness, "live-b"), ["elsewhere"]);
+    assert!(sent_to(&spoken.harness, "live-a").is_empty());
+    assert!(owner_message(&spoken.hub, &id)["outcome"].is_null());
+
+    spoken.gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = Instant::now();
+    while sent_to(&spoken.harness, "live-a").len() < 2 {
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", app_messages(&spoken.hub));
+        spoken.router.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Two at a time, on threads of their own.
+    assert_eq!(spoken.most.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(
+        *spoken.threads.lock(),
+        HashSet::from(["spoken-transcription".to_owned()])
+    );
+    let sent = sent_to(&spoken.harness, "live-a");
+    let (video_file, duration) = {
+        let media = spoken.hub.media();
+        (
+            media.path(&spoken.video).unwrap(),
+            media.meta(&spoken.video).unwrap().duration_ms.unwrap(),
+        )
+    };
+    let block = format!(
+        "Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. The owner's message above was spoken. Spoken notes and messages are transcriptions; read past misheard words.
+
+Video 1 intro.mp4
+- Sent from: {}
+- Pinned copy: {} (what the owner saw)
+- 160x90, {} ({duration} ms)
+- Mark 1 at 0:00.500 (500 ms). Spoken note: \"slow this down\"
+- Mark 2 from 0:00.100 to 0:00.900 (100-900 ms). Note: \"note 2\". Spoken note: \"move the \\\"logo\\\"\"",
+        spoken.video_path.display(),
+        video_file.display(),
+        crate::marks::clock(duration),
+    );
+    assert_eq!(sent[0], format!("make the intro calmer\n\n{block}"));
+    assert_eq!(sent[1], "after");
+
+    // The edit brings each transcript and the key the history copy shares.
+    let message = owner_message(&spoken.hub, &id);
+    assert_eq!(message["outcome"], "accepted");
+    let transcripts: Vec<Value> = message["spoken"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|clip| clip["transcript"].clone())
+        .collect();
+    assert_eq!(
+        transcripts,
+        [
+            json!("slow this down"),
+            json!("make the intro calmer"),
+            json!("move the \"logo\"")
+        ]
+    );
+    let key = crate::marks::key(&block);
+    assert!(message["same"].as_array().unwrap().contains(&json!(key)));
+
+    // Its history copy shares that key, so the live message stands for it;
+    // after a restart the copy reads the transcripts back, without audio.
+    let entry = crate::HistoryEntry {
+        owner: true,
+        anchor: None,
+        text: sent[0].clone(),
+        ts_ms: 1_700_000_000_000,
+        key: 7,
+        response: false,
+        thinking: false,
+        origin: None,
+        files: Vec::new(),
+    };
+    let destination = spoken.hub.lock().destination(Some(&spoken.topic)).unwrap();
+    crate::Transport::show_history(&mut app, &destination, std::slice::from_ref(&entry)).unwrap();
+    assert!(
+        !app_messages(&spoken.hub)
+            .iter()
+            .any(|message| message["history"] == true)
+    );
+    let reopened = Arc::new(
+        crate::app::Hub::open(spoken._directory.path().to_path_buf()).unwrap(),
+    );
+    let mut app = crate::app::App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
+    crate::Transport::show_history(&mut app, &destination, &[entry]).unwrap();
+    let copy = app_messages(&reopened)
+        .into_iter()
+        .find(|message| message["history"] == true)
+        .unwrap_or_else(|| panic!("{:#?}", app_messages(&reopened)));
+    assert_eq!(copy["text"], "");
+    assert!(copy["same"].as_array().unwrap().contains(&json!(key)));
+    assert_eq!(
+        copy["spoken"],
+        json!([
+            {"transcript": "make the intro calmer"},
+            {"mark": 1, "transcript": "slow this down"},
+            {"mark": 2, "transcript": "move the \"logo\""}
+        ])
+    );
+}
+
+#[test]
+fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
+    // One clip fails: nothing reaches the agent, and the owner is told which.
+    let mut spoken = spoken_fixture(&[(1, Some("fine")), (2, None)], &[]);
+    let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1]), clip(2, vec![2])]).unwrap();
+    let started = Instant::now();
+    while owner_message(&spoken.hub, &id)["outcome"].is_null() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        spoken.router.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(owner_message(&spoken.hub, &id)["outcome"], "rejected");
+    assert!(sent_to(&spoken.harness, "live-a").is_empty());
+    assert!(
+        app_messages(&spoken.hub).iter().any(|message| message["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Transcribing the spoken note of mark 2 failed"))),
+        "{:?}",
+        app_messages(&spoken.hub)
+    );
+
+    // Past the send's one deadline, the slow clip fails it.
+    let mut spoken = spoken_fixture(&[(1, Some("slow"))], &[1]);
+    spoken.router.spoken_deadline = Duration::from_millis(50);
+    let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1])]).unwrap();
+    let started = Instant::now();
+    while owner_message(&spoken.hub, &id)["outcome"].is_null() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        spoken.router.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(owner_message(&spoken.hub, &id)["outcome"], "rejected");
+    assert!(sent_to(&spoken.harness, "live-a").is_empty());
+    assert!(app_messages(&spoken.hub).iter().any(|message| message["text"]
+        .as_str()
+        .is_some_and(|text| text.contains("took longer than"))));
+
+    // The agent changed while its clips were heard.
+    let mut spoken = spoken_fixture(&[(1, Some("fine"))], &[1]);
+    let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1])]).unwrap();
+    for _ in 0..2 {
+        spoken.router.tick().unwrap();
+    }
+    spoken.harness.lock().agents[0]["process_key"] = json!("process-replaced");
+    spoken.gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = Instant::now();
+    while owner_message(&spoken.hub, &id)["outcome"].is_null() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = spoken.router.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(owner_message(&spoken.hub, &id)["outcome"], "rejected");
+    assert!(sent_to(&spoken.harness, "live-a").is_empty());
+}
+
+#[test]
+fn app_spoken_marks_are_checked_whole_before_anything_goes() {
+    let spoken = spoken_fixture(&[(1, Some("fine"))], &[]);
+    let refused = |text: Option<&str>, clips: Vec<crate::app::Attachment>, why: &str| {
+        let error = send_spoken(&spoken, text, clips).unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    };
+    refused(None, vec![clip(1, vec![1]), clip(1, vec![1])], "one spoken note per mark");
+    refused(None, vec![clip(1, vec![3])], "does not have");
+    refused(None, vec![clip(1, vec![1, 2])], "belongs to one mark");
+    refused(Some("typed"), vec![clip(1, Vec::new())], "in place of text");
+    refused(None, vec![clip(1, Vec::new()), clip(1, Vec::new())], "one spoken message");
+    let mut silent = clip(1, vec![1]);
+    silent.duration = None;
+    refused(None, vec![silent], "give their duration");
+    let mut long = clip(1, vec![1]);
+    long.duration = Some(crate::spoken::SPOKEN_TOTAL_SECONDS);
+    refused(None, vec![long, clip(1, vec![2])], "exceed 15 minutes");
+    spoken
+        .hub
+        .transcription
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    refused(None, vec![clip(1, vec![1])], "need [transcription]");
+    assert!(app_messages(&spoken.hub).is_empty());
+    spoken
+        .hub
+        .transcription
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    // One clip per mark, the message spoken, and no pictures: fine.
+    send_spoken(&spoken, None, vec![clip(1, vec![1]), clip(1, vec![2]), clip(1, Vec::new())])
+        .unwrap();
 }

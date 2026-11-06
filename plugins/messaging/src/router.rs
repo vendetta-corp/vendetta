@@ -1265,7 +1265,11 @@ pub(crate) struct Router {
     state: State,
     control: Backend,
     transport: Box<dyn Transport>,
-    transcriber: Option<Box<dyn muxscope_transcription::Transcriber>>,
+    /// Shared with the threads that transcribe a marked send's recordings.
+    transcriber: Option<Arc<dyn muxscope_transcription::Transcriber>>,
+    /// Marked sends whose recordings are being transcribed, one per chat.
+    spoken: Vec<crate::spoken::Job>,
+    spoken_deadline: Duration,
     synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
     speech_job: Option<SpeechJob>,
     speech_stop: Arc<AtomicBool>,
@@ -1374,12 +1378,16 @@ impl Router {
                 topic.question_menus.clear();
             }
         }
+        let mut transport = transport;
+        transport.offer_transcription(transcriber.is_some());
         Ok(Self {
             store,
             state,
             control,
             transport,
-            transcriber,
+            transcriber: transcriber.map(Arc::from),
+            spoken: Vec::new(),
+            spoken_deadline: crate::spoken::DEADLINE,
             synthesizer: None,
             speech_job: None,
             speech_stop: Arc::new(AtomicBool::new(false)),
@@ -3316,6 +3324,8 @@ impl Router {
         }
         self.recover_held_inputs()?;
         self.active()?;
+        self.poll_spoken()?;
+        self.active()?;
         let destinations: Vec<_> = self
             .state
             .topics
@@ -3989,6 +3999,19 @@ impl Router {
     }
 
     fn handle(&mut self, update: &Incoming) -> Result<()> {
+        // Input to a chat whose marked send is being transcribed waits behind it.
+        if update.callback.is_none()
+            && let Some(job) = self
+                .spoken
+                .iter_mut()
+                .find(|job| *job.destination() == update.destination)
+        {
+            if job.held.len() >= crate::spoken::MAX_HELD {
+                return self.rejected_input(update, "Muxscope is still transcribing your marked message, and 16 more messages already wait behind it. This one was not sent; send it again once that one went.");
+            }
+            job.held.push_back(update.clone());
+            return Ok(());
+        }
         if self.session_update(update)? {
             return Ok(());
         }
@@ -4770,7 +4793,27 @@ impl Router {
                 album_reply_transcripts.push((number + 1, result));
             }
         }
+        // A marked send's recordings are transcribed off this thread; it comes
+        // back here once they are, for the agent it was meant for.
+        if let Some(pending) = &update.marks {
+            if pending.awaiting() {
+                return self.start_spoken(update, &key, root && initial.is_none(), &current);
+            }
+            if let Some(heard) = &pending.heard
+                && (current.id != heard.agent.0
+                    || current.process_key != heard.agent.1
+                    || current.conversation_key != heard.agent.2)
+            {
+                return self.rejected_input(update, "Agent changed or started a question while transcribing. The marked message was not sent.");
+            }
+        }
         let text = voice_transcript.as_deref().unwrap_or(text);
+        let text = update
+            .marks
+            .as_ref()
+            .and_then(|pending| pending.heard.as_ref())
+            .and_then(|heard| heard.said.as_deref())
+            .unwrap_or(text);
         let mut prompt = text.to_owned();
         // Marked pictures are images of the block, not an album with captions.
         if update.media_group_id.is_some() && update.marks.is_none() {
@@ -4801,9 +4844,10 @@ impl Router {
                 },
             );
         }
-        if let Some(block) = &update.marks {
+        if let Some(pending) = &update.marks {
+            let block = pending.block();
             prompt = if prompt.trim().is_empty() {
-                block.clone()
+                block
             } else {
                 format!("{prompt}\n\n{block}")
             };
@@ -5120,6 +5164,20 @@ impl Router {
         {
             self.follow_prompt(&update.destination, message, &receipt);
         }
+        if let Some(pending) = update
+            .marks
+            .as_ref()
+            .filter(|pending| pending.heard.is_some())
+            && let Some(id) = update.message_id.as_deref()
+        {
+            // Local and final, like a voice note's transcript: never replayed.
+            let _ = self.transport.show_spoken(
+                &update.destination,
+                id,
+                &pending.transcripts(),
+                &crate::marks::key(&pending.block()),
+            );
+        }
         if let Some(transcript) = voice_transcript {
             // Native display is preferred; it is local and final, so a refusal
             // falls back to the notice rather than replaying anything.
@@ -5133,6 +5191,126 @@ impl Router {
                     &update.destination,
                     &format!("Voice message sent to agent:\n\n{transcript}"),
                 )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts transcribing a marked send's recordings, for `agent`.
+    fn start_spoken(
+        &mut self,
+        update: &Incoming,
+        key: &str,
+        root: bool,
+        agent: &Agent,
+    ) -> Result<()> {
+        let Some(transcriber) = self.transcriber.clone() else {
+            return self.rejected_input(
+                update,
+                "Voice marks need [transcription] in the Muxscope config. Nothing was sent.",
+            );
+        };
+        let pending = update
+            .marks
+            .as_ref()
+            .context("A marked send lost its marks")?;
+        let mut clips = Vec::new();
+        for clip in &pending.clips {
+            let label = match clip.mark {
+                Some(number) => format!("the spoken note of mark {number}"),
+                None => "the spoken message".to_owned(),
+            };
+            match self.transport.download_voice(&clip.voice) {
+                Ok(audio) => clips.push((label, audio)),
+                Err(error) => {
+                    return self.rejected_input(
+                        update,
+                        &format!("Could not read {label}: {error}. Nothing was sent."),
+                    );
+                }
+            }
+        }
+        let job = crate::spoken::Job::start(
+            transcriber,
+            update.clone(),
+            key.into(),
+            root,
+            (
+                agent.id.clone(),
+                agent.process_key.clone(),
+                agent.conversation_key.clone(),
+            ),
+            clips,
+            self.spoken_deadline,
+        )?;
+        self.spoken.push(job);
+        Ok(())
+    }
+
+    /// Settles each marked send whose recordings are all heard, failed, or
+    /// out of time, then the input that waited behind it.
+    fn poll_spoken(&mut self) -> Result<()> {
+        let mut index = 0;
+        while index < self.spoken.len() {
+            let Some(outcome) = self.spoken[index].poll(Instant::now()) else {
+                index += 1;
+                continue;
+            };
+            let mut job = self.spoken.remove(index);
+            let mut update = job.update.clone();
+            let held = std::mem::take(&mut job.held);
+            let (key, root, agent) = (job.key.clone(), job.root, job.agent.clone());
+            drop(job);
+            match outcome {
+                crate::spoken::Outcome::Failed(why) => self.rejected_input(&update, &why)?,
+                crate::spoken::Outcome::Heard(texts) => {
+                    // Checked again as a voice note is after transcription.
+                    let fresh = self.target(&key, root);
+                    let question = match &fresh {
+                        Ok(fresh) => {
+                            fresh.question_pending
+                                || self
+                                    .question_state(fresh)
+                                    .map_or(true, |inspection| inspection.question.is_some())
+                        }
+                        Err(_) => true,
+                    };
+                    let same = fresh.as_ref().is_ok_and(|fresh| {
+                        fresh.id == agent.0
+                            && fresh.process_key == agent.1
+                            && fresh.conversation_key == agent.2
+                            && matches!(
+                                fresh.state,
+                                AgentState::Idle | AgentState::Input | AgentState::Running
+                            )
+                    });
+                    if !same || question {
+                        self.rejected_input(&update, "Agent changed or started a question while transcribing. The marked message was not sent.")?;
+                    } else {
+                        let pending = update
+                            .marks
+                            .as_mut()
+                            .context("A marked send lost its marks")?;
+                        let mut heard = crate::marks::Heard {
+                            said: None,
+                            notes: Default::default(),
+                            agent,
+                        };
+                        for (clip, text) in pending.clips.iter().zip(texts) {
+                            match clip.mark {
+                                Some(mark) => {
+                                    heard.notes.insert(mark, text);
+                                }
+                                None => heard.said = Some(text),
+                            }
+                        }
+                        pending.heard = Some(heard);
+                        self.dispatch_collected_input(&update)?;
+                    }
+                }
+            }
+            for update in held {
+                self.dispatch_collected_input(&update)?;
             }
         }
         Ok(())
@@ -9271,7 +9449,7 @@ mod tests {
                 .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
                 .unwrap(),
         );
-        router.transcriber = Some(Box::new(FakeTranscriber {
+        router.transcriber = Some(Arc::new(FakeTranscriber {
             harness: harness.clone(),
             text: text.into(),
         }));
@@ -9809,7 +9987,7 @@ mod tests {
             "",
             Arc::new(AtomicBool::new(false)),
         );
-        resumed.transcriber = Some(Box::new(FakeTranscriber {
+        resumed.transcriber = Some(Arc::new(FakeTranscriber {
             harness: harness.clone(),
             text: "must not replay".into(),
         }));
@@ -11742,7 +11920,7 @@ mod tests {
                         duration: 1,
                     });
                     if refusal != "voice-unconfigured" {
-                        router.transcriber = Some(Box::new(FakeTranscriber {
+                        router.transcriber = Some(Arc::new(FakeTranscriber {
                             harness: harness.clone(),
                             text: if refusal == "empty-transcription" {
                                 ""
@@ -11950,7 +12128,7 @@ mod tests {
                         .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
                         .unwrap(),
                 );
-                router.transcriber = Some(Box::new(FakeTranscriber {
+                router.transcriber = Some(Arc::new(FakeTranscriber {
                     harness: harness.clone(),
                     text: "spoken prompt".into(),
                 }));
@@ -19832,7 +20010,7 @@ mod tests {
                     .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
                     .unwrap(),
             );
-            router.transcriber = Some(Box::new(FakeTranscriber {
+            router.transcriber = Some(Arc::new(FakeTranscriber {
                 harness: harness.clone(),
                 text: "owned initial voice transcription".into(),
             }));
@@ -20098,7 +20276,7 @@ mod tests {
                     }
                     _ => unreachable!(),
                 }
-                router.transcriber = Some(Box::new(FakeTranscriber {
+                router.transcriber = Some(Arc::new(FakeTranscriber {
                     harness: harness.clone(),
                     text: "private transcript".into(),
                 }));
