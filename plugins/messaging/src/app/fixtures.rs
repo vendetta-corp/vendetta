@@ -410,6 +410,104 @@ fn media_history() -> Value {
     })
 }
 
+/// A marked send with typed text and a spoken note: live, then its
+/// transcript, then its history copy, which the live message stands for.
+fn media_voice() -> Value {
+    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let video = wire::BlobRef {
+        id: "m-22222222222222222222222222222222".into(),
+        mime: "video/mp4".into(),
+        size: 5972,
+        width: Some(160),
+        height: Some(90),
+        file_name: Some("intro.mp4".into()),
+        duration: None,
+        duration_ms: Some(1000),
+    };
+    let mark = wire::Mark {
+        number: 1,
+        blob: video.id.clone(),
+        note: String::new(),
+        at_ms: Some(500),
+        start_ms: None,
+        end_ms: None,
+        rect: None,
+        stroke: None,
+    };
+    let clip = |id: &str| wire::BlobRef {
+        id: id.into(),
+        mime: "audio/mp4".into(),
+        size: 4096,
+        width: None,
+        height: None,
+        file_name: None,
+        duration: Some(2),
+        duration_ms: None,
+    };
+    let block = crate::marks::render(
+        std::slice::from_ref(&mark),
+        &[crate::marks::Item {
+            id: video.id.clone(),
+            media: crate::marks::Media {
+                video: true,
+                width: 160,
+                height: 90,
+                duration_ms: Some(1000),
+            },
+            name: "intro.mp4".into(),
+            sent_from: "/w/intro.mp4".into(),
+            pinned: format!("/state/media/{}.mp4 (what the owner saw)", "2".repeat(64)),
+        }],
+        &[],
+        &crate::marks::Voice {
+            message: false,
+            notes: [(1, "slow this down".to_owned())].into(),
+        },
+    );
+    let mut live = message("500", Some("t1"), Sender::Owner, "Fix the intro");
+    live.reply_to = Some("450".into());
+    live.marks = vec![mark.clone()];
+    live.marked = vec![video.clone()];
+    live.spoken = vec![wire::Spoken {
+        mark: Some(1),
+        blob: Some(clip("b500v0")),
+        transcript: None,
+    }];
+    let mut heard = live.clone();
+    heard.spoken[0].transcript = Some("slow this down".into());
+    heard.same.push(crate::marks::key(&block));
+    heard.outcome = Some(wire::Outcome::Accepted);
+    let mut copy = history(message("501", Some("t1"), Sender::Owner, "Fix the intro"));
+    copy.marks = vec![mark];
+    copy.marked = vec![video];
+    copy.spoken = vec![wire::Spoken {
+        mark: Some(1),
+        blob: None,
+        transcript: Some("slow this down".into()),
+    }];
+    copy.same.push(crate::marks::key(&block));
+    let frames = vec![
+        snapshot("a", 1, vec![chat], vec![]),
+        event(2, json!({"type": "message", "message": live})),
+        event(3, json!({"type": "edit", "message": heard})),
+        event(4, json!({"type": "messages", "messages": [copy]})),
+    ];
+    json!({
+        "description": "A marked send with a spoken note: its clip plays live, an edit brings the transcript and the marks key, and its history copy, which carries the transcript without audio, is dropped for the live message.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "500", "from": "owner", "text": "Fix the intro", "history": false, "delivery": "accepted"},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 0},
+        },
+    })
+}
+
 fn backfill() -> Value {
     let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
     let frames = vec![
@@ -764,6 +862,7 @@ fn client_fixtures_are_current() {
         ("backfill", backfill()),
         ("media", media_without_lone()),
         ("media-history", media_history()),
+        ("media-voice", media_voice()),
         ("catch-up", catch_up()),
         ("receipts", receipts()),
         ("progress", progress()),
