@@ -5312,12 +5312,18 @@ impl Router {
                 }
             }
         }
-        let job = crate::spoken::Job::start(
+        // A send that cannot start is refused; nothing it started keeps running.
+        let job = match crate::spoken::Job::start(
             transcriber,
             &self.spoken_places,
             clips,
             self.spoken_deadline,
-        )?;
+        ) {
+            Ok(job) => job,
+            Err(_) => {
+                return self.rejected_input(update, "Could not start transcribing the marked message's voice. Nothing was sent; send it again.");
+            }
+        };
         self.state.spoken.push(SpokenReceipt {
             destination: update.destination.clone(),
             sequence: update.sequence,
