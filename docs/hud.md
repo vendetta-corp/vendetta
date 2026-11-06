@@ -12,7 +12,7 @@ the tmux server in `[plugins.host-tmux] socket`, or tmux's default server.
 <img align="right" width="420" src="images/hud-kitty.png" alt="The Kitty panel's agent list">
 
 A small non-focusable panel in the top-right corner of your active terminal lists
-running agents first, then recent ones. It hides while the chooser is open, when
+running agents first, then recent ones, with [team tags](chooser.md#managers). It hides while the chooser is open, when
 you switch apps, or when the terminal is too small. Your tmux layout and status bar
 are untouched.
 
@@ -47,7 +47,7 @@ runs.
 Cards stack in one column in the top-right corner of the focused monitor, above
 normal windows (`layer = "overlay"` also covers fullscreen ones), in Noctalia's
 colors. Each card is a section: **agents**, running
-first, your [Personal Hub](tasks.md) **to-dos**, overdue first, the worker's
+first, with [team tags](chooser.md#managers), your [Personal Hub](tasks.md) **to-dos**, overdue first, the worker's
 **notifications**, and anything a program of yours prints. A notification names the
 project and the agent in bold, says what happened, and shows what the agent said or
 asks, its Markdown formatted, up to a few lines; click it to open that agent. It shows in its card for a few

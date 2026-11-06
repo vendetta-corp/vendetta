@@ -52,10 +52,15 @@ stay live and searchable. `?` shows the legend.
 
 ### Managers
 
-A [manager](master.md#managers) is marked `nf-fa-sitemap` (fallback ⚑), and the
+A [manager](master.md#managers) shows `[Manager]` before its name, and the
 agents it manages are listed beneath it, wherever they run; one from another project
 is named with its project. When the manager's row is not shown (its project folded,
 filtered out, or exited), they stay where they run.
+
+Wherever a member is not beneath its manager (history, the overview, the board, the
+HUD, confirmations, or its own tab), `↳` and its manager's name follow its name. A
+long name shortens first; both tags stay. A manager the chooser does not list gives
+no `↳`.
 
 - Tag agents and press **n** to start a new manager for them, in the first one's
   project. **Request** is its first task, and optional.
