@@ -1,0 +1,145 @@
+import XCTest
+
+@testable import MuxscopeKit
+
+final class MarkTests: XCTestCase {
+    let video = Blob(id: "m-video", mime: "video/mp4", size: 100, width: 1920, height: 1080, durationMs: 12_480)
+    let photo = Blob(id: "m-photo", mime: "image/png", size: 100, width: 1600, height: 900)
+    let rect = MarkRegion.rect(MarkRect(x: 0.1, y: 0.2, w: 0.3, h: 0.3))
+
+    func draft() -> MarkDraft { MarkDraft(message: "1", topic: "42", blobs: [video.id, photo.id]) }
+
+    func testMarksAreNumberedByMediaThenTimeThenCreation() {
+        var draft = draft()
+        draft.add(Mark(blob: photo.id, note: "label", region: rect))
+        draft.add(Mark(blob: video.id, note: "slower", time: .segment(start: 5000, end: 7500)))
+        draft.add(Mark(blob: video.id, note: "logo", time: .at(3200), region: rect))
+        draft.add(Mark(blob: photo.id, note: "axis", region: rect))
+        XCTAssertEqual(draft.marks.map(\.note), ["logo", "slower", "label", "axis"])
+        XCTAssertEqual(draft.marks.map(\.number), [1, 2, 3, 4])
+        // Deleting one renumbers the rest.
+        draft.remove(draft.marks[0].id)
+        XCTAssertEqual(draft.marks.map(\.note), ["slower", "label", "axis"])
+        XCTAssertEqual(draft.marks.map(\.number), [1, 2, 3])
+        // Moving a mark in time moves its number.
+        var slower = draft.marks[0]
+        slower.time = .segment(start: 100, end: 200)
+        draft.update(slower)
+        XCTAssertEqual(draft.marks[0].note, "slower")
+    }
+
+    func testPicturesGroupMarksByPhotoAndFrame() {
+        var draft = draft()
+        draft.add(Mark(blob: video.id, note: "a", time: .at(3200), region: rect))
+        draft.add(Mark(blob: video.id, note: "b", time: .segment(start: 3200, end: 4000)))
+        draft.add(Mark(blob: video.id, note: "c", time: .segment(start: 8000, end: 9000)))
+        draft.add(Mark(blob: video.id, note: "d", time: .at(10_000)))
+        draft.add(Mark(blob: photo.id, note: "e", region: rect))
+        draft.add(Mark(blob: photo.id, note: "f", region: .stroke(MarkStroke(width: 0.02, points: [MarkPoint(0.1, 0.1), MarkPoint(0.2, 0.2)]))))
+        XCTAssertEqual(
+            draft.pictures,
+            [
+                MarkPicture(blob: video.id, timeMs: 3200, numbers: [1, 2]),
+                MarkPicture(blob: video.id, timeMs: 10_000, numbers: [4]),
+                MarkPicture(blob: photo.id, timeMs: nil, numbers: [5, 6]),
+            ])
+        XCTAssertNil(draft.problem(media: [video, photo]))
+    }
+
+    func testTooManyFramesDropFrameOnlyPicturesFirst() {
+        var draft = draft()
+        for index in 0..<9 { draft.add(Mark(blob: video.id, time: .at(index * 1000), region: rect)) }
+        draft.add(Mark(blob: video.id, time: .at(11_000)))
+        draft.add(Mark(blob: photo.id, region: rect))
+        XCTAssertEqual(draft.pictures.count, 10)
+        XCTAssertFalse(draft.pictures.contains { $0.timeMs == 11_000 })
+        XCTAssertNil(draft.problem(media: [video, photo]))
+        draft.add(Mark(blob: video.id, time: .at(12_000), region: rect))
+        XCTAssertNotNil(draft.problem(media: [video, photo]))
+    }
+
+    func testProblemsMirrorTheServersRules() {
+        var draft = draft()
+        XCTAssertEqual(draft.problem(media: [video, photo]), "Add a mark first.")
+        draft.add(Mark(blob: photo.id, time: .at(10), region: rect))
+        XCTAssertEqual(draft.problem(media: [video, photo]), "Mark 1 can't have a time on a photo.")
+        draft = self.draft()
+        draft.add(Mark(blob: photo.id))
+        XCTAssertEqual(draft.problem(media: [video, photo]), "Mark 1 needs a place on the photo.")
+        draft = self.draft()
+        draft.add(Mark(blob: video.id, region: rect))
+        XCTAssertEqual(draft.problem(media: [video, photo]), "Mark 1 needs a time.")
+        draft = self.draft()
+        draft.add(Mark(blob: video.id, time: .at(20_000)))
+        XCTAssertEqual(draft.problem(media: [video, photo]), "Mark 1 is past the video's end.")
+        draft = self.draft()
+        draft.add(Mark(blob: video.id, note: String(repeating: "x", count: 1001), time: .at(1)))
+        XCTAssertNotNil(draft.problem(media: [video, photo]))
+        draft = self.draft()
+        draft.add(Mark(blob: video.id, note: "line\nnext", time: .at(1)))
+        XCTAssertNil(draft.problem(media: [video, photo]))
+        draft.add(Mark(blob: video.id, note: "tab\there", time: .at(1)))
+        XCTAssertNotNil(draft.problem(media: [video, photo]))
+    }
+
+    func testStrokesSimplifyToTheBound() {
+        let points = (0..<500).map { index -> MarkPoint in
+            let t = Double(index) / 499
+            return MarkPoint(0.1 + 0.8 * t, 0.5 + 0.3 * sin(t * 12))
+        }
+        let stroke = MarkStroke(width: 0.03, points: points).simplified(aspect: 16 / 9)
+        XCTAssertLessThanOrEqual(stroke.points.count, MarkStroke.maxPoints)
+        XCTAssertGreaterThanOrEqual(stroke.points.count, 10)
+        XCTAssertEqual(stroke.points.first, points.first)
+        XCTAssertEqual(stroke.points.last, points.last)
+        XCTAssertTrue(stroke.isValid)
+        // A tap leaves two points, and points outside are pulled in.
+        XCTAssertEqual(MarkStroke(width: 0.5, points: [MarkPoint(1.2, -0.1)]).simplified().points.count, 2)
+        XCTAssertTrue(MarkStroke(width: 0.5, points: [MarkPoint(1.2, -0.1)]).simplified().isValid)
+    }
+
+    func testStrokeBoundsWidenByHalfItsWidth() {
+        let stroke = MarkStroke(width: 0.02, points: [MarkPoint(0.30, 0.10), MarkPoint(0.48, 0.22)])
+        let bounds = stroke.bounds(aspect: 16 / 9)
+        XCTAssertEqual(bounds.x, 0.29, accuracy: 1e-9)
+        XCTAssertEqual(bounds.w, 0.20, accuracy: 1e-9)
+        XCTAssertEqual(bounds.y, 0.10 - 0.01 * 16 / 9, accuracy: 1e-9)
+    }
+
+    func testJSONIsWhatSendTakes() {
+        var draft = draft()
+        draft.add(Mark(blob: video.id, note: "slower", time: .segment(start: 5000, end: 7500)))
+        draft.add(
+            Mark(blob: photo.id, note: "axis", region: .stroke(MarkStroke(width: 0.02, points: [MarkPoint(0.3, 0.1), MarkPoint(0.32, 0.12)]))))
+        XCTAssertEqual(
+            JSON.array(draft.marks.map(\.json)),
+            [
+                ["number": 1, "blob": "m-video", "note": "slower", "start_ms": 5000, "end_ms": 7500],
+                ["number": 2, "blob": "m-photo", "note": "axis", "stroke": ["width": .number(0.02), "points": [[.number(0.3), .number(0.1)], [.number(0.32), .number(0.12)]]]],
+            ])
+    }
+
+    func testDraftsRoundTrip() throws {
+        var draft = draft()
+        draft.add(Mark(blob: video.id, note: "a", time: .at(1), region: rect))
+        draft.text = "Fix these"
+        let decoded = try JSONDecoder().decode(MarkDraft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(decoded, draft)
+    }
+
+    func testTimesRead() {
+        XCTAssertEqual(MarkFormat.time(3200), "0:03.2")
+        XCTAssertEqual(MarkFormat.time(3_723_500), "1:02:03.5")
+        XCTAssertEqual(MarkFormat.duration(12_480), "0:12")
+        XCTAssertEqual(MarkFormat.duration(59_600), "1:00")
+    }
+
+    func testVideosGroupWithPhotosIntoAlbums() {
+        let a = Message(id: "1", topic: "t", from: .agent, ts: 1, kind: .image, text: "", blobs: [photo])
+        let b = Message(id: "2", topic: "t", from: .agent, ts: 2, kind: .video, text: "", blobs: [video])
+        let grouped = Message.groupingImages([a, b])
+        XCTAssertEqual(grouped.count, 1)
+        XCTAssertEqual(grouped[0].media.map(\.id), [photo.id, video.id])
+        XCTAssertEqual(b.preview, "Video")
+    }
+}
