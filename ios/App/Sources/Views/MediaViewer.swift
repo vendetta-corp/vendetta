@@ -33,6 +33,13 @@ struct MediaViewer: View {
 
     private var item: MediaItem? { items.first { $0.id == current } }
 
+    /// No longer kept: nothing to mark, share, or save.
+    private func gone(_ item: MediaItem) -> Bool {
+        if item.blob.isGone { return true }
+        if case .gone? = players[item.id]?.phase { return true }
+        return false
+    }
+
     private func shownMarks(_ item: MediaItem) -> [Mark] {
         (marks ?? model.markDrafts[item.message]?.marks ?? []).filter { $0.blob == item.id }
     }
@@ -41,12 +48,11 @@ struct MediaViewer: View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                TabView(selection: $current) {
-                    ForEach(items) { item in
-                        page(item).tag(item.id)
+                MediaPager(ids: items.map(\.id), current: $current) { id in
+                    if let item = items.first(where: { $0.id == id }) {
+                        page(item).environment(model)
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
                 .ignoresSafeArea()
                 if preparing {
                     ProgressView("Preparing…")
@@ -65,18 +71,18 @@ struct MediaViewer: View {
                         Text("\(index + 1) of \(items.count)").font(.headline).foregroundStyle(.white)
                     }
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if let item, marks == nil, !item.message.isEmpty, !item.message.hasPrefix("local-"), !item.blob.isGone {
-                        Button {
-                            players[item.id]?.pause()
-                            marking = MarkStart(item: item, time: players[item.id]?.time ?? 0)
-                        } label: {
-                            let count = model.markDrafts[item.message]?.marks.count ?? 0
-                            Label(count > 0 ? "Marks (\(count))" : "Mark", systemImage: "highlighter")
+                if let item, !gone(item) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if marks == nil, !item.message.isEmpty, !item.message.hasPrefix("local-") {
+                            Button {
+                                players[item.id]?.pause()
+                                marking = MarkStart(item: item, time: players[item.id]?.time ?? 0)
+                            } label: {
+                                let count = model.markDrafts[item.message]?.marks.count ?? 0
+                                Label(count > 0 ? "Marks (\(count))" : "Mark", systemImage: "highlighter")
+                            }
+                            .accessibilityIdentifier("viewer-mark")
                         }
-                        .accessibilityIdentifier("viewer-mark")
-                    }
-                    if let item, !item.blob.isGone {
                         Menu {
                             Button { Task { await share(item) } } label: { Label("Share", systemImage: "square.and.arrow.up") }
                             Button { Task { await save(item) } } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
@@ -209,4 +215,82 @@ enum MediaFiles {
     }
 
     static func clear() { try? FileManager.default.removeItem(at: videos) }
+}
+
+/// Pages side by side, swiped like Photos: UIKit's pager, whose scroll view a
+/// scrubber holds still while it is dragged.
+struct MediaPager<Page: View>: UIViewControllerRepresentable {
+    let ids: [String]
+    @Binding var current: String
+    @ViewBuilder var page: (String) -> Page
+
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let pager = UIPageViewController(
+            transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 12])
+        pager.dataSource = context.coordinator
+        pager.delegate = context.coordinator
+        pager.view.backgroundColor = .clear
+        if let first = context.coordinator.controller(current) {
+            pager.setViewControllers([first], direction: .forward, animated: false)
+        }
+        return pager
+    }
+
+    func updateUIViewController(_ pager: UIPageViewController, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        for (id, host) in coordinator.hosts { host.rootView = AnyView(page(id)) }
+        if let shown = pager.viewControllers?.first as? Host, shown.id != current, let next = coordinator.controller(current) {
+            let forward = (ids.firstIndex(of: current) ?? 0) > (ids.firstIndex(of: shown.id) ?? 0)
+            pager.setViewControllers([next], direction: forward ? .forward : .reverse, animated: false)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Host: UIHostingController<AnyView> {
+        var id = ""
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+        var parent: MediaPager
+        var hosts: [String: Host] = [:]
+
+        init(parent: MediaPager) { self.parent = parent }
+
+        func controller(_ id: String) -> Host? {
+            guard parent.ids.contains(id) else { return nil }
+            if let host = hosts[id] { return host }
+            let host = Host(rootView: AnyView(parent.page(id)))
+            host.id = id
+            host.view.backgroundColor = .clear
+            hosts[id] = host
+            // Pages far from the one shown are let go.
+            if hosts.count > 5, let index = parent.ids.firstIndex(of: id) {
+                for (other, _) in hosts where abs((parent.ids.firstIndex(of: other) ?? 0) - index) > 2 { hosts[other] = nil }
+            }
+            return host
+        }
+
+        func pageViewController(_ pager: UIPageViewController, viewControllerBefore controller: UIViewController) -> UIViewController? {
+            guard let host = controller as? Host, let index = parent.ids.firstIndex(of: host.id), index > 0 else { return nil }
+            return self.controller(parent.ids[index - 1])
+        }
+
+        func pageViewController(_ pager: UIPageViewController, viewControllerAfter controller: UIViewController) -> UIViewController? {
+            guard let host = controller as? Host, let index = parent.ids.firstIndex(of: host.id), index + 1 < parent.ids.count else {
+                return nil
+            }
+            return self.controller(parent.ids[index + 1])
+        }
+
+        func pageViewController(
+            _ pager: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController],
+            transitionCompleted completed: Bool
+        ) {
+            guard completed, let host = pager.viewControllers?.first as? Host else { return }
+            parent.current = host.id
+        }
+    }
 }

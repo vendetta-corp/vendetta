@@ -139,10 +139,7 @@ final class ScrubberView: UIView {
         head.layer.shadowRadius = 2
         head.layer.shadowOffset = .zero
         addSubview(head)
-        let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
-        press.minimumPressDuration = 0
-        press.allowableMovement = .greatestFiniteMagnitude
-        addGestureRecognizer(press)
+        isMultipleTouchEnabled = false
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -214,37 +211,73 @@ final class ScrubberView: UIView {
         bringSubviewToFront(head)
     }
 
-    @objc private func pressed(_ press: UILongPressGestureRecognizer) {
-        let point = press.location(in: self)
-        switch press.state {
-        case .began:
-            startPoint = point
-            moving = false
-            dragging = true
-            began()
-        case .changed:
-            if !moving, abs(point.x - startPoint.x) < 6 { return }
-            moving = true
-            time = seconds(point.x)
-            setNeedsLayout()
-            moved(time)
-        case .ended:
-            dragging = false
-            if !moving, let marker = markers.min(by: { abs(x($0.start) - point.x) < abs(x($1.start) - point.x) }),
-                abs(x(marker.start) - point.x) < 14
-            {
-                tapped(marker)
-                return
-            }
-            time = seconds(point.x)
-            setNeedsLayout()
-            ended(time)
-        case .cancelled, .failed:
-            dragging = false
-            ended(time)
-        default:
-            break
+    // Touches, not a recognizer: a touch here is the scrubber's from its
+    // start, and the scroll views around it are held still until it ends.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let point = touches.first?.location(in: self) else { return }
+        startPoint = point
+        moving = false
+        dragging = true
+        lockScrolling(true)
+        began()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard dragging, let point = touches.first?.location(in: self) else { return }
+        if !moving, abs(point.x - startPoint.x) < 6 { return }
+        moving = true
+        time = seconds(point.x)
+        setNeedsLayout()
+        moved(time)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard dragging else { return }
+        dragging = false
+        lockScrolling(false)
+        let point = touches.first?.location(in: self) ?? startPoint
+        if !moving, let marker = markers.min(by: { abs(x($0.start) - point.x) < abs(x($1.start) - point.x) }),
+            abs(x(marker.start) - point.x) < 14
+        {
+            tapped(marker)
+            return
         }
+        time = seconds(point.x)
+        setNeedsLayout()
+        ended(time)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard dragging else { return }
+        dragging = false
+        lockScrolling(false)
+        ended(time)
+    }
+
+    /// Scroll views around it, the pager's among them, held still while scrubbing.
+    private var locked: [(UIScrollView, Bool)] = []
+
+    private func lockScrolling(_ lock: Bool) {
+        if lock {
+            var view = superview
+            while let current = view {
+                if let scroll = current as? UIScrollView {
+                    locked.append((scroll, scroll.isScrollEnabled))
+                    scroll.isScrollEnabled = false
+                }
+                view = current.superview
+            }
+        } else {
+            for (scroll, enabled) in locked { scroll.isScrollEnabled = enabled }
+            locked = []
+        }
+    }
+
+    /// A drag that starts here scrubs: the pager and scroll views around it
+    /// don't take it, as a slider keeps its thumb.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        if recognizer.view !== self, recognizer is UIPanGestureRecognizer { return false }
+        return super.gestureRecognizerShouldBegin(recognizer)
     }
 
     override func accessibilityIncrement() { ended(min(duration, time + duration / 20)) }
@@ -273,8 +306,6 @@ struct VideoTile: View {
                     PlayerSurface(player: playback.player, fill: true)
                 } else if let poster = poster ?? Posters.cached(blob.id) {
                     Image(uiImage: poster).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "video").font(.title2).foregroundStyle(.secondary)
                 }
             }
             .clipped()
@@ -291,8 +322,8 @@ struct VideoTile: View {
                     open(0)
                 }
             }
-            .task(id: blob.id) {
-                guard !staticMessages, poster == nil, !blob.isGone else { return }
+            .task(id: "\(blob.id) \(model.isOnline)") {
+                guard !staticMessages, poster == nil, !blob.isGone, model.isOnline else { return }
                 poster = await Posters.poster(blob, model: model)
             }
             .onDisappear {
@@ -446,7 +477,7 @@ struct VideoPage: View {
             case .ready:
                 EmptyView()
             }
-            if controls { bar.transition(.opacity) }
+            if controls, !isGone { bar.transition(.opacity) }
         }
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { controls.toggle() } }
@@ -460,6 +491,11 @@ struct VideoPage: View {
             guard frames.isEmpty, let asset = playback.asset, duration > 0 else { return }
             Task { frames = await Posters.strip(playback.blob.id, asset: asset, duration: duration, count: 12) }
         }
+    }
+
+    private var isGone: Bool {
+        if case .gone = playback.phase { return true }
+        return false
     }
 
     /// Marks on the frame shown while paused at it.

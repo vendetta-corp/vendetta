@@ -366,8 +366,8 @@ struct VideoGridCell: View {
                 .padding(4)
             }
             .contentShape(Rectangle())
-            .task(id: blob.id) {
-                guard poster == nil, !blob.isGone else { return }
+            .task(id: "\(blob.id) \(model.isOnline)") {
+                guard poster == nil, !blob.isGone, model.isOnline else { return }
                 poster = await Posters.poster(blob, model: model)
             }
             .accessibilityLabel("Video, \(MarkFormat.duration(blob.durationMs ?? 0))")
