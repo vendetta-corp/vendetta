@@ -55,7 +55,7 @@ struct ChatView: View {
     private var feed: ChatFeed { model.feed(topic) }
     private var info: Topic? { feed.topic }
     private var messages: [Message] { feed.messages }
-    private var chatImages: [Blob] { messages.flatMap(\.images) }
+    private var chatMedia: [MediaItem] { MediaItem.list(messages) }
 
     /// At the newest message, as the chat's UIKit scroll view has it; a chat
     /// opens there. Reading earlier messages never follows new ones.
@@ -291,8 +291,8 @@ struct ChatView: View {
         .onChange(of: info?.pins.count ?? 0) { _, count in
             if count < 2 { pinsOpen = false }
         }
-        .sheet(isPresented: $photos) { ChatPhotos(images: chatImages) }
-        .environment(\.chatImages, chatImages)
+        .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia) }
+        .environment(\.chatMedia, chatMedia)
         .environment(\.openReference) { reference, refs in
             Task { await model.openReference(reference, refs: refs, from: topic) }
         }
@@ -364,7 +364,7 @@ struct ChatView: View {
                         Label("Voice Mode", systemImage: "waveform")
                     }
                     QuickActions(topic: topic, state: info?.state ?? .unknown)
-                    Button { photos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
+                    Button { photos = true } label: { Label("Photos and Videos", systemImage: "photo.on.rectangle") }
                     Button { refreshes += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
                     if topic != nil {
@@ -438,6 +438,7 @@ struct ChatView: View {
             Text("Muxscope will ask you to confirm once more before ending the agent and removing this chat.")
         }
         .onAppear {
+            model.pruneMarkDrafts()
             model.markRead(topic)
             model.sendPresence()
         }

@@ -1,0 +1,498 @@
+import AVFoundation
+import AVKit
+import Foundation
+import MuxscopeKit
+import Observation
+import UIKit
+
+// MARK: Media URLs
+
+extension AppModel {
+    static let mediaPrefix = "media:"
+    /// A grant is asked for again this long before it expires.
+    static let mediaMargin: TimeInterval = 300
+
+    /// A URL to stream a video from: the one this device holds while it has
+    /// five minutes left, else a new one. `fresh` asks again regardless, as
+    /// after a refused request.
+    func media(_ blob: String, fresh: Bool = false) async -> MediaGrant {
+        switch mediaGrants[blob] {
+        case .gone(let message)?: return .gone(message)
+        case .url(_, let expires)? where !fresh && expires.timeIntervalSinceNow > Self.mediaMargin: return mediaGrants[blob]!
+        default: break
+        }
+        guard isOnline else { return .refused("Offline") }
+        return await withCheckedContinuation { continuation in
+            let first = mediaWaiters[blob] == nil
+            mediaWaiters[blob, default: []].append(continuation)
+            guard first else { return }
+            let task = send(["type": "media", "request": .string(Self.mediaPrefix + blob), "blob": .string(blob)])
+            Task { [weak self] in
+                if await task.value == false {
+                    self?.settleMedia(Self.mediaPrefix + blob, .refused("Offline"))
+                    return
+                }
+                try? await Task.sleep(nanoseconds: Self.fetchTimeout)
+                self?.settleMedia(Self.mediaPrefix + blob, .refused("Muxscope didn't answer."))
+            }
+        }
+    }
+
+    func settleMedia(_ request: String, _ grant: MediaGrant) {
+        guard request.hasPrefix(Self.mediaPrefix) else { return }
+        let blob = String(request.dropFirst(Self.mediaPrefix.count))
+        guard let waiters = mediaWaiters.removeValue(forKey: blob) else { return }
+        switch grant {
+        case .url, .gone: mediaGrants[blob] = grant
+        case .refused: mediaGrants[blob] = nil
+        }
+        waiters.forEach { $0.resume(returning: grant) }
+    }
+
+    func failMedia() {
+        for blob in Array(mediaWaiters.keys) { settleMedia(Self.mediaPrefix + blob, .refused("Offline")) }
+    }
+
+    /// Forgets a grant the server no longer honors (a 404), so the next ask is fresh.
+    func dropGrant(_ blob: String) {
+        if case .url? = mediaGrants[blob] { mediaGrants[blob] = nil }
+    }
+
+    // MARK: Mark drafts
+
+    static func loadMarkDrafts() -> [String: MarkDraft] {
+        guard let data = UserDefaults.standard.object(forKey: markDraftsKey) as? Data,
+            let drafts = try? JSONDecoder().decode([String: MarkDraft].self, from: data)
+        else { return [:] }
+        return drafts
+    }
+
+    func setMarkDraft(_ draft: MarkDraft?, for message: String) {
+        let value = draft?.isEmpty == true ? nil : draft
+        guard markDrafts[message] != value else { return }
+        markDrafts[message] = value
+        saveMarkDrafts()
+    }
+
+    private func saveMarkDrafts() {
+        if markDrafts.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.markDraftsKey)
+        } else if let data = try? JSONEncoder().encode(markDrafts) {
+            UserDefaults.standard.set(data, forKey: Self.markDraftsKey)
+        }
+    }
+
+    /// Drops drafts whose message or chat was deleted: the chat is gone, or
+    /// it holds messages from before and after the draft's and not it.
+    func pruneMarkDrafts() {
+        var changed = false
+        for (id, draft) in markDrafts {
+            if let topic = draft.topic, state.topics[topic] == nil, synced {
+                markDrafts[id] = nil
+                changed = true
+                continue
+            }
+            let list = state.messages[ChatState.key(draft.topic)] ?? []
+            guard let number = UInt64(id), !list.contains(where: { $0.id == id }) else { continue }
+            let numbers = list.compactMap { UInt64($0.id) }
+            if let oldest = numbers.min(), let newest = numbers.max(), oldest < number, number < newest {
+                markDrafts[id] = nil
+                changed = true
+            }
+        }
+        if changed { saveMarkDrafts() }
+    }
+}
+
+// MARK: Playback
+
+/// One video's player: streams from its grant, asks again quietly when the
+/// grant runs out or the server forgets it, and resumes where it was.
+@MainActor
+@Observable
+final class VideoPlayback {
+    enum Phase: Equatable {
+        case loading
+        case ready
+        /// Removed from Muxscope: it never comes back.
+        case gone(String)
+        case failed(String)
+    }
+
+    let blob: Blob
+    @ObservationIgnored let player = AVPlayer()
+    private(set) var phase: Phase = .loading
+    /// Seconds.
+    private(set) var time: Double = 0
+    private(set) var duration: Double
+    private(set) var playing = false
+    private(set) var rate: Float = 1
+    var muted = false {
+        didSet { player.isMuted = muted }
+    }
+    /// Frames per second, once the video is loaded.
+    private(set) var fps: Double = 30
+    private(set) var asset: AVURLAsset?
+
+    @ObservationIgnored private weak var model: AppModel?
+    @ObservationIgnored private var observer: Any?
+    @ObservationIgnored private var refresh: Task<Void, Never>?
+    @ObservationIgnored private var status: NSKeyValueObservation?
+    @ObservationIgnored private var ended: NSObjectProtocol?
+    @ObservationIgnored private var retries = 0
+    /// Held while the owner drags the scrubber, so the time doesn't jump back.
+    @ObservationIgnored var scrubbing = false
+
+    init(blob: Blob, muted: Bool = false) {
+        self.blob = blob
+        self.duration = Double(blob.durationMs ?? 0) / 1000
+        self.muted = muted
+        player.isMuted = muted
+        player.actionAtItemEnd = .pause
+        observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.tick(time) }
+        }
+    }
+
+    /// Lets go of the player when its view goes.
+    func stop() {
+        refresh?.cancel()
+        player.pause()
+        playing = false
+        if let ended { NotificationCenter.default.removeObserver(ended) }
+        ended = nil
+    }
+
+    var durationMs: Int { Int((duration * 1000).rounded()) }
+    var timeMs: Int { Int((time * 1000).rounded()) }
+
+    /// Loads the video and, with `play`, starts it at `at` seconds.
+    func start(model: AppModel, at: Double = 0, play: Bool = false) async {
+        self.model = model
+        guard asset == nil else {
+            if play { self.play() }
+            return
+        }
+        await load(at: at, play: play, fresh: false)
+    }
+
+    private func load(at: Double, play: Bool, fresh: Bool) async {
+        guard let model else { return }
+        let grant = await model.media(blob.id, fresh: fresh)
+        switch grant {
+        case .gone(let message):
+            phase = .gone(message)
+            player.replaceCurrentItem(with: nil)
+            return
+        case .refused(let message):
+            if phase == .loading || asset == nil { phase = .failed(message) }
+            return
+        case .url(let url, let expires):
+            let asset = AVURLAsset(url: url)
+            self.asset = asset
+            let item = AVPlayerItem(asset: asset)
+            watch(item)
+            player.replaceCurrentItem(with: item)
+            if at > 0 { seek(to: at, exact: true) }
+            if play { self.play() }
+            scheduleRefresh(expires)
+            Task { [weak self] in
+                if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
+                    self?.duration = seconds
+                }
+                if let track = try? await asset.loadTracks(withMediaType: .video).first,
+                    let rate = try? await track.load(.nominalFrameRate), rate > 0
+                {
+                    self?.fps = Double(rate)
+                }
+            }
+        }
+    }
+
+    private func watch(_ item: AVPlayerItem) {
+        status = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            let failed = item.status == .failed
+            let ready = item.status == .readyToPlay
+            Task { @MainActor in
+                guard let self, self.player.currentItem === item else { return }
+                if ready {
+                    self.phase = .ready
+                    self.retries = 0
+                } else if failed {
+                    await self.recover()
+                }
+            }
+        }
+        if let ended { NotificationCenter.default.removeObserver(ended) }
+        ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) {
+            [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.playing = false
+            }
+        }
+    }
+
+    /// A refused or expired URL: ask again quietly and go on where it was.
+    private func recover() async {
+        guard retries < 3 else {
+            phase = .failed("This video can't be played right now.")
+            return
+        }
+        retries += 1
+        let resume = time
+        let wasPlaying = playing
+        model?.dropGrant(blob.id)
+        await load(at: resume, play: wasPlaying, fresh: true)
+    }
+
+    private func scheduleRefresh(_ expires: Date) {
+        refresh?.cancel()
+        let wait = max(1, expires.timeIntervalSinceNow - AppModel.mediaMargin)
+        refresh = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            await self.load(at: self.time, play: self.playing, fresh: true)
+        }
+    }
+
+    private func tick(_ time: CMTime) {
+        if !scrubbing, time.seconds.isFinite { self.time = time.seconds }
+        let nowPlaying = player.timeControlStatus != .paused
+        if playing != nowPlaying { playing = nowPlaying }
+        if player.currentItem?.status == .failed, phase != .loading { Task { await recover() } }
+    }
+
+    func play() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        if duration > 0, time >= duration - 0.05 { seek(to: 0, exact: true) }
+        player.playImmediately(atRate: rate)
+        playing = true
+    }
+
+    func pause() {
+        player.pause()
+        playing = false
+    }
+
+    func toggle() { playing ? pause() : play() }
+
+    func setRate(_ rate: Float) {
+        self.rate = rate
+        if playing { player.rate = rate }
+    }
+
+    /// Seeks to seconds; `exact` lands on that frame, else the nearest key frame
+    /// while dragging.
+    func seek(to seconds: Double, exact: Bool) {
+        let target = min(max(0, seconds), duration > 0 ? duration : seconds)
+        time = target
+        let cm = CMTime(seconds: target, preferredTimescale: 600)
+        let tolerance = exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
+        player.seek(to: cm, toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in }
+    }
+
+    /// One frame forward or back, paused.
+    func step(_ frames: Int) {
+        pause()
+        if let item = player.currentItem, frames > 0 ? item.canStepForward : item.canStepBackward {
+            item.step(byCount: frames)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                guard let self else { return }
+                let now = self.player.currentTime().seconds
+                if now.isFinite { self.time = now }
+            }
+        } else {
+            seek(to: time + Double(frames) / fps, exact: true)
+        }
+    }
+}
+
+// MARK: Posters and frames
+
+/// Video frames made on the device: posters for tiles, filmstrips for
+/// scrubbers, and exact frames for marks. Posters are kept on disk by blob,
+/// whose ID names its content.
+enum Posters {
+    private static let memory: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
+    private static var strips: [String: [UIImage]] = [:]
+
+    static var directory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("posters", isDirectory: true)
+    }
+
+    private static func file(_ blob: String) -> URL {
+        let safe = String(blob.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" }.map(Character.init))
+        return directory.appendingPathComponent("\(safe).jpg")
+    }
+
+    static func cached(_ blob: String) -> UIImage? {
+        if let hit = memory.object(forKey: blob as NSString) { return hit }
+        guard let image = UIImage(contentsOfFile: file(blob).path) else { return nil }
+        memory.setObject(image, forKey: blob as NSString, cost: cost(image))
+        return image
+    }
+
+    private static func cost(_ image: UIImage) -> Int { Int(image.size.width * image.size.height * image.scale * image.scale) * 4 }
+
+    @MainActor
+    static func poster(_ blob: Blob, model: AppModel) async -> UIImage? {
+        if let hit = cached(blob.id) { return hit }
+        guard let url = await model.media(blob.id).url else { return nil }
+        let asset = AVURLAsset(url: url)
+        guard let image = await frame(asset, at: 0, maxPixels: 900, exact: false) else { return nil }
+        memory.setObject(image, forKey: blob.id as NSString, cost: cost(image))
+        if let data = image.jpegData(compressionQuality: 0.8) {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? data.write(to: file(blob.id), options: .atomic)
+        }
+        return image
+    }
+
+    /// The frame at `seconds`, at most `maxPixels` on its long side, oriented.
+    static func frame(_ asset: AVAsset, at seconds: Double, maxPixels: CGFloat, exact: Bool) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxPixels, height: maxPixels)
+        if exact {
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+        }
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        return await withCheckedContinuation { continuation in
+            generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, image, _, _, _ in
+                continuation.resume(returning: image.map { UIImage(cgImage: $0) })
+            }
+        }
+    }
+
+    /// `count` frames spread over the video, for a scrubber.
+    @MainActor
+    static func strip(_ blob: String, asset: AVAsset, duration: Double, count: Int) async -> [UIImage] {
+        if let hit = strips[blob], hit.count == count { return hit }
+        guard duration > 0 else { return [] }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 160, height: 160)
+        let times = (0..<count).map { NSValue(time: CMTime(seconds: duration * (Double($0) + 0.5) / Double(count), preferredTimescale: 600)) }
+        let images: [UIImage] = await withCheckedContinuation { continuation in
+            var found: [Int: UIImage] = [:]
+            var left = times.count
+            let lock = NSLock()
+            generator.generateCGImagesAsynchronously(forTimes: times) { requested, image, _, _, _ in
+                lock.lock()
+                if let image, let index = times.firstIndex(where: { $0.timeValue == requested }) { found[index] = UIImage(cgImage: image) }
+                left -= 1
+                let done = left == 0
+                lock.unlock()
+                if done { continuation.resume(returning: (0..<count).compactMap { found[$0] }) }
+            }
+        }
+        if images.count == count { strips[blob] = images }
+        return images
+    }
+
+    static func clear() {
+        memory.removeAllObjects()
+        strips = [:]
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
+// MARK: Drawing marks
+
+/// How marks look, wherever they are drawn: on the editor, on a sent reply,
+/// and on the pictures sent to the agent. Highlights and numbers, never notes.
+enum MarkDrawing {
+    static let ink = UIColor.systemYellow
+    static let selectedInk = UIColor.white
+
+    /// Draws `marks` over `rect`, the picture's place in the context.
+    static func draw(_ marks: [Mark], in rect: CGRect, context: CGContext, selected: String? = nil, scale: CGFloat = 1) {
+        let unit = max(rect.width, rect.height) / 400 * scale
+        // A frame or segment mark with no place on the picture shows its number in the corner.
+        var corner = CGPoint(x: rect.minX + max(14, 12 * unit), y: rect.minY + max(14, 12 * unit))
+        for mark in marks where mark.region == nil {
+            badge(mark.number, at: corner, unit: unit, color: mark.id == selected ? selectedInk : ink, context: context)
+            corner.x += max(22, 18 * unit)
+        }
+        for mark in marks {
+            guard let region = mark.region else { continue }
+            let color = mark.id == selected ? selectedInk : ink
+            switch region {
+            case .rect(let box):
+                let frame = CGRect(
+                    x: rect.minX + box.x * rect.width, y: rect.minY + box.y * rect.height,
+                    width: box.w * rect.width, height: box.h * rect.height)
+                let path = UIBezierPath(roundedRect: frame, cornerRadius: 3 * unit)
+                context.saveGState()
+                context.setShadow(offset: .zero, blur: 2 * unit, color: UIColor.black.withAlphaComponent(0.6).cgColor)
+                color.setStroke()
+                path.lineWidth = max(2, 2.5 * unit)
+                path.stroke()
+                context.restoreGState()
+                badge(mark.number, at: CGPoint(x: frame.minX, y: frame.minY), unit: unit, color: color, context: context)
+            case .stroke(let stroke):
+                guard let first = stroke.points.first else { continue }
+                let path = UIBezierPath()
+                func point(_ p: MarkPoint) -> CGPoint { CGPoint(x: rect.minX + p.x * rect.width, y: rect.minY + p.y * rect.height) }
+                path.move(to: point(first))
+                for p in stroke.points.dropFirst() { path.addLine(to: point(p)) }
+                path.lineWidth = max(3, stroke.width * rect.width)
+                path.lineCapStyle = .round
+                path.lineJoinStyle = .round
+                context.saveGState()
+                color.withAlphaComponent(0.45).setStroke()
+                path.stroke()
+                context.restoreGState()
+                badge(mark.number, at: point(first), unit: unit, color: color, context: context)
+            }
+        }
+    }
+
+    static func badge(_ number: Int, at point: CGPoint, unit: CGFloat, color: UIColor, context: CGContext) {
+        let size = max(18, 15 * unit)
+        let circle = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
+        context.saveGState()
+        context.setShadow(offset: .zero, blur: 2 * unit, color: UIColor.black.withAlphaComponent(0.5).cgColor)
+        color.setFill()
+        UIBezierPath(ovalIn: circle).fill()
+        context.restoreGState()
+        let text = "\(number)" as NSString
+        let font = UIFont.systemFont(ofSize: size * 0.62, weight: .bold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+        let measured = text.size(withAttributes: attributes)
+        text.draw(at: CGPoint(x: circle.midX - measured.width / 2, y: circle.midY - measured.height / 2), withAttributes: attributes)
+    }
+
+    /// The picture with its marks, at most `maxPixels` on its long side.
+    static func render(_ image: UIImage, marks: [Mark], maxPixels: CGFloat = 2048) -> UIImage {
+        let size = image.size
+        let factor = min(1, maxPixels / max(size.width * image.scale, size.height * image.scale, 1))
+        let target = CGSize(width: (size.width * image.scale * factor).rounded(), height: (size.height * image.scale * factor).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: target, format: format).image { context in
+            image.draw(in: CGRect(origin: .zero, size: target))
+            draw(marks, in: CGRect(origin: .zero, size: target), context: context.cgContext)
+        }
+    }
+
+    /// As sent: a JPEG within the photo bounds.
+    static func attachment(_ image: UIImage, marks: [Mark]) throws -> OutgoingAttachment {
+        var picture = render(image, marks: marks)
+        for quality in [0.85, 0.7, 0.55] as [CGFloat] {
+            if let data = picture.jpegData(compressionQuality: quality), data.count <= 1_500_000 {
+                return OutgoingAttachment(kind: .photo, mime: "image/jpeg", data: data, fileName: nil, duration: nil)
+            }
+        }
+        picture = render(image, marks: marks, maxPixels: 1400)
+        guard let data = picture.jpegData(compressionQuality: 0.7) else { throw MediaError.unreadable }
+        return OutgoingAttachment(kind: .photo, mime: "image/jpeg", data: data, fileName: nil, duration: nil)
+    }
+}

@@ -297,6 +297,9 @@ final class AppModel {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var blobWaiters: [String: [CheckedContinuation<URL?, Never>]] = [:]
     @ObservationIgnored private var localUploads: [String: [OutgoingAttachment]] = [:]
+    /// Pending `media` requests by blob, and the grants this device holds.
+    @ObservationIgnored var mediaWaiters: [String: [CheckedContinuation<MediaGrant, Never>]] = [:]
+    @ObservationIgnored var mediaGrants: [String: MediaGrant] = [:]
     /// Sends out, by client ID, each keeping the app running in the background
     /// until Muxscope answers it, so leaving the app right after sending a
     /// voice note does not cut its upload short.
@@ -463,6 +466,11 @@ final class AppModel {
         speaker.stop()
         drafts = [:]
         collapsed = []
+        markDrafts = [:]
+        mediaGrants = [:]
+        Posters.clear()
+        MediaFiles.clear()
+        UserDefaults.standard.removeObject(forKey: Self.markDraftsKey)
         UserDefaults.standard.removeObject(forKey: Self.draftsKey)
         UserDefaults.standard.removeObject(forKey: Self.collapsedKey)
         server = nil
@@ -491,6 +499,7 @@ final class AppModel {
             }
             // Replies to fetches on the old connection will not arrive.
             for id in Array(blobWaiters.keys) { failFetch(id) }
+            failMedia()
             for id in Array(requests.keys) {
                 settle(id, .uncertain("The connection dropped before Muxscope replied."))
             }
@@ -518,7 +527,10 @@ final class AppModel {
     private func handle(_ frame: JSON) {
         // A batch's events are applied in one pass, so views redraw once.
         let events = frame["type"] == "events" ? frame["events"].array ?? [] : [frame]
-        for event in events { observeInspection(event) }
+        for event in events {
+            observeInspection(event)
+            if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
+        }
         // Applied to a copy and kept only when it changed something, so a frame
         // that changes nothing, such as a pong, redraws no view and saves nothing.
         let before = state
@@ -528,6 +540,12 @@ final class AppModel {
         applySuppression(events)
         if !launches.isEmpty && (state.topics != before.topics || state.groups != before.groups) { arriveLaunches() }
         for event in events {
+            // Pictures of marks kept until Muxscope had them.
+            if event["type"] == "message", event["message"]["from"] == "owner", event["message"]["marks"].array != nil,
+                let client = event["message"]["client_id"].string
+            {
+                releaseMarkPictures(client)
+            }
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string,
                 let sent = event["message"]["blobs"].array, !sent.isEmpty
@@ -639,7 +657,7 @@ final class AppModel {
     }
 
     @discardableResult
-    private func send(_ frame: JSON) -> Task<Bool, Never> {
+    func send(_ frame: JSON) -> Task<Bool, Never> {
         let session = session
         return Task { await session?.send(frame) ?? false }
     }
@@ -750,6 +768,64 @@ final class AppModel {
         return true
     }
 
+    /// Sends marks on a message's media as a reply to it, with the pictures
+    /// that show them; the pictures are kept on this device until Muxscope has them.
+    @discardableResult
+    func postMarks(
+        text: String, topic: String?, replyTo: String, marks: [Mark], marked: [Blob],
+        pictures: [(attachment: OutgoingAttachment, numbers: [Int])], clientId: String = UUID().uuidString
+    ) -> Bool {
+        guard !marks.isEmpty else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for (index, picture) in pictures.enumerated() {
+            blobs.store(id: "local-\(clientId)-m\(index)", data: picture.attachment.data, mime: picture.attachment.mime, keep: true)
+        }
+        state.addOutgoing(clientId: clientId, topic: topic, text: trimmed, replyTo: replyTo, marks: marks, marked: marked)
+        var frame: [String: JSON] = [
+            "type": "send", "client_id": .string(clientId), "topic": topic.map(JSON.string) ?? .null,
+            "reply_to": .string(replyTo), "marks": .array(marks.map(\.json)),
+        ]
+        if !trimmed.isEmpty { frame["text"] = .string(trimmed) }
+        if !pictures.isEmpty {
+            frame["attachments"] = .array(
+                pictures.map { picture in
+                    [
+                        "kind": "photo", "mime": .string(picture.attachment.mime),
+                        "data": .string(picture.attachment.data.base64EncodedString()),
+                        "marks": .array(picture.numbers.map { .number(Double($0)) }),
+                    ]
+                })
+        }
+        Haptics.send()
+        holdAwake(clientId)
+        let online = isOnline
+        let task = send(.object(frame))
+        Task { [weak self] in
+            if await task.value == false {
+                self?.failLocal(clientId: clientId, message: online ? ChatState.unconfirmed : "Offline. Not sent.")
+            }
+        }
+        scheduleSave()
+        return true
+    }
+
+    /// A failed marked message's pictures, as this device kept them.
+    private func savedMarkPictures(_ client: String, marks: [Mark], topic: String?) -> [(attachment: OutgoingAttachment, numbers: [Int])]? {
+        let plan = MarkDraft(message: "", topic: topic, blobs: [], numbered: marks).pictures
+        var pictures: [(attachment: OutgoingAttachment, numbers: [Int])] = []
+        for (index, picture) in plan.enumerated() {
+            let id = "local-\(client)-m\(index)"
+            guard let url = blobs.url(id), let data = try? Data(contentsOf: url) else { return nil }
+            let mime = url.pathExtension == "png" ? "image/png" : "image/jpeg"
+            pictures.append((OutgoingAttachment(kind: .photo, mime: mime, data: data), picture.numbers))
+        }
+        return pictures
+    }
+
+    private func releaseMarkPictures(_ client: String) {
+        for index in 0..<MarkDraft.maxPictures + 2 { blobs.release("local-\(client)-m\(index)") }
+    }
+
     private func failLocal(clientId: String, message: String) {
         _ = state.apply(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)]))
         Haptics.error()
@@ -791,6 +867,20 @@ final class AppModel {
         // One refused for its project machine says why instead.
         guard message.offersSendAgain else { return }
         switch message.delivery {
+        case .failed where message.marks != nil:
+            guard let client = message.clientId, let marks = message.marks,
+                let pictures = savedMarkPictures(client, marks: marks, topic: message.topic)
+            else {
+                toast = Toast(text: "Its marked pictures are no longer on this iPhone.", isError: true)
+                return
+            }
+            guard
+                postMarks(
+                    text: message.text, topic: message.topic, replyTo: message.replyTo ?? "", marks: marks,
+                    marked: message.marked ?? [], pictures: pictures)
+            else { return }
+            state.discard(clientId: client)
+            releaseMarkPictures(client)
         case .failed:
             guard let client = message.clientId else { return }
             // Kept on this device until sent or discarded, across launches.
@@ -856,6 +946,7 @@ final class AppModel {
     /// Lets go of the copies of a message's attachments kept until Muxscope had them.
     private func release(_ message: Message) {
         for blob in message.blobs where blob.id.hasPrefix("local-") { blobs.release(blob.id) }
+        if message.marks != nil, let client = message.clientId { releaseMarkPictures(client) }
     }
 
     func press(_ button: Choice, on message: Message) {
@@ -1001,6 +1092,10 @@ final class AppModel {
     }
 
     // MARK: Drafts
+
+    static let markDraftsKey = "markDrafts"
+    /// Unsent marks per message, kept on this device until sent or discarded.
+    var markDrafts: [String: MarkDraft] = AppModel.loadMarkDrafts()
 
     static let draftsKey = "drafts"
     /// Unsent text per chat, kept on this device across navigation and relaunches.

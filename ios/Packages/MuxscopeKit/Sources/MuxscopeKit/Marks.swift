@@ -238,6 +238,13 @@ public struct MarkDraft: Equatable, Sendable, Codable {
         self.blobs = blobs
     }
 
+    /// Marks already numbered, as a sent message carries them.
+    public init(message: String, topic: String?, blobs: [String], numbered: [Mark]) {
+        self.init(message: message, topic: topic, blobs: blobs)
+        marks = numbered.sorted { $0.number < $1.number }
+        nextSeq = (marks.map(\.seq).max() ?? 0) + 1
+    }
+
     public var isEmpty: Bool { marks.isEmpty && text.isEmpty }
 
     /// Adds a mark and returns it, numbered.

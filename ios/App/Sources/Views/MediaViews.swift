@@ -46,30 +46,53 @@ struct BlobLoader<Content: View>: View {
     }
 }
 
-/// Every image in the open chat, oldest first, for the gallery.
-private struct ChatImagesKey: EnvironmentKey {
-    static let defaultValue: [Blob] = []
+/// A photo or video in a chat, with the message it came in: marks reply to that message.
+struct MediaItem: Identifiable, Equatable {
+    let blob: Blob
+    let message: String
+    let topic: String?
+    var id: String { blob.id }
+
+    /// Every photo and video of `messages`, oldest first, each once.
+    static func list(_ messages: [Message]) -> [MediaItem] {
+        var seen: Set<String> = []
+        var items: [MediaItem] = []
+        for message in messages {
+            for blob in message.media where !seen.contains(blob.id) {
+                seen.insert(blob.id)
+                items.append(MediaItem(blob: blob, message: message.id, topic: message.topic))
+            }
+        }
+        return items
+    }
+}
+
+/// Every photo and video in the open chat, oldest first, for the gallery.
+private struct ChatMediaKey: EnvironmentKey {
+    static let defaultValue: [MediaItem] = []
 }
 
 extension EnvironmentValues {
-    var chatImages: [Blob] {
-        get { self[ChatImagesKey.self] }
-        set { self[ChatImagesKey.self] = newValue }
+    var chatMedia: [MediaItem] {
+        get { self[ChatMediaKey.self] }
+        set { self[ChatMediaKey.self] = newValue }
     }
 }
 
 /// Images in one block: a single image keeps its shape; more share the same
 /// box, so a long run of photos never takes more room than a few.
 struct ImageGrid: View {
-    @Environment(\.chatImages) private var chatImages
+    @Environment(\.chatMedia) private var chatMedia
     @Environment(\.staticMessages) private var staticMessages
     let blobs: [Blob]
+    /// The message they came in, which marks reply to.
+    var message: Message? = nil
     @State private var viewing: GalleryStart?
     static let width: CGFloat = 280
     static let shown = 9
 
     var body: some View {
-        let images = blobs.filter { $0.mime.hasPrefix("image/") }
+        let images = blobs.filter(\.isMedia)
         Group {
             if images.count == 1, let blob = images.first {
                 tile(blob)
@@ -82,7 +105,10 @@ struct ImageGrid: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .fullScreenCover(item: $viewing) { start in
-            GalleryViewer(images: chatImages.contains { $0.id == start.id } ? chatImages : images, start: start.id)
+            MediaViewer(
+                items: chatMedia.contains { $0.id == start.id }
+                    ? chatMedia : images.map { MediaItem(blob: $0, message: message?.id ?? "", topic: message?.topic) },
+                start: start.id, time: start.time)
         }
     }
 
@@ -135,7 +161,16 @@ struct ImageGrid: View {
         return result
     }
 
+    @ViewBuilder
     func tile(_ blob: Blob) -> some View {
+        if blob.isVideo {
+            VideoTile(blob: blob, inline: blobs.filter(\.isMedia).count == 1) { viewing = GalleryStart(id: blob.id, time: $0) }
+        } else {
+            photoTile(blob)
+        }
+    }
+
+    func photoTile(_ blob: Blob) -> some View {
         BlobLoader(blob: blob, thumbnail: Thumbnails.tile) { url, finished in
             // The image fills an overlay, so its own size never widens the tile.
             Color(uiColor: .secondarySystemBackground)
@@ -166,59 +201,18 @@ struct ImageGrid: View {
 
 struct GalleryStart: Identifiable {
     let id: String
-}
-
-/// Swipe through a chat's images; each zooms and pans on its own.
-struct GalleryViewer: View {
-    @Environment(\.dismiss) private var dismiss
-    let images: [Blob]
-    @State private var current: String
-
-    init(images: [Blob], start: String) {
-        self.images = images
-        _current = State(initialValue: start)
-    }
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                TabView(selection: $current) {
-                    ForEach(images) { blob in
-                        GalleryPage(blob: blob) { dismiss() }
-                            .tag(blob.id)
-                    }
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .ignoresSafeArea()
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") { dismiss() }
-                }
-                if images.count > 1, let index = images.firstIndex(where: { $0.id == current }) {
-                    ToolbarItem(placement: .principal) {
-                        Text("\(index + 1) of \(images.count)").font(.headline).foregroundStyle(.white)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    GalleryShare(blob: images.first { $0.id == current })
-                }
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
-        }
-        .preferredColorScheme(.dark)
-    }
+    var time: Double = 0
 }
 
 struct GalleryPage: View {
     let blob: Blob
+    var marks: [Mark] = []
     var close: () -> Void
 
     var body: some View {
         BlobLoader(blob: blob) { url, finished in
             if let url {
-                FullImage(url: url, close: close)
+                FullImage(url: url, marks: marks, close: close)
             } else if finished {
                 Label("Unavailable", systemImage: "photo.badge.exclamationmark").foregroundStyle(.secondary)
             } else {
@@ -231,6 +225,7 @@ struct GalleryPage: View {
 /// A photo at full size, decoded off the main thread before it is shown.
 struct FullImage: View {
     let url: URL
+    var marks: [Mark] = []
     var close: () -> Void
     @State private var image: UIImage?
     @State private var failed = false
@@ -238,7 +233,7 @@ struct FullImage: View {
     var body: some View {
         Group {
             if let image {
-                ZoomableImage(image: image, close: close)
+                ZoomableImage(image: image, marks: marks, close: close)
             } else if failed {
                 Label("Unavailable", systemImage: "photo.badge.exclamationmark").foregroundStyle(.secondary)
             } else {
@@ -292,57 +287,91 @@ enum Thumbnails {
     }
 }
 
-struct GalleryShare: View {
-    @Environment(AppModel.self) private var model
-    let blob: Blob?
-
-    var body: some View {
-        // The file itself: decoding it to share would hold up every redraw.
-        if let blob, let url = model.blobs.url(blob.id) {
-            ShareLink(item: url)
-        }
-    }
-}
-
-/// Every image in a chat as a grid; a tap opens the gallery there.
+/// Every photo and video in a chat as a grid; a tap opens the viewer there.
 struct ChatPhotos: View {
     @Environment(\.dismiss) private var dismiss
-    let images: [Blob]
+    @Environment(AppModel.self) private var model
+    let items: [MediaItem]
     @State private var viewing: GalleryStart?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                if images.isEmpty {
-                    ContentUnavailableView("No Photos", systemImage: "photo.on.rectangle", description: Text("Images sent in this chat appear here."))
+                if items.isEmpty {
+                    ContentUnavailableView(
+                        "No Media", systemImage: "photo.on.rectangle",
+                        description: Text("Photos and videos sent in this chat appear here."))
                         .padding(.top, 80)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 2)], spacing: 2) {
-                    ForEach(images.reversed()) { blob in
-                        BlobLoader(blob: blob, thumbnail: Thumbnails.grid) { url, _ in
-                            Color(uiColor: .secondarySystemBackground)
-                                .aspectRatio(1, contentMode: .fit)
-                                .overlay {
-                                    if let url, let image = Thumbnails.image(url, pixels: Thumbnails.grid) {
-                                        Image(uiImage: image).resizable().scaledToFill()
+                    ForEach(items.reversed()) { item in
+                        if item.blob.isVideo {
+                            VideoGridCell(blob: item.blob)
+                                .onTapGesture { viewing = GalleryStart(id: item.id) }
+                        } else {
+                            BlobLoader(blob: item.blob, thumbnail: Thumbnails.grid) { url, _ in
+                                Color(uiColor: .secondarySystemBackground)
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay {
+                                        if let url, let image = Thumbnails.image(url, pixels: Thumbnails.grid) {
+                                            Image(uiImage: image).resizable().scaledToFill()
+                                        }
                                     }
-                                }
-                                .clipped()
-                                .contentShape(Rectangle())
-                                .onTapGesture { if url != nil { viewing = GalleryStart(id: blob.id) } }
+                                    .clipped()
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { if url != nil { viewing = GalleryStart(id: item.id) } }
+                            }
+                            .accessibilityLabel("Photo")
+                            .accessibilityAddTraits(.isImage)
                         }
-                        .accessibilityLabel("Photo")
-                        .accessibilityAddTraits(.isImage)
                     }
                 }
             }
-            .navigationTitle("Photos")
+            .navigationTitle("Media")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .fullScreenCover(item: $viewing) { GalleryViewer(images: images, start: $0.id) }
+            .fullScreenCover(item: $viewing) { MediaViewer(items: items, start: $0.id).environment(model) }
         }
+    }
+}
+
+/// A video's square in the media grid: its first frame and length.
+struct VideoGridCell: View {
+    @Environment(AppModel.self) private var model
+    let blob: Blob
+    @State private var poster: UIImage?
+
+    var body: some View {
+        Color(uiColor: .secondarySystemBackground)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let poster = poster ?? Posters.cached(blob.id) {
+                    Image(uiImage: poster).resizable().scaledToFill()
+                } else {
+                    Image(systemName: blob.isGone ? "video.slash" : "video").foregroundStyle(.secondary)
+                }
+            }
+            .clipped()
+            .overlay(alignment: .bottomTrailing) {
+                HStack(spacing: 3) {
+                    Image(systemName: "play.fill").font(.system(size: 8))
+                    Text(MarkFormat.duration(blob.durationMs ?? 0)).font(.caption2.weight(.semibold).monospacedDigit())
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(.black.opacity(0.55), in: Capsule())
+                .padding(4)
+            }
+            .contentShape(Rectangle())
+            .task(id: blob.id) {
+                guard poster == nil, !blob.isGone else { return }
+                poster = await Posters.poster(blob, model: model)
+            }
+            .accessibilityLabel("Video, \(MarkFormat.duration(blob.durationMs ?? 0))")
+            .accessibilityAddTraits(.isImage)
     }
 }
 
@@ -350,7 +379,30 @@ struct ChatPhotos: View {
 /// double-tap to zoom at the tapped point. A swipe down at full size closes.
 struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
+    var marks: [Mark] = []
     var close: () -> Void
+
+    /// Marks over the image, zoomed with it.
+    final class MarksOverlay: UIView {
+        var marks: [Mark] = [] {
+            didSet { if marks != oldValue { setNeedsDisplay() } }
+        }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isOpaque = false
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+            contentMode = .redraw
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func draw(_ rect: CGRect) {
+            guard let context = UIGraphicsGetCurrentContext() else { return }
+            MarkDrawing.draw(marks, in: bounds, context: context)
+        }
+    }
 
     /// Fits the image whenever it gets its size. SwiftUI's first update comes
     /// before layout, at zero size, so fitting there alone left full-size photos.
@@ -378,6 +430,11 @@ struct ZoomableImage: UIViewRepresentable {
         view.contentMode = .scaleAspectFit
         view.isUserInteractionEnabled = true
         scroll.addSubview(view)
+        let overlay = MarksOverlay(frame: view.bounds)
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.marks = marks
+        view.addSubview(overlay)
+        context.coordinator.overlay = overlay
         context.coordinator.imageView = view
         let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
@@ -390,6 +447,7 @@ struct ZoomableImage: UIViewRepresentable {
 
     func updateUIView(_ scroll: UIScrollView, context: Context) {
         context.coordinator.close = close
+        context.coordinator.overlay?.marks = marks
         context.coordinator.layout(scroll)
     }
 
@@ -399,6 +457,7 @@ struct ZoomableImage: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate {
         var close: () -> Void
         weak var imageView: UIImageView?
+        weak var overlay: MarksOverlay?
         private var laidOutFor: CGSize = .zero
 
         init(close: @escaping () -> Void) { self.close = close }
