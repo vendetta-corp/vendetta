@@ -3839,12 +3839,11 @@ impl App {
                 self.unplaced_project(&self.unplaced[index].agent)
             ));
         }
-        if row.archive.is_some() {
-            if let Some((index, _)) = label.split_once(": ")
-                && index.chars().all(|ch| ch.is_ascii_digit())
-            {
-                places.push(format!("{index}: "));
-            }
+        if row.archive.is_some()
+            && let Some((index, _)) = label.split_once(": ")
+            && index.chars().all(|ch| ch.is_ascii_digit())
+        {
+            places.push(format!("{index}: "));
         }
         let place = places
             .iter()
