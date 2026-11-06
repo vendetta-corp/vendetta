@@ -1074,18 +1074,17 @@ input[type="range"] {
 /* A project's agents by state: each count, then its state's icon. */
 .state-counts {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
-  /* One line: a count that does not fit goes whole, never half an icon. */
-  height: 1.2em;
-  line-height: 1.2;
   column-gap: 8px;
-  row-gap: 1em;
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
+  flex: none;
+  position: relative;
   font: 400 var(--text-2xs) / 1 var(--font-mono);
   color: var(--color-ink-2);
+}
+/* A count a narrow place gives up: out of the way, still measured. */
+.state-count.is-dropped {
+  position: absolute;
+  visibility: hidden;
 }
 .state-count {
   flex: none;
@@ -1096,14 +1095,13 @@ input[type="range"] {
 .state-count--exited {
   color: var(--color-muted);
 }
-/* The name keeps its room: the counts clip first, from their end, what needs the owner showing longest. */
+/* The name keeps its room: the counts give up whole counts, exited first, then all but what needs the owner. */
 .project__counts {
   margin-left: 4px;
-  flex-shrink: 1000;
 }
 .project__name {
-  flex: 0 0 auto;
-  max-width: 55%;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 /* The projects view: a project per row, opening to its agents. */
 .project-row__icon {
