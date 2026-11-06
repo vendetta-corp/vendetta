@@ -22,13 +22,41 @@ final class AppModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func model(paired: Bool = true) -> AppModel {
+    func model(paired: Bool = true, paths: PathSource? = nil) -> AppModel {
         AppModel(
             factory: MockServer(),
             keychain: MemoryCredentialStore(
                 paired ? StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d") : nil),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
-            blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
+            blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")),
+            paths: paths)
+    }
+
+    /// A network the test changes by hand.
+    @MainActor
+    final class FakePaths: PathSource {
+        var changed: (@MainActor (NetworkPath) -> Void)?
+        func start(_ changed: @escaping @MainActor (NetworkPath) -> Void) { self.changed = changed }
+    }
+
+    /// The network coming back or moving to another interface replaces the
+    /// link at once; the first report and a lost network do not.
+    func testANetworkChangeReconnectsAtOnce() async throws {
+        let paths = FakePaths()
+        let model = model(paths: paths)
+        model.start()
+        _ = await wait { model.isOnline }
+        let wifi = NetworkPath(satisfied: true, interfaces: ["en0", "utun3"])
+        paths.changed?(wifi)
+        let first = try XCTUnwrap(MockSocket.live)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(MockSocket.live === first, "the first report only says how things are")
+        paths.changed?(NetworkPath(satisfied: false, interfaces: []))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(MockSocket.live === first, "nothing to reconnect over")
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["pdp_ip0", "utun3"]))
+        let replaced = await wait { MockSocket.live !== first && model.isOnline }
+        XCTAssertTrue(replaced, "back on another interface: a fresh link at once")
     }
 
     func wait(_ timeout: TimeInterval = 5, _ check: @escaping () -> Bool) async -> Bool {
