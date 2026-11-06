@@ -453,6 +453,16 @@ enum Posters {
         return await work.run { decode(asset, at: [seconds], maxPixels: maxPixels, exact: exact).first ?? nil }
     }
 
+    /// The exact frame at `seconds`, else the nearest one just before it that
+    /// can be read, with the time it is at.
+    static func exactFrame(_ asset: AVAsset, at seconds: Double, fps: Double, maxPixels: CGFloat) async -> (image: UIImage, at: Double)? {
+        for time in VideoFrames.attempts(seconds, fps: fps) {
+            if Task.isCancelled { return nil }
+            if let image = await frame(asset, at: time, maxPixels: maxPixels, exact: true) { return (image, time) }
+        }
+        return nil
+    }
+
     /// Decodes on the decoder's queue; a frame that can't be read is nil.
     private static func decode(_ asset: AVAsset, at times: [Double], maxPixels: CGFloat, exact: Bool) -> [UIImage?] {
         let generator = AVAssetImageGenerator(asset: asset)

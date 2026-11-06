@@ -306,3 +306,23 @@ final class MarkSendTests: XCTestCase {
         XCTAssertEqual(saved, spoken)
     }
 }
+
+final class VideoFramesTests: XCTestCase {
+    func testTimesStopAFrameBeforeTheEnd() {
+        XCTAssertEqual(VideoFrames.last(duration: 6, durationMs: 6000, fps: 30), 6 - 1.0 / 30, accuracy: 1e-9)
+        // The shorter of the player's length and Muxscope's.
+        XCTAssertEqual(VideoFrames.last(duration: 6.02, durationMs: 5980, fps: 25), 5.98 - 0.04, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.last(duration: 0, durationMs: 4000, fps: 30), 4 - 1.0 / 30, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.clamp(6, duration: 6, durationMs: 6000, fps: 30), 6 - 1.0 / 30, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.clamp(-1, duration: 6, durationMs: 6000, fps: 30), 0)
+        XCTAssertEqual(VideoFrames.clamp(2.5, duration: 6, durationMs: 6000, fps: 30), 2.5)
+    }
+
+    func testAFrameThatCantBeReadFallsBackToTheOnesBefore() {
+        let attempts = VideoFrames.attempts(1, fps: 25)
+        XCTAssertEqual(attempts.count, 4)
+        XCTAssertEqual(attempts[0], 1)
+        XCTAssertEqual(attempts[3], 1 - 3 * 0.04, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.attempts(0.02, fps: 25), [0.02, 0])
+    }
+}
