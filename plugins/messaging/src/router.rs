@@ -7531,7 +7531,7 @@ impl Router {
             }
         };
         for target in references {
-            let Ok(Some(path)) = muxscope_media::video::video_reference_path(&target) else {
+            let Some(path) = muxscope_media::video::video_reference_path(&target) else {
                 continue;
             };
             let name = path
