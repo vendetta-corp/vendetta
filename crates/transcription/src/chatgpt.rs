@@ -1,13 +1,13 @@
 //! The ChatGPT subscription's dictation endpoint, as Codex Desktop calls it,
 //! with an explicit subscription token source and never paid API credentials.
-use crate::{Audio, Transcriber, http};
+use crate::{http, long::Segmented};
 use anyhow::{Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use muxscope_credentials::TokenSource;
 use serde::Deserialize;
 use std::{
     sync::atomic::AtomicBool,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 const ENDPOINT: &str = "https://chatgpt.com/backend-api/transcribe";
@@ -46,12 +46,7 @@ impl ChatGpt {
         }
     }
 
-    fn upload(
-        &self,
-        wav: &[u8],
-        stop: &AtomicBool,
-        deadline: std::time::Instant,
-    ) -> Result<String> {
+    fn upload(&self, wav: &[u8], stop: &AtomicBool, deadline: Instant) -> Result<String> {
         crate::check_running(stop, deadline)?;
         let token = self
             .settings
@@ -107,11 +102,13 @@ impl ChatGpt {
     }
 }
 
-impl Transcriber for ChatGpt {
-    fn transcribe(&self, audio: Audio, stop: &AtomicBool) -> Result<String> {
-        let deadline = crate::deadline(self.settings.timeout_seconds);
-        let wav = audio.into_wav(stop, deadline)?;
-        self.upload(&wav, stop, deadline)
+impl Segmented for ChatGpt {
+    fn timeout_seconds(&self) -> u64 {
+        self.settings.timeout_seconds
+    }
+
+    fn segment(&self, wav: &[u8], stop: &AtomicBool, deadline: Instant) -> Result<String> {
+        self.upload(wav, stop, deadline)
     }
 }
 
@@ -258,7 +255,7 @@ mod tests {
             std::fs::write(&path, token).unwrap();
             assert_eq!(
                 upload(&backend, false, Duration::from_secs(3)).unwrap(),
-                "/cancel as literal dictation"
+                "  /cancel as literal dictation  "
             );
         }
         let requests = server.join().unwrap();

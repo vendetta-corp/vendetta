@@ -7,16 +7,18 @@ mod codex_lb;
 mod command;
 mod elevenlabs;
 mod http;
+mod long;
 mod worker;
 
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 pub use audio::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
+pub use long::TOTAL_TIME;
 pub use worker::Worker;
 
 /// The longest transcript any backend may return, in UTF-8 bytes.
@@ -64,10 +66,52 @@ impl Settings {
     }
 }
 
+/// What a recording said, and how much of it was heard.
+pub struct Transcript {
+    pub text: String,
+    /// Seconds of audio transcribed, to the nearest second.
+    pub seconds: u32,
+    /// The recording was longer: only its first `seconds` were transcribed.
+    pub cut: bool,
+}
+
 pub trait Transcriber: Send + Sync {
-    /// Transcribe one recording. Nothing is retried: a failure after the
-    /// upload began leaves it to the caller whether to send it again.
+    /// Transcribe one recording, up to [`MAX_AUDIO_SECONDS`] of it. Nothing
+    /// is retried: a failure after an upload began leaves it to the caller
+    /// whether to send it again.
     fn transcribe(&self, audio: Audio, stop: &AtomicBool) -> Result<String>;
+
+    /// Transcribe the first `max_seconds` of a recording, in segments, within
+    /// [`TOTAL_TIME`]. Longer audio is cut, never refused; any segment failing
+    /// fails it whole. Stand-ins that do not measure report 0 seconds.
+    fn transcribe_up_to(
+        &self,
+        audio: Audio,
+        max_seconds: u32,
+        stop: &AtomicBool,
+    ) -> Result<Transcript> {
+        let _ = max_seconds;
+        Ok(Transcript {
+            text: self.transcribe(audio, stop)?,
+            seconds: 0,
+            cut: false,
+        })
+    }
+}
+
+impl<T: long::Segmented> Transcriber for T {
+    fn transcribe(&self, audio: Audio, stop: &AtomicBool) -> Result<String> {
+        Ok(long::transcribe(self, audio, MAX_AUDIO_SECONDS, stop)?.text)
+    }
+
+    fn transcribe_up_to(
+        &self,
+        audio: Audio,
+        max_seconds: u32,
+        stop: &AtomicBool,
+    ) -> Result<Transcript> {
+        long::transcribe(self, audio, max_seconds, stop)
+    }
 }
 
 pub fn create(settings: &Settings) -> Result<Box<dyn Transcriber>> {
@@ -105,14 +149,19 @@ fn validate_language(language: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn deadline(timeout_seconds: u64) -> Instant {
-    Instant::now() + Duration::from_secs(timeout_seconds)
-}
-
 pub(crate) fn check_running(stop: &AtomicBool, deadline: Instant) -> Result<()> {
     ensure!(!stop.load(Ordering::Relaxed), "Transcription cancelled");
     ensure!(Instant::now() < deadline, "Transcription deadline exceeded");
     Ok(())
+}
+
+/// One service answer, bounded; it may be empty, as for a silent segment.
+fn bounded_text(text: String) -> Result<String> {
+    ensure!(
+        text.len() <= MAX_TEXT_BYTES,
+        "Transcription service returned oversized text"
+    );
+    Ok(text)
 }
 
 /// Trim a transcript and bound it; the text itself never enters an error.

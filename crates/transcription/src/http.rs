@@ -142,7 +142,7 @@ struct Response {
 pub(crate) fn parse_response(bytes: &[u8]) -> Result<String> {
     let response: Response = serde_json::from_slice(bytes)
         .map_err(|_| anyhow!("Transcription service returned an invalid response"))?;
-    crate::clean_text(response.text)
+    crate::bounded_text(response.text)
 }
 
 #[cfg(test)]
@@ -268,9 +268,13 @@ pub(crate) mod tests {
             parse_response(serde_json::json!({"text":at_limit}).to_string().as_bytes()).unwrap(),
             at_limit
         );
+        // A silent segment's empty text is the whole recording's to judge.
+        assert_eq!(
+            parse_response(serde_json::json!({"text":" \n "}).to_string().as_bytes()).unwrap(),
+            " \n "
+        );
         for value in [
             serde_json::json!({"text":format!("{at_limit}é")}),
-            serde_json::json!({"text":" \n "}),
             serde_json::json!({"text":null,"error":"private-detail"}),
         ] {
             let error = parse_response(value.to_string().as_bytes()).unwrap_err();

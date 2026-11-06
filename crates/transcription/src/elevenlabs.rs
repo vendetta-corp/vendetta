@@ -1,10 +1,10 @@
 //! ElevenLabs speech to text (Scribe). The API key comes from its source on
 //! every upload.
-use crate::{Audio, Transcriber, http};
+use crate::{http, long::Segmented};
 use anyhow::{Result, ensure};
 use muxscope_credentials::TokenSource;
 use serde::Deserialize;
-use std::sync::atomic::AtomicBool;
+use std::{sync::atomic::AtomicBool, time::Instant};
 
 const ENDPOINT: &str = "https://api.elevenlabs.io/v1/speech-to-text";
 const MAX_KEY_BYTES: usize = 4 * 1024;
@@ -58,10 +58,12 @@ impl ElevenLabs {
     }
 }
 
-impl Transcriber for ElevenLabs {
-    fn transcribe(&self, audio: Audio, stop: &AtomicBool) -> Result<String> {
-        let deadline = crate::deadline(self.settings.timeout_seconds);
-        let wav = audio.into_wav(stop, deadline)?;
+impl Segmented for ElevenLabs {
+    fn timeout_seconds(&self) -> u64 {
+        self.settings.timeout_seconds
+    }
+
+    fn segment(&self, wav: &[u8], stop: &AtomicBool, deadline: Instant) -> Result<String> {
         let key = self
             .settings
             .token
@@ -81,7 +83,7 @@ impl Transcriber for ElevenLabs {
                 headers: vec![("xi-api-key", http::secret(&key, "ElevenLabs API key")?)],
                 fields,
             },
-            &wav,
+            wav,
             stop,
             deadline,
         )
@@ -93,6 +95,7 @@ mod tests {
     use super::*;
     use crate::audio::tests::fixture_wav;
     use crate::http::tests::{fields, serve};
+    use crate::{Audio, Transcriber};
 
     #[test]
     fn sends_the_model_language_and_key() {

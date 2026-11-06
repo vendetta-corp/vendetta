@@ -12,7 +12,7 @@ everything you say into a shortcut. Pick a provider in
 provider = "chatgpt"   # chatgpt | codex-lb | elevenlabs | command
 token = { command = ["omp", "token", "openai-codex"] }  # any command that prints it
 # language = "en"      # omit for automatic detection; codex-lb has no such key
-# timeout_seconds = 60 # 1–300
+# timeout_seconds = 60 # 1–300, for each part of a recording
 ```
 
 | Provider | What it needs |
@@ -22,9 +22,12 @@ token = { command = ["omp", "token", "openai-codex"] }  # any command that print
 | `elevenlabs` | `token`: an ElevenLabs API key; optional `model` (default `scribe_v2`). |
 | `command` | `command`: literal argv of a program that reads a WAV recording on stdin and prints the transcript. `MUXSCOPE_TRANSCRIPTION_LANGUAGE` carries `language`. |
 
-Each upload can be up to 20 MiB and five minutes; dictation splits longer recordings
-for you. Formats other than 16-bit mono WAV are converted with `ffmpeg` on Linux and
-refused elsewhere. Nothing is retried, and the worker keeps neither audio nor
+A recording can be up to 32 MiB of Ogg or WebM Opus, M4A, MP3, or WAV, and up to
+30 minutes; a caller can ask for less, and longer audio is cut there rather than
+refused. It goes to the service in parts of about two minutes, each ending at a
+pause, one after another, all within ten minutes; if any part fails, the whole
+recording does. Formats other than 16-bit mono WAV are converted with `ffmpeg` on
+Linux and refused elsewhere. Nothing is retried, and the worker keeps neither audio nor
 transcripts; dictation keeps a recording only until its text is delivered
 ([kept dictations](#kept-dictations)).
 
