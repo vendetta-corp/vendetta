@@ -1090,21 +1090,24 @@ mod tests {
     fn a_reporter_that_stops_reading_or_answering_reads_as_stalled() {
         let conn = deaf();
         assert!(!conn.stalled_for(Duration::from_secs(60), Duration::from_secs(60)));
-        // More than the pipe holds: the writer blocks, callers do not.
+        // More than the pipe holds (64 KiB on Linux and macOS): the writer
+        // blocks, callers do not.
         let started = Instant::now();
         for id in 0..4 {
             conn.write(&Down::Frame {
                 c: 1,
                 frame: Frame::Request {
                     id,
-                    method: "x".repeat(1 << 20),
+                    method: "x".repeat(256 << 10),
                     params: Value::Null,
                 },
             })
             .unwrap();
         }
+        // A blocked caller would wait for the reporter's 30 s; serializing
+        // takes a second or more on a loaded runner.
         assert!(
-            started.elapsed() < Duration::from_secs(1),
+            started.elapsed() < Duration::from_secs(10),
             "a write blocked its caller"
         );
         thread::sleep(Duration::from_millis(300));
