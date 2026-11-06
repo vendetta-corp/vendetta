@@ -255,18 +255,30 @@ final class VideoPlayback {
         }
     }
 
-    private func tick(_ time: CMTime) {
-        if !scrubbing, time.seconds.isFinite { self.time = time.seconds }
-        let nowPlaying = player.timeControlStatus != .paused
-        if playing != nowPlaying { playing = nowPlaying }
+    private func tick(_: CMTime) {
+        // The player's own time: the observer's argument is not always it.
+        let now = player.currentTime().seconds
+        if !scrubbing, now.isFinite { self.time = now }
+        if phase == .loading, player.currentItem?.status == .readyToPlay { phase = .ready }
+        if playing, atEnd, player.timeControlStatus == .paused { playing = false }
+        // Playing is the owner's intent: a player asked before it was ready starts once it is.
+        if playing, player.timeControlStatus == .paused, player.currentItem?.status == .readyToPlay, !atEnd {
+            player.play()
+            if rate != 1 { player.rate = rate }
+        }
         if player.currentItem?.status == .failed, phase != .loading { Task { await recover() } }
     }
 
+    private var atEnd: Bool { duration > 0 && time >= duration - 0.05 }
+
     func play() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        if duration > 0, time >= duration - 0.05 { seek(to: 0, exact: true) }
-        player.playImmediately(atRate: rate)
+        if atEnd { seek(to: 0, exact: true) }
         playing = true
+        // Until the item is ready, the next tick starts it.
+        guard player.currentItem?.status == .readyToPlay else { return }
+        player.play()
+        if rate != 1 { player.rate = rate }
     }
 
     func pause() {
@@ -383,9 +395,13 @@ enum Posters {
             var found: [Int: UIImage] = [:]
             var left = times.count
             let lock = NSLock()
+            let seconds = times.map(\.timeValue.seconds)
             generator.generateCGImagesAsynchronously(forTimes: times) { requested, image, _, _, _ in
                 lock.lock()
-                if let image, let index = times.firstIndex(where: { $0.timeValue == requested }) { found[index] = UIImage(cgImage: image) }
+                // The nearest asked time: some players hand back the time in another timescale.
+                if let image, let index = seconds.indices.min(by: { abs(seconds[$0] - requested.seconds) < abs(seconds[$1] - requested.seconds) }) {
+                    found[index] = UIImage(cgImage: image)
+                }
                 left -= 1
                 let done = left == 0
                 lock.unlock()

@@ -81,10 +81,16 @@ struct MarkedPictureView: View {
 
     private var aspect: Double { image.map { $0.size.width / max($0.size.height, 1) } ?? blob.aspectRatio ?? 4 / 3 }
 
+    static let maxHeight: CGFloat = 300
+
+    private var size: CGSize {
+        let width = min(Self.width, Self.maxHeight * aspect)
+        return CGSize(width: width, height: width / aspect)
+    }
+
     var body: some View {
         Color.black.opacity(0.25)
-            .aspectRatio(aspect, contentMode: .fit)
-            .frame(width: Self.width)
+            .frame(width: size.width, height: size.height)
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFit()
@@ -109,8 +115,8 @@ struct MarkedPictureView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
-            .task(id: "\(blob.id)@\(timeMs ?? -1)") {
-                guard image == nil, !blob.isGone, !staticMessages else { return }
+            .task(id: "\(blob.id)@\(timeMs ?? -1) \(model.isOnline)") {
+                guard image == nil, !blob.isGone, !staticMessages, model.isOnline else { return }
                 image = await MarkedFrames.image(blob, timeMs: timeMs, model: model)
                 failed = image == nil
             }

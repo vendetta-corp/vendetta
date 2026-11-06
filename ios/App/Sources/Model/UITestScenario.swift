@@ -226,6 +226,19 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             if let blob = frame["page"].string { message["page"] = Self.page(blob)["title"] }
             if let target = frame["reply_to"].string { message["reply_to"] = .string(target) }
+            if let marks = frame["marks"].array {
+                // As the server keeps it: the marks and the media they are on, never the pictures.
+                message["kind"] = "text"
+                message["blobs"] = nil
+                var marked: [JSON] = []
+                for mark in marks {
+                    guard let blob = mark["blob"].string, let ref = Self.mediaRefs[blob], !marked.contains(ref) else { continue }
+                    marked.append(ref)
+                }
+                message["marks"] = .array(marks)
+                message["marked"] = .array(marked)
+                Self.keepMarked(frame)
+            }
             // As the worker tracks a prompt: waiting, then read, or dropped when
             // its text says so. Photos and slash commands are untracked.
             let words = frame["text"].string ?? ""
@@ -287,6 +300,22 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ]])
         case "press":
             press(frame["data"].string ?? "", on: frame["message"].string ?? "")
+        case "media":
+            // Videos stream from MUX_MEDIA, an http server with the test videos.
+            let blob = frame["blob"].string ?? ""
+            let request = frame["request"]
+            if blob == "m-vid-gone" {
+                push(["type": "media_result", "request": request, "ok": false, "gone": true, "message": "This video is no longer kept"])
+            } else if let base = ProcessInfo.processInfo.environment["MUX_MEDIA"], let file = Self.videoFiles[blob] {
+                Self.mediaRequests += 1
+                push([
+                    "type": "media_result", "request": request, "ok": true,
+                    "url": .string("\(base)/\(file)?grant=\(Self.mediaRequests)"),
+                    "expires_ms": .number(Date().timeIntervalSince1970 * 1000 + 3_600_000),
+                ])
+            } else {
+                push(["type": "media_result", "request": request, "ok": false, "message": "No such video"])
+            }
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-training"):
             push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(Self.trainingPage.utf8).base64EncodedString())])
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-rest"):
@@ -966,6 +995,33 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         waiting?.resume(throwing: SessionError(message: "closed"))
     }
 
+    /// The media chat's videos, by blob, as files under MUX_MEDIA.
+    static let videoFiles = ["m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov"]
+    nonisolated(unsafe) static var mediaRequests = 0
+    static let mediaRefs: [String: JSON] = [
+        "m-vid-intro": ["id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4"],
+        "m-vid-portrait": ["id": "m-vid-portrait", "mime": "video/quicktime", "size": 1_642_491, "width": 720, "height": 1280, "duration_ms": 4000, "file_name": "portrait.mov"],
+        "m-vid-gone": ["id": "m-vid-gone", "mime": "video/mp4", "size": 900_000, "width": 1280, "height": 720, "duration_ms": 9000, "file_name": "draft.mp4"],
+        "m-img-hero": ["id": "m-img-hero", "mime": "image/png", "size": 100, "width": 3000, "height": 2000, "file_name": "hero.png"],
+        "m-img-frame": ["id": "m-img-frame", "mime": "image/png", "size": 100, "width": 3000, "height": 2000, "file_name": "frame.png"],
+        "m-img-plot": ["id": "m-img-plot", "mime": "image/png", "size": 100, "width": 3000, "height": 2000, "file_name": "plot.png"],
+    ]
+
+    /// Keeps a marked send's pictures where a test can look at them, and says what came.
+    static func keepMarked(_ frame: JSON) {
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("marked", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pictures = frame["attachments"].array ?? []
+        for (index, picture) in pictures.enumerated() {
+            if let data = Data(base64Encoded: picture["data"].string ?? "") {
+                try? data.write(to: folder.appendingPathComponent("\(frame["client_id"].string ?? "c")-\(index).jpg"))
+            }
+        }
+        let numbers = pictures.map { ($0["marks"].array ?? []).compactMap(\.number).map { Int($0) } }
+        FileHandle.standardError.write(Data("MOCK marks: \(frame["marks"].array?.count ?? 0) marks, pictures \(numbers), reply_to \(frame["reply_to"].string ?? "-"), folder \(folder.path)\n".utf8))
+        FileHandle.standardError.write(Data("MOCK marks json: \(frame["marks"])\n".utf8))
+    }
+
     static func topic(_ id: String, _ title: String, _ state: String, group: String, master: Bool = false) -> JSON {
         var topic: [String: JSON] = [
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
@@ -1020,6 +1076,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         // Thinking after a call: the call stays, done.
         topics.append(Self.topic("t-thinking", "Cart totals", "running", group: "g-shop"))
         topics.append(Self.topic("t-coach", "Training coach", "idle", group: "g-coach"))
+        topics.append(Self.topic("t-media", "Site intro", "idle", group: "g-shop"))
         topics.append(Self.topic("t-lead", "Release lead", "idle", group: "g-mux"))
         topics.append(Self.topic("t-grocery", "Grocery list", "idle", group: "g-groceries"))
         topics.append(Self.topic("t-pantry", "Pantry check", "exited", group: "g-groceries"))
@@ -1064,6 +1121,31 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages += Self.asked.messages
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
         messages.append(message(7, "t-running", "agent", 3.5, "", ["kind": "image", "blobs": [chart]]))
+        // Videos and photos an agent sent, an album mixing both, and the owner's marks on it.
+        let refs = Self.mediaRefs
+        messages.append(message(
+            39, "t-media", "agent", 0.5, "An earlier cut, from before the restart.",
+            ["format": "markdown", "history": true, "blobs": [refs["m-vid-gone"]!]]))
+        messages.append(message(30, "t-media", "owner", 1, "Make a short intro video and a hero image for the landing page", ["outcome": "accepted"]))
+        messages.append(message(31, "t-media", "agent", 1.5, "Here is the new **intro**.", ["format": "markdown"]))
+        messages.append(message(32, "t-media", "agent", 1.6, "", ["kind": "video", "blobs": [refs["m-vid-intro"]!]]))
+        messages.append(message(33, "t-media", "agent", 2, "And the hero image, a portrait cut, and a still:", ["format": "markdown"]))
+        messages.append(message(
+            34, "t-media", "agent", 2.1, "", ["kind": "album", "blobs": [refs["m-img-hero"]!, refs["m-vid-portrait"]!, refs["m-img-frame"]!]]))
+        let album = String(UInt64(base + 2.1 * 60_000) * 1000 + 34)
+        let marks: [JSON] = [
+            ["number": 1, "blob": "m-img-hero", "note": "The headline is too close to the edge",
+             "rect": ["x": .number(0.08), "y": .number(0.1), "w": .number(0.4), "h": .number(0.25)]],
+            ["number": 2, "blob": "m-vid-portrait", "note": "This logo should fade in, not pop", "at_ms": 1000,
+             "stroke": ["width": .number(0.04), "points": [[.number(0.2), .number(0.3)], [.number(0.5), .number(0.35)], [.number(0.7), .number(0.5)]]]],
+            ["number": 3, "blob": "m-vid-portrait", "note": "Slow this part down", "start_ms": 2000, "end_ms": 3200],
+        ]
+        messages.append(message(
+            35, "t-media", "owner", 3, "Close. Fix these and send it again.",
+            ["reply_to": .string(album), "marks": .array(marks), "marked": [refs["m-img-hero"]!, refs["m-vid-portrait"]!],
+             "outcome": "accepted", "history": true]))
+        messages.append(message(36, "t-media", "agent", 3.5, "Fixed all three. Here is the plot of the timings:", ["format": "markdown"]))
+        messages.append(message(37, "t-media", "agent", 3.6, "", ["kind": "image", "blobs": [refs["m-img-plot"]!]]))
         // Prompts as the worker tracked them: read, dropped (Escape in its
         // terminal), and one still waiting behind the running turn.
         messages.append(message(
