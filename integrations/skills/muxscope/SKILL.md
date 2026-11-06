@@ -39,7 +39,7 @@ attaches it to the chat:
 
 - Images: PNG, JPEG, or WebP, at most 10 per reply and 8 MiB each.
 - Videos: MP4 or MOV with H.264 (or HEVC) video and AAC audio, at most 10 per
-  reply and 256 MiB each; the app plays them. Make them with
+  reply, 256 MiB each and 1 GiB together; the app plays them. Make them with
   `ffmpeg -i in.mov -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart out.mp4`
   (HEVC plays on iPhone but not in every browser). Other formats, and videos in a
   project machine, stay links; Telegram and Discord get the link.
