@@ -94,7 +94,8 @@ pub fn video_references(text: &str) -> Result<Vec<String>> {
         let Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) = event else {
             continue;
         };
-        let Some(path) = video_reference_path(dest_url.as_ref())? else {
+        // A link that is not a usable local video is skipped on its own.
+        let Some(path) = video_reference_path(dest_url.as_ref()) else {
             continue;
         };
         if seen.insert(path) {
@@ -110,25 +111,26 @@ pub fn video_references(text: &str) -> Result<Vec<String>> {
 
 /// A link's local video path: absolute, `file://`, or relative (to the
 /// agent's working directory, which the caller resolves). `None` for anything
-/// else.
-pub fn video_reference_path(target: &str) -> Result<Option<PathBuf>> {
+/// else, an overlong or badly encoded link included.
+pub fn video_reference_path(target: &str) -> Option<PathBuf> {
     let path = if let Some(local) = target.strip_prefix("file://") {
         if !local.starts_with('/') {
-            return Ok(None);
+            return None;
         }
         local
     } else {
         if target.contains(':') || target.starts_with("//") {
-            return Ok(None);
+            return None;
         }
         target
     };
-    if path.contains(['?', '#']) {
-        return Ok(None);
+    if path.contains(['?', '#']) || target.len() > 4096 {
+        return None;
     }
-    ensure!(target.len() <= 4096, "Invalid local video reference");
-    let decoded = percent_decode_str(path).decode_utf8()?;
-    ensure!(!decoded.contains('\0'), "Invalid local video reference");
+    let decoded = percent_decode_str(path).decode_utf8().ok()?;
+    if decoded.contains('\0') {
+        return None;
+    }
     let path = Path::new(decoded.as_ref());
     let video = path
         .extension()
@@ -138,7 +140,7 @@ pub fn video_reference_path(target: &str) -> Result<Option<PathBuf>> {
                 .iter()
                 .any(|allowed| extension.eq_ignore_ascii_case(allowed))
         });
-    Ok(video.then(|| path.to_owned()))
+    video.then(|| path.to_owned())
 }
 
 /// Opens a linked video without following its final symlink or blocking on a
@@ -580,11 +582,20 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(
-            video_reference_path("file:///tmp/clip%20one.MOV").unwrap(),
+            video_reference_path("file:///tmp/clip%20one.MOV"),
             Some(PathBuf::from("/tmp/clip one.MOV"))
         );
-        assert_eq!(video_reference_path("local://a.mp4").unwrap(), None);
-        assert_eq!(video_reference_path("/tmp/a.mp4?x").unwrap(), None);
+        assert_eq!(video_reference_path("local://a.mp4"), None);
+        assert_eq!(video_reference_path("/tmp/a.mp4?x"), None);
+        // One bad link never costs the reply its other videos.
+        let long = format!("/{}.mp4", "a".repeat(4100));
+        assert_eq!(
+            video_references(&format!(
+                "[a](%FF) [b](/x/%FF.mp4) [c]({long}) [d](/x/a%00.mp4) ![v](/x/v.mp4)"
+            ))
+            .unwrap(),
+            ["/x/v.mp4"]
+        );
         let many: String = (0..11).map(|i| format!("[v](/tmp/{i}.mp4) ")).collect();
         assert!(video_references(&many).is_err());
     }

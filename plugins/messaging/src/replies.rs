@@ -52,10 +52,7 @@ pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|target| {
-            muxscope_media::video::video_reference_path(&target)
-                .ok()
-                .flatten()
-                .and_then(resolve)
+            muxscope_media::video::video_reference_path(&target).and_then(resolve)
         });
     let mut seen = HashSet::new();
     images
