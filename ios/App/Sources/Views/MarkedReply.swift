@@ -18,8 +18,28 @@ struct MarkedReply: View {
 
     private var media: [Blob] { message.marked ?? [] }
 
+    /// What was said for a mark, or for the reply itself (`mark` nil).
+    private func spoken(_ mark: Int?) -> Spoken? { message.spoken?.first { $0.mark == mark } }
+
+    /// A recording that plays while Muxscope keeps it, and what it said once transcribed.
+    @ViewBuilder
+    private func voice(_ spoken: Spoken) -> some View {
+        if let blob = spoken.blob, !message.isHistory {
+            AudioBubble(blob: blob, owner: true)
+        }
+        if let transcript = spoken.transcript, !transcript.isEmpty {
+            Text(transcript).font(.subheadline)
+        } else if message.delivery != .failed && message.delivery != .rejected {
+            Text("Transcribing…").font(.caption).opacity(0.75)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let reply = spoken(nil) {
+                voice(reply)
+                    .accessibilityIdentifier("marked-spoken-reply")
+            }
             ForEach(Array(plan.enumerated()), id: \.offset) { _, picture in
                 if let blob = media.first(where: { $0.id == picture.blob }) {
                     MarkedPictureView(blob: blob, timeMs: picture.timeMs, marks: marks.filter { picture.numbers.contains($0.number) })
@@ -49,9 +69,13 @@ struct MarkedReply: View {
                             if !mark.summary.isEmpty, mark.time != nil {
                                 Text(mark.summary).font(.caption2).opacity(0.75)
                             }
-                            Text(mark.note.isEmpty ? "No note" : mark.note)
-                                .font(.subheadline)
-                                .opacity(mark.note.isEmpty ? 0.7 : 1)
+                            let said = spoken(mark.number)
+                            if !mark.note.isEmpty || said == nil {
+                                Text(mark.note.isEmpty ? "No note" : mark.note)
+                                    .font(.subheadline)
+                                    .opacity(mark.note.isEmpty ? 0.7 : 1)
+                            }
+                            if let said { voice(said) }
                         }
                     }
                     .accessibilityElement(children: .combine)

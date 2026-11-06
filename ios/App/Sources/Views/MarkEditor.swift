@@ -15,6 +15,9 @@ struct MarkEditor: View {
     @State private var tool: MarkTool = .box
     @State private var selected: String?
     @FocusState private var writing: Bool
+    @State private var recorder = VoiceRecorder()
+    @State private var cancelRecording = false
+    @State private var recordingSlide: CGFloat = 0
     @State private var composing = false
     @State private var sending = false
     @State private var problem: String?
@@ -98,7 +101,20 @@ struct MarkEditor: View {
                     }
                 }
                 if composing {
-                    SendPanel(draft: $draft, sending: sending, problem: problem) {
+                    SendPanel(
+                        draft: $draft, sending: sending, problem: problem, recorder: recorder,
+                        cancelling: $cancelRecording, slide: $recordingSlide, voice: model.state.transcription,
+                        recorded: { note in
+                            if let old = draft.replyVoice { model.blobs.release(old.id) }
+                            draft.replyVoice = model.keepClip(note)
+                            save()
+                        },
+                        discardVoice: {
+                            if let old = draft.replyVoice { model.blobs.release(old.id) }
+                            draft.replyVoice = nil
+                            save()
+                        }
+                    ) {
                         Task { await send() }
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -297,9 +313,24 @@ struct MarkEditor: View {
     @ViewBuilder
     private var noteField: some View {
         if let id = selected, let mark = draft.mark(id) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 10) {
                 NumberBadge(number: mark.number, selected: true)
-                    .padding(.top, 6)
+                    .padding(.bottom, 6)
+                if recorder.active {
+                    RecordingBar(recorder: recorder, cancelling: cancelRecording, slide: recordingSlide) {
+                        _ = recorder.finish(cancel: true)
+                        Haptics.select()
+                    }
+                } else {
+                VStack(alignment: .leading, spacing: 6) {
+                if let clip = mark.voice {
+                    HStack(spacing: 8) {
+                        AudioBubble(blob: clip, owner: false)
+                        Button(role: .destructive) { setVoice(nil, on: id) } label: { Image(systemName: "trash") }
+                            .accessibilityLabel("Delete recording")
+                            .accessibilityIdentifier("note-voice-delete")
+                    }
+                }
                 TextField(
                     "Note for mark \(mark.number): what should change here?",
                     text: Binding(
@@ -316,9 +347,14 @@ struct MarkEditor: View {
                 .focused($writing)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("note-field")
+                }
+                }
                 if writing {
                     Button("Done") { writing = false }
                         .accessibilityIdentifier("note-done")
+                        .padding(.bottom, 6)
+                } else {
+                    micButton { note in setVoice(model.keepClip(note), on: id) }
                 }
             }
             .padding(.horizontal, 12)
@@ -331,6 +367,36 @@ struct MarkEditor: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
         }
+    }
+
+    /// Hold to speak a note, as in the message box; dimmed where Muxscope can't transcribe.
+    @ViewBuilder
+    private func micButton(_ recorded: @escaping (OutgoingAttachment) -> Void) -> some View {
+        if model.state.transcription {
+            VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, send: recorded)
+                .accessibilityIdentifier("note-voice")
+        } else {
+            Button {
+                model.toast = AppModel.Toast(text: Self.noVoice)
+            } label: {
+                Image(systemName: "mic.slash")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Voice notes unavailable")
+            .accessibilityHint(Self.noVoice)
+        }
+    }
+
+    static let noVoice = "Voice notes need transcription in Muxscope. Type the note instead."
+
+    private func setVoice(_ clip: Blob?, on id: String) {
+        guard var mark = draft.mark(id) else { return }
+        if let old = mark.voice { model.blobs.release(old.id) }
+        mark.voice = clip
+        draft.update(mark)
+        save()
     }
 
     private func edit(_ mark: Mark) {
@@ -493,7 +559,7 @@ struct MarkEditor: View {
     // MARK: Sending
 
     private func send() async {
-        if let problem = draft.problem(media: items.map(\.blob)) {
+        if let problem = draft.problem(media: items.map(\.blob)) ?? draft.voiceProblem() {
             self.problem = problem
             Haptics.error()
             return
@@ -518,11 +584,18 @@ struct MarkEditor: View {
         for mark in draft.marks where !marked.contains(where: { $0.id == mark.blob }) {
             if let blob = items.first(where: { $0.id == mark.blob })?.blob { marked.append(blob) }
         }
+        let voices = draft.marks.compactMap { mark in mark.voice.map { (clip: $0, mark: Optional(mark.number)) } }
+            + (draft.replyVoice.map { [(clip: $0, mark: Int?.none)] } ?? [])
+        // The draft and its recordings stay until Muxscope has the send.
+        save()
         guard
             model.postMarks(
-                text: draft.text, topic: draft.topic, replyTo: replyTo, marks: draft.marks, marked: marked, pictures: attachments)
-        else { return }
-        model.setMarkDraft(nil, for: message)
+                text: draft.text, topic: draft.topic, replyTo: replyTo, marks: draft.marks, marked: marked, pictures: attachments,
+                voices: voices, draft: message)
+        else {
+            problem = "A recording is no longer on this iPhone. Record it again."
+            return
+        }
         composing = false
         dismiss()
     }
@@ -541,27 +614,55 @@ struct MarkEditor: View {
     }
 }
 
-/// Under the picture, ready to send: what goes, optional words, and Send.
+/// Under the picture, ready to send: what goes, optional words or a spoken reply, and Send.
 struct SendPanel: View {
     @Binding var draft: MarkDraft
     var sending: Bool
     var problem: String?
+    let recorder: VoiceRecorder
+    @Binding var cancelling: Bool
+    @Binding var slide: CGFloat
+    /// Muxscope can transcribe a spoken reply.
+    var voice: Bool
+    var recorded: (OutgoingAttachment) -> Void
+    var discardVoice: () -> Void
     var send: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let pictures = draft.pictures.count
-            Text("\(draft.marks.count == 1 ? "1 mark" : "\(draft.marks.count) marks")\(pictures > 0 ? " on \(pictures == 1 ? "1 picture" : "\(pictures) pictures")" : "")")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            let spoken = draft.marks.filter { $0.voice != nil }.count
+            Text(
+                [
+                    "\(draft.marks.count == 1 ? "1 mark" : "\(draft.marks.count) marks")\(pictures > 0 ? " on \(pictures == 1 ? "1 picture" : "\(pictures) pictures")" : "")",
+                    spoken > 0 ? "\(spoken) spoken" : nil,
+                ].compactMap { $0 }.joined(separator: " · ")
+            )
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
             HStack(alignment: .bottom, spacing: 10) {
-                TextField("Add a message (optional)", text: $draft.text, axis: .vertical)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("marks-text")
+                if recorder.active {
+                    RecordingBar(recorder: recorder, cancelling: cancelling, slide: slide) {
+                        _ = recorder.finish(cancel: true)
+                    }
+                } else if let clip = draft.replyVoice {
+                    AudioBubble(blob: clip, owner: false)
+                    Button(role: .destructive, action: discardVoice) { Image(systemName: "trash") }
+                        .accessibilityLabel("Delete spoken reply")
+                    Spacer(minLength: 0)
+                } else {
+                    TextField("Add a message (optional)", text: $draft.text, axis: .vertical)
+                        .lineLimit(1...5)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("marks-text")
+                }
+                if voice, draft.replyVoice == nil, draft.text.isEmpty || recorder.active {
+                    VoiceButton(recorder: recorder, cancelling: $cancelling, slide: $slide, send: recorded)
+                        .accessibilityIdentifier("marks-voice")
+                }
                 if sending {
                     ProgressView().frame(width: 44, height: 34)
-                } else {
+                } else if !recorder.active {
                     Button(action: send) {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
                     }
@@ -605,10 +706,12 @@ struct MarkRow: View {
         HStack(alignment: .top, spacing: 12) {
             NumberBadge(number: mark.number, selected: selected)
             VStack(alignment: .leading, spacing: 2) {
-                Text([media.map { "Item \($0)" }, mark.summary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(
+                    [media.map { "Item \($0)" }, mark.summary, mark.voice.map { "Spoken \(MarkFormat.duration(($0.duration ?? 0) * 1000))" }]
+                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(mark.note.isEmpty ? "No note" : mark.note)
+                Text(mark.note.isEmpty ? (mark.voice == nil ? "No note" : "Spoken note") : mark.note)
                     .font(.subheadline)
                     .foregroundStyle(mark.note.isEmpty ? .secondary : .primary)
                     .lineLimit(3)

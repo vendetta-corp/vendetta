@@ -140,13 +140,16 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
     public var region: MarkRegion?
     /// Order of creation, which breaks ties in numbering.
     public var seq: Int
+    /// The note spoken, as recorded on this device until sent; never in `json`.
+    public var voice: Blob?
 
     public static let maxNote = 1_000
 
     public init(
         id: String = UUID().uuidString, number: Int = 0, blob: String, note: String = "", time: MarkTime? = nil,
-        region: MarkRegion? = nil, seq: Int = 0
+        region: MarkRegion? = nil, seq: Int = 0, voice: Blob? = nil
     ) {
+        self.voice = voice
         self.id = id
         self.number = number
         self.blob = blob
@@ -245,7 +248,29 @@ public struct MarkDraft: Equatable, Sendable, Codable {
     public var blobs: [String]
     public private(set) var marks: [Mark] = []
     public var text: String = ""
+    /// The reply spoken instead of written, as recorded on this device.
+    public var replyVoice: Blob?
     private var nextSeq = 1
+
+    /// Voice a send may carry, all clips together. One place, until Muxscope says its own.
+    public static let maxVoiceSeconds = 15 * 60
+    public static let maxVoiceBytes = 16 * 1024 * 1024
+    public static let maxClips = 21
+
+    /// Every recording the draft holds: the marks' notes, then the reply.
+    public var clips: [Blob] { marks.compactMap(\.voice) + (replyVoice.map { [$0] } ?? []) }
+
+    /// Why its recordings can't go together, else nil.
+    public func voiceProblem(maxSeconds: Int = MarkDraft.maxVoiceSeconds) -> String? {
+        let clips = clips
+        if clips.count > Self.maxClips { return "At most \(Self.maxClips) recordings in one send." }
+        let seconds = clips.reduce(0) { $0 + ($1.duration ?? 0) }
+        if seconds > maxSeconds {
+            return "The recordings come to \(MarkFormat.duration(seconds * 1000)); one send takes at most \(MarkFormat.duration(maxSeconds * 1000)). Shorten or delete some."
+        }
+        if clips.reduce(0, { $0 + $1.size }) > Self.maxVoiceBytes { return "The recordings are larger than one send takes. Shorten or delete some." }
+        return nil
+    }
 
     public static let maxMarks = 20
     public static let maxPictures = 10
@@ -263,7 +288,7 @@ public struct MarkDraft: Equatable, Sendable, Codable {
         nextSeq = (marks.map(\.seq).max() ?? 0) + 1
     }
 
-    public var isEmpty: Bool { marks.isEmpty && text.isEmpty }
+    public var isEmpty: Bool { marks.isEmpty && text.isEmpty && replyVoice == nil }
 
     /// Adds a mark and returns it, numbered.
     @discardableResult
