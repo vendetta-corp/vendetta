@@ -624,13 +624,16 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// the page it is sent from.
     public mutating func addOutgoing(
         clientId: String, topic: String?, text: String, kind: MessageKind = .text,
-        blobs: [Blob] = [], replyTo: String? = nil, page: String? = nil, now: Date = Date()
+        blobs: [Blob] = [], replyTo: String? = nil, page: String? = nil, marks: [Mark]? = nil, marked: [Blob]? = nil,
+        now: Date = Date()
     ) {
         var message = Message(
             id: "local-\(clientId)", topic: topic, from: .owner,
             ts: Int64(now.timeIntervalSince1970 * 1000), kind: kind, text: text,
             replyTo: replyTo, blobs: blobs, clientId: clientId, delivery: .sending)
         message.page = page
+        message.marks = marks
+        message.marked = marked
         upsert(message)
     }
 
