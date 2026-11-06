@@ -2214,3 +2214,44 @@ fn history_copies_files_within_a_budget_per_tick_and_skips_refused_ones() {
     assert!(shown[0].blobs.is_empty(), "a refused file was copied again");
     assert!(shown[1..].iter().all(|message| message.blobs.len() == 1));
 }
+
+#[test]
+fn a_reply_decides_its_videos_once() {
+    let (directory, _hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let files = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+    let first = files.path().join("intro.mp4");
+    let second = files.path().join("again.mov");
+    let broken = files.path().join("broken.mp4");
+    fs::copy(fixtures.join("tiny.mp4"), &first).unwrap();
+    fs::copy(fixtures.join("tiny-rotated.mov"), &second).unwrap();
+    fs::write(&broken, b"not a video").unwrap();
+    let anchor = "0123456789abcdef";
+    let kept = app.pin_video(&destination, anchor, &first).unwrap();
+    // Together they pass what one reply may keep.
+    assert_eq!(
+        app.pin_video(&destination, anchor, &second).unwrap_err(),
+        muxscope_media::video::Refusal::ReplyTooLarge
+    );
+    assert_eq!(
+        app.pin_video(&destination, anchor, &broken).unwrap_err(),
+        muxscope_media::video::Refusal::Unsupported
+    );
+    // Between attempts, after a restart: the kept one is removed, the broken
+    // one fixed. The reply still renders as it first did.
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    reopened.media().remove(&kept.id);
+    fs::copy(fixtures.join("tiny.mp4"), &broken).unwrap();
+    let mut app = App::with_hub(reopened, Arc::new(AtomicBool::new(false)));
+    let again = app.pin_video(&destination, anchor, &first).unwrap();
+    assert_eq!((again.id.as_str(), again.size), (kept.id.as_str(), 0));
+    assert_eq!(
+        app.pin_video(&destination, anchor, &broken).unwrap_err(),
+        muxscope_media::video::Refusal::Unsupported
+    );
+    assert_eq!(
+        app.pin_video(&destination, anchor, &second).unwrap_err(),
+        muxscope_media::video::Refusal::ReplyTooLarge
+    );
+}

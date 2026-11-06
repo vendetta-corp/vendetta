@@ -29,6 +29,33 @@ pub enum Refusal {
     Unreadable,
     /// Muxscope could not keep its copy (a full or failing disk).
     Unkept,
+    /// The reply's videos together would pass what one reply may keep.
+    ReplyTooLarge,
+}
+
+impl Refusal {
+    /// A stable name, for keeping a decision.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::TooLarge => "too_large",
+            Self::Unsupported => "unsupported",
+            Self::Unreadable => "unreadable",
+            Self::Unkept => "unkept",
+            Self::ReplyTooLarge => "reply_too_large",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        [
+            Self::TooLarge,
+            Self::Unsupported,
+            Self::Unreadable,
+            Self::Unkept,
+            Self::ReplyTooLarge,
+        ]
+        .into_iter()
+        .find(|refusal| refusal.code() == code)
+    }
 }
 
 impl std::fmt::Display for Refusal {
@@ -38,6 +65,7 @@ impl std::fmt::Display for Refusal {
             Self::Unsupported => "not an H.264 or HEVC MP4/MOV",
             Self::Unreadable => "the file could not be read",
             Self::Unkept => "Muxscope could not keep a copy",
+            Self::ReplyTooLarge => "the reply's videos pass 1 GiB together",
         })
     }
 }

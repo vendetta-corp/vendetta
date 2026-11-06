@@ -64,6 +64,18 @@ struct Export {
     duration_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    #[serde(default)]
+    size: u64,
+}
+
+/// A reply's linked video that was not kept, and why: decided once, so the
+/// reply renders the same on every delivery attempt.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct ReplyRefusal {
+    topic: String,
+    anchor: String,
+    path: PathBuf,
+    reason: String,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -76,6 +88,8 @@ struct Index {
     /// tried again while unchanged.
     #[serde(default)]
     refused: VecDeque<RefusedFile>,
+    #[serde(default)]
+    reply_refusals: VecDeque<ReplyRefusal>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -490,6 +504,72 @@ impl Store {
         })
     }
 
+    /// Why a reply's linked video was not kept, when it was decided so.
+    pub(crate) fn reply_refusal(
+        &self,
+        topic: Option<&str>,
+        anchor: &str,
+        path: &Path,
+    ) -> Option<Refusal> {
+        let topic = topic_key(topic);
+        self.index
+            .reply_refusals
+            .iter()
+            .rev()
+            .find(|refusal| {
+                refusal.topic == topic && refusal.anchor == anchor && refusal.path == path
+            })
+            .and_then(|refusal| Refusal::from_code(&refusal.reason))
+    }
+
+    pub(crate) fn record_reply_refusal(
+        &mut self,
+        topic: Option<&str>,
+        anchor: &str,
+        path: &Path,
+        refusal: Refusal,
+    ) -> Result<()> {
+        let refusal = ReplyRefusal {
+            topic: topic_key(topic),
+            anchor: anchor.to_owned(),
+            path: path.to_owned(),
+            reason: refusal.code().to_owned(),
+        };
+        self.apply("", |index| {
+            index.reply_refusals.push_back(refusal);
+            while index.reply_refusals.len() > MAX_EXPORTS {
+                index.reply_refusals.pop_front();
+            }
+            Ok(())
+        })
+    }
+
+    /// The bytes of the videos a reply kept so far.
+    pub(crate) fn reply_bytes(&self, topic: Option<&str>, anchor: &str) -> u64 {
+        let topic = topic_key(topic);
+        self.index
+            .exports
+            .iter()
+            .filter(|export| {
+                export.topic == topic
+                    && export.anchor == anchor
+                    && export.mime.starts_with("video/")
+            })
+            .map(|export| export.size)
+            .sum()
+    }
+
+    /// Removes a copy as eviction would.
+    #[cfg(test)]
+    pub(crate) fn remove(&mut self, id: &str) {
+        let sha = self.find(id).expect("kept").0.clone();
+        self.apply("", |index| {
+            index.blobs.remove(&sha);
+            Ok(())
+        })
+        .unwrap();
+    }
+
     /// Whether a history backfill already found this file, as it is now,
     /// unfit to keep.
     pub(crate) fn was_refused(&self, path: &Path, size: u64, modified_ns: i128) -> bool {
@@ -554,6 +634,7 @@ impl Store {
             height: meta.height,
             duration_ms: meta.duration_ms,
             name: meta.name.clone(),
+            size: meta.size,
         };
         if self.index.exports.contains(&export) {
             return Ok(());
