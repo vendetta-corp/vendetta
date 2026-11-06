@@ -206,3 +206,13 @@ final class VideoDecodingTests: XCTestCase {
         XCTAssertFalse(reply.isImagesOnly)
     }
 }
+
+final class MarkedMessageTests: XCTestCase {
+    func testAMarkedReplyWithoutWordsIsNotBlank() {
+        var message = Message(id: "1", topic: "t", from: .owner, ts: 1, text: "")
+        XCTAssertTrue(message.isBlank)
+        message.marks = [Mark(blob: "m-a", note: "", region: .rect(MarkRect(x: 0, y: 0, w: 0.5, h: 0.5)))]
+        XCTAssertFalse(message.isBlank)
+        XCTAssertEqual(message.preview, "1 mark")
+    }
+}

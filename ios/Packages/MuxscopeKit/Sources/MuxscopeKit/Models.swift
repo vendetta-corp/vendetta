@@ -746,7 +746,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var isBlank: Bool {
         kind == .text && Self.isSpace(text) && blobs.isEmpty
             && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty && timer == nil
-            && alert == nil
+            && alert == nil && (marks ?? []).isEmpty
     }
 }
 

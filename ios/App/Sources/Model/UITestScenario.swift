@@ -1173,6 +1173,19 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
              "outcome": "accepted", "history": true]))
         messages.append(message(36, "t-media", "agent", 3.5, "Fixed all three. Here is the plot of the timings:", ["format": "markdown"]))
         messages.append(message(37, "t-media", "agent", 3.6, "", ["kind": "image", "blobs": [refs["m-img-plot"]!]]))
+        // A live marked reply: a box and a highlight on the plot, and a frame of the intro.
+        let plot = String(UInt64(base + 3.6 * 60_000) * 1000 + 37)
+        let liveMarks: [JSON] = [
+            ["number": 1, "blob": "m-vid-intro", "note": "Hold this frame longer", "at_ms": 2500],
+            ["number": 2, "blob": "m-img-plot", "note": "This bar looks wrong",
+             "rect": ["x": .number(0.38), "y": .number(0.3), "w": .number(0.12), "h": .number(0.62)]],
+            ["number": 3, "blob": "m-img-plot", "note": "Label the axis",
+             "stroke": ["width": .number(0.03), "points": [[.number(0.08), .number(0.95)], [.number(0.5), .number(0.94)], [.number(0.92), .number(0.95)]]]],
+        ]
+        messages.append(message(
+            38, "t-media", "owner", 4, "Nearly there.",
+            ["reply_to": .string(plot), "marks": .array(liveMarks), "marked": [refs["m-vid-intro"]!, refs["m-img-plot"]!],
+             "outcome": "accepted", "client_id": "c-live-marks"]))
         // Prompts as the worker tracked them: read, dropped (Escape in its
         // terminal), and one still waiting behind the running turn.
         messages.append(message(
