@@ -479,3 +479,50 @@ public enum StrokeSimplifier {
         return (cx * cx + cy * cy).squareRoot()
     }
 }
+
+/// A marked send as it went, kept on this device with its pictures and
+/// recordings until Muxscope reports the agent accepted it, so a rejected or
+/// failed one can be sent again whole.
+public struct MarkSend: Codable, Equatable, Sendable {
+    /// The draft it came from, dropped once accepted.
+    public var draft: String?
+    public var topic: String?
+    public var replyTo: String
+    public var text: String
+    /// As sent, each with its recording, if spoken.
+    public var marks: [Mark]
+    public var marked: [Blob]
+    public var replyVoice: Blob?
+
+    public init(draft: String?, topic: String?, replyTo: String, text: String, marks: [Mark], marked: [Blob], replyVoice: Blob?) {
+        self.draft = draft
+        self.topic = topic
+        self.replyTo = replyTo
+        self.text = text
+        self.marks = marks
+        self.marked = marked
+        self.replyVoice = replyVoice
+    }
+
+    /// The recordings, each with the mark it speaks for, the reply's last.
+    public var voices: [(clip: Blob, mark: Int?)] {
+        marks.compactMap { mark in mark.voice.map { (clip: $0, mark: Optional(mark.number)) } }
+            + (replyVoice.map { [(clip: $0, mark: Int?.none)] } ?? [])
+    }
+
+    public var clips: [Blob] { voices.map(\.clip) }
+
+    /// The words sent: none when the reply is spoken.
+    public var sentText: String { replyVoice == nil ? text.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
+
+    /// The marks as the message shows them: recordings live in `spoken`.
+    public var shownMarks: [Mark] { marks.map { var mark = $0; mark.voice = nil; return mark } }
+
+    /// The sends among `sends` whose message the agent accepted.
+    public static func accepted(_ sends: [String: MarkSend], in state: ChatState) -> [String] {
+        sends.compactMap { client, send in
+            state.sent(clientId: client, in: send.topic)?.delivery == .accepted ? client : nil
+        }
+        .sorted()
+    }
+}
