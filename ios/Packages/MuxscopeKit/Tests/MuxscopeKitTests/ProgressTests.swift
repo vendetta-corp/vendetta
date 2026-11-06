@@ -109,7 +109,7 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(state.find("t1", id: "102")?.revision, UInt64(Self.clock) + 6)
         XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b"])
         // The copy asked for on a dropped connection never comes; the welcome forgets it.
-        _ = state.apply(["type": "welcome", "epoch": "e", "seq": "13", "device": "d", "features": ["personal_hub": false, "narration": false, "narration_rewrite": false]])
+        _ = state.apply(["type": "welcome", "epoch": "e", "seq": "13", "device": "d", "features": ["personal_hub": false, "narration": false, "narration_rewrite": false, "voice_max_seconds": 900]])
         XCTAssertTrue(state.awaiting.isEmpty)
         _ = state.apply(delta(14, base: 6, rev: 7, from: 2, ["c"]))
         XCTAssertEqual(state.find("t1", id: "102")?.responses, ["a", "b", "c"])

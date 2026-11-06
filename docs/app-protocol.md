@@ -42,7 +42,9 @@ about a fifth of its size. Shorter frames are text.
 
 `snapshot` carries `epoch`, `seq`, `device`, `features`
 (`personal_hub`, `narration`, `narration_rewrite`, `transcription`: the server can
-transcribe voice, which [voice marks](#voice-in-marks) need), `groups`, `topics`, recent
+transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seconds`:
+the most voice one send carries, a voice note or all of a marked send's clips
+together; clients stop recording there and send), `groups`, `topics`, recent
 `messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or

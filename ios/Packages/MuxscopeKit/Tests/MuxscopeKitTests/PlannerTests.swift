@@ -271,7 +271,7 @@ final class PlannerTests: XCTestCase {
     func queueSnapshot(_ epoch: String, _ seq: Int, _ queues: [JSON]) -> JSON {
         [
             "type": "snapshot", "epoch": .string(epoch), "seq": .number(Double(seq)), "device": "d",
-            "features": ["personal_hub": false, "narration": false, "narration_rewrite": false], "groups": [],
+            "features": ["personal_hub": false, "narration": false, "narration_rewrite": false, "voice_max_seconds": 900], "groups": [],
             "topics": [], "messages": [], "root_read": "0", "queues": .array(queues),
         ]
     }

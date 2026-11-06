@@ -54,6 +54,7 @@ fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
         personal_hub,
         narration: None,
         teams: false,
+        voice_max_seconds: 900,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {

@@ -1357,6 +1357,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,
             "transcription": .bool(ProcessInfo.processInfo.environment["MUX_NO_TRANSCRIPTION"] == nil),
+            "voice_max_seconds": 900,
         ]
         snapshot["queues"] = .array(MockSocket.queues.map { topic, items in
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]

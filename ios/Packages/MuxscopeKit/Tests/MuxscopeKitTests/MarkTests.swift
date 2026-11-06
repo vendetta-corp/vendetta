@@ -240,7 +240,7 @@ final class SpokenTests: XCTestCase {
 
     func testTranscriptionFeatureIsKept() throws {
         var state = ChatState()
-        _ = state.apply(try JSON.parse(#"{"type":"snapshot","seq":1,"device":"d","epoch":"a","features":{"personal_hub":false,"narration":false,"narration_rewrite":false,"transcription":true},"groups":[],"topics":[],"messages":[]}"#))
+        _ = state.apply(try JSON.parse(#"{"type":"snapshot","seq":1,"device":"d","epoch":"a","features":{"personal_hub":false,"narration":false,"narration_rewrite":false,"transcription":true,"voice_max_seconds":900},"groups":[],"topics":[],"messages":[]}"#))
         XCTAssertTrue(state.transcription)
         let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
         XCTAssertTrue(saved.transcription)

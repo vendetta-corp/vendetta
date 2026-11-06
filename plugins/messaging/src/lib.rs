@@ -136,6 +136,7 @@ pub struct Settings {
     pub(crate) narration: Option<crate::narration::Settings>,
     pub(crate) progress: muxscope_protocol::ProgressContent,
     pub idle_timeout: IdleTimeoutSettings,
+    pub voice: VoiceSettings,
     command: serde::de::IgnoredAny,
     enabled: serde::de::IgnoredAny,
 }
@@ -161,6 +162,37 @@ impl IdleTimeoutSettings {
         ensure!(
             self.timeout_secs > 0 && self.timeout_secs <= (i64::MAX as u64) / 1000,
             "plugins.messaging.idle_timeout.timeout_secs must be positive and fit a millisecond timestamp"
+        );
+        Ok(())
+    }
+}
+
+/// `[plugins.messaging.voice]`: owner voice on every transport.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VoiceSettings {
+    /// The most of one voice note, or of all a send's voice together, that is
+    /// transcribed. Apps stop recording there; a longer note is cut.
+    pub max_seconds: u32,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self { max_seconds: 900 }
+    }
+}
+
+impl VoiceSettings {
+    pub(crate) const MIN_SECONDS: u32 = 60;
+    /// What the transcription service takes of one recording.
+    pub(crate) const MAX_SECONDS: u32 = 1800;
+
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            (Self::MIN_SECONDS..=Self::MAX_SECONDS).contains(&self.max_seconds),
+            "plugins.messaging.voice.max_seconds must be between {} and {}",
+            Self::MIN_SECONDS,
+            Self::MAX_SECONDS
         );
         Ok(())
     }
@@ -214,6 +246,7 @@ impl Settings {
 pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Result<()> {
     master.validate()?;
     settings.idle_timeout.validate()?;
+    settings.voice.validate()?;
     if let Some(narration) = &settings.narration {
         crate::narration::validate(narration)?;
     }
@@ -905,6 +938,7 @@ impl Runtime {
                         personal_hub,
                         narration: settings.narration.clone(),
                         teams: true,
+                        voice_max_seconds: settings.voice.max_seconds,
                     }),
                 )
             }));
@@ -1129,6 +1163,7 @@ mod tests {
                     personal_hub: false,
                     narration: None,
                     teams: false,
+                    voice_max_seconds: VoiceSettings::default().max_seconds,
                 }),
             )
         };

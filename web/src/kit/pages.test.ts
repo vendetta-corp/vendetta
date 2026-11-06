@@ -28,7 +28,7 @@ describe("pinned pages", () => {
   });
 
   it("follows a chat's pins as its topic events change them", () => {
-    let state = chat.apply(chat.emptyState(), { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false }, groups: [], topics: [topic()], messages: [], root_read: "0", queues: [] })[0];
+    let state = chat.apply(chat.emptyState(), { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 }, groups: [], topics: [topic()], messages: [], root_read: "0", queues: [] })[0];
     expect(state.topics.t1.pins).toBeUndefined();
     state = chat.apply(state, { type: "topic", seq: 2, topic: topic({ pins: [{ page: "log", title: "Training log", blob: "b2" }] }) })[0];
     expect(state.topics.t1.pins).toEqual([{ page: "log", title: "Training log", blob: "b2" }]);
@@ -97,7 +97,7 @@ describe("messages from pages and alerts", () => {
 
   it("sounds an alert only for a live message event, never a snapshot or history", () => {
     const fresh = wire({ id: "9", topic: "t1", from: "agent", ts: Date.now(), text: "Next set", alert: "bell" });
-    const [state, snapshotEffects] = chat.apply(chat.emptyState(), { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false }, groups: [], topics: [topic()], messages: [fresh], root_read: "0", queues: [] });
+    const [state, snapshotEffects] = chat.apply(chat.emptyState(), { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 }, groups: [], topics: [topic()], messages: [fresh], root_read: "0", queues: [] });
     expect(snapshotEffects).toEqual([{ type: "resynced" }]);
     const [, historyEffects] = chat.apply(state, { type: "messages", seq: 2, messages: [{ ...fresh, id: "10", history: true }] });
     expect(historyEffects).toEqual([]);

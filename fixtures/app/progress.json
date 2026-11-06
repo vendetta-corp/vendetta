@@ -39,7 +39,8 @@
         "narration": false,
         "narration_rewrite": false,
         "personal_hub": false,
-        "transcription": false
+        "transcription": false,
+        "voice_max_seconds": 0
       },
       "groups": [
         {

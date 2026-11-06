@@ -45,7 +45,7 @@ describe("progress events", () => {
     epoch: "a",
     seq: 10,
     device: "d1",
-    features: { personal_hub: false, narration: false, narration_rewrite: false },
+    features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 },
     groups: [],
     topics: [{ id: "t1", title: "Fix it", state: "running", master: false, manager: false, read: "0", created_ms: 1, muted: false, kept: false }],
     messages: [turn(5, ["Looking"])],
