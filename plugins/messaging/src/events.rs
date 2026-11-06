@@ -166,6 +166,13 @@ impl Router {
         self.history()?.names.get(conversation_key).cloned()
     }
 
+    /// Every name the owner gave, while events keep the history current;
+    /// without them, `None` rather than a read each call.
+    pub(super) fn owner_names(&mut self) -> Option<HashMap<String, String>> {
+        self.observed.inbox.as_ref()?;
+        Some(self.history()?.names.clone())
+    }
+
     /// What history lists for each conversation's chat (muted, kept, and
     /// when auto-delete removes it); `None` when it cannot be read.
     pub(super) fn history_flags(&mut self) -> Option<HashMap<String, Flags>> {
