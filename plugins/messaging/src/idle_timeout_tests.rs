@@ -859,3 +859,42 @@ fn input_behind_a_settled_spoken_send_goes_within_a_budget_a_tick_in_order() {
     assert_eq!(texts(&harness)[1..], ["B", "C", "D", "E"]);
     assert!(router.spoken.is_empty() && router.state.held_inputs.is_empty());
 }
+
+#[test]
+fn a_spoken_send_whose_threads_cannot_start_fails_with_its_outcome() {
+    let (_directory, harness, mut router) = idle_fixture();
+    let _ = gated_transcriber(&mut router);
+    spoken_marked(&router, &harness, 1, None);
+    {
+        let mut harness = harness.lock();
+        let pending = harness.rich_updates[0].marks.as_mut().unwrap();
+        let mut message = pending.clips[0].clone();
+        message.mark = None;
+        pending.clips.push(message);
+    }
+    crate::spoken::FAIL_SECOND_THREAD.with(|fail| fail.set(true));
+    let _ = router.tick();
+    crate::spoken::FAIL_SECOND_THREAD.with(|fail| fail.set(false));
+    let acknowledged: Vec<(String, InputOutcome)> = harness
+        .lock()
+        .acknowledgments
+        .iter()
+        .map(|(_, id, outcome)| (id.clone(), *outcome))
+        .collect();
+    assert_eq!(
+        acknowledged,
+        [("owner-message-1".to_owned(), InputOutcome::Rejected)]
+    );
+    let sent: Vec<String> = harness
+        .lock()
+        .sent
+        .iter()
+        .filter_map(|part| part["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        sent.iter().any(|text| text.starts_with("Could not start transcribing")),
+        "{sent:?}"
+    );
+    assert!(router.spoken.is_empty() && router.state.spoken.is_empty());
+    assert!(mutations(&harness).is_empty());
+}

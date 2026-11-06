@@ -26,6 +26,12 @@ pub(crate) const DEADLINE: Duration = Duration::from_secs(600);
 /// Later input to the same chat waits behind a send being transcribed.
 pub(crate) const MAX_HELD: usize = 16;
 
+#[cfg(test)]
+thread_local! {
+    /// Fails starting a send's second thread, after its first started.
+    pub(crate) static FAIL_SECOND_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The places for transcribing, shared by every send of a router.
 #[derive(Clone, Default)]
 pub(crate) struct Places(Arc<(Mutex<usize>, Condvar)>);
@@ -111,6 +117,10 @@ impl Job {
                 cancel.clone(),
                 places.clone(),
             );
+            #[cfg(test)]
+            if _thread == 1 && FAIL_SECOND_THREAD.with(std::cell::Cell::get) {
+                anyhow::bail!("Could not start a transcription thread");
+            }
             // Each call opens its own connection to the worker; a cancelled
             // send ends its calls at their next check.
             thread::Builder::new()
