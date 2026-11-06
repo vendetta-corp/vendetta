@@ -310,7 +310,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 Self.mediaRequests += 1
                 push([
                     "type": "media_result", "request": request, "ok": true,
-                    "url": .string("\(base)/\(file)?grant=\(Self.mediaRequests)"),
+                    "url": .string(base.hasPrefix("file:") ? "\(base)/\(file)" : "\(base)/\(file)?grant=\(Self.mediaRequests)"),
                     "expires_ms": .number(Date().timeIntervalSince1970 * 1000 + 3_600_000),
                 ])
             } else {
