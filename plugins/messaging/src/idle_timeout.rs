@@ -567,7 +567,7 @@ impl Router {
             let count = receipt.sequences.len();
             self.state.held_inputs[index].recovery_notified = true;
             self.save()?;
-            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory while the resumed conversation waited for readiness. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
+            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming or a voice message being transcribed, when Muxscope restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
         }
         Ok(())
     }
