@@ -78,6 +78,15 @@ enum AgentState {
     Unknown,
 }
 
+/// A marked send being transcribed, kept so a restart says it was not sent.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SpokenReceipt {
+    destination: Destination,
+    sequence: i64,
+    message_id: Option<String>,
+}
+
 /// A marked send whose recordings are being transcribed, and the chat's input
 /// that waits behind it.
 struct SpokenSend {
@@ -659,6 +668,9 @@ struct State {
     idle_stops: Vec<idle_timeout::Stop>,
     #[serde(default)]
     held_inputs: Vec<idle_timeout::HeldReceipt>,
+    /// Marked sends being transcribed: never their audio or transcripts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    spoken: Vec<SpokenReceipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     idle_observations: BTreeMap<String, idle_timeout::Observation>,
 }
@@ -1371,6 +1383,7 @@ impl Router {
             albums: Vec::new(),
             idle_stops: Vec::new(),
             held_inputs: Vec::new(),
+            spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
         });
         state.validate(transport.as_ref())?;
@@ -3337,6 +3350,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        self.recover_spoken()?;
         self.recover_held_inputs()?;
         self.active()?;
         self.poll_spoken()?;
@@ -4043,6 +4057,8 @@ impl Router {
             return Ok(true);
         }
         send.held.push_back(update.clone());
+        let key = send.key.clone();
+        self.record_held_input(&key, &update.destination, update.sequence)?;
         Ok(true)
     }
 
@@ -5290,6 +5306,12 @@ impl Router {
             }
         }
         let job = crate::spoken::Job::start(transcriber, clips, self.spoken_deadline)?;
+        self.state.spoken.push(SpokenReceipt {
+            destination: update.destination.clone(),
+            sequence: update.sequence,
+            message_id: update.message_id.clone(),
+        });
+        self.save()?;
         self.spoken.push(SpokenSend {
             job,
             update: update.clone(),
@@ -5324,14 +5346,57 @@ impl Router {
                 held,
                 ..
             } = self.spoken.remove(index);
+            // Saved with the outcome or the claim that follows.
+            self.state.spoken.retain(|receipt| {
+                receipt.destination != update.destination || receipt.sequence != update.sequence
+            });
             let settled = self.settle_spoken(update, &key, root, agent, initial, outcome);
             // The input that waited behind it goes, in order, whatever became of it.
             let mut flushed = Ok(());
             for update in held {
+                self.release_held_input(&key, update.sequence);
                 flushed = flushed.and(self.dispatch_collected_input(&update));
             }
             settled?;
             flushed?;
+        }
+        Ok(())
+    }
+
+    /// Marked sends a restart interrupted while they were transcribed: not
+    /// sent, and the owner is told so.
+    fn recover_spoken(&mut self) -> Result<()> {
+        while let Some(index) = self.state.spoken.iter().position(|receipt| {
+            !self.spoken.iter().any(|send| {
+                send.update.destination == receipt.destination
+                    && send.update.sequence == receipt.sequence
+            })
+        }) {
+            let receipt = self.state.spoken.remove(index);
+            let update = Incoming {
+                sequence: receipt.sequence,
+                message_id: receipt.message_id,
+                destination: receipt.destination,
+                history: None,
+                authorized: true,
+                text: None,
+                reply_to: None,
+                photo: None,
+                document: None,
+                voice: None,
+                reply_voice: None,
+                reply_photo: None,
+                reply_document: None,
+                reply_text: None,
+                callback: None,
+                media_group_id: None,
+                album_invalid: false,
+                album: Vec::new(),
+                album_target: None,
+                marks: None,
+                album_size: None,
+            };
+            self.refuse_settled(&update, "Muxscope restarted while it transcribed your marked message's voice. It was not sent; send it again.")?;
         }
         Ok(())
     }

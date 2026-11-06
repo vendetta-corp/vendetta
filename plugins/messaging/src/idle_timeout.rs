@@ -243,7 +243,7 @@ impl Router {
             return Some(format!(
                 "{} unsent prompt(s): {}.",
                 receipt.sequences.len(),
-                if self.held_prompts.contains_key(&topic.conversation_key) {
+                if self.held_in_memory(&topic.conversation_key) {
                     "held in memory, waiting for exact process readiness; later prompts remain ordered"
                 } else {
                     "lost on worker interruption, not submitted; inspect the terminal and resend in order"
@@ -258,11 +258,13 @@ impl Router {
     }
 
     pub(super) fn retire_lost_inputs(&mut self, destination: &Destination) {
-        self.state.held_inputs.retain(|receipt| {
+        let mut held = std::mem::take(&mut self.state.held_inputs);
+        held.retain(|receipt| {
             receipt.destination != *destination
                 || !receipt.recovery_notified
-                || self.held_prompts.contains_key(&receipt.conversation_key)
+                || self.held_in_memory(&receipt.conversation_key)
         });
+        self.state.held_inputs = held;
     }
 
     pub(super) fn idle_agent_reason(&mut self, agent: &Agent) -> String {
@@ -445,6 +447,48 @@ impl Router {
         Ok(())
     }
 
+    /// Whether a conversation's held input is still in this process's memory:
+    /// behind a resume, or behind a marked send being transcribed.
+    pub(super) fn held_in_memory(&self, key: &str) -> bool {
+        self.held_prompts.contains_key(key) || self.spoken.iter().any(|send| send.key == key)
+    }
+
+    /// Records input held in memory, so a restart reports it as unsent.
+    pub(super) fn record_held_input(
+        &mut self,
+        key: &str,
+        destination: &Destination,
+        sequence: i64,
+    ) -> Result<()> {
+        match self
+            .state
+            .held_inputs
+            .iter_mut()
+            .find(|receipt| receipt.conversation_key == key)
+        {
+            Some(receipt) => receipt.sequences.push(sequence),
+            None => self.state.held_inputs.push(HeldReceipt {
+                conversation_key: key.into(),
+                destination: destination.clone(),
+                sequences: vec![sequence],
+                recovery_notified: false,
+            }),
+        }
+        self.save()
+    }
+
+    /// Forgets held input as it goes; saved with what it does next.
+    pub(super) fn release_held_input(&mut self, key: &str, sequence: i64) {
+        for receipt in &mut self.state.held_inputs {
+            if receipt.conversation_key == key {
+                receipt.sequences.retain(|held| *held != sequence);
+            }
+        }
+        self.state
+            .held_inputs
+            .retain(|receipt| !receipt.sequences.is_empty());
+    }
+
     pub(super) fn hold_resume_prompt(
         &mut self,
         update: &Incoming,
@@ -514,7 +558,7 @@ impl Router {
         for index in 0..self.state.held_inputs.len() {
             let receipt = &self.state.held_inputs[index];
             if receipt.recovery_notified
-                || self.held_prompts.contains_key(&receipt.conversation_key)
+                || self.held_in_memory(&receipt.conversation_key)
                 || self.notice_pending(&receipt.destination)
             {
                 continue;
