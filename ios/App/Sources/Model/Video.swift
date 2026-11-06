@@ -379,7 +379,8 @@ enum Posters {
         cache.totalCostLimit = 48 * 1024 * 1024
         return cache
     }()
-    private static var strips: [String: [UIImage]] = [:]
+    /// Filmstrips by blob, read and written on the main thread only.
+    @MainActor private static var strips: [String: [UIImage]] = [:]
 
     static var directory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("posters", isDirectory: true)
@@ -421,15 +422,14 @@ enum Posters {
     #else
         private static let decoder = DispatchQueue(label: "dev.gngeorgiev.muxscope.frames", qos: .userInitiated)
     #endif
+    /// The generator is made, used, and let go on the decoder's queue only; a
+    /// frame no one waits for any more (scrubbed past) is never decoded.
+    private static let work = SerialWork(queue: decoder)
 
     /// The frame at `seconds`, at most `maxPixels` on its long side, oriented.
     static func frame(_ asset: AVAsset, at seconds: Double, maxPixels: CGFloat, exact: Bool) async -> UIImage? {
         nonisolated(unsafe) let asset = asset
-        return await withCheckedContinuation { continuation in
-            decoder.async {
-                continuation.resume(returning: decode(asset, at: [seconds], maxPixels: maxPixels, exact: exact).first ?? nil)
-            }
-        }
+        return await work.run { decode(asset, at: [seconds], maxPixels: maxPixels, exact: exact).first ?? nil }
     }
 
     /// Decodes on the decoder's queue; a frame that can't be read is nil.
@@ -458,15 +458,12 @@ enum Posters {
         guard duration > 0 else { return [] }
         nonisolated(unsafe) let asset = asset
         let times = (0..<count).map { duration * (Double($0) + 0.5) / Double(count) }
-        let images: [UIImage] = await withCheckedContinuation { continuation in
-            decoder.async {
-                continuation.resume(returning: decode(asset, at: times, maxPixels: 160, exact: false).compactMap { $0 })
-            }
-        }
+        let images: [UIImage] = await work.run { decode(asset, at: times, maxPixels: 160, exact: false).compactMap { $0 } } ?? []
         if images.count == count { strips[blob] = images }
         return images
     }
 
+    @MainActor
     static func clear() {
         memory.removeAllObjects()
         strips = [:]
