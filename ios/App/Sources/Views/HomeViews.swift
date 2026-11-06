@@ -7,18 +7,23 @@ enum HomeTab: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-/// Chats and History, under the search field at the top of each list.
+/// Chats and History, under the search field at the top of each list; on
+/// Chats, beside them, whether the chats show as a tree or as projects.
 struct HomeTabs: View {
     @Binding var tab: HomeTab
+    var layout: Binding<ChatsLayout>? = nil
 
     var body: some View {
-        Picker("View", selection: $tab) {
-            ForEach(HomeTab.allCases) { Text($0.rawValue).tag($0) }
+        HStack(spacing: 8) {
+            Picker("View", selection: $tab) {
+                ForEach(HomeTab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("home-tab")
+            if let layout, tab == .chats { ChatsLayoutToggle(layout: layout) }
         }
-        .pickerStyle(.segmented)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
-        .accessibilityIdentifier("home-tab")
     }
 }
 
@@ -283,6 +288,9 @@ struct NewAgentSheet: View {
     @State private var typedModel = ""
     /// A manager's projects show past the first few once asked.
     @State private var allProjects = false
+    /// Opened from a project, the sheet offers it alone until asked for others.
+    @State private var otherProjects: Bool
+    private let here: Bool
     @State private var starting: String?
 
     /// Without the server's options, the providers a launch takes.
@@ -301,9 +309,15 @@ struct NewAgentSheet: View {
     }
 
     /// `manager` opens on Manager with `members` as its team.
-    init(project: String? = nil, manager: Bool = false, members: [String] = [], started: @escaping () -> Void = {}) {
+    /// `here` opens it from that project, which it offers alone.
+    init(
+        project: String? = nil, manager: Bool = false, members: [String] = [], here: Bool = false,
+        started: @escaping () -> Void = {}
+    ) {
         self.project = project
         self.started = started
+        self.here = here && project != nil
+        _otherProjects = State(initialValue: !(here && project != nil))
         _kind = State(initialValue: manager ? .manager : .agent)
         _team = State(initialValue: members)
     }
@@ -485,6 +499,10 @@ struct NewAgentSheet: View {
             .mapValues(\.count)
         let found: [ProjectSession] = {
             let found = ProjectSession.search(model.projects, query)
+            // From a project: that one alone, unless the owner looks further.
+            if !otherProjects, query.isEmpty, let project, let named = found.first(where: { $0.name == project }) {
+                return [named]
+            }
             guard query.isEmpty, let project, let named = found.firstIndex(where: { $0.name == project }) else { return found }
             var ordered = found
             ordered.insert(ordered.remove(at: named), at: 0)
@@ -532,6 +550,8 @@ struct NewAgentSheet: View {
                         }
                         if starting == session.name && !managing {
                             ProgressView()
+                        } else if here && !managing && session.name == project {
+                            Text("Start").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                         } else if picking && chosen == session.name {
                             Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
                         }
@@ -542,6 +562,16 @@ struct NewAgentSheet: View {
                 .accessibilityAddTraits(picking && chosen == session.name ? .isSelected : [])
                 .accessibilityHint(managing ? "Starts the manager in this project" : "Starts an agent in this project")
                 .accessibilityIdentifier("new-agent-project-\(session.name)")
+            }
+            if !otherProjects && query.isEmpty {
+                Button {
+                    Haptics.select()
+                    withAnimation(.snappy) { otherProjects = true }
+                } label: {
+                    Label("Another Project…", systemImage: "folder")
+                        .font(.subheadline.weight(.medium))
+                }
+                .accessibilityIdentifier("new-agent-other-projects")
             }
             if short {
                 Button {
@@ -557,6 +587,8 @@ struct NewAgentSheet: View {
             let named = model.projects.first { $0.name == chosen }?.name
             if managing {
                 Text("Project · \(named ?? "choose one")")
+            } else if !otherProjects && query.isEmpty {
+                Text("Project")
             } else if picking, let named {
                 Text(query.isEmpty ? "Project · \(named), or tap another" : "Project")
             } else {

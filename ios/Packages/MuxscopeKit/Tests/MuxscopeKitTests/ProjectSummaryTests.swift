@@ -81,4 +81,39 @@ final class ProjectSummaryTests: XCTestCase {
         XCTAssertEqual(ProjectSummary.list(tree: tree(), history: history, query: " SHOP ").map(\.name), ["shop", "Shopfront"])
         XCTAssertEqual(ProjectSummary.list(tree: tree(), history: history, query: "nothing"), [])
     }
+
+    /// Inside a project, search finds agents by name, never by the project's:
+    /// a matching manager keeps its team, otherwise its matching members show
+    /// beneath it.
+    func testAProjectsSearchFindsAgentsByName() {
+        let lead = Topic(id: "l", title: "Release lead", state: .idle, group: "g1", manager: true)
+        let fix = Topic(id: "x", title: "Fix flaky tests", state: .running, group: "g1", managedBy: "l")
+        let deploy = Topic(id: "y", title: "Deploy", state: .approval, group: "g1", managedBy: "l")
+        let solo = Topic(id: "s", title: "Docs", state: .idle, group: "g1")
+        let section = TreeSection(id: "g1", title: "muxscope", rows: [TreeRow(topic: lead, members: [fix, deploy]), TreeRow(topic: solo)])
+        XCTAssertEqual(section.matching(""), section)
+        XCTAssertEqual(section.matching("lead").rows, [TreeRow(topic: lead, members: [fix, deploy])])
+        XCTAssertEqual(section.matching(" DEPLOY ").rows, [TreeRow(topic: lead, members: [deploy])])
+        XCTAssertEqual(section.matching("docs").rows.map(\.id), ["s"])
+        XCTAssertEqual(section.matching("muxscope").rows, [])
+        XCTAssertTrue(TreeSection.matches("Docs pass", "pass"))
+    }
+
+    /// The projects view counts what entering a project shows: a member that
+    /// runs here under a manager elsewhere counts here, and with its manager.
+    func testAMemberCountsWhereItRunsAndWithItsManager() {
+        var topics = topics
+        topics["lead"] = Topic(id: "lead", title: "Lead", state: .idle, group: "g1", manager: true)
+        topics["e"]?.managedBy = "lead"
+        let tree = Tree(topics: topics, groups: groups, activity: { $0.createdMs }, filter: "", exited: true, starting: [], project: nil)
+        func shown(_ project: String) -> [Topic] {
+            Tree(topics: topics, groups: groups, activity: { $0.createdMs }, filter: "", exited: true, starting: [], project: project)
+                .sections.first { $0.title == project }?.topics ?? []
+        }
+        let byTree = ProjectSummary.list(tree: tree, history: [])
+        XCTAssertNil(byTree.first { $0.name == "shop" }?.attention, "the tree shows the member under its manager")
+        let entered = ProjectSummary.list(tree: tree, history: [], topics: shown)
+        XCTAssertEqual(entered.first { $0.name == "shop" }?.attention, .approval)
+        XCTAssertEqual(entered.first { $0.name == "muxscope" }?.attention, .approval)
+    }
 }

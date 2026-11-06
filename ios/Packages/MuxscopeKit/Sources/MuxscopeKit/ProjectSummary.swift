@@ -24,6 +24,13 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
     /// The most urgent state an agent here waits on the owner in, if any.
     public var attention: AgentState? { counts.first { $0.state.needsAttention }?.state }
 
+    /// The counts of what waits on the owner alone, for where the rest has no room.
+    public var waiting: ProjectSummary {
+        var summary = self
+        summary.counts = counts.filter { $0.state.needsAttention }
+        return summary
+    }
+
     /// How many agents run here, exited ones left out.
     public var live: Int { counts.reduce(0) { $0 + $1.count } }
 
@@ -57,9 +64,15 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
     /// Every project, in the tree's order (pinned first, then most recent
     /// activity), then projects only history knows, newest first; with a
     /// `query`, only those whose name holds it. `tree` should list exited
-    /// chats, so they count.
-    public static func list(tree: Tree, history: [HistoryEntry], query: String = "") -> [ProjectSummary] {
-        var summaries = tree.sections.map { ProjectSummary(name: $0.title, topics: $0.topics, history: history) }
+    /// chats, so they count. Each counts the chats `topics` gives for it, by
+    /// default its tree section's; the projects view gives what entering the
+    /// project shows, its members away from their manager included.
+    public static func list(
+        tree: Tree, history: [HistoryEntry], query: String = "", topics: ((String) -> [Topic])? = nil
+    ) -> [ProjectSummary] {
+        var summaries = tree.sections.map {
+            ProjectSummary(name: $0.title, topics: topics?($0.title) ?? $0.topics, history: history)
+        }
         var known = Set(summaries.map(\.name))
         for entry in history.sorted(by: { $0.updated > $1.updated }) where entry.exited && !entry.project.isEmpty {
             guard known.insert(entry.project).inserted else { continue }
@@ -68,5 +81,27 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return summaries }
         return summaries.filter { $0.name.lowercased().contains(needle) }
+    }
+}
+
+extension TreeSection {
+    /// Whether `title` holds `query`, whatever the case, or there is none.
+    public static func matches(_ title: String, _ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty || title.localizedCaseInsensitiveContains(query)
+    }
+
+    /// The agents whose names hold `query`, as a project's screen searches
+    /// them: a manager that matches keeps its team, one that does not shows
+    /// with those of its members that do.
+    public func matching(_ query: String) -> TreeSection {
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return self }
+        var section = self
+        section.rows = rows.compactMap { row in
+            if Self.matches(row.topic.title, query) { return row }
+            let members = row.members.filter { Self.matches($0.title, query) }
+            return members.isEmpty ? nil : TreeRow(topic: row.topic, members: members)
+        }
+        return section
     }
 }

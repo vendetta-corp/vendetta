@@ -12,6 +12,8 @@ struct TopicListView: View {
     /// The messages the search found, once typing paused.
     @State private var found = MessageResults()
     @AppStorage("homeTab") private var tab = HomeTab.chats
+    /// The chats as a tree or as a list of projects, remembered on this device.
+    @AppStorage(ChatsLayout.storageKey) private var layout = ChatsLayout.tree
     @State private var newAgent: NewAgentTarget?
     @State private var editingPins = false
     @State private var stopping: Topic?
@@ -39,7 +41,9 @@ struct TopicListView: View {
         /// A new manager, with these chats as its team.
         var manager = false
         var members: [String] = []
-        var id: String { (project ?? "") + "|\(manager)|" + members.joined(separator: ",") }
+        /// Started from a project: the sheet offers that project alone.
+        var here = false
+        var id: String { (project ?? "") + "|\(manager)|\(here)|" + members.joined(separator: ",") }
     }
 
     var body: some View {
@@ -47,7 +51,7 @@ struct TopicListView: View {
             switch tab {
             case .chats:
                 List {
-                    HomeTabs(tab: $tab)
+                    HomeTabs(tab: $tab, layout: $layout)
                     rows
                 }
                 .listStyle(.plain)
@@ -88,8 +92,13 @@ struct TopicListView: View {
             if !on { selected = [] }
         }
         .onChange(of: tab) { _, _ in selecting = false }
+        .onChange(of: layout) { _, _ in selecting = false }
+        .task(id: layout) {
+            // The projects list counts exited conversations history keeps.
+            if layout == .projects && model.history.isEmpty { await model.refreshHistory() }
+        }
         .sheet(item: $newAgent) { target in
-            NewAgentSheet(project: target.project, manager: target.manager, members: target.members) {
+            NewAgentSheet(project: target.project, manager: target.manager, members: target.members, here: target.here) {
                 if target.manager && !target.members.isEmpty { withAnimation(.snappy) { selecting = false } }
             }
         }
@@ -176,6 +185,13 @@ struct TopicListView: View {
                         colors: [Theme.master.0.opacity(0.14), Theme.master.1.opacity(0.05)],
                         startPoint: .leading, endPoint: .trailing))
             }
+            if layout == .projects {
+                ProjectList(query: titles ? query : "", newAgent: { newAgent = .init(project: $0, here: true) })
+            } else {
+            // Each project's agents by state, exited ones counted too.
+            let summaries = Dictionary(
+                ProjectSummary.list(tree: listing.tree(exited: true, starting: model.resumingTopics), history: model.history)
+                    .map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
             ForEach(tree.sections) { section in
                 let folded = query.isEmpty && collapsed.contains(section.title)
                 Section {
@@ -222,7 +238,7 @@ struct TopicListView: View {
                             model.show(.project(section.title))
                         } label: {
                             ProjectHeader(
-                                section: section, chevron: false,
+                                section: section, summary: summaries[section.title], chevron: false,
                                 pinned: model.pins.pinned(project: section.title))
                         }
                         .buttonStyle(.plain)
@@ -261,6 +277,7 @@ struct TopicListView: View {
                             .accessibilityLabel("\(section.title) schedules, \(scheduled)")
                             .accessibilityIdentifier("project-schedules-\(section.title)")
                         }
+                        NewAgentHere(project: section.title) { newAgent = .init(project: section.title, here: true) }
                     }
                     .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
                     .contextMenu {
@@ -273,7 +290,7 @@ struct TopicListView: View {
                             model.pins.pinned(project: section.title)
                                 ? Label("Unpin Project", systemImage: "pin.slash") : Label("Pin Project", systemImage: "pin")
                         }
-                        Button { newAgent = .init(project: section.title) } label: {
+                        Button { newAgent = .init(project: section.title, here: true) } label: {
                             Label("New Agent Here", systemImage: "plus.bubble")
                         }
                         if listing.personalHub {
@@ -284,8 +301,9 @@ struct TopicListView: View {
                     }
                 }
             }
+            }
         }
-        if titles && !searching {
+        if titles && !searching && layout == .tree {
             let shown = Set(tree.sections.map(\.title))
             let waiting = Array(Set(model.pendingAgents.map(\.project)).subtracting(shown)).sorted()
             ForEach(waiting, id: \.self) { project in
@@ -311,7 +329,7 @@ struct TopicListView: View {
         let exitedCount = listing.topics.values.filter {
             $0.state == .exited && !$0.master && !model.resumingTopics.contains($0.id)
         }.count
-        if titles && !searching && exitedCount > 0 {
+        if titles && !searching && exitedCount > 0 && layout == .tree {
             Button {
                 Haptics.select()
                 withAnimation(.snappy) { showExited.toggle() }
@@ -1188,6 +1206,8 @@ struct SkeletonRow: View {
 
 struct ProjectHeader: View {
     var section: TreeSection
+    /// Its agents by state; without it, how many chats it shows.
+    var summary: ProjectSummary? = nil
     var collapsed = false
     /// Whether the header draws its own fold chevron.
     var chevron = true
@@ -1208,18 +1228,22 @@ struct ProjectHeader: View {
             Text(section.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
+                .lineLimit(1)
+                .layoutPriority(1)
                 .textCase(nil)
-            Text("\(section.topics.count)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Spacer()
-            let attention = section.topics.filter(\.state.needsAttention).count
-            if attention > 0 {
-                Label("\(attention)", systemImage: "exclamationmark.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
-                    .accessibilityLabel("\(attention) need attention")
+            if let summary {
+                // Narrow, the states that need the owner stay; the others go first.
+                ViewThatFits(in: .horizontal) {
+                    ProjectCounts(summary: summary)
+                    ProjectCounts(summary: summary, exited: false)
+                    ProjectCounts(summary: summary.waiting, exited: false)
+                }
+            } else {
+                Text("\(section.topics.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
+            Spacer()
         }
         .textCase(nil)
         .accessibilityIdentifier("project-\(section.title)")
@@ -1784,5 +1808,189 @@ struct QuickActions: View {
                 Label("View Terminal", systemImage: "apple.terminal")
             }
         }
+    }
+}
+
+
+/// How the Chats list shows the agents: as the tree of projects and their
+/// chats, or as projects alone, each opening onto its agents.
+enum ChatsLayout: String, CaseIterable, Identifiable {
+    case tree, projects
+    var id: Self { self }
+
+    static let storageKey = "chatsLayout"
+
+    var title: String { self == .tree ? "Tree" : "Projects" }
+    var symbol: String { self == .tree ? "list.bullet.indent" : "folder" }
+}
+
+/// One tap between the tree and the projects; it shows the layout it moves to.
+struct ChatsLayoutToggle: View {
+    @Binding var layout: ChatsLayout
+
+    var body: some View {
+        let next: ChatsLayout = layout == .tree ? .projects : .tree
+        Button {
+            Haptics.select()
+            withAnimation(.snappy) { layout = next }
+        } label: {
+            Image(systemName: next.symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.tint)
+                .frame(width: 44, height: 32)
+                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Show \(next.title)")
+        .accessibilityValue(layout.title)
+        .accessibilityIdentifier("chats-layout")
+    }
+}
+
+/// A project's agents counted by state, each count before its state's icon,
+/// only the states it has, then its exited conversations.
+struct ProjectCounts: View {
+    var summary: ProjectSummary
+    /// Whether the exited conversations' count shows.
+    var exited = true
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(summary.counts, id: \.state) { count in
+                HStack(spacing: 2) {
+                    Text("\(count.count)").monospacedDigit()
+                    Image(systemName: count.state.symbol).imageScale(.small)
+                }
+                .foregroundStyle(count.state.color)
+            }
+            if exited && summary.exited > 0 {
+                HStack(spacing: 2) {
+                    Text("\(summary.exited)").monospacedDigit()
+                    Image(systemName: AgentState.exited.symbol).imageScale(.small)
+                }
+                .foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary.spoken)
+        .accessibilityIdentifier("project-counts-\(summary.name)")
+    }
+}
+
+/// A new agent or manager in this project, from its header or row.
+struct NewAgentHere: View {
+    var project: String
+    var action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.select()
+            action()
+        } label: {
+            Image(systemName: "plus")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tint)
+                .frame(minWidth: 36, minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("New agent in \(project)")
+        .accessibilityIdentifier("project-new-\(project)")
+    }
+}
+
+/// The projects layout's list: one row per project, as the tree orders
+/// them, then those only history knows.
+struct ProjectList: View {
+    @Environment(AppModel.self) private var model
+    /// Filters the projects by name.
+    var query: String
+    var newAgent: (String) -> Void
+
+    var body: some View {
+        let tree = model.pins.arrange(model.listing.tree(exited: true, starting: model.resumingTopics))
+        let listing = model.listing
+        let starting = model.resumingTopics
+        // Each row counts what entering its project shows.
+        let projects = ProjectSummary.list(tree: tree, history: model.history, query: query) { name in
+            listing.tree(starting: starting, project: name).sections.first { $0.title == name }?.topics ?? []
+        }
+        Section {
+            ForEach(projects) { summary in
+                ProjectRow(summary: summary, pinned: model.pins.pinned(project: summary.name)) { newAgent(summary.name) }
+            }
+            if projects.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text("No project matches “\(query.trimmingCharacters(in: .whitespaces))”.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// A project in the projects layout: its name, its agents by state, its
+/// unread messages, and a new agent here. Tapping it opens its agents.
+struct ProjectRow: View {
+    @Environment(AppModel.self) private var model
+    var summary: ProjectSummary
+    var pinned = false
+    var newAgent: () -> Void
+
+    var body: some View {
+        let feeds = summary.chats.map { (model.feed($0).unread, model.listing.topics[$0]?.muted ?? false) }
+        let unread = feeds.reduce(0) { $0 + $1.0 }
+        let loud = feeds.contains { $0.0 > 0 && !$0.1 }
+        let attention = summary.attention
+        HStack(spacing: 6) {
+            RouteLink(route: .project(summary.name), button: true) {
+                HStack(spacing: 12) {
+                    Image(systemName: "folder.fill")
+                        .font(.title3)
+                        .foregroundStyle(summary.live > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        .frame(width: 44, height: 44)
+                        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) {
+                            // What waits on the owner here, as an avatar's state dot.
+                            if let attention {
+                                Image(systemName: attention.dotGlyph ?? attention.symbol)
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 18, height: 18)
+                                    .background(attention.color, in: Circle())
+                                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                                    .offset(x: 4, y: 4)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            if pinned {
+                                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
+                                    .accessibilityLabel("Pinned")
+                            }
+                            Text(summary.name)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(summary.live > 0 ? Color.primary : Color.secondary)
+                                .lineLimit(1)
+                        }
+                        if summary.counts.isEmpty && summary.exited == 0 {
+                            Text("No agents").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ProjectCounts(summary: summary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    UnreadBadge(count: unread, muted: !loud)
+                }
+                .padding(.vertical, 2)
+            }
+            NewAgentHere(project: summary.name, action: newAgent)
+        }
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("project-row-\(summary.name)")
     }
 }

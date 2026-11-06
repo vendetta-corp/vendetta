@@ -1145,7 +1145,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let groups: [JSON] = [
             ["id": "g-mux", "name": "muxscope"], ["id": "g-shop", "name": "shop"],
             ["id": "g-master", "name": "muxscope-master"], ["id": "g-coach", "name": "peak-coach"],
-            ["id": "g-groceries", "name": "groceries"],
+            ["id": "g-groceries", "name": "groceries"], ["id": "g-legacy", "name": "legacy"],
         ] + Self.newGroups.sorted { $0.key < $1.key }.map { ["id": .string($0.value), "name": .string($0.key)] }
         var topics: [JSON] = []
         topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
@@ -1163,6 +1163,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topics.append(Self.topic("t-checklist", "Review the release checklist and notes", "idle", group: "g-mux"))
         topics.append(Self.topic("t-grocery", "Grocery list", "idle", group: "g-groceries"))
         topics.append(Self.topic("t-pantry", "Pantry check", "exited", group: "g-groceries"))
+        // A project whose only conversation ended.
+        topics.append(Self.topic("t-legacy", "Old migration", "exited", group: "g-legacy"))
         for agent in Self.created {
             var topic = Self.topic(agent.id, agent.title, "idle", group: agent.group)
             if case .object(var object) = topic {
