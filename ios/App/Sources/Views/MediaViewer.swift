@@ -20,7 +20,10 @@ struct MediaViewer: View {
     private let startTime: Double
     private let startId: String
 
-    init(items: [MediaItem], start: String, time: Double = 0, marks: [Mark]? = nil) {
+    private let autoplay: Bool
+
+    init(items: [MediaItem], start: String, time: Double = 0, autoplay: Bool = false, marks: [Mark]? = nil) {
+        self.autoplay = autoplay
         self.items = items
         self.marks = marks
         startId = start
@@ -132,7 +135,7 @@ struct MediaViewer: View {
             ProgressView().tint(.white)
         } else if item.blob.isVideo, let player = players[item.id] {
             VideoPage(
-                playback: player, start: item.id == startId ? startTime : 0, autoplay: item.id == startId && startTime > 0,
+                playback: player, start: item.id == startId ? startTime : 0, autoplay: item.id == startId && autoplay,
                 marks: shownMarks(item), controls: $controls)
         } else {
             GalleryPage(blob: item.blob, marks: shownMarks(item)) { dismiss() }

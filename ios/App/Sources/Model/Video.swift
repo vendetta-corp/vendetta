@@ -156,6 +156,8 @@ final class VideoPlayback {
     @ObservationIgnored private var status: NSKeyValueObservation?
     @ObservationIgnored private var ended: NSObjectProtocol?
     @ObservationIgnored private var retries = 0
+    /// How many times it asked for its video: tests read it.
+    @ObservationIgnored private(set) var loads = 0
     /// Held while the owner drags the scrubber, so the time doesn't jump back.
     @ObservationIgnored var scrubbing = false
     /// A seek asked before the item could take one, the latest only: a
@@ -212,7 +214,17 @@ final class VideoPlayback {
         await load(at: at, play: play, fresh: false)
     }
 
+    /// The owner's Try Again: a fresh start, whatever failed before.
+    func retry(model: AppModel) async {
+        let at = time
+        let wasPlaying = playing
+        stop()
+        retries = 0
+        await start(model: model, at: at, play: wasPlaying)
+    }
+
     private func load(at: Double, play: Bool, fresh: Bool) async {
+        loads += 1
         guard let model else { return }
         let grant = await model.media(blob.id, fresh: fresh)
         switch grant {
@@ -293,6 +305,7 @@ final class VideoPlayback {
     /// The item can take seeks and play: the seek asked meanwhile, then play if asked.
     private func becameReady() {
         if phase == .loading { phase = .ready }
+        retries = 0
         if let pending = pendingSeek {
             pendingSeek = nil
             let tolerance = pending.exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
