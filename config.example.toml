@@ -338,7 +338,7 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # provider = "chatgpt" # ChatGPT subscription (Codex's dictation endpoint), never the paid API
 # token = { command = ["omp", "token", "openai-codex", "--account", "1"] } # read per recording
 # language = "en" # Omit for automatic language detection.
-# timeout_seconds = 60 # 1–300
+# timeout_seconds = 60 # 1–300, for each part of about two minutes; a recording has 600 s in all.
 #
 # provider = "codex-lb"
 # endpoint = "http://127.0.0.1:2455/backend-api/transcribe"
