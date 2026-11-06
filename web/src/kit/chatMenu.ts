@@ -40,10 +40,17 @@ export interface ChatMenuOptions {
   member?: boolean;
   /** Manages a team: what its agents run on can change, and it can stop managing. */
   manager?: boolean;
+  /** Muxscope transcribes voice, so voice notes and voice mode are offered. */
+  voice?: boolean;
 }
 
 /** The chat's actions in its menu's order, with rules between their groups; each action once. */
-export function chatMenu({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
+export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[] {
+  const actions = menuActions(options);
+  return options.voice === false ? actions.filter((action) => action !== "voice" && action !== "voiceMode") : actions;
+}
+
+function menuActions({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
   // The Master is never in a team.
   const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member ? (["removeFromManager"] as const) : []), ...(manager ? (["teamChoices", "stopManaging"] as const) : [])];
   if (team.length) team.unshift(RULE);

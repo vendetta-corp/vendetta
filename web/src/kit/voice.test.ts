@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import * as chat from "./chatState";
+import type * as Wire from "./wire";
 import { DEFAULT_VOICE_MAX_SECONDS, KEPT_VOICE_AGE_MS, KEPT_VOICE_COUNT, type KeptVoice, boundKept, timeLeft, voiceLimit } from "./voice";
 
 describe("the voice limit", () => {
@@ -42,5 +44,19 @@ describe("kept voice notes", () => {
     const { kept, dropped } = boundKept([note(1, KEPT_VOICE_AGE_MS + 1), note(2, KEPT_VOICE_AGE_MS), note(3, day)], now);
     expect(kept.map((n) => n.clientId)).toEqual(["c2", "c3"]);
     expect(dropped.map((n) => n.clientId)).toEqual(["c1"]);
+  });
+});
+
+describe("what the server says about voice", () => {
+  const snapshot = (features: Partial<Wire.Features>) =>
+    chat.apply(chat.emptyState(), { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, ...features }, groups: [], topics: [], messages: [], root_read: "0", queues: [] })[0];
+
+  it("reads the limit, and offers voice unless transcription is off", () => {
+    expect(snapshot({})).toMatchObject({ voiceMaxSeconds: 900, transcription: true });
+    expect(snapshot({ voice_max_seconds: 600, transcription: true })).toMatchObject({ voiceMaxSeconds: 600, transcription: true });
+    expect(snapshot({ transcription: false }).transcription).toBe(false);
+    // A welcome says it again.
+    const [welcomed] = chat.apply(snapshot({}), { type: "welcome", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 120, transcription: false } });
+    expect(welcomed).toMatchObject({ voiceMaxSeconds: 120, transcription: false });
   });
 });

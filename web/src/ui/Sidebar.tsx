@@ -166,6 +166,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const menu = useMenu();
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
+  const voiceOn = useApp((s) => s.state.transcription);
   const closeRecording = useCallback(() => setRecording(false), []);
   /** Choosing the chat's picture. */
   const [picture, setPicture] = useState(false);
@@ -217,18 +218,19 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) };
     }
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager }).map((action) => (action === RULE ? separator : item(action)));
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn }).map((action) => (action === RULE ? separator : item(action)));
   return {
     onContextMenu: menu.fromContext,
     /** Opens the menu on a press held on the row. */
     onPointerDown: menu.fromHold,
     /** Opens the menu at a point on screen. */
     openAt: menu.openAt,
-    voice: (className: string) => (
+    voice: (className: string) =>
+      voiceOn && (
       <button type="button" className={cx(className, "icon-button")} onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
         <Mic size={16} />
       </button>
-    ),
+      ),
     more: (className: string) => (
       <button type="button" className={cx(className, "icon-button")} onClick={menu.fromButton} aria-label={`Actions for ${title}`} aria-haspopup="menu">
         <MoreHorizontal size={16} />
@@ -1347,6 +1349,7 @@ export function Sidebar() {
   const openTasks = useApp((s) => s.tasks?.tasks.filter((t) => t.status !== "done" && t.status !== "canceled").length ?? 0);
   const schedules = useApp((s) => s.schedules?.schedules.length ?? 0);
   const narrow = useApp(() => window.innerWidth < 900);
+  const voiceOn = useApp((s) => s.state.transcription);
   const [query, setQueryText] = useState("");
   // Each search starts on titles; clearing it forgets a picked scope.
   const [scope, setScope] = useState<SearchScope>(INITIAL_SCOPE);
@@ -1423,7 +1426,7 @@ export function Sidebar() {
         </a>
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
         <div className="sidebar__actions">
-          <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
+          {voiceOn && <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />}
           <Button variant="ghost" label="New agent" icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />
           <Button
             variant="ghost"

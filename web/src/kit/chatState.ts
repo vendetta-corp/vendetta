@@ -42,6 +42,10 @@ export interface ChatState {
   narration: boolean;
   /** The server rewrites replies for listening, so it wants them whole. */
   narrationRewrite: boolean;
+  /** The server transcribes voice: without it, nothing records voice notes. */
+  transcription: boolean;
+  /** The most voice one send carries, in seconds, as the server last said. */
+  voiceMaxSeconds?: number;
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
@@ -65,6 +69,7 @@ export function emptyState(): ChatState {
     personalHub: false,
     narration: false,
     narrationRewrite: false,
+    transcription: true,
     queues: {},
     droppedQueues: {},
   };
@@ -242,7 +247,14 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
 }
 
 function features(features: Wire.Features) {
-  return { personalHub: features.personal_hub, narration: features.narration, narrationRewrite: features.narration_rewrite };
+  return {
+    personalHub: features.personal_hub,
+    narration: features.narration,
+    narrationRewrite: features.narration_rewrite,
+    // Unsaid, as from a server before it could say, voice is offered.
+    transcription: features.transcription !== false,
+    voiceMaxSeconds: features.voice_max_seconds,
+  };
 }
 
 function applySnapshot(state: ChatState, f: Record<string, unknown>): ChatState {

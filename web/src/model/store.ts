@@ -306,6 +306,8 @@ export class AppStore {
   private kept: KeptVoice[] = [];
   /** Kept notes are read from storage; until then nothing is written over them. */
   private keptReady = false;
+  /** The voice limit last saved, so it is written only when it changes. */
+  private voiceLimit = readLocal<number | undefined>("voiceMaxSeconds", undefined);
   /** Sends handed to the connection that Muxscope has not confirmed or refused yet, by client ID. */
   private inFlight = new Set<string>();
   /** Sends whose connection dropped before Muxscope answered: once the next one's missed events are in, those still unconfirmed read as failed. */
@@ -705,6 +707,7 @@ export class AppStore {
       }
     }
     this.reconcileKept();
+    this.rememberVoiceLimit();
     for (const effect of effects) {
       switch (effect.type) {
         case "resynced":
@@ -994,6 +997,14 @@ export class AppStore {
     this.release(message.clientId);
     this.scheduleSave();
     this.changed();
+  }
+
+  /** The voice limit Muxscope last said, kept in this browser, which every recording reads at its start. */
+  private rememberVoiceLimit() {
+    const seconds = this.state.voiceMaxSeconds;
+    if (seconds === undefined || seconds === this.voiceLimit) return;
+    this.voiceLimit = seconds;
+    writeLocal("voiceMaxSeconds", seconds);
   }
 
   // MARK: Kept voice notes
@@ -1389,6 +1400,8 @@ export class AppStore {
   }
 
   startVoiceMode(topic?: string) {
+    // Without transcription nothing said reaches an agent.
+    if (!this.state.transcription) return this.showToast("Voice is off: Muxscope has no transcription set up.", true);
     this.voiceMode?.end();
     const mode = new VoiceMode(
       topic,

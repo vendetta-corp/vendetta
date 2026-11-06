@@ -473,7 +473,7 @@ describe("managers and their teams", () => {
 });
 
 describe("kept voice notes", () => {
-  const features = { personal_hub: false, narration: false, narration_rewrite: false };
+  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
   const note = { kind: "voice" as const, mime: "audio/wav", data: new Blob(["RIFF"]), fileName: "voice.wav", duration: 2 };
 
   async function synced() {
@@ -512,6 +512,24 @@ describe("kept voice notes", () => {
     store.discard(message);
     expect(keptSaves.at(-1)).toEqual([]);
     expect(removedBlobs).toContain(`local-${unsent.clientId}-0`);
+  });
+
+  it("remembers the voice limit Muxscope last said, for every recording to read", async () => {
+    const { receive } = await synced();
+    expect(writeLocal).toHaveBeenCalledWith("voiceMaxSeconds", 900);
+    vi.mocked(writeLocal).mockClear();
+    receive({ type: "welcome", epoch: "e", seq: 1, device: "d", features: { ...features, voice_max_seconds: 900 } });
+    expect(writeLocal).not.toHaveBeenCalledWith("voiceMaxSeconds", expect.anything());
+    receive({ type: "welcome", epoch: "e", seq: 1, device: "d", features: { ...features, voice_max_seconds: 120 } });
+    expect(writeLocal).toHaveBeenCalledWith("voiceMaxSeconds", 120);
+  });
+
+  it("refuses voice mode without transcription", async () => {
+    const { store, receive } = await synced();
+    receive({ type: "welcome", epoch: "e", seq: 1, device: "d", features: { ...features, transcription: false } });
+    store.startVoiceMode("t1");
+    expect(store.voiceMode).toBeUndefined();
+    expect(store.toast?.text).toBe("Voice is off: Muxscope has no transcription set up.");
   });
 
   it("keeps the newest 20, forgetting the oldest one's audio", async () => {

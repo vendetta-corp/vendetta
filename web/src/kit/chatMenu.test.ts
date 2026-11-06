@@ -4,6 +4,9 @@ import { RULE, chatMenu } from "./chatMenu";
 describe("a chat's menu", () => {
   test("on a chat row: a voice note first, then its other actions", () => {
     expect(chatMenu({ unread: true })).toEqual(["voice", "pin", "mute", "keep", "read", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "stop", "delete"]);
+    // Without transcription, neither a voice note nor voice mode.
+    expect(chatMenu({ unread: true, voice: false })).toEqual(["pin", "mute", "keep", "read", RULE, "status", "usage", "terminal", "rename", "picture", RULE, "stop", "delete"]);
+    expect(chatMenu({ window: true, voice: false }).slice(0, 2)).toEqual(["open", RULE]);
   });
 
   test("on the board: its chat and a voice note first, then Interrupt and the rest in their order, the voice note not again", () => {

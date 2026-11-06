@@ -691,6 +691,8 @@ function reset() {
   for (const k of Object.keys(delays)) delete delays[k];
   for (const k of Object.keys(failures)) delete failures[k];
   voices.length = 0;
+  for (const k of Object.keys(features)) delete features[k];
+  Object.assign(features, INITIAL_FEATURES);
   drops.clear();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
@@ -1478,7 +1480,9 @@ function emit(frame: J) {
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
 }
 
-const features = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900 };
+const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900 };
+/** What the server offers; `/features` changes it for the next snapshot or welcome. */
+const features: J = { ...INITIAL_FEATURES };
 
 /** The full state, without transcript history the client already holds by content key. */
 function snapshot(known: Set<string> = new Set()): J {
@@ -2693,6 +2697,14 @@ Bun.serve({
         emit({ type: "topic", topic: topics[topic] });
       }
       return new Response(changed.length ? "changed" : "no such machine");
+    }
+    if (url.pathname === "/features") {
+      // `voice_max_seconds` and `transcription`, as a server configured so says; clients see them once they reconnect.
+      const seconds = url.searchParams.get("voice_max_seconds");
+      if (seconds) features.voice_max_seconds = Number(seconds);
+      const transcription = url.searchParams.get("transcription");
+      if (transcription) features.transcription = transcription === "true";
+      return Response.json(features);
     }
     if (url.pathname === "/voices") {
       // The voice notes sent so far, as `voices` records them.

@@ -103,6 +103,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     observer.observe(row);
     return () => observer.disconnect();
   }, [name, topic]);
+  const voiceOn = useApp((s) => s.state.transcription);
   /** Folded runs opened in this chat. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [replyTo, setReplyTo] = useState<Message>();
@@ -295,7 +296,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const menuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
     ...(topic ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
-    { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) },
+    ...(voiceOn ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: "/" },
     { label: "Photos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
     { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => void store.refreshAll().then((ok) => store.showToast(ok ? "Up to date" : "Couldn’t reach Muxscope", !ok)) },
@@ -433,7 +434,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           </p>
         </div>
         <div className="chat__actions">
-          <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />
+          {voiceOn && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />
           {topic && !inspector && <Button variant="ghost" label="Check status" icon={<Info size={18} />} onClick={() => store.inspect("status", topic)} />}
           {topic && !inspector && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect("terminal", topic)} />}

@@ -96,6 +96,7 @@ export function Inspector({ topic }: { topic?: string }) {
   const list = useApp((s) => s.state.messages[topic ?? ""]);
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
+  const voiceOn = useApp((s) => s.state.transcription);
   const inspection = useApp((s) => s.inspection);
   const queue = useApp((s) => (topic ? s.state.queues[topic] : undefined));
   const stopping = useApp((s) => !!topic && s.stopping.has(topic));
@@ -170,9 +171,11 @@ export function Inspector({ topic }: { topic?: string }) {
         <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.inspect("terminal", topic)} pressed={mine?.kind === "terminal"}>
           Terminal
         </Button>
-        <Button size="sm" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)}>
-          Voice
-        </Button>
+        {voiceOn && (
+          <Button size="sm" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)}>
+            Voice
+          </Button>
+        )}
         {info.state !== "exited" && (
           <Button
             size="sm"
