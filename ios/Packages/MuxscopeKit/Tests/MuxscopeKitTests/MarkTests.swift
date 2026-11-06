@@ -216,3 +216,33 @@ final class MarkedMessageTests: XCTestCase {
         XCTAssertEqual(message.preview, "1 mark")
     }
 }
+
+final class SpokenTests: XCTestCase {
+    func testASpokenReplyIsContentAndDecodes() throws {
+        let message = try XCTUnwrap(Message(json: JSON.parse("""
+            {"id":"9","topic":"42","from":"owner","ts":9,"kind":"text","text":"","format":"plain","reply_to":"1",
+             "marks":[{"number":1,"blob":"m-a","note":"","at_ms":10}],
+             "spoken":[{"mark":1,"blob":{"id":"b-v1","mime":"audio/mp4","size":2000,"duration":3},"transcript":"slower here"},
+                       {"blob":{"id":"b-v2","mime":"audio/mp4","size":3000,"duration":4}}]}
+            """)))
+        XCTAssertFalse(message.isBlank)
+        let spoken = try XCTUnwrap(message.spoken)
+        XCTAssertEqual(spoken[0].mark, 1)
+        XCTAssertEqual(spoken[0].transcript, "slower here")
+        XCTAssertEqual(spoken[1].mark, nil)
+        XCTAssertEqual(spoken[1].blob?.duration, 4)
+        XCTAssertEqual(message.preview, "Voice message")
+        var only = Message(id: "2", topic: "t", from: .owner, ts: 1, text: "")
+        only.spoken = [Spoken(mark: nil, blob: nil, transcript: "fix it")]
+        XCTAssertFalse(only.isBlank)
+        XCTAssertEqual(only.preview, "🎤 fix it")
+    }
+
+    func testTranscriptionFeatureIsKept() throws {
+        var state = ChatState()
+        _ = state.apply(try JSON.parse(#"{"type":"snapshot","seq":1,"device":"d","epoch":"a","features":{"personal_hub":false,"narration":false,"narration_rewrite":false,"transcription":true},"groups":[],"topics":[],"messages":[]}"#))
+        XCTAssertTrue(state.transcription)
+        let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
+        XCTAssertTrue(saved.transcription)
+    }
+}

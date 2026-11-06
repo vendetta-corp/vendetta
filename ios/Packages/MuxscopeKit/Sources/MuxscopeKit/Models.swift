@@ -461,6 +461,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var marks: [Mark]?
     /// The media those marks are on, in first-mark order; not in the gallery.
     public var marked: [Blob]?
+    /// The owner's voice on a marked send: a note per spoken mark, and the spoken reply.
+    public var spoken: [Spoken]?
 
     /// The message's revision, one more with each change; absent is 0. A
     /// `progress` event applies to the revision it names.
@@ -657,6 +659,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         timer = wire.timer.map(AgentTimer.init(wire:))
         marks = wire.marks.flatMap { $0.isEmpty ? nil : $0.map(Mark.init(wire:)) }
         marked = wire.marked.flatMap { $0.isEmpty ? nil : $0.map(Blob.init(wire:)) }
+        spoken = wire.spoken.flatMap { $0.isEmpty ? nil : $0.map(Spoken.init(wire:)) }
         anchor = wire.anchor
         refs = wire.refs
         rev = wire.rev
@@ -716,6 +719,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             // A turn's newest reply, never its thinking; one that has only
             // thought so far says so.
             if isThinking == true { return "Thinking…" }
+            if text.isEmpty, let reply = spoken?.first(where: { $0.mark == nil }) {
+                return reply.transcript.map { "🎤 \($0)" } ?? "Voice message"
+            }
             if let marks, !marks.isEmpty, text.isEmpty { return marks.count == 1 ? "1 mark" : "\(marks.count) marks" }
             if alert != nil { return "🔔 \(text)" }
             if timer != nil { return "⏱ \(text)" }
@@ -746,7 +752,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var isBlank: Bool {
         kind == .text && Self.isSpace(text) && blobs.isEmpty
             && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty && timer == nil
-            && alert == nil && (marks ?? []).isEmpty
+            && alert == nil && (marks ?? []).isEmpty && (spoken ?? []).isEmpty
     }
 }
 

@@ -132,6 +132,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var narration = false
     /// The server rewrites replies for listening, so it wants them whole.
     public var narrationRewrite = false
+    /// Muxscope can transcribe voice, which spoken mark notes need.
+    public var transcription = false
     public var device: String?
     /// Messages queued per agent chat for after the agent's turn, as the server holds them.
     public var queues: [String: MessageQueue] = [:]
@@ -151,7 +153,7 @@ public struct ChatState: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case version, epoch, seq, groups, topics, messages, rootRead, personalHub, narration, narrationRewrite
+        case version, epoch, seq, groups, topics, messages, rootRead, personalHub, narration, narrationRewrite, transcription
         case device, queues, droppedQueues
     }
 
@@ -170,6 +172,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         personalHub = try values.decode(Bool.self, forKey: .personalHub)
         narration = try values.decode(Bool.self, forKey: .narration)
         narrationRewrite = try values.decode(Bool.self, forKey: .narrationRewrite)
+        transcription = try values.decodeIfPresent(Bool.self, forKey: .transcription) ?? false
         device = try values.decodeIfPresent(String.self, forKey: .device)
         queues = try values.decode([String: MessageQueue].self, forKey: .queues)
         droppedQueues = try values.decode([String: [MessageQueue.Item]].self, forKey: .droppedQueues)
@@ -329,6 +332,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         personalHub = features.personal_hub
         narration = features.narration
         narrationRewrite = features.narration_rewrite
+        transcription = features.transcription ?? false
     }
 
     /// Decodes each element on its own, so one the app cannot read leaves the rest.
