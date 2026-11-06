@@ -1477,6 +1477,7 @@ struct ManagerLink: View {
 /// manager's name in quieter tint. Each keeps its room before the agent's
 /// own name gives up any.
 struct TeamTagLabel: View {
+    @Environment(\.colorScheme) private var scheme
     var tag: TeamTag
     var size: CGFloat? = nil
 
@@ -1485,11 +1486,11 @@ struct TeamTagLabel: View {
         case .manager:
             Text(tag.text)
                 .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption2.weight(.semibold))
-                .foregroundStyle(.tint)
+                .foregroundStyle(Color.accentColor)
                 .lineLimit(1)
                 .padding(.horizontal, (size ?? 11) * 0.55)
                 .padding(.vertical, (size ?? 11) * 0.12)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                .background(Color.accentColor.opacity(scheme == .dark ? 0.24 : 0.14), in: Capsule())
                 .fixedSize()
                 .layoutPriority(2)
                 .accessibilityLabel(tag.spoken)
