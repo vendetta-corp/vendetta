@@ -346,7 +346,7 @@ export const TopicRow = memo(function TopicRow({
           )}
           {folded && team !== undefined && <FoldedTeam team={team} urgent={urgent} attention={attention} />}
           <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />
-          <UnreadBadge count={unreadCount} />
+          <UnreadBadge count={unreadCount} muted={topic.muted} />
         </span>
       </span>
     </>

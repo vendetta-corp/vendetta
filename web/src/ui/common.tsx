@@ -215,10 +215,11 @@ export function DeletesIn({ deletesMs, className }: { deletesMs?: number; classN
   );
 }
 
-export function UnreadBadge({ count }: { count: number }) {
+/** Unread messages; a muted chat's own count is drawn quiet, and never joins a total. */
+export function UnreadBadge({ count, muted = false }: { count: number; muted?: boolean }) {
   if (!count) return null;
   return (
-    <span className="badge" aria-label={`${count} unread`}>
+    <span className={cx("badge", muted && "is-muted")} aria-label={`${count} unread${muted ? ", muted" : ""}`}>
       {count > 99 ? "99+" : count}
     </span>
   );

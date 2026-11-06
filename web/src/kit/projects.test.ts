@@ -79,6 +79,19 @@ describe("the projects view", () => {
     expect(projectSummaries(state, tree, history).some((p) => p.section?.topics.some((t) => t.master))).toBe(false);
   });
 
+  it("counts unread messages of chats that are not muted, as Muxscope's own badge does", () => {
+    const base = world();
+    const message = (id: string, topicId: string): Wire.Message => ({ id, topic: topicId, from: "agent", ts: 1, kind: "text", text: "news", format: "plain" });
+    const [state] = chat.apply(base, { type: "messages", seq: 2, messages: [message("11", "c"), message("12", "a"), message("13", "a"), message("14", "x")] });
+    const [muted] = chat.apply(state, { type: "topic", seq: 3, topic: { ...topic("a", "running", "g1", { managed_by: "lead", created_ms: 10 }), muted: true } });
+    const muxscope = (s: chat.ChatState) => projectSummaries(s, chat.tree(s), history).find((p) => p.name === "muxscope")!;
+    expect(muxscope(state).unread).toBe(3);
+    // a's two still show on its own row, never in its project's.
+    expect(muxscope(muted).unread).toBe(1);
+    expect(chat.unread(muted, "a")).toBe(2);
+    expect(chat.totalUnread(muted)).toBe(2);
+  });
+
   it("finds projects by name, and says what a row counts", () => {
     const state = world();
     const all = projectSummaries(state, chat.tree(state), history);

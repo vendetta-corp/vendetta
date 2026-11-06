@@ -4925,6 +4925,27 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(2);
 });
 
+test("counts only chats that are not muted in a project's unread total, a muted chat's own count drawn quiet", async ({ page }) => {
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects") });
+  // Docs lead's one reply; its muted member's three stay on its own row.
+  await expect(projectRow(page, "docs-site").locator(".badge")).toHaveText("1");
+  await projectRow(page, "docs-site").locator(".row__link").click();
+  const member = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Changelog sweep$/ }) });
+  await expect(member.locator(".badge")).toHaveText("3");
+  await expect(member.locator(".badge")).toHaveClass(/is-muted/);
+  await expect(member.locator(".badge")).toHaveAccessibleName("3 unread, muted");
+  const lead = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Docs lead$/ }) });
+  await expect(lead.locator(".badge")).not.toHaveClass(/is-muted/);
+  // The page title counts none of the muted chats either.
+  const title = Number(/^\((\d+)\)/.exec(await page.title())?.[1] ?? 0);
+  expect(title).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Back to projects" }).click();
+  const rows = await page.locator(".sidebar .project-row .badge").allTextContents();
+  const masterBadge = page.locator(".sidebar .row--master .badge");
+  const master = (await masterBadge.count()) ? Number(await masterBadge.textContent()) : 0;
+  expect(rows.reduce((sum, n) => sum + Number(n), 0) + master).toBe(title);
+});
+
 test("a project needing the owner says so on its row, and an emptied project goes back to the list", async ({ page }) => {
   await open(page, "#/", { chatsLayout: JSON.stringify("projects"), chatsProject: JSON.stringify("peak-coach") });
   await expect(page.locator(".sidebar").getByRole("region", { name: "peak-coach", exact: true }).locator(".row__title").first()).toHaveText("Training coach");

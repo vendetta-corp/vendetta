@@ -58,7 +58,8 @@ const topics: Record<string, J> = {
   // A manager in docs-site whose member runs in acme-art.shop: listed beneath it, tagged with its name everywhere else.
   // Both stay off the board, whose fixtures lay out the agents above.
   t11: { id: "t11", title: "Docs lead", state: "idle", group: "g-docs", master: false, manager: true, read: "0", created_ms: now - 20 * 60 * minute, offBoard: true },
-  t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managed_by: "t11", read: "0", created_ms: now - 19 * 60 * minute, offBoard: true },
+  // Muted, as agents a manager starts are: its unread messages never join a total.
+  t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managed_by: "t11", read: "0", created_ms: now - 19 * 60 * minute, offBoard: true, muted: true },
 };
 
 /** The project machine each machine agent's chat runs in, as `machine {name, state}`; `/machine?name=&state=` changes one. */
@@ -498,6 +499,11 @@ add({
 });
 // An alert from earlier: it shows, and never sounds again.
 add({ topic: "t7", from: "agent", ts: now - 20 * minute, text: "Rest is over: start set 3 of squats.", format: "plain", alert: "chime" });
+// docs-site: its manager has one unread reply; its muted member has three that count only on its own row.
+add({ topic: "t12", from: "agent", ts: now - 18 * 60 * minute, text: "Read the last 40 merged changes.", format: "plain" });
+add({ topic: "t12", from: "agent", ts: now - 17 * 60 * minute, text: "Grouped them by area.", format: "plain" });
+add({ topic: "t12", from: "agent", ts: now - 16 * 60 * minute, text: "The changelog draft is ready for Docs lead.", format: "plain" });
+add({ topic: "t11", from: "agent", ts: now - 15 * 60 * minute, text: "The changelog is drafted; it needs your review.", format: "plain" });
 topics.t7.pins = [
   { page: "2026-10-31-weekly-plan", title: "Weekly plan", blob: pageBlobId("2026-10-31-weekly-plan") },
   { page: "2026-10-31-training-log", title: "Training log", blob: pageBlobId("2026-10-31-training-log") },
