@@ -51,9 +51,8 @@ struct MarkCanvas: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         scroll.setImage(image, aspect: aspect)
-        scroll.overlay.marks = marks
-        scroll.overlay.selected = selected
-        scroll.overlay.setNeedsDisplay()
+        // A note typed changes nothing drawn: only marks' places, numbers, and the selection redraw.
+        scroll.overlay.show(marks, selected: selected)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -113,6 +112,11 @@ struct MarkCanvas: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             guard bounds.size != .zero, bounds.size != laidOutFor else { return }
+            // A new size (the keyboard came or went) keeps the zoom and what is
+            // in the middle; a new picture starts fitted.
+            let keep = laidOutFor != .zero && zoomScale > 1.01 ? zoomScale : 1
+            let old = content.bounds.size
+            let middle = CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale)
             laidOutFor = bounds.size
             zoomScale = 1
             let ratio = min(bounds.width / CGFloat(aspect), bounds.height)
@@ -121,7 +125,16 @@ struct MarkCanvas: UIViewRepresentable {
             imageView.frame = content.bounds
             overlay.frame = content.bounds
             contentSize = size
+            if keep > 1, old.width > 0 {
+                zoomScale = min(keep, maximumZoomScale)
+                let factor = size.width / old.width * zoomScale
+                let target = CGPoint(x: middle.x * factor - bounds.width / 2, y: middle.y * factor - bounds.height / 2)
+                contentOffset = CGPoint(
+                    x: min(max(target.x, -contentInset.left), max(-contentInset.left, contentSize.width - bounds.width)),
+                    y: min(max(target.y, -contentInset.top), max(-contentInset.top, contentSize.height - bounds.height)))
+            }
             center()
+            overlay.contentScaleFactor = Overlay.backingScale(screen: window?.screen.scale ?? 2, zoom: zoomScale, size: overlay.bounds.size)
         }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
@@ -129,7 +142,7 @@ struct MarkCanvas: UIViewRepresentable {
         func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
 
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-            overlay.contentScaleFactor = (window?.screen.scale ?? 2) * scale
+            overlay.contentScaleFactor = Overlay.backingScale(screen: window?.screen.scale ?? 2, zoom: scale, size: overlay.bounds.size)
             overlay.setNeedsDisplay()
         }
 
@@ -146,10 +159,58 @@ struct MarkCanvas: UIViewRepresentable {
 
     /// The marks, the one being drawn, and the selected one's handles.
     final class Overlay: DrawingView {
-        var marks: [Mark] = []
-        var selected: String?
-        /// The region being drawn or changed, in place of its mark's.
-        var draft: (id: String?, region: MarkRegion)?
+        private(set) var marks: [Mark] = []
+        private(set) var selected: String?
+        /// The region being drawn or changed, in place of its mark's; a
+        /// change redraws only where it was and where it is.
+        var draft: (id: String?, region: MarkRegion)? {
+            didSet {
+                // A mark being moved also leaves its own place.
+                let moved = [oldValue?.id, draft?.id].compactMap { $0 }.compactMap { id in marks.first { $0.id == id }?.region }
+                invalidate([oldValue?.region, draft?.region] + moved)
+            }
+        }
+        /// How many times it was asked to draw everything: tests read it.
+        private(set) var fullRedraws = 0
+
+        /// What drawing shows of a mark: never its note.
+        private struct Drawn: Equatable {
+            let id: String
+            let number: Int
+            let region: MarkRegion?
+        }
+
+        func show(_ marks: [Mark], selected: String?) {
+            let changed = marks.map { Drawn(id: $0.id, number: $0.number, region: $0.region) }
+                != self.marks.map { Drawn(id: $0.id, number: $0.number, region: $0.region) } || selected != self.selected
+            self.marks = marks
+            self.selected = selected
+            if changed {
+                fullRedraws += 1
+                setNeedsDisplay()
+            }
+        }
+
+        /// Sharp when zoomed, within bounds: at most three times the screen
+        /// and 4,096 pixels on its long side.
+        static func backingScale(screen: CGFloat, zoom: CGFloat, size: CGSize) -> CGFloat {
+            let longest = max(size.width, size.height, 1)
+            return max(1, min(screen * max(zoom, 1), screen * 3, 4096 / longest))
+        }
+
+        /// Redraws where regions are, with room for their numbers and handles.
+        func invalidate(_ regions: [MarkRegion?]) {
+            let size = bounds.size
+            guard size.width > 0, size.height > 0 else { return }
+            let aspect = size.width / size.height
+            var dirty = CGRect.null
+            for region in regions.compactMap({ $0 }) {
+                let box = region.bounds(aspect: aspect)
+                dirty = dirty.union(CGRect(x: box.x * size.width, y: box.y * size.height, width: box.w * size.width, height: box.h * size.height))
+            }
+            guard !dirty.isNull else { return }
+            setNeedsDisplay(dirty.insetBy(dx: -40, dy: -40))
+        }
 
         override func draw(_ rect: CGRect) {
             guard let context = UIGraphicsGetCurrentContext() else { return }
@@ -222,7 +283,6 @@ struct MarkCanvas: UIViewRepresentable {
             editing = .none
             points = []
             scroll?.overlay.draft = nil
-            scroll?.overlay.setNeedsDisplay()
             // Ends the recognizer's gesture so its end draws nothing.
             draw?.isEnabled = false
             draw?.isEnabled = true
@@ -279,13 +339,11 @@ struct MarkCanvas: UIViewRepresentable {
                 case .none:
                     return
                 }
-                scroll.overlay.setNeedsDisplay()
             case .ended:
                 defer {
                     editing = .none
                     points = []
                     scroll.overlay.draft = nil
-                    scroll.overlay.setNeedsDisplay()
                 }
                 guard !cancelled, let draft = scroll.overlay.draft else { return }
                 switch editing {
@@ -307,7 +365,6 @@ struct MarkCanvas: UIViewRepresentable {
                 editing = .none
                 points = []
                 scroll.overlay.draft = nil
-                scroll.overlay.setNeedsDisplay()
             default:
                 break
             }
