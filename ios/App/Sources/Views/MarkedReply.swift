@@ -79,7 +79,10 @@ struct MarkedPictureView: View {
 
     static let width: CGFloat = 240
 
-    private var aspect: Double { image.map { $0.size.width / max($0.size.height, 1) } ?? blob.aspectRatio ?? 4 / 3 }
+    private var aspect: Double {
+        let measured = image.map { $0.size.width / max($0.size.height, 1) } ?? blob.aspectRatio ?? 4 / 3
+        return measured.isFinite && measured > 0.05 ? min(measured, 20) : 4 / 3
+    }
 
     static let maxHeight: CGFloat = 300
 
@@ -94,7 +97,6 @@ struct MarkedPictureView: View {
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFit()
-                    FrameMarks(marks: marks, aspect: aspect)
                 } else if blob.isGone || failed {
                     Label("No longer available", systemImage: blob.isVideo ? "video.slash" : "photo.badge.exclamationmark")
                         .font(.caption)
@@ -117,7 +119,11 @@ struct MarkedPictureView: View {
             .contentShape(Rectangle())
             .task(id: "\(blob.id)@\(timeMs ?? -1) \(model.isOnline)") {
                 guard image == nil, !blob.isGone, !staticMessages, model.isOnline else { return }
-                image = await MarkedFrames.image(blob, timeMs: timeMs, model: model)
+                // The picture as sent: its marks drawn in, at the size shown.
+                let marks = marks
+                if let base = await MarkedFrames.image(blob, timeMs: timeMs, model: model) {
+                    image = await Task.detached(priority: .userInitiated) { MarkDrawing.render(base, marks: marks, maxPixels: 720) }.value
+                }
                 failed = image == nil
             }
             .accessibilityLabel(blob.isVideo ? "Marked frame" : "Marked photo")
@@ -140,6 +146,7 @@ enum MarkedFrames {
         } else if let url = await model.blobURL(blob.id) {
             image = await Thumbnails.load(url, pixels: 720)
         }
+        if let found = image, found.size.width < 1 || found.size.height < 1 { image = nil }
         if let image {
             if cache.count > 40 { cache.removeAll() }
             cache[key] = image

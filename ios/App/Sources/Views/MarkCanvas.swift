@@ -81,9 +81,6 @@ struct MarkCanvas: UIViewRepresentable {
             imageView.contentMode = .scaleAspectFit
             imageView.backgroundColor = UIColor(white: 0.12, alpha: 1)
             content.addSubview(imageView)
-            overlay.isOpaque = false
-            overlay.backgroundColor = .clear
-            overlay.contentMode = .redraw
             content.addSubview(overlay)
             addSubview(content)
             pinchGestureRecognizer?.addTarget(self, action: #selector(twoFingers(_:)))
@@ -148,7 +145,7 @@ struct MarkCanvas: UIViewRepresentable {
     }
 
     /// The marks, the one being drawn, and the selected one's handles.
-    final class Overlay: UIView {
+    final class Overlay: DrawingView {
         var marks: [Mark] = []
         var selected: String?
         /// The region being drawn or changed, in place of its mark's.
