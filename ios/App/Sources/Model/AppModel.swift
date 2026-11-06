@@ -1,5 +1,6 @@
 import Foundation
 import MuxscopeKit
+import Network
 import Observation
 import SwiftUI
 import UIKit
@@ -291,6 +292,9 @@ final class AppModel {
     /// Hands-free conversation with one chat, while it is on.
     private(set) var voiceMode: VoiceMode?
     @ObservationIgnored private let factory: SocketFactory
+    /// The device's network, watched so a link that came back reconnects at once.
+    @ObservationIgnored private let paths: PathSource?
+    @ObservationIgnored private var networkPath: NetworkPath?
     @ObservationIgnored private let keychain: CredentialStore
     @ObservationIgnored private let persistence: StatePersistence
     @ObservationIgnored private var session: Session?
@@ -334,8 +338,10 @@ final class AppModel {
     typealias PendingAgent = Launches.Launch
 
     init(
-        factory: SocketFactory, keychain: CredentialStore, persistence: StatePersistence, blobs: BlobCache
+        factory: SocketFactory, keychain: CredentialStore, persistence: StatePersistence, blobs: BlobCache,
+        paths: PathSource? = SystemPathSource()
     ) {
+        self.paths = paths
         self.factory = factory
         self.keychain = keychain
         self.persistence = persistence
@@ -394,6 +400,7 @@ final class AppModel {
     // MARK: Connection
 
     func start() {
+        paths?.start { [weak self] path in self?.pathChanged(path) }
         // Sends the agent accepted while the app was away settle from the saved state.
         if !markSends.isEmpty { settleAcceptedMarks() }
         guard session == nil, let credentials = keychain.load() else { return }
@@ -443,6 +450,15 @@ final class AppModel {
                 self.refreshing = []
             }
         }
+    }
+
+    /// The network changed: when it came back or moved to other interfaces,
+    /// replace the link at once with the backoff reset, instead of waiting
+    /// out a backoff or a dead link's ping timeout.
+    func pathChanged(_ next: NetworkPath) {
+        defer { networkPath = next }
+        guard next.reconnects(from: networkPath), let session else { return }
+        Task { await session.reconnect() }
     }
 
     func reconnectNow() {
@@ -665,6 +681,21 @@ final class AppModel {
         return Task { await session?.send(frame) ?? false }
     }
 
+    /// Sends a message the owner wrote, checking a silent link first, and
+    /// fails it at once when it could not go: offline, it was not sent; a
+    /// failed write may have reached Muxscope. Never sent again on its own.
+    private func sendOwned(_ frame: JSON, clientId: String) {
+        let session = session
+        Task { [weak self] in
+            let delivery = await session?.sendChecked(frame) ?? .notSent
+            switch delivery {
+            case .written: return
+            case .notSent: self?.failLocal(clientId: clientId, message: "Offline. Not sent.")
+            case .unconfirmed: self?.failLocal(clientId: clientId, message: ChatState.unconfirmed)
+            }
+        }
+    }
+
     // MARK: Sending
 
     var isOnline: Bool { link == .online }
@@ -760,13 +791,7 @@ final class AppModel {
         holdAwake(clientId)
         // Offline, nothing went out; a write that failed on a live link may
         // have reached Muxscope, so it is unconfirmed rather than unsent.
-        let online = isOnline
-        let task = send(.object(frame))
-        Task { [weak self] in
-            if await task.value == false {
-                self?.failLocal(clientId: clientId, message: online ? ChatState.unconfirmed : "Offline. Not sent.")
-            }
-        }
+        sendOwned(.object(frame), clientId: clientId)
         scheduleSave()
         return true
     }
@@ -814,13 +839,7 @@ final class AppModel {
         if !photos.isEmpty || !spokenFiles.isEmpty { frame["attachments"] = .array(photos + spokenFiles) }
         Haptics.send()
         holdAwake(clientId)
-        let online = isOnline
-        let task = self.send(.object(frame))
-        Task { [weak self] in
-            if await task.value == false {
-                self?.failLocal(clientId: clientId, message: online ? ChatState.unconfirmed : "Offline. Not sent.")
-            }
-        }
+        sendOwned(.object(frame), clientId: clientId)
         scheduleSave()
         return true
     }
@@ -2289,5 +2308,31 @@ final class AppModel {
     func push(_ route: Route) {
         if case .topic(let id?) = route, state.topics[id] == nil { return }
         if wide { selection = route } else { path.append(route) }
+    }
+}
+
+/// Where the app hears of network changes; tests give their own.
+@MainActor
+protocol PathSource: AnyObject {
+    /// Reports the current path, then each change, on the main actor.
+    func start(_ changed: @escaping @MainActor (NetworkPath) -> Void)
+}
+
+/// The system's view of the network, through NWPathMonitor.
+@MainActor
+final class SystemPathSource: PathSource {
+    private var monitor: NWPathMonitor?
+
+    nonisolated init() {}
+
+    func start(_ changed: @escaping @MainActor (NetworkPath) -> Void) {
+        guard monitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            let next = NetworkPath(satisfied: path.status == .satisfied, interfaces: path.availableInterfaces.map(\.name))
+            Task { @MainActor in changed(next) }
+        }
+        monitor.start(queue: DispatchQueue(label: "dev.gngeorgiev.muxscope.path"))
+        self.monitor = monitor
     }
 }
