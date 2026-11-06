@@ -1,0 +1,579 @@
+//! Videos an agent links in a final reply: which links name one, and what a
+//! file holds, read from its MP4/QuickTime boxes without decoding anything.
+//! Only what iPhones and browsers play natively passes: H.264 or HEVC video,
+//! AAC audio or none.
+use anyhow::{Context, Result, bail, ensure};
+use percent_encoding::percent_decode_str;
+use pulldown_cmark::{Event, Parser, Tag};
+use std::{
+    collections::HashSet,
+    fs::{File, Metadata, OpenOptions},
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+pub const MAX_VIDEO_BYTES: u64 = 256 * 1024 * 1024;
+/// The most videos one reply attaches.
+pub const MAX_VIDEOS: usize = 10;
+const MAX_MOOV: u64 = 16 * 1024 * 1024;
+const MAX_TOP_BOXES: usize = 4096;
+const MAX_SIDE: u32 = 16_384;
+const EXTENSIONS: [&str; 3] = ["mp4", "m4v", "mov"];
+
+/// Why a linked video stays a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    TooLarge,
+    Unsupported,
+    Unreadable,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TooLarge => "larger than 256 MiB",
+            Self::Unsupported => "not an H.264 or HEVC MP4/MOV",
+            Self::Unreadable => "the file could not be read",
+        })
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// What a video file holds, as displayed: width and height with its rotation
+/// applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Info {
+    pub mime: &'static str,
+    pub extension: &'static str,
+    pub width: u32,
+    pub height: u32,
+    /// Clockwise degrees: 0, 90, 180, or 270.
+    pub rotation: u32,
+    pub duration_ms: u32,
+}
+
+/// The video links of a complete final reply, as written, in order and
+/// without repeats. Code spans and blocks are text; web URLs are never videos.
+pub fn video_references(text: &str) -> Result<Vec<String>> {
+    let mut references = Vec::new();
+    let mut seen = HashSet::new();
+    for event in Parser::new(text) {
+        let Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) = event else {
+            continue;
+        };
+        let Some(path) = video_reference_path(dest_url.as_ref())? else {
+            continue;
+        };
+        if seen.insert(path) {
+            ensure!(
+                references.len() < MAX_VIDEOS,
+                "An assistant reply may attach at most ten videos"
+            );
+            references.push(dest_url.into_string());
+        }
+    }
+    Ok(references)
+}
+
+/// A link's local video path: absolute, `file://`, or relative (to the
+/// agent's working directory, which the caller resolves). `None` for anything
+/// else.
+pub fn video_reference_path(target: &str) -> Result<Option<PathBuf>> {
+    let path = if let Some(local) = target.strip_prefix("file://") {
+        if !local.starts_with('/') {
+            return Ok(None);
+        }
+        local
+    } else {
+        if target.contains(':') || target.starts_with("//") {
+            return Ok(None);
+        }
+        target
+    };
+    if path.contains(['?', '#']) {
+        return Ok(None);
+    }
+    ensure!(target.len() <= 4096, "Invalid local video reference");
+    let decoded = percent_decode_str(path).decode_utf8()?;
+    ensure!(!decoded.contains('\0'), "Invalid local video reference");
+    let path = Path::new(decoded.as_ref());
+    let video = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            EXTENSIONS
+                .iter()
+                .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+        });
+    Ok(video.then(|| path.to_owned()))
+}
+
+/// Opens a linked video without following its final symlink or blocking on a
+/// FIFO: an owned regular file with one link, at most [`MAX_VIDEO_BYTES`].
+pub fn open(path: &Path) -> Result<(File, Metadata), Refusal> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| Refusal::Unreadable)?;
+    let metadata = file.metadata().map_err(|_| Refusal::Unreadable)?;
+    if !(metadata.is_file()
+        && metadata.uid() == muxscope_protocol::process::uid()
+        && metadata.nlink() == 1
+        && metadata.len() > 0)
+    {
+        return Err(Refusal::Unreadable);
+    }
+    if metadata.len() > MAX_VIDEO_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    Ok((file, metadata))
+}
+
+/// Reads a video's boxes: `ftyp` first with an ISO or QuickTime brand, one
+/// `moov`, a video track of H.264 or HEVC, any audio AAC, a positive length.
+pub fn probe<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Info> {
+    let mut position = 0u64;
+    let mut brand = None;
+    let mut moov = None;
+    for index in 0.. {
+        if position >= len {
+            break;
+        }
+        ensure!(index < MAX_TOP_BOXES, "Too many top-level boxes");
+        reader.seek(SeekFrom::Start(position))?;
+        let mut head = [0u8; 16];
+        reader
+            .read_exact(&mut head[..8])
+            .context("Truncated box header")?;
+        let size32 = u32::from_be_bytes(head[..4].try_into().unwrap()) as u64;
+        let kind: [u8; 4] = head[4..8].try_into().unwrap();
+        let (size, header) = match size32 {
+            0 => (len - position, 8),
+            1 => {
+                reader
+                    .read_exact(&mut head[8..16])
+                    .context("Truncated box header")?;
+                (u64::from_be_bytes(head[8..16].try_into().unwrap()), 16)
+            }
+            size => (size, 8),
+        };
+        ensure!(
+            size >= header && size <= len - position,
+            "Box size out of bounds"
+        );
+        let body = size - header;
+        if index == 0 {
+            ensure!(&kind == b"ftyp", "Not an MP4 or QuickTime file");
+            ensure!((8..=4096).contains(&body), "Invalid ftyp box");
+            let mut data = vec![0; body as usize];
+            reader.read_exact(&mut data)?;
+            brand = Some(file_brand(&data)?);
+        } else if &kind == b"moov" {
+            ensure!(moov.is_none(), "More than one moov box");
+            ensure!(body <= MAX_MOOV, "The moov box is too large");
+            let mut data = vec![0; body as usize];
+            reader.read_exact(&mut data).context("Truncated moov box")?;
+            moov = Some(data);
+        }
+        position += size;
+    }
+    let (mime, extension) = brand.context("Not an MP4 or QuickTime file")?;
+    let moov = moov.context("No moov box")?;
+    let movie = parse_moov(&moov)?;
+    Ok(Info {
+        mime,
+        extension,
+        width: movie.width,
+        height: movie.height,
+        rotation: movie.rotation,
+        duration_ms: movie.duration_ms,
+    })
+}
+
+fn file_brand(ftyp: &[u8]) -> Result<(&'static str, &'static str)> {
+    const ISO: [&[u8; 4]; 14] = [
+        b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"iso7", b"iso8", b"iso9", b"mp41",
+        b"mp42", b"avc1", b"M4V ", b"M4VH",
+    ];
+    let major: &[u8; 4] = ftyp[..4].try_into().expect("checked length");
+    if major == b"qt  " {
+        return Ok(("video/quicktime", "mov"));
+    }
+    let brands = std::iter::once(major).chain(ftyp[8..].as_chunks::<4>().0);
+    for brand in brands {
+        if ISO.contains(&brand) || brand == b"M4VP" {
+            return Ok(("video/mp4", "mp4"));
+        }
+    }
+    bail!("Unsupported file brand")
+}
+
+struct Movie {
+    width: u32,
+    height: u32,
+    rotation: u32,
+    duration_ms: u32,
+}
+
+/// Each child box of `data` as its type and body.
+fn children(data: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
+    let mut boxes = Vec::new();
+    let mut at = 0usize;
+    while at < data.len() {
+        ensure!(data.len() - at >= 8, "Truncated box");
+        let size32 = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        let kind: [u8; 4] = data[at + 4..at + 8].try_into().unwrap();
+        let (size, header) = match size32 {
+            0 => (data.len() - at, 8),
+            1 => {
+                ensure!(data.len() - at >= 16, "Truncated box");
+                let size = u64::from_be_bytes(data[at + 8..at + 16].try_into().unwrap());
+                (usize::try_from(size).context("Box too large")?, 16)
+            }
+            size => (size, 8),
+        };
+        ensure!(
+            size >= header && size <= data.len() - at,
+            "Box size out of bounds"
+        );
+        boxes.push((kind, &data[at + header..at + size]));
+        at += size;
+        ensure!(boxes.len() <= 4096, "Too many boxes");
+    }
+    Ok(boxes)
+}
+
+fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Result<Option<&'a [u8]>> {
+    Ok(children(data)?
+        .into_iter()
+        .find(|(found, _)| found == kind)
+        .map(|(_, body)| body))
+}
+
+fn be32(data: &[u8], at: usize) -> Result<u32> {
+    Ok(u32::from_be_bytes(
+        data.get(at..at + 4)
+            .context("Truncated box")?
+            .try_into()
+            .unwrap(),
+    ))
+}
+
+fn be64(data: &[u8], at: usize) -> Result<u64> {
+    Ok(u64::from_be_bytes(
+        data.get(at..at + 8)
+            .context("Truncated box")?
+            .try_into()
+            .unwrap(),
+    ))
+}
+
+fn parse_moov(moov: &[u8]) -> Result<Movie> {
+    let mvhd = child(moov, b"mvhd")?.context("No mvhd box")?;
+    let (timescale, duration) = match mvhd.first() {
+        Some(0) => (be32(mvhd, 12)?, u64::from(be32(mvhd, 16)?)),
+        Some(1) => (be32(mvhd, 20)?, be64(mvhd, 24)?),
+        _ => bail!("Unsupported mvhd version"),
+    };
+    ensure!(timescale > 0 && duration > 0, "The video has no length");
+    let duration_ms = u128::from(duration) * 1000 / u128::from(timescale);
+    ensure!(
+        duration_ms > 0 && duration_ms <= u128::from(u32::MAX),
+        "Unsupported video length"
+    );
+    let mut video = None;
+    for (kind, trak) in children(moov)? {
+        if &kind != b"trak" {
+            continue;
+        }
+        let mdia = child(trak, b"mdia")?.context("No mdia box")?;
+        let hdlr = child(mdia, b"hdlr")?.context("No hdlr box")?;
+        let handler = hdlr.get(8..12).context("Truncated hdlr box")?;
+        let entry = || -> Result<([u8; 4], &[u8])> {
+            let stsd = child(mdia, b"minf")?
+                .map(|minf| child(minf, b"stbl"))
+                .transpose()?
+                .flatten()
+                .map(|stbl| child(stbl, b"stsd"))
+                .transpose()?
+                .flatten()
+                .context("No stsd box")?;
+            ensure!(be32(stsd, 4)? >= 1, "No sample entry");
+            let entries = children(stsd.get(8..).context("Truncated stsd box")?)?;
+            let (kind, body) = entries.first().context("No sample entry")?;
+            Ok((*kind, *body))
+        };
+        match handler {
+            b"vide" => {
+                let (codec, body) = entry()?;
+                ensure!(
+                    [b"avc1", b"avc3", b"hvc1", b"hev1"].contains(&&codec),
+                    "Unsupported video codec"
+                );
+                if video.is_none() {
+                    let tkhd = child(trak, b"tkhd")?.context("No tkhd box")?;
+                    video = Some(track_size(tkhd, body)?);
+                }
+            }
+            b"soun" => {
+                let (codec, _) = entry()?;
+                ensure!(&codec == b"mp4a", "Unsupported audio codec");
+            }
+            _ => {}
+        }
+    }
+    let (width, height, rotation) = video.context("No video track")?;
+    Ok(Movie {
+        width,
+        height,
+        rotation,
+        duration_ms: duration_ms as u32,
+    })
+}
+
+/// Displayed width, height, and rotation from a video track's header, or its
+/// sample entry when the header gives no size.
+fn track_size(tkhd: &[u8], entry: &[u8]) -> Result<(u32, u32, u32)> {
+    let matrix = match tkhd.first() {
+        Some(0) => 40,
+        Some(1) => 52,
+        _ => bail!("Unsupported tkhd version"),
+    };
+    let value = |index: usize| -> Result<i32> { Ok(be32(tkhd, matrix + index * 4)? as i32) };
+    const ONE: i32 = 0x10000;
+    let rotation = match (value(0)?, value(1)?, value(3)?, value(4)?) {
+        (0, ONE, m, 0) if m == -ONE => 90,
+        (a, 0, 0, d) if a == -ONE && d == -ONE => 180,
+        (0, b, ONE, 0) if b == -ONE => 270,
+        _ => 0,
+    };
+    let mut width = be32(tkhd, matrix + 36)? >> 16;
+    let mut height = be32(tkhd, matrix + 40)? >> 16;
+    if width == 0 || height == 0 {
+        // A visual sample entry: 8 bytes, 16 reserved, then width and height.
+        let size = entry.get(24..28).context("Truncated sample entry")?;
+        width = u32::from(u16::from_be_bytes([size[0], size[1]]));
+        height = u32::from(u16::from_be_bytes([size[2], size[3]]));
+    }
+    ensure!(
+        (1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height),
+        "Unsupported video size"
+    );
+    if rotation % 180 == 90 {
+        std::mem::swap(&mut width, &mut height);
+    }
+    Ok((width, height, rotation))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn matrix(rotation: u32) -> [i32; 9] {
+        const ONE: i32 = 0x10000;
+        let (a, b, c, d) = match rotation {
+            90 => (0, ONE, -ONE, 0),
+            180 => (-ONE, 0, 0, -ONE),
+            270 => (0, -ONE, ONE, 0),
+            _ => (ONE, 0, 0, ONE),
+        };
+        [a, b, 0, c, d, 0, 0, 0, 0x4000_0000]
+    }
+
+    fn track(handler: &[u8; 4], codec: &[u8; 4], size: (u32, u32), rotation: u32) -> Vec<u8> {
+        let mut tkhd = vec![0u8; 40];
+        for value in matrix(rotation) {
+            tkhd.extend_from_slice(&value.to_be_bytes());
+        }
+        tkhd.extend_from_slice(&(size.0 << 16).to_be_bytes());
+        tkhd.extend_from_slice(&(size.1 << 16).to_be_bytes());
+        let mut hdlr = vec![0u8; 8];
+        hdlr.extend_from_slice(handler);
+        hdlr.extend_from_slice(&[0; 12]);
+        let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        stsd.extend(boxed(codec, &[0; 70]));
+        let stbl = boxed(b"stbl", &boxed(b"stsd", &stsd));
+        let minf = boxed(b"minf", &stbl);
+        let mdia = boxed(b"mdia", &[boxed(b"hdlr", &hdlr), minf].concat());
+        boxed(b"trak", &[boxed(b"tkhd", &tkhd), mdia].concat())
+    }
+
+    /// A file of boxes alone: enough to probe, nothing to play.
+    pub(crate) fn movie(brand: &[u8; 4], tracks: &[Vec<u8>], duration_ms: u32) -> Vec<u8> {
+        let mut ftyp = brand.to_vec();
+        ftyp.extend_from_slice(&[0, 0, 2, 0]);
+        ftyp.extend_from_slice(b"isomiso2");
+        let mut mvhd = vec![0u8; 12];
+        mvhd.extend_from_slice(&1000u32.to_be_bytes());
+        mvhd.extend_from_slice(&duration_ms.to_be_bytes());
+        mvhd.extend_from_slice(&[0; 80]);
+        let mut moov = boxed(b"mvhd", &mvhd);
+        for track in tracks {
+            moov.extend_from_slice(track);
+        }
+        [
+            boxed(b"ftyp", &ftyp),
+            boxed(b"moov", &moov),
+            boxed(b"mdat", &[0; 32]),
+        ]
+        .concat()
+    }
+
+    pub(crate) fn sample(width: u32, height: u32, duration_ms: u32) -> Vec<u8> {
+        movie(
+            b"isom",
+            &[
+                track(b"vide", b"avc1", (width, height), 0),
+                track(b"soun", b"mp4a", (0, 0), 0),
+            ],
+            duration_ms,
+        )
+    }
+
+    fn probed(bytes: &[u8]) -> Result<Info> {
+        probe(&mut Cursor::new(bytes), bytes.len() as u64)
+    }
+
+    #[test]
+    fn reads_size_rotation_and_length() {
+        assert_eq!(
+            probed(&sample(1920, 1080, 12_480)).unwrap(),
+            Info {
+                mime: "video/mp4",
+                extension: "mp4",
+                width: 1920,
+                height: 1080,
+                rotation: 0,
+                duration_ms: 12_480,
+            }
+        );
+        let rotated = movie(b"qt  ", &[track(b"vide", b"hvc1", (1920, 1080), 90)], 2_000);
+        let info = probed(&rotated).unwrap();
+        assert_eq!(
+            (info.mime, info.width, info.height, info.rotation),
+            ("video/quicktime", 1080, 1920, 90)
+        );
+        for rotation in [180, 270] {
+            let file = movie(b"mp42", &[track(b"vide", b"avc3", (640, 360), rotation)], 1);
+            let info = probed(&file).unwrap();
+            assert_eq!(info.rotation, rotation);
+            assert_eq!(
+                (info.width, info.height),
+                if rotation == 270 {
+                    (360, 640)
+                } else {
+                    (640, 360)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_other_codecs_containers_and_broken_files() {
+        let av1 = movie(b"isom", &[track(b"vide", b"av01", (640, 360), 0)], 1000);
+        let opus = movie(
+            b"isom",
+            &[
+                track(b"vide", b"avc1", (640, 360), 0),
+                track(b"soun", b"Opus", (0, 0), 0),
+            ],
+            1000,
+        );
+        let silent = movie(b"isom", &[track(b"soun", b"mp4a", (0, 0), 0)], 1000);
+        let empty = sample(640, 360, 0);
+        let brand = movie(b"webm", &[track(b"vide", b"avc1", (640, 360), 0)], 1000);
+        for bad in [av1, opus, silent, empty] {
+            assert!(probed(&bad).is_err());
+        }
+        // An unknown major brand passes only through a known compatible one.
+        assert!(probed(&brand).is_ok());
+        let mut unknown = brand.clone();
+        unknown[16..24].copy_from_slice(b"xxxxyyyy");
+        assert!(probed(&unknown).is_err());
+        let whole = sample(640, 360, 1000);
+        for cut in [4, 20, 40, whole.len() - 41] {
+            assert!(probed(&whole[..cut]).is_err(), "{cut}");
+        }
+        assert!(probed(b"\x00\x00\x00\x08moov").is_err());
+        let mut huge = whole.clone();
+        huge[0..4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(probed(&huge).is_err());
+    }
+
+    #[test]
+    fn reads_ffmpeg_files() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+        let read = |name: &str| {
+            let (mut file, metadata) = open(&fixtures.join(name)).unwrap();
+            probe(&mut file, metadata.len()).unwrap()
+        };
+        let plain = read("tiny.mp4");
+        assert_eq!(
+            (plain.mime, plain.width, plain.height, plain.rotation),
+            ("video/mp4", 160, 90, 0)
+        );
+        assert!((900..=1100).contains(&plain.duration_ms), "{plain:?}");
+        // ffmpeg's display rotation of 90 turns it a quarter counterclockwise.
+        let rotated = read("tiny-rotated.mov");
+        assert_eq!(
+            (rotated.width, rotated.height, rotated.rotation),
+            (90, 160, 270)
+        );
+    }
+
+    #[test]
+    fn extracts_explicit_local_video_links() {
+        let references = video_references(
+            "![intro](/tmp/out/intro.mp4) [again](/tmp/out/intro.mp4) \
+             [clip](file:///tmp/clip%20one.MOV) ![rel](out/demo.m4v) \
+             `/tmp/code.mp4` [web](https://example.com/a.mp4) ![pic](/tmp/a.png)",
+        )
+        .unwrap();
+        assert_eq!(
+            references,
+            [
+                "/tmp/out/intro.mp4",
+                "file:///tmp/clip%20one.MOV",
+                "out/demo.m4v"
+            ]
+        );
+        assert_eq!(
+            video_reference_path("file:///tmp/clip%20one.MOV").unwrap(),
+            Some(PathBuf::from("/tmp/clip one.MOV"))
+        );
+        assert_eq!(video_reference_path("local://a.mp4").unwrap(), None);
+        assert_eq!(video_reference_path("/tmp/a.mp4?x").unwrap(), None);
+        let many: String = (0..11).map(|i| format!("[v](/tmp/{i}.mp4) ")).collect();
+        assert!(video_references(&many).is_err());
+    }
+
+    #[test]
+    fn opens_only_owned_regular_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.mp4");
+        std::fs::write(&file, sample(64, 64, 10)).unwrap();
+        assert!(open(&file).is_ok());
+        std::os::unix::fs::symlink(&file, dir.path().join("link.mp4")).unwrap();
+        assert_eq!(
+            open(&dir.path().join("link.mp4")).unwrap_err(),
+            Refusal::Unreadable
+        );
+        std::fs::hard_link(&file, dir.path().join("hard.mp4")).unwrap();
+        assert_eq!(open(&file).unwrap_err(), Refusal::Unreadable);
+        assert_eq!(
+            open(&dir.path().join("missing.mp4")).unwrap_err(),
+            Refusal::Unreadable
+        );
+    }
+}
