@@ -105,3 +105,12 @@ extension TreeSection {
         return section
     }
 }
+
+/// Unread messages over several chats, as a project row, a team, or the app
+/// badge counts them: a muted chat notifies no one, so it adds nothing. Its
+/// own row still shows its own count.
+public enum UnreadTotal {
+    public static func of(_ chats: [(unread: Int, muted: Bool)]) -> Int {
+        chats.reduce(0) { $0 + ($1.muted ? 0 : $1.unread) }
+    }
+}

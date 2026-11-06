@@ -734,7 +734,7 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// agent chats and Master, without muted ones; the root command chat is
     /// not shown.
     public var totalUnread: Int {
-        topics.values.reduce(0) { $0 + ($1.muted ? 0 : unread($1.id)) }
+        UnreadTotal.of(topics.values.map { (unread($0.id), $0.muted) })
     }
 
     public func latest(_ topic: String?) -> Message? {
