@@ -24,6 +24,40 @@ export interface BlobRef {
 	file_name?: string;
 	/** Seconds of audio. */
 	duration?: number;
+	/** Milliseconds of video. */
+	duration_ms?: number;
+}
+
+export interface MarkRect {
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+
+/** A freehand highlight: `width` is a fraction of the image's width. */
+export interface MarkStroke {
+	width: number;
+	points: [number, number][];
+}
+
+/**
+ * The owner's note on a place in a photo or video: a region of a photo, or a
+ * frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video, optionally
+ * with a region on it. Coordinates are 0..1 of the image as displayed, from
+ * its top left.
+ */
+export interface Mark {
+	/** Its shown order, 1 to N across the message. */
+	number: number;
+	/** The blob it marks: on a stored message, the server's `m-` copy. */
+	blob: string;
+	note?: string;
+	at_ms?: number;
+	start_ms?: number;
+	end_ms?: number;
+	rect?: MarkRect;
+	stroke?: MarkStroke;
 }
 
 export interface QuestionOption {
@@ -100,7 +134,7 @@ export interface Plan {
 
 export type Sender = "agent" | "owner";
 
-export type Kind = "text" | "image" | "audio" | "voice" | "document" | "album";
+export type Kind = "text" | "image" | "video" | "audio" | "voice" | "document" | "album";
 
 /** How a message's text is shown. */
 export type TextFormat = "plain" | "markdown" | "question" | "progress" | "styled";
@@ -223,6 +257,13 @@ export interface Message {
 	 * it names as its `base`.
 	 */
 	rev?: number;
+	/** The owner's marks on the media of the message replied to. */
+	marks?: Mark[];
+	/**
+	 * The media `marks` name, in first-mark order: drawn with the marks,
+	 * never in the gallery.
+	 */
+	marked?: BlobRef[];
 }
 
 /**
