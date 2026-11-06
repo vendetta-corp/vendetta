@@ -158,7 +158,7 @@ struct MessageRow: View, Equatable {
         let content = MessageContent(
             message: message, active: latest && running, collapsed: model.isCollapsed(message.id),
             toggle: toggle ?? { model.toggleCollapsed(message.id) })
-        if message.kind == .image || message.kind == .album, message.text.isEmpty {
+        if message.kind == .image || message.kind == .video || message.kind == .album, message.text.isEmpty {
             content
         } else if message.format == .progress {
             content
@@ -494,8 +494,8 @@ struct MessageContent: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
             switch message.kind {
-            case .image, .album:
-                ImageGrid(blobs: message.blobs)
+            case .image, .video, .album:
+                ImageGrid(blobs: message.blobs, message: message)
                 if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
             case .audio, .voice:
                 if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
@@ -508,6 +508,9 @@ struct MessageContent: View {
                 if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
             case .text:
                 text
+                // A history copy of a reply carries its photos and videos.
+                if !message.media.isEmpty { ImageGrid(blobs: message.media, message: message) }
+                if let marks = message.marks, !marks.isEmpty { MarkedReply(message: message, marks: marks) }
                 // Interactive pages the agent linked travel with its reply.
                 ForEach(message.blobs.filter { $0.mime == "text/html" }) { page in
                     PageCard(blob: page, topic: message.topic)

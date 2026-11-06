@@ -1,0 +1,655 @@
+import AVFoundation
+import AVKit
+import MuxscopeKit
+import SwiftUI
+import UIKit
+
+// MARK: Player surface
+
+/// A player's picture, fitted, with Picture in Picture where the system offers it.
+struct PlayerSurface: UIViewRepresentable {
+    let player: AVPlayer
+    var fill = false
+    /// Hands back the Picture in Picture controller once there is one.
+    var pip: ((AVPictureInPictureController) -> Void)? = nil
+
+    final class Surface: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+        var pip: AVPictureInPictureController?
+    }
+
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        view.backgroundColor = .black
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        if pip != nil, AVPictureInPictureController.isPictureInPictureSupported() {
+            view.pip = AVPictureInPictureController(playerLayer: view.playerLayer)
+        }
+        if let controller = view.pip { pip?(controller) }
+        return view
+    }
+
+    func updateUIView(_ view: Surface, context: Context) {
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
+    }
+}
+
+struct RoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = .white
+        picker.activeTintColor = .white
+        picker.prioritizesVideoDevices = true
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+// MARK: Scrubber
+
+/// Something drawn on a scrubber: a frame (`end` nil) or a segment.
+struct ScrubberMarker: Equatable {
+    var id: String
+    var number: Int
+    var start: Double
+    var end: Double?
+    var selected = false
+}
+
+/// A filmstrip of the video to drag along, with marks as ticks and ranges.
+/// UIKit, so a drag here begins at once and the pager never takes it.
+struct Scrubber: UIViewRepresentable {
+    var duration: Double
+    var time: Double
+    var frames: [UIImage]
+    var markers: [ScrubberMarker] = []
+    /// A segment being made: its start, until its end is set.
+    var pendingStart: Double? = nil
+    var began: () -> Void = {}
+    var moved: (Double) -> Void
+    var ended: (Double) -> Void
+    var tapped: (ScrubberMarker) -> Void = { _ in }
+
+    func makeUIView(context: Context) -> ScrubberView {
+        let view = ScrubberView()
+        view.accessibilityIdentifier = "scrubber"
+        view.isAccessibilityElement = true
+        view.accessibilityTraits = .adjustable
+        view.accessibilityLabel = "Position"
+        return view
+    }
+
+    func updateUIView(_ view: ScrubberView, context: Context) {
+        view.duration = duration
+        if !view.dragging { view.time = time }
+        view.markers = markers
+        view.pendingStart = pendingStart
+        view.setFrames(frames)
+        view.began = began
+        view.moved = moved
+        view.ended = ended
+        view.tapped = tapped
+        view.accessibilityValue = MarkFormat.time(Int(time * 1000))
+        view.setNeedsLayout()
+    }
+}
+
+final class ScrubberView: UIView {
+    var duration: Double = 0
+    var time: Double = 0
+    var markers: [ScrubberMarker] = []
+    var pendingStart: Double?
+    var began: () -> Void = {}
+    var moved: (Double) -> Void = { _ in }
+    var ended: (Double) -> Void = { _ in }
+    var tapped: (ScrubberMarker) -> Void = { _ in }
+    private(set) var dragging = false
+    private let strip = UIStackView()
+    private let overlay = CAShapeLayer()
+    private let ranges = CAShapeLayer()
+    private let head = UIView()
+    private var frameCount = 0
+    private var startPoint: CGPoint = .zero
+    private var moving = false
+    private var badges: [UILabel] = []
+
+    static let stripHeight: CGFloat = 40
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        strip.axis = .horizontal
+        strip.distribution = .fillEqually
+        strip.clipsToBounds = true
+        strip.layer.cornerRadius = 6
+        strip.backgroundColor = UIColor(white: 0.18, alpha: 1)
+        addSubview(strip)
+        ranges.fillColor = MarkDrawing.ink.withAlphaComponent(0.35).cgColor
+        ranges.strokeColor = MarkDrawing.ink.cgColor
+        ranges.lineWidth = 2
+        layer.addSublayer(ranges)
+        overlay.fillColor = MarkDrawing.ink.cgColor
+        layer.addSublayer(overlay)
+        head.backgroundColor = .white
+        head.layer.cornerRadius = 2
+        head.layer.shadowColor = UIColor.black.cgColor
+        head.layer.shadowOpacity = 0.6
+        head.layer.shadowRadius = 2
+        head.layer.shadowOffset = .zero
+        addSubview(head)
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
+        press.minimumPressDuration = 0
+        press.allowableMovement = .greatestFiniteMagnitude
+        addGestureRecognizer(press)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: Self.stripHeight + 22) }
+
+    func setFrames(_ images: [UIImage]) {
+        guard images.count != frameCount || (images.isEmpty && strip.arrangedSubviews.isEmpty) else { return }
+        frameCount = images.count
+        strip.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for image in images {
+            let view = UIImageView(image: image)
+            view.contentMode = .scaleAspectFill
+            view.clipsToBounds = true
+            strip.addArrangedSubview(view)
+        }
+    }
+
+    private var stripFrame: CGRect { CGRect(x: 0, y: 16, width: bounds.width, height: Self.stripHeight) }
+
+    private func x(_ seconds: Double) -> CGFloat {
+        guard duration > 0 else { return 0 }
+        return stripFrame.minX + CGFloat(min(max(seconds / duration, 0), 1)) * stripFrame.width
+    }
+
+    private func seconds(_ x: CGFloat) -> Double {
+        guard stripFrame.width > 0 else { return 0 }
+        return Double(min(max((x - stripFrame.minX) / stripFrame.width, 0), 1)) * duration
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        strip.frame = stripFrame
+        head.frame = CGRect(x: x(time) - 2, y: stripFrame.minY - 4, width: 4, height: stripFrame.height + 8)
+        let ticks = UIBezierPath()
+        let spans = UIBezierPath()
+        badges.forEach { $0.removeFromSuperview() }
+        badges = []
+        for marker in markers {
+            let start = x(marker.start)
+            if let end = marker.end {
+                spans.append(UIBezierPath(roundedRect: CGRect(x: start, y: stripFrame.minY, width: max(4, x(end) - start), height: stripFrame.height), cornerRadius: 3))
+            } else {
+                ticks.append(UIBezierPath(roundedRect: CGRect(x: start - 1.5, y: stripFrame.minY - 2, width: 3, height: stripFrame.height + 4), cornerRadius: 1.5))
+            }
+            let badge = UILabel()
+            badge.text = "\(marker.number)"
+            badge.font = .systemFont(ofSize: 10, weight: .bold)
+            badge.textAlignment = .center
+            badge.textColor = .black
+            badge.backgroundColor = marker.selected ? .white : MarkDrawing.ink
+            badge.layer.cornerRadius = 7
+            badge.clipsToBounds = true
+            badge.frame = CGRect(x: start - 7, y: 0, width: 14, height: 14)
+            addSubview(badge)
+            badges.append(badge)
+        }
+        if let pendingStart {
+            let start = x(pendingStart)
+            let end = x(time)
+            spans.append(UIBezierPath(rect: CGRect(x: min(start, end), y: stripFrame.minY, width: abs(end - start), height: stripFrame.height)))
+            ticks.append(UIBezierPath(rect: CGRect(x: start - 1.5, y: stripFrame.minY - 2, width: 3, height: stripFrame.height + 4)))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        overlay.path = ticks.cgPath
+        ranges.path = spans.cgPath
+        CATransaction.commit()
+        bringSubviewToFront(head)
+    }
+
+    @objc private func pressed(_ press: UILongPressGestureRecognizer) {
+        let point = press.location(in: self)
+        switch press.state {
+        case .began:
+            startPoint = point
+            moving = false
+            dragging = true
+            began()
+        case .changed:
+            if !moving, abs(point.x - startPoint.x) < 6 { return }
+            moving = true
+            time = seconds(point.x)
+            setNeedsLayout()
+            moved(time)
+        case .ended:
+            dragging = false
+            if !moving, let marker = markers.min(by: { abs(x($0.start) - point.x) < abs(x($1.start) - point.x) }),
+                abs(x(marker.start) - point.x) < 14
+            {
+                tapped(marker)
+                return
+            }
+            time = seconds(point.x)
+            setNeedsLayout()
+            ended(time)
+        case .cancelled, .failed:
+            dragging = false
+            ended(time)
+        default:
+            break
+        }
+    }
+
+    override func accessibilityIncrement() { ended(min(duration, time + duration / 20)) }
+    override func accessibilityDecrement() { ended(max(0, time - duration / 20)) }
+}
+
+// MARK: Chat tile
+
+/// A video in a chat: its first frame, a play glyph, and its length. One
+/// alone plays in place; the expand button or a tap while stopped opens it.
+struct VideoTile: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.staticMessages) private var staticMessages
+    let blob: Blob
+    /// Alone in its message, so it may play in place.
+    var inline: Bool
+    var open: (Double) -> Void
+    @State private var poster: UIImage?
+    @State private var playback: VideoPlayback?
+
+    var body: some View {
+        Color(uiColor: .secondarySystemBackground)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if let playback, playback.phase != .loading || playback.playing {
+                    PlayerSurface(player: playback.player, fill: true)
+                } else if let poster = poster ?? Posters.cached(blob.id) {
+                    Image(uiImage: poster).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "video").font(.title2).foregroundStyle(.secondary)
+                }
+            }
+            .clipped()
+            .overlay { overlay }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let playback {
+                    playback.toggle()
+                } else if inline && !staticMessages && !blob.isGone {
+                    let playback = VideoPlayback(blob: blob)
+                    self.playback = playback
+                    Task { await playback.start(model: model, play: true) }
+                } else {
+                    open(0)
+                }
+            }
+            .task(id: blob.id) {
+                guard !staticMessages, poster == nil, !blob.isGone else { return }
+                poster = await Posters.poster(blob, model: model)
+            }
+            .onDisappear {
+                playback?.stop()
+                playback = nil
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Video, \(MarkFormat.duration(blob.durationMs ?? 0))")
+            .accessibilityIdentifier("video-\(blob.id)")
+    }
+
+    @ViewBuilder
+    private var overlay: some View {
+        if blob.isGone {
+            Label("No longer kept", systemImage: "video.slash").font(.caption).foregroundStyle(.secondary)
+        } else if let playback {
+            ZStack {
+                if case .gone(let message) = playback.phase {
+                    Label(message, systemImage: "video.slash").font(.caption).foregroundStyle(.white)
+                } else if case .failed(let message) = playback.phase {
+                    Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.white)
+                } else if !playback.playing {
+                    PlayGlyph()
+                }
+                VStack {
+                    HStack {
+                        Spacer()
+                        TileButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Full screen") {
+                            let time = playback.time
+                            playback.pause()
+                            open(time)
+                        }
+                        .accessibilityIdentifier("video-expand")
+                    }
+                    Spacer()
+                    HStack(alignment: .bottom) {
+                        TileButton(symbol: playback.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: playback.muted ? "Unmute" : "Mute") {
+                            playback.muted.toggle()
+                        }
+                        Spacer()
+                        DurationPill(ms: max(0, playback.durationMs - playback.timeMs))
+                    }
+                }
+                .padding(8)
+                VStack {
+                    Spacer()
+                    GeometryReader { geometry in
+                        Rectangle().fill(.white.opacity(0.9))
+                            .frame(width: playback.duration > 0 ? geometry.size.width * playback.time / playback.duration : 0, height: 2)
+                    }
+                    .frame(height: 2)
+                }
+            }
+        } else {
+            ZStack {
+                PlayGlyph()
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        DurationPill(ms: blob.durationMs ?? 0)
+                    }
+                }
+                .padding(8)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+struct PlayGlyph: View {
+    var size: CGFloat = 48
+
+    var body: some View {
+        Image(systemName: "play.fill")
+            .font(.system(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(.white)
+            .offset(x: size * 0.04)
+            .frame(width: size, height: size)
+            .background(.black.opacity(0.45), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+struct DurationPill: View {
+    let ms: Int
+
+    var body: some View {
+        Text(MarkFormat.duration(ms))
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.black.opacity(0.55), in: Capsule())
+    }
+}
+
+private struct TileButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(.black.opacity(0.5), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+// MARK: Viewer page
+
+/// A video full screen: tap to show or hide its controls.
+struct VideoPage: View {
+    @Environment(AppModel.self) private var model
+    let playback: VideoPlayback
+    var start: Double = 0
+    var autoplay = false
+    var marks: [Mark] = []
+    @Binding var controls: Bool
+    @State private var frames: [UIImage] = []
+    @State private var pip: AVPictureInPictureController?
+    @State private var resume = false
+
+    static let speeds: [Float] = [0.25, 0.5, 1, 1.5, 2]
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            PlayerSurface(player: playback.player) { pip = $0 }
+                .ignoresSafeArea()
+                .overlay { FrameMarks(marks: frameMarks, aspect: playback.blob.aspectRatio ?? 16 / 9) }
+            switch playback.phase {
+            case .gone(let message):
+                ContentUnavailableView(message, systemImage: "video.slash")
+                    .foregroundStyle(.white)
+            case .failed(let message):
+                VStack(spacing: 12) {
+                    Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.white)
+                    Button("Try Again") { Task { await playback.start(model: model, at: playback.time) } }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                }
+            case .loading:
+                ProgressView().tint(.white)
+            case .ready:
+                EmptyView()
+            }
+            if controls { bar.transition(.opacity) }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { controls.toggle() } }
+        .task {
+            await playback.start(model: model, at: start, play: autoplay)
+            if let asset = playback.asset {
+                frames = await Posters.strip(playback.blob.id, asset: asset, duration: playback.duration, count: 12)
+            }
+        }
+        .onChange(of: playback.duration) { _, duration in
+            guard frames.isEmpty, let asset = playback.asset, duration > 0 else { return }
+            Task { frames = await Posters.strip(playback.blob.id, asset: asset, duration: duration, count: 12) }
+        }
+    }
+
+    /// Marks on the frame shown while paused at it.
+    private var frameMarks: [Mark] {
+        guard !playback.playing else { return [] }
+        let now = playback.timeMs
+        let frame = Int(1000 / playback.fps) + 1
+        return marks.filter { mark in
+            guard mark.blob == playback.blob.id, mark.region != nil, let time = mark.time else { return false }
+            return abs(time.frameMs - now) <= frame
+        }
+    }
+
+    private var markers: [ScrubberMarker] {
+        marks.filter { $0.blob == playback.blob.id }.compactMap { mark in
+            switch mark.time {
+            case .at(let ms): ScrubberMarker(id: mark.id, number: mark.number, start: Double(ms) / 1000)
+            case .segment(let start, let end):
+                ScrubberMarker(id: mark.id, number: mark.number, start: Double(start) / 1000, end: Double(end) / 1000)
+            case nil: nil
+            }
+        }
+    }
+
+    private var bar: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            HStack {
+                Text(MarkFormat.time(playback.timeMs)).accessibilityIdentifier("video-time")
+                Spacer()
+                Text("-" + MarkFormat.time(max(0, playback.durationMs - playback.timeMs)))
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.85))
+            Scrubber(
+                duration: playback.duration, time: playback.time, frames: frames, markers: markers,
+                began: {
+                    resume = playback.playing
+                    playback.pause()
+                    playback.scrubbing = true
+                },
+                moved: { playback.seek(to: $0, exact: false) },
+                ended: {
+                    playback.scrubbing = false
+                    playback.seek(to: $0, exact: true)
+                    if resume { playback.play() }
+                },
+                tapped: { marker in
+                    playback.pause()
+                    playback.seek(to: marker.start, exact: true)
+                    Haptics.select()
+                }
+            )
+            .frame(height: ScrubberView.stripHeight + 22)
+            HStack(spacing: 0) {
+                Menu {
+                    Picker("Speed", selection: Binding(get: { playback.rate }, set: { playback.setRate($0) })) {
+                        ForEach(Self.speeds, id: \.self) { Text(Self.speedLabel($0)).tag($0) }
+                    }
+                } label: {
+                    Text(Self.speedLabel(playback.rate))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Speed")
+                .accessibilityIdentifier("video-speed")
+                Spacer()
+                RepeatButton(symbol: "backward.frame.fill", label: "Previous frame") { playback.step(-1) }
+                    .accessibilityIdentifier("video-back")
+                Spacer()
+                Button { playback.toggle() } label: {
+                    Image(systemName: playback.playing ? "pause.fill" : "play.fill")
+                        .font(.system(size: 30))
+                        .frame(width: 56, height: 56)
+                }
+                .accessibilityLabel(playback.playing ? "Pause" : "Play")
+                .accessibilityIdentifier("video-play")
+                Spacer()
+                RepeatButton(symbol: "forward.frame.fill", label: "Next frame") { playback.step(1) }
+                    .accessibilityIdentifier("video-forward")
+                Spacer()
+                Button { playback.muted.toggle() } label: {
+                    Image(systemName: playback.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(playback.muted ? "Unmute" : "Mute")
+                .accessibilityIdentifier("video-mute")
+            }
+            .foregroundStyle(.white)
+            HStack(spacing: 18) {
+                RoutePicker().frame(width: 32, height: 32)
+                    .accessibilityLabel("AirPlay")
+                if let pip {
+                    Button { pip.isPictureInPictureActive ? pip.stopPictureInPicture() : pip.startPictureInPicture() } label: {
+                        Image(systemName: "pip.enter").frame(width: 32, height: 32)
+                    }
+                    .accessibilityLabel("Picture in Picture")
+                }
+                Spacer()
+            }
+            .foregroundStyle(.white.opacity(0.85))
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .background(alignment: .bottom) {
+            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 260)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+    }
+
+    static func speedLabel(_ rate: Float) -> String {
+        rate == Float(Int(rate)) ? "\(Int(rate))×" : "\(String(format: "%g", rate))×"
+    }
+}
+
+/// A button that acts once when tapped and repeats while held.
+struct RepeatButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+    @State private var timer: Timer?
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.title3)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .onTapGesture { action() }
+            .onLongPressGesture(minimumDuration: 0.35) {
+            } onPressingChanged: { pressing in
+                timer?.invalidate()
+                timer = nil
+                guard pressing else { return }
+                timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+                    MainActor.assumeIsolated { action() }
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
+    }
+}
+
+/// Marks drawn over a fitted picture of `aspect` (width over height).
+struct FrameMarks: View {
+    let marks: [Mark]
+    let aspect: Double
+    var selected: String? = nil
+
+    var body: some View {
+        Surface(marks: marks, aspect: aspect, selected: selected)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private struct Surface: UIViewRepresentable {
+        let marks: [Mark]
+        let aspect: Double
+        let selected: String?
+
+        final class View: UIView {
+            var marks: [Mark] = []
+            var aspect: Double = 1
+            var selected: String?
+
+            override func draw(_ rect: CGRect) {
+                guard let context = UIGraphicsGetCurrentContext() else { return }
+                let fitted = AVMakeRect(aspectRatio: CGSize(width: aspect, height: 1), insideRect: bounds)
+                MarkDrawing.draw(marks, in: fitted, context: context, selected: selected)
+            }
+        }
+
+        func makeUIView(context: Context) -> View {
+            let view = View()
+            view.isOpaque = false
+            view.backgroundColor = .clear
+            view.contentMode = .redraw
+            view.isUserInteractionEnabled = false
+            return view
+        }
+
+        func updateUIView(_ view: View, context: Context) {
+            guard view.marks != marks || view.aspect != aspect || view.selected != selected else { return }
+            view.marks = marks
+            view.aspect = aspect
+            view.selected = selected
+            view.setNeedsDisplay()
+        }
+    }
+}

@@ -52,6 +52,7 @@ targets:
               - muxscope
         NSCameraUsageDescription: Scan pairing codes and take photos to send to your agents.
         NSMicrophoneUsageDescription: Record voice messages for your agents.
+        NSPhotoLibraryAddUsageDescription: Save photos and videos from your agents to your library.
         ITSAppUsesNonExemptEncryption: false
     entitlements:
       path: App/Muxscope.entitlements

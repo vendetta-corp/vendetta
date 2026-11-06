@@ -35,6 +35,8 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan pairing codes and take photos to send to your agents.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save photos and videos from your agents to your library.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record voice messages for your agents.</string>
 	<key>UIApplicationSceneManifest</key>
