@@ -211,6 +211,24 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
     }
 }
 
+/// A spoken note on a mark, or the spoken reply (`mark` nil): its recording
+/// while Muxscope keeps it, and its transcript once sent.
+public struct Spoken: Equatable, Sendable, Codable {
+    public var mark: Int?
+    public var blob: Blob?
+    public var transcript: String?
+
+    public init(mark: Int?, blob: Blob?, transcript: String?) {
+        self.mark = mark
+        self.blob = blob
+        self.transcript = transcript
+    }
+
+    init(wire: WireSpoken) {
+        self.init(mark: wire.mark.map(Int.init), blob: wire.blob.map(Blob.init(wire:)), transcript: wire.transcript)
+    }
+}
+
 /// One picture sent with marks: a photo, or one video frame, and the numbers it shows.
 public struct MarkPicture: Equatable, Sendable {
     public var blob: String
