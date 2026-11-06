@@ -88,7 +88,8 @@ Notes:
   accepted at once and waits only for the title. Titled sessions keep theirs. A session whose
   first prompt is `/goal` is named from the goal the same way, and so is the
   first prompt after `/clear`, which otherwise keeps the ended conversation's
-  name; a session started with `--name` keeps it. A turn that
+  name; a session started with `--name` keeps it. A manager is named from the
+  owner's request instead of its brief, even after its brief's turn. A turn that
   ends on a temporary API error (a dropped connection, overload) is continued
   after 5 s, 30 s, and 2 min; messaging hides an error only when such a retry
   followed it. Permission
