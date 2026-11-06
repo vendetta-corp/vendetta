@@ -2,10 +2,15 @@
 use anyhow::Result;
 use muxscope_protocol::{AgentInfo, Provider, State};
 use muxscope_ui_common::{
-    icons::{IconSet, Icons},
+    icons::{Icon, IconSet, Icons},
     process::process_start,
-    rank::ranked,
+    rank::{Ranked, ranked},
+    team::{self, Roster},
 };
+
+/// The chooser's manager color, and its quieter member tag.
+const MANAGER: ratatui::style::Color = ratatui::style::Color::Rgb(245, 194, 231);
+const MEMBER: ratatui::style::Color = ratatui::style::Color::Rgb(176, 140, 168);
 use ratatui::text::Span;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, time::Duration};
@@ -29,6 +34,15 @@ pub struct Row {
     pub provider: Provider,
     pub state: State,
     pub label: String,
+    /// Where the agent's name starts in `label`, after its place.
+    #[serde(default)]
+    pub name_at: usize,
+    /// It manages a team: `[Manager]` leads its name.
+    #[serde(default)]
+    pub manager: bool,
+    /// The member tag naming its manager, drawn after its name.
+    #[serde(default)]
+    pub member: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,26 +60,46 @@ pub fn icon_name(mode: Icons) -> &'static str {
     }
 }
 
-/// The panel rows: running agents first, then most recent.
+/// An agent's name as the panel shows it: its title, else its tab's name.
+fn shown_title<'a>(item: &'a Ranked<'_>) -> &'a str {
+    if item.agent.title.is_empty() {
+        &item.placement.window_name
+    } else {
+        &item.agent.title
+    }
+}
+
+/// The panel rows: running agents first, then most recent. The panel lists
+/// every agent on its own, so a member names its manager.
 pub fn rows(agents: &[AgentInfo], count: usize) -> Vec<Row> {
+    let mut teams = Roster::default();
+    for item in ranked(agents, usize::MAX) {
+        teams.add(
+            &item.agent.conversation_key,
+            item.agent.manager,
+            item.agent.managed_by.as_deref(),
+            shown_title(&item),
+        );
+    }
     ranked(agents, count)
         .iter()
-        .map(|item| Row {
-            provider: item.agent.provider,
-            state: item.agent.state,
-            label: clipped(
+        .map(|item| {
+            let place = clipped(
                 &format!(
-                    "{}:{} {}",
-                    item.placement.project,
-                    item.placement.window_index,
-                    if item.agent.title.is_empty() {
-                        &item.placement.window_name
-                    } else {
-                        &item.agent.title
-                    }
+                    "{}:{} ",
+                    item.placement.project, item.placement.window_index
                 ),
-                512,
-            ),
+                256,
+            );
+            let tags = teams.tags(&item.agent.conversation_key);
+            Row {
+                provider: item.agent.provider,
+                state: item.agent.state,
+                name_at: place.len(),
+                label: format!("{place}{}", clipped(shown_title(item), 256)),
+                manager: tags.manager,
+                member: tags.member,
+            }
         })
         .collect()
 }
@@ -98,12 +132,39 @@ fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
             State::Idle => Color::Rgb(137, 180, 250),
             State::Unknown => Color::Rgb(127, 132, 156),
         };
+        let mut spans = vec![
+            Span::styled(format!("{provider} "), provider_color),
+            Span::styled(format!("{} ", icons.state(row.state)), color),
+        ];
+        let at = if row.label.is_char_boundary(row.name_at) {
+            row.name_at
+        } else {
+            0
+        };
+        let (place, name) = row.label.split_at(at);
+        // The name gives way before its tags; the place keeps at most half.
+        let room = usize::from(inner.width).saturating_sub(Line::from(spans.clone()).width());
+        let place = team::head(place, team::width(place).min(room / 2));
+        let fitted = team::fit(
+            name,
+            row.manager,
+            icons.get(Icon::Manager),
+            row.member.as_deref(),
+            room.saturating_sub(team::width(&place)),
+        );
+        spans.push(Span::raw(place));
+        if !fitted.manager.is_empty() {
+            spans.push(Span::styled(
+                fitted.manager,
+                Style::default().fg(MANAGER).bold(),
+            ));
+        }
+        spans.push(Span::raw(fitted.name));
+        if !fitted.member.is_empty() {
+            spans.push(Span::styled(fitted.member, MEMBER));
+        }
         frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(format!("{provider} "), provider_color),
-                Span::styled(format!("{} ", icons.state(row.state)), color),
-                Span::raw(&row.label),
-            ])),
+            Paragraph::new(Line::from(spans)),
             Rect::new(inner.x, inner.y + index as u16, inner.width, 1),
         );
     }
@@ -175,6 +236,9 @@ mod tests {
                 window_name: "tab".into(),
             }],
             muted: false,
+            conversation_key: String::new(),
+            manager: false,
+            managed_by: None,
             machine: None,
         }
     }
@@ -204,5 +268,44 @@ mod tests {
         let mut agents = vec![agent(2, State::Idle, 1)];
         agents[0].title.clear();
         assert_eq!(rows(&agents, 3)[0].label, "project:2 tab");
+    }
+
+    #[test]
+    fn a_manager_is_tagged_and_a_member_names_it_as_the_name_gives_way() {
+        let mut agents = vec![
+            agent(1, State::Running, 2),
+            agent(2, State::Running, 1),
+            agent(3, State::Idle, 0),
+        ];
+        agents[0].title = "Lead".into();
+        agents[0].conversation_key = "lead".into();
+        agents[0].manager = true;
+        agents[1].title = "Fix the flaky parser test".into();
+        agents[1].conversation_key = "member".into();
+        agents[1].managed_by = Some("lead".into());
+        agents[2].conversation_key = "stray".into();
+        agents[2].managed_by = Some("gone".into());
+        let rows = rows(&agents, 3);
+        assert!(rows[0].manager && rows[0].member.is_none());
+        assert_eq!(rows[1].member.as_deref(), Some("↳ Lead"));
+        assert_eq!(
+            &rows[1].label[rows[1].name_at..],
+            "Fix the flaky parser test"
+        );
+        assert_eq!(rows[2].member, None, "an unlisted manager");
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(36, 5)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &rows, &IconSet::detect(Icons::Text)))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let lines: Vec<String> = (0..5)
+            .map(|y| (0..36).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        assert!(lines[1].contains("[Manager] Lead"), "{lines:#?}");
+        assert!(
+            lines[2].contains("Fix t") && lines[2].contains("… ↳ Lead"),
+            "{lines:#?}"
+        );
     }
 }

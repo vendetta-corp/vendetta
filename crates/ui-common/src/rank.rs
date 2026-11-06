@@ -74,6 +74,9 @@ mod tests {
             window_name: "tab".into(),
             sessions: Vec::new(),
             muted: false,
+            conversation_key: String::new(),
+            manager: false,
+            managed_by: None,
             machine: None,
         }
     }

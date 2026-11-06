@@ -26,7 +26,7 @@ final class HUDProtocolTests: XCTestCase {
         #"""
         {"type":"cards","cards":[{"id":"agents","section":{"title":"Agents","icon":"*",
         "summary":[{"text":"1","color":"#a6e3a1"},{"text":" running","color":"muted"}],
-        "rows":[{"icons":[{"text":"▶","color":"primary","bold":true}],"text":"Fix the bug","detail":"muxscope:0",
+        "rows":[{"icons":[{"text":"▶","color":"primary","bold":true}],"text":"Fix the bug","tag":[{"text":"↳ Lead","color":"#b08ca8"}],"detail":"muxscope:0",
         "tooltip":"","command":[],"agent":"%12"},{"text":"note","command":[],"agent":null},
         {"text":"Done","note":[{"text":"All of it\nkept","color":"muted"},{"text":" here"},
         {"text":"said","italic":true},{"text":"x = 1","code":true}],
@@ -52,6 +52,8 @@ final class HUDProtocolTests: XCTestCase {
     XCTAssertFalse(agents.section.summary.spans[0].bold)
     XCTAssertTrue(agents.section.rows[0].clickable)
     XCTAssertFalse(agents.section.rows[1].clickable)
+    XCTAssertEqual(agents.section.rows[0].tag, .spans([HUDSpan(text: "↳ Lead", color: .rgb(0xb0, 0x8c, 0xa8))]))
+    XCTAssertEqual(agents.section.rows[1].tag, .plain(""))
     XCTAssertEqual(agents.section.rows[0].note, .plain(""))
     XCTAssertNil(agents.section.rows[0].timer)
     XCTAssertEqual(

@@ -55,6 +55,10 @@ pub struct Row {
     /// Glyphs before the text, each in a narrow column of its own.
     pub icons: Vec<Span>,
     pub text: Text,
+    /// Drawn whole right after the text, which gives way first, such as the
+    /// manager an agent belongs to; built-in sections only.
+    #[serde(skip_deserializing, skip_serializing_if = "Text::is_empty")]
+    pub tag: Text,
     /// At the right, such as a time or a place.
     pub detail: Text,
     pub tooltip: String,
@@ -341,6 +345,7 @@ impl Row {
                 .map(Span::clean)
                 .collect(),
             text: self.text.clean(),
+            tag: self.tag.clean(),
             detail: self.detail.clean(),
             tooltip: self
                 .tooltip

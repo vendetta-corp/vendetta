@@ -120,6 +120,9 @@ mod tests {
             window_name: String::new(),
             sessions: Vec::new(),
             muted: false,
+            conversation_key: String::new(),
+            manager: false,
+            managed_by: None,
             machine: None,
         }
     }

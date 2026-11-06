@@ -7,6 +7,7 @@ use muxscope_ui_common::{
     icons::{Icon, IconSet},
     plugin::Feed,
     rank::ranked,
+    team::{MANAGER_TAG, Roster},
 };
 use ratatui::style::Color as Terminal;
 use std::{
@@ -64,6 +65,19 @@ pub fn feed() -> Result<Receiver<Agents>> {
     Ok(receiver)
 }
 
+/// The chooser's manager color, and its quieter member tag.
+const MANAGER: Color = Color::hex(0xf5c2e7);
+const MEMBER: Color = Color::hex(0xb08ca8);
+
+/// An agent's name as the HUD shows it: its title, else its tab's name.
+fn shown_title<'a>(item: &'a muxscope_ui_common::rank::Ranked<'_>) -> &'a str {
+    if item.agent.title.trim().is_empty() {
+        &item.placement.window_name
+    } else {
+        &item.agent.title
+    }
+}
+
 fn state_color(state: State) -> Color {
     STATES
         .iter()
@@ -90,16 +104,35 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
             summary.push(Span::plain(format!(" {count}")));
         }
     }
+    // Every agent the worker lists, so a member's manager has its name.
+    let mut teams = Roster::default();
+    for item in ranked(agents, usize::MAX) {
+        teams.add(
+            &item.agent.conversation_key,
+            item.agent.manager,
+            item.agent.managed_by.as_deref(),
+            shown_title(&item),
+        );
+    }
     let rows = ranked(agents, max)
         .iter()
         .map(|item| {
             let agent = item.agent;
             let (glyph, color) = icons.provider(agent.provider);
-            let title = if agent.title.trim().is_empty() {
-                &item.placement.window_name
-            } else {
-                &agent.title
-            };
+            let title = shown_title(item);
+            // The HUD lists every agent on its own: a manager's tag leads its
+            // name, and a member's names its manager after it.
+            let tags = teams.tags(&agent.conversation_key);
+            let mut text = Vec::new();
+            if tags.manager {
+                let mut tag = Span::new(format!("{MANAGER_TAG} "), MANAGER);
+                tag.bold = true;
+                text.push(tag);
+            }
+            text.push(Span::plain(title.trim()));
+            let tag = tags.member.map_or_else(Text::default, |member| {
+                Text::Spans(vec![Span::new(member, MEMBER)])
+            });
             let place = if agent.pane.is_empty() {
                 item.placement.project.clone()
             } else {
@@ -114,7 +147,8 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
             }
             Row {
                 icons: shown,
-                text: Text::from(title.trim()),
+                text: Text::Spans(text),
+                tag,
                 detail: place.into(),
                 tooltip: if agent.pane.is_empty() {
                     String::new()
@@ -169,6 +203,9 @@ mod tests {
                 window_name: "Agents".into(),
             }],
             muted: false,
+            conversation_key: String::new(),
+            manager: false,
+            managed_by: None,
             machine: None,
         }
     }
@@ -184,7 +221,10 @@ mod tests {
         agents[2].muted = true;
         let section = section(&agents, 2, &icons);
         assert_eq!(section.rows.len(), 2);
-        assert_eq!(section.rows[0].text, Text::from("Agents"));
+        assert_eq!(
+            section.rows[0].text,
+            Text::Spans(vec![Span::plain("Agents")])
+        );
         assert_eq!(section.rows[0].detail, Text::from("muxscope:0"));
         assert_eq!(section.rows[0].agent.as_deref(), Some("%2"));
         assert_eq!(
@@ -206,5 +246,40 @@ mod tests {
             super::section(&[], 5, &icons).summary,
             Text::from("none running")
         );
+    }
+
+    #[test]
+    fn a_manager_leads_with_its_tag_and_a_member_names_its_manager() {
+        let icons = IconSet::detect(Icons::Text);
+        let mut agents = vec![
+            agent(1, State::Running, "Lead the release"),
+            agent(2, State::Running, "Fix the parser"),
+            agent(3, State::Idle, "Stray"),
+        ];
+        agents[0].conversation_key = "lead".into();
+        agents[0].manager = true;
+        agents[1].conversation_key = "member".into();
+        agents[1].managed_by = Some("lead".into());
+        agents[2].conversation_key = "stray".into();
+        agents[2].managed_by = Some("gone".into());
+        let section = section(&agents, 5, &icons);
+        let row = |title: &str| {
+            section
+                .rows
+                .iter()
+                .find(|row| row.text.spans().iter().any(|span| span.text == title))
+                .unwrap()
+        };
+        let lead = row("Lead the release").text.spans();
+        assert_eq!(lead[0].text, "[Manager] ");
+        assert!(lead[0].bold && lead[0].color == Some(MANAGER));
+        assert!(row("Lead the release").tag.is_empty());
+        assert_eq!(
+            row("Fix the parser").tag,
+            Text::Spans(vec![Span::new("↳ Lead the release", MEMBER)])
+        );
+        // An unlisted manager gives no tag.
+        assert!(row("Stray").tag.is_empty());
+        assert_eq!(row("Stray").text.spans().len(), 1);
     }
 }

@@ -200,6 +200,9 @@ public struct HUDTimer: Decodable, Equatable, Sendable {
 public struct HUDRow: Equatable, Sendable {
   public var icons: [HUDSpan]
   public var text: HUDText
+  /// Drawn whole right after the text, which truncates first, such as an
+  /// agent's manager.
+  public var tag: HUDText
   public var detail: HUDText
   /// Wrapped under the row, up to the section's `lines`.
   public var note: HUDText
@@ -213,13 +216,14 @@ public struct HUDRow: Equatable, Sendable {
 
 extension HUDRow: Decodable {
   private enum CodingKeys: String, CodingKey {
-    case icons, text, detail, note, timer, tooltip, command, agent
+    case icons, text, tag, detail, note, timer, tooltip, command, agent
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     icons = try container.decodeIfPresent([HUDSpan].self, forKey: .icons) ?? []
     text = try container.decodeIfPresent(HUDText.self, forKey: .text) ?? .plain("")
+    tag = try container.decodeIfPresent(HUDText.self, forKey: .tag) ?? .plain("")
     detail = try container.decodeIfPresent(HUDText.self, forKey: .detail) ?? .plain("")
     note = try container.decodeIfPresent(HUDText.self, forKey: .note) ?? .plain("")
     timer = try container.decodeIfPresent(HUDTimer.self, forKey: .timer)

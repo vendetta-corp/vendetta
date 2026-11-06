@@ -139,6 +139,12 @@ fn row(row: &Row, lines: usize, index: usize, theme: &Theme, clicks: &Clicks) ->
     let text = label(&row.text, theme);
     panel::fill(&text);
     line.append(&text);
+    // The tag stays whole; the text before it gives way.
+    if !row.tag.is_empty() {
+        let tag = label(&row.tag, theme);
+        tag.add_css_class("section-tag");
+        line.append(&tag);
+    }
     if !row.detail.is_empty() {
         let detail = label(&row.detail, theme);
         detail.add_css_class("panel-muted");
