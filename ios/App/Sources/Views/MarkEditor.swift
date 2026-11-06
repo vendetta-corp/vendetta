@@ -22,7 +22,8 @@ struct MarkEditor: View {
     @State private var sending = false
     @State private var problem: String?
     /// Video state, per video: its loaded asset and where the owner is in it.
-    @State private var videos: [String: VideoPlayback]
+    /// The video shown has a player for its asset; the others are let go.
+    @State private var videos: [String: VideoPlayback] = [:]
     @State private var times: [String: Double]
     @State private var pictures: [String: UIImage] = [:]
     @State private var frameTask: Task<Void, Never>?
@@ -48,13 +49,8 @@ struct MarkEditor: View {
         _current = State(initialValue: start)
         let message = items.first?.group ?? ""
         _draft = State(initialValue: draft ?? MarkDraft(message: message, topic: items.first?.topic, blobs: items.map(\.id)))
-        var videos: [String: VideoPlayback] = [:]
         var times: [String: Double] = [:]
-        for item in items where item.blob.isVideo {
-            videos[item.id] = VideoPlayback(blob: item.blob, muted: true)
-            times[item.id] = item.id == start ? time : 0
-        }
-        _videos = State(initialValue: videos)
+        for item in items where item.blob.isVideo { times[item.id] = item.id == start ? time : 0 }
         _times = State(initialValue: times)
     }
 
@@ -553,7 +549,13 @@ struct MarkEditor: View {
     private func load(_ id: String) async {
         guard let item = items.first(where: { $0.id == id }) else { return }
         if item.blob.isVideo {
-            guard let playback = videos[id] else { return }
+            // Only the video shown keeps a player.
+            for (other, player) in videos where other != id {
+                player.stop()
+                videos[other] = nil
+            }
+            let playback = videos[id] ?? VideoPlayback(blob: item.blob, muted: true)
+            videos[id] = playback
             await playback.start(model: model, at: times[id] ?? 0)
             if id == current { times[id] = clamped(times[id] ?? 0) }
             showFrame(exact: true)
@@ -643,8 +645,10 @@ struct MarkEditor: View {
     private func baseImage(_ picture: MarkPicture) async -> UIImage? {
         guard let blob = items.first(where: { $0.id == picture.blob })?.blob else { return nil }
         if blob.isVideo {
-            guard let playback = videos[blob.id] else { return nil }
+            // A video not shown gets a player just for its frame.
+            let playback = videos[blob.id] ?? VideoPlayback(blob: blob, muted: true)
             await playback.start(model: model)
+            defer { if videos[blob.id] !== playback { playback.stop() } }
             guard let asset = playback.asset else { return nil }
             return await Posters.exactFrame(asset, at: Double(picture.timeMs ?? 0) / 1000, fps: playback.fps, maxPixels: 2048)?.image
         }
