@@ -1617,6 +1617,11 @@ extension MockSocket {
              "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach", "kept": false],
             ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",
              "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla", "kept": false],
+            // Release lead's team: the manager, and its member in another project.
+            ["id": "h-9", "title": "Release lead", "provider": "claude", "project": "muxscope", "state": "idle",
+             "updated_ms": .number(now - 180_000), "topic": "t-lead", "conversation_key": "conv-t-lead", "kept": false],
+            ["id": "h-10", "title": "Deploy", "provider": "omp", "project": "shop", "state": "approval",
+             "updated_ms": .number(now - 240_000), "topic": "t-approval", "conversation_key": "conv-t-approval", "kept": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
              "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
             ["id": "h-7", "title": "Grocery list", "provider": "claude", "project": "groceries", "state": "idle",
