@@ -776,3 +776,50 @@ fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
         assert!(router.spoken.is_empty());
     }
 }
+
+#[test]
+fn a_spoken_send_a_restart_interrupts_is_rejected_and_its_held_input_reported() {
+    let (directory, harness, mut router) = idle_fixture();
+    let _ = gated_transcriber(&mut router);
+    spoken_marked(&router, &harness, 1, None);
+    let _ = router.tick();
+    update(&mut router, &harness, 2, "held behind", false);
+    let _ = router.tick();
+    // The record keeps neither audio nor transcripts.
+    let stored = fs::read_to_string(directory.path().join("state.json")).unwrap();
+    assert!(stored.contains("\"spoken\"") && !stored.contains("slow down"), "{stored}");
+    // The router is rebuilt, as on a worker or plugin restart.
+    drop(router);
+    let mut router = open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    );
+    let _ = router.tick();
+    let _ = router.tick();
+    assert!(mutations(&harness).is_empty());
+    let acknowledged: Vec<(String, InputOutcome)> = harness
+        .lock()
+        .acknowledgments
+        .iter()
+        .map(|(_, id, outcome)| (id.clone(), *outcome))
+        .collect();
+    assert_eq!(
+        acknowledged,
+        [("owner-message-1".to_owned(), InputOutcome::Rejected)]
+    );
+    let sent: Vec<String> = harness
+        .lock()
+        .sent
+        .iter()
+        .filter_map(|part| part["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        sent.iter().any(|text| text.starts_with("Muxscope restarted while it transcribed")),
+        "{sent:?}"
+    );
+    assert!(sent.iter().any(|text| text.contains("1 unsent prompt(s)")), "{sent:?}");
+    let stored = fs::read_to_string(directory.path().join("state.json")).unwrap();
+    assert!(!stored.contains("\"spoken\""), "{stored}");
+}
