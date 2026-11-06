@@ -182,12 +182,21 @@ final class VideoPlayback {
     }
 
     /// Lets go of the player when its view goes.
+    /// Lets go of the item, its observers, and its refresh; `start` loads it again.
     func stop() {
         refresh?.cancel()
+        refresh = nil
         player.pause()
         playing = false
         if let ended { NotificationCenter.default.removeObserver(ended) }
         ended = nil
+        if let observer { player.removeTimeObserver(observer) }
+        observer = nil
+        status = nil
+        pendingSeek = nil
+        player.replaceCurrentItem(with: nil)
+        asset = nil
+        phase = .loading
     }
 
     var durationMs: Int { Int((duration * 1000).rounded()) }

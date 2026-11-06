@@ -12,7 +12,7 @@ struct MediaViewer: View {
     /// Marks to show, from a sent reply; otherwise the draft's.
     var marks: [Mark]? = nil
     @State private var current: String
-    @State private var players: [String: VideoPlayback]
+    @State private var players: [String: VideoPlayback] = [:]
     @State private var controls = true
     @State private var marking: MarkStart?
     @State private var sharing: ShareFile?
@@ -26,9 +26,25 @@ struct MediaViewer: View {
         startId = start
         startTime = time
         _current = State(initialValue: start)
-        var players: [String: VideoPlayback] = [:]
-        for item in items where item.blob.isVideo { players[item.id] = VideoPlayback(blob: item.blob) }
-        _players = State(initialValue: players)
+    }
+
+    /// The videos that have players: the page shown and its neighbours.
+    static func playerWindow(_ items: [MediaItem], around current: String) -> [String] {
+        guard let index = items.firstIndex(where: { $0.id == current }) else { return [] }
+        return items[max(0, index - 1)...min(items.count - 1, index + 1)].filter(\.blob.isVideo).map(\.id)
+    }
+
+    /// Players for the pages near the one shown, made as they come and let go as they leave.
+    private func keepPlayers(around id: String) {
+        let wanted = Set(Self.playerWindow(items, around: id))
+        for (other, player) in players where !wanted.contains(other) {
+            player.stop()
+            players[other] = nil
+        }
+        for item in items where wanted.contains(item.id) && players[item.id] == nil {
+            players[item.id] = VideoPlayback(blob: item.blob)
+        }
+        for (other, player) in players where other != id { player.pause() }
     }
 
     private var item: MediaItem? { items.first { $0.id == current } }
@@ -97,10 +113,12 @@ struct MediaViewer: View {
             .toolbar(controls ? .visible : .hidden, for: .navigationBar)
         }
         .preferredColorScheme(.dark)
-        .onChange(of: current) { _, now in
-            for (id, player) in players where id != now { player.pause() }
+        .onAppear { keepPlayers(around: current) }
+        .onChange(of: current) { _, now in keepPlayers(around: now) }
+        .onDisappear {
+            players.values.forEach { $0.stop() }
+            players = [:]
         }
-        .onDisappear { players.values.forEach { $0.stop() } }
         .fullScreenCover(item: $marking) { start in
             MarkEditor(items: items.filter { $0.group == start.item.group }, start: start.item.id, time: start.time)
                 .environment(model)
@@ -110,7 +128,9 @@ struct MediaViewer: View {
 
     @ViewBuilder
     private func page(_ item: MediaItem) -> some View {
-        if item.blob.isVideo, let player = players[item.id] {
+        if item.blob.isVideo, players[item.id] == nil {
+            ProgressView().tint(.white)
+        } else if item.blob.isVideo, let player = players[item.id] {
             VideoPage(
                 playback: player, start: item.id == startId ? startTime : 0, autoplay: item.id == startId && startTime > 0,
                 marks: shownMarks(item), controls: $controls)
