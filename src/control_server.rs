@@ -1644,6 +1644,8 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+        // The call's own threads, where the system lists them by name.
+        #[cfg(target_os = "linux")]
         let calls = || {
             std::fs::read_dir("/proc/self/task")
                 .unwrap()
@@ -1675,6 +1677,8 @@ mod tests {
                 .trim()
                 .parse()
                 .unwrap();
+            assert!(muxscope_protocol::process::alive(service));
+            #[cfg(target_os = "linux")]
             assert_eq!(calls(), 1);
             stop.store(true, Ordering::Release);
             let cancelled = Instant::now();
@@ -1689,8 +1693,11 @@ mod tests {
                     thread::sleep(Duration::from_millis(20));
                 }
             };
+            #[cfg(target_os = "linux")]
             gone(&|| calls() == 0);
-            gone(&|| !Path::new(&format!("/proc/{service}")).exists());
+            // The worker saw its caller leave: the service is gone on every
+            // system, which the call returning alone would not show.
+            gone(&|| !muxscope_protocol::process::alive(service));
         });
     }
 
