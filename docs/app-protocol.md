@@ -41,7 +41,8 @@ about a fifth of its size. Shorter frames are text.
 ## Synchronization
 
 `snapshot` carries `epoch`, `seq`, `device`, `features`
-(`personal_hub`, `narration`, `narration_rewrite`), `groups`, `topics`, recent
+(`personal_hub`, `narration`, `narration_rewrite`, `transcription`: the server can
+transcribe voice, which [voice marks](#voice-in-marks) need), `groups`, `topics`, recent
 `messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -119,7 +120,7 @@ seconds, `duration_ms` a video's), `client_id`, `outcome`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
-`timer`, `anchor`, `refs`, `origin`, `marks` and `marked` (see [Marks](#marks)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -368,6 +369,47 @@ A history copy of the prompt is read back from that block: its `text` is what
 precedes it, and it carries the same `marks` and `marked` (a copy no longer kept
 with `size: 0`). A block that does not read back whole stays plain text. The live
 message and its history copy share a content key over the block.
+
+#### Voice in marks
+
+A marked send may carry the owner's voice as `voice` attachments (the formats of
+voice notes, with `duration` in seconds):
+
+- `{"kind":"voice",…,"marks":[2]}` is mark 2's note, spoken: at most one per
+  mark. Its typed `note` may be empty; with both, the agent gets both.
+- One `voice` without `marks` is the reply's text, spoken, in place of `text`
+  (which must then be absent).
+- Each clip within the voice-note limit; together at most 15 minutes of declared
+  `duration` and 16 MiB, beside the 16 MiB of pictures.
+- Without `features.transcription` the send fails with `send_failed`; clients
+  check it before offering to record.
+
+Before the prompt goes, the server transcribes every clip in order with the
+configured `[transcription]`, as it does a voice note: the same checks of the
+audio and its text, and the agent checked again after each clip. Starting a clip
+more than 5 minutes after the first started fails the send. Any failure fails it
+whole, with `outcome: rejected` and a notice; nothing reaches the agent. Clients
+keep the draft, recordings included, until the message is `accepted`.
+
+The owner's message carries `spoken`, one `{mark?, blob?, transcript?}` per clip
+(`mark` absent for the reply's text): `blob` the clip, which `fetch` serves until
+the plugin restarts, as voice notes; `transcript` arriving with the `edit` that
+follows acceptance, which also adds the message's content key. Its `text` is empty
+when the reply was spoken. Clips are never kept as copies.
+
+In the agent's prompt a spoken reply's transcript stands where the text would.
+The block's first line then adds `The owner's message above was spoken.`, and
+with any clip, `Spoken notes and messages are transcriptions; read past misheard
+words.` A spoken mark's line ends with its typed note, if any, then `Spoken note:
+"…"`:
+
+```
+- Mark 2 from 0:05.000 to 0:07.500 (5000-7500 ms). Spoken note: "slow this down to half speed"
+- Mark 3 highlight over …; image 2. Note: "Label overlaps". Spoken note: "and move it left"
+```
+
+A history copy reads `spoken` back from the block, transcripts without `blob`; a
+spoken reply's copy has empty `text` and its transcript in `spoken`.
 
 ### Tasks
 
