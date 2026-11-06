@@ -361,7 +361,7 @@ struct MarkEditor: View {
                         get: { draft.mark(id)?.note ?? "" },
                         set: { value in
                             guard var mark = draft.mark(id) else { return }
-                            mark.note = String(value.prefix(Mark.maxNote))
+                            mark.note = Mark.fitted(value)
                             draft.update(mark)
                             save()
                         }),
