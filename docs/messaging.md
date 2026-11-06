@@ -156,7 +156,16 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   links are sent to the topic.
 - **Voice**: with transcription enabled, a voice note becomes a prompt. After the
   agent accepts it, the transcript is posted back. Replying to a voice note includes
-  its transcript as context.
+  its transcript as context. A note longer than `[plugins.messaging.voice]
+  max_seconds` (15 minutes by default) is cut there: its first part is sent, and a
+  notice says how much. While a note is transcribed your other chats go on, and
+  what you send after it in the same chat follows it.
+- **A voice note that fails** before it reached the agent (transcription, a
+  download, or the agent starting a question meanwhile) is told in the chat. On
+  Telegram and Discord the notice has a **Retry** button for an hour, until the
+  plugin restarts, that fetches and transcribes the same note again; the app
+  keeps the recording on the device and offers to send it again. A note over
+  20 MB on Telegram cannot be fetched and gets no Retry.
 - **Replying** to an earlier text message, yours or the agent's, sends up to
   2,000 characters of it (on Telegram, just the part you quote) as quoted context
   before your message. Replying to a question's prompt answers it instead.
@@ -181,6 +190,11 @@ replayed later; send it again.
 
 **Voice transcription** uses the worker's [transcription](voice.md#transcription)
 service. Without `[transcription]`, voice notes are refused.
+
+```toml
+[plugins.messaging.voice]
+max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
+```
 
 **Read aloud** (`/transcribe`) is experimental text-to-speech of the topic's
 latest final answer, sent as `reply.wav`. It uses the subscription GPT-Live

@@ -239,8 +239,14 @@ the client sends).
 still names; a queued message takes `mentions` the same way.
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
-notes are AAC `.m4a`, WAV, MP3, or Ogg Opus up to 5 minutes and must be sent alone;
-documents are up to 20 MiB. Several attachments form one album, which goes at
+notes are AAC `.m4a`, WAV, MP3, Ogg Opus, or WebM Opus up to 32 MiB and must be
+sent alone; documents are up to 20 MiB. The server measures each recording, and
+its length is what the message's blob `duration` shows, whatever the client
+declared. A voice note is never refused for its length: past
+`features.voice_max_seconds` only its first part is transcribed and sent, and a
+notice in the chat says how much. A voice note that fails before it reached the
+agent is `rejected` with a notice saying why; clients keep its recording until
+it is `accepted` and offer to send it again. Several attachments form one album, which goes at
 once: the server has all of it. A `press` is
 accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
@@ -381,8 +387,9 @@ voice notes, with `duration` in seconds):
   mark. Its typed `note` may be empty; with both, the agent gets both.
 - One `voice` without `marks` is the reply's text, spoken, in place of `text`
   (which must then be absent).
-- Each clip within the voice-note limit; together at most 15 minutes of declared
-  `duration` and 16 MiB, beside the 16 MiB of pictures.
+- Together the clips run at most `features.voice_max_seconds`, as the server
+  measures them (5 seconds' grace), and 16 MiB, beside the 16 MiB of pictures;
+  a longer send fails with `send_failed`, never cut, so no mark loses its note.
 - Without `features.transcription` the send fails with `send_failed`; clients
   check it before offering to record.
 
