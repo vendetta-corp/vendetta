@@ -134,6 +134,9 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var narrationRewrite = false
     /// Muxscope can transcribe voice, which spoken mark notes need.
     public var transcription = false
+    /// The most voice one send carries, in seconds, as the server last said;
+    /// nil until it has.
+    public var voiceMaxSeconds: Int?
     public var device: String?
     /// Messages queued per agent chat for after the agent's turn, as the server holds them.
     public var queues: [String: MessageQueue] = [:]
@@ -154,6 +157,7 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case version, epoch, seq, groups, topics, messages, rootRead, personalHub, narration, narrationRewrite, transcription
+        case voiceMaxSeconds
         case device, queues, droppedQueues
     }
 
@@ -173,6 +177,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         narration = try values.decode(Bool.self, forKey: .narration)
         narrationRewrite = try values.decode(Bool.self, forKey: .narrationRewrite)
         transcription = try values.decodeIfPresent(Bool.self, forKey: .transcription) ?? false
+        voiceMaxSeconds = try values.decodeIfPresent(Int.self, forKey: .voiceMaxSeconds)
         device = try values.decodeIfPresent(String.self, forKey: .device)
         queues = try values.decode([String: MessageQueue].self, forKey: .queues)
         droppedQueues = try values.decode([String: [MessageQueue.Item]].self, forKey: .droppedQueues)
@@ -333,6 +338,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         narration = features.narration
         narrationRewrite = features.narration_rewrite
         transcription = features.transcription ?? false
+        if features.voice_max_seconds > 0 { voiceMaxSeconds = Int(features.voice_max_seconds) }
     }
 
     /// Decodes each element on its own, so one the app cannot read leaves the rest.

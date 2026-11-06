@@ -58,3 +58,46 @@ final class VoiceNoteTests: XCTestCase {
         XCTAssertEqual(KeptVoice.settled(by: [["type": "pong"]], in: state), [])
     }
 }
+
+final class VoiceFeatureTests: XCTestCase {
+    func features(_ extra: [String: JSON]) -> JSON {
+        var value: [String: JSON] = ["personal_hub": false, "narration": false, "narration_rewrite": false]
+        for (key, item) in extra { value[key] = item }
+        return .object(value)
+    }
+
+    /// The limit and transcription come with each welcome and snapshot; the
+    /// last seen is kept, saved with the state.
+    func testTheServersVoiceLimitAndTranscriptionAreKept() throws {
+        var state = ChatState()
+        XCTAssertNil(state.voiceMaxSeconds)
+        XCTAssertTrue(state.transcription)
+        XCTAssertEqual(VoiceLimit.seconds(server: state.voiceMaxSeconds), 300)
+        _ = state.apply(["type": "welcome", "epoch": "e", "seq": 1, "device": "d",
+                         "features": features(["voice_max_seconds": 900, "transcription": true])])
+        XCTAssertEqual(state.voiceMaxSeconds, 900)
+        XCTAssertEqual(VoiceLimit.seconds(server: state.voiceMaxSeconds), 900)
+        _ = state.apply(["type": "snapshot", "epoch": "e", "seq": 2, "device": "d",
+                         "features": features(["voice_max_seconds": 600, "transcription": false])])
+        XCTAssertEqual(state.voiceMaxSeconds, 600)
+        XCTAssertFalse(state.transcription)
+        XCTAssertFalse(Listing(state).transcription)
+        let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(saved.voiceMaxSeconds, 600)
+        XCTAssertFalse(saved.transcription)
+        // A server that does not say whether it transcribes is taken to.
+        _ = state.apply(["type": "welcome", "epoch": "e", "seq": 3, "device": "d",
+                         "features": features(["voice_max_seconds": 1800])])
+        XCTAssertTrue(state.transcription)
+        XCTAssertEqual(state.voiceMaxSeconds, 1800)
+    }
+
+    /// Features without the limit do not decode, so none of them apply: frames must send it.
+    func testFeaturesWithoutTheLimitApplyNothing() {
+        var state = ChatState()
+        _ = state.apply(["type": "welcome", "epoch": "e", "seq": 1, "device": "d",
+                         "features": features(["personal_hub": true])])
+        XCTAssertFalse(state.personalHub)
+        XCTAssertNil(state.voiceMaxSeconds)
+    }
+}

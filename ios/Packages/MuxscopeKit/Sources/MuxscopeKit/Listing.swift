@@ -11,6 +11,8 @@ public struct Listing: Equatable, Sendable {
     /// Each chat's newest message time, or when it was created.
     private(set) var activity: [String: Int64] = [:]
     public private(set) var personalHub = false
+    /// The server transcribes voice, so the lists offer voice notes.
+    public private(set) var transcription = true
 
     public init() {}
 
@@ -23,6 +25,7 @@ public struct Listing: Equatable, Sendable {
         groups = state.groups
         activity = state.topics.mapValues(state.activity)
         personalHub = state.personalHub
+        transcription = state.transcription
     }
 
     /// The chats by project, as `ChatState.tree` has them.
