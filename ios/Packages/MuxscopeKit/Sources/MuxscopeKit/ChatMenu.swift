@@ -21,7 +21,10 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// the board, Open Chat and the voice note come first, before Interrupt.
     /// The Master is never renamed, kept, or deleted (auto-delete never removes
     /// it), and an exited agent is not stopped.
-    public static func menu(for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false) -> [[ChatAction]] {
+    /// Without `voice`, where Muxscope transcribes nothing, there is no voice note.
+    public static func menu(
+        for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true
+    ) -> [[ChatAction]] {
         var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute]
         if !topic.master { rest.append(topic.kept ? .unkeep : .keep) }
         rest += [.status, .terminal]
@@ -31,8 +34,8 @@ public enum ChatAction: String, CaseIterable, Sendable {
         if !topic.master && topic.manager { rest += [.teamChoices, .stopManaging] }
         if topic.state != .exited { rest.append(.stop) }
         if !topic.master { rest.append(.delete) }
-        if !open { rest.insert(.voiceNote, at: 0) }
-        return [open ? [.open, .voiceNote] : [], interrupt ? [.interrupt] : [], rest].filter { !$0.isEmpty }
+        if !open && voice { rest.insert(.voiceNote, at: 0) }
+        return [open ? (voice ? [.open, .voiceNote] : [.open]) : [], interrupt ? [.interrupt] : [], rest].filter { !$0.isEmpty }
     }
 
     /// Whether it can be chosen now: only a running turn can be interrupted,

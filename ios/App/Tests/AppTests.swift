@@ -444,6 +444,18 @@ final class AppModelTests: XCTestCase {
     /// A refused voice note stays outside the caches, through a relaunch and
     /// a cleared cache, so Send again finds it; an accepted one, once its
     /// transcript lands, moves to the caches.
+    /// Voice notes run to the limit Muxscope last said, kept across launches.
+    func testTheVoiceLimitIsTheServersLastWord() async throws {
+        let first = model()
+        XCTAssertEqual(first.voiceLimit, 300, "before Muxscope says")
+        first.start()
+        let said = await wait { first.voiceLimit == 900 }
+        XCTAssertTrue(said)
+        XCTAssertTrue(first.listing.transcription)
+        first.flush()
+        XCTAssertEqual(model().voiceLimit, 900, "kept for the next launch")
+    }
+
     func testARefusedVoiceNoteIsKeptUntilAcceptedAndSendsAgainAfterARelaunch() async throws {
         let first = model()
         first.start()

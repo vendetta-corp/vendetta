@@ -891,7 +891,7 @@ struct BoardSurface: View {
         guard let id = window.topic, let topic = model.listing.topics[id] else { return nil }
         return ChatAction.uiMenu(
             for: topic, title: topic.master ? "Master" : topic.title, interrupt: true, pinned: model.pins.pinned(chat: id),
-            interrupting: model.interrupting.contains(id), open: true
+            interrupting: model.interrupting.contains(id), open: true, voice: model.listing.transcription
         ) { action in choose(action, for: id) }
     }
 
@@ -1390,7 +1390,7 @@ struct CanvasWindowView: View, Equatable {
         .accessibilityAction(named: ended ? "Resume" : ChatAction.voiceNote.title) {
             if let resumable {
                 resume(resumable)
-            } else if !ended, let topic {
+            } else if !ended, model.listing.transcription, let topic {
                 choose(topic.id, .voiceNote)
             }
         }

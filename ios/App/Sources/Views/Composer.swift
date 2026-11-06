@@ -109,13 +109,15 @@ struct Composer: View {
                         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .accessibilityIdentifier("composer")
                 }
-                if canSend && !recorder.active {
+                // Where Muxscope transcribes nothing, Send stands in for the voice button.
+                if (canSend || !model.listing.transcription) && !recorder.active {
                     Button(action: queueMode && attachments.isEmpty ? enqueue : send) {
                         Image(systemName: queueMode && attachments.isEmpty ? "clock.arrow.circlepath" : "arrow.up.circle.fill")
                             .font(.system(size: min(iconSize * 1.25, 50)))
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
+                    .disabled(!canSend)
                     .accessibilityLabel(queueMode && attachments.isEmpty ? "Add to Queue" : "Send")
                     .accessibilityIdentifier("send")
                     .contextMenu {
@@ -862,14 +864,16 @@ struct ComposerModes: View {
 
     @ViewBuilder
     private var buttons: some View {
-        Button {
-            Haptics.select()
-            model.startVoiceMode(topic: topic)
-        } label: {
-            Label("Voice", systemImage: "waveform")
+        if model.listing.transcription {
+            Button {
+                Haptics.select()
+                model.startVoiceMode(topic: topic)
+            } label: {
+                Label("Voice", systemImage: "waveform")
+            }
+            .accessibilityHint("Talk with the agent and hear its replies")
+            .accessibilityIdentifier("voice-mode")
         }
-        .accessibilityHint("Talk with the agent and hear its replies")
-        .accessibilityIdentifier("voice-mode")
         if topic != nil {
             Toggle(isOn: $queueMode) {
                 Label(queueMode ? "Queue on" : "Queue", systemImage: "clock.arrow.circlepath")

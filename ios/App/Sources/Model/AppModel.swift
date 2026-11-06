@@ -291,9 +291,9 @@ final class AppModel {
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
     private(set) var voiceMode: VoiceMode?
-    /// How long a voice note may run, in seconds: Muxscope's limit, recorded
-    /// to and then sent as it is.
-    var voiceLimit = VoiceLimit.standard
+    /// How long a voice note may run, in seconds: Muxscope's limit as it last
+    /// said it, recorded to and then sent as it is.
+    var voiceLimit: Int { VoiceLimit.seconds(server: state.voiceMaxSeconds) }
     @ObservationIgnored private let factory: SocketFactory
     /// The device's network, watched so a link that came back reconnects at once.
     @ObservationIgnored private let paths: PathSource?
@@ -2142,6 +2142,8 @@ final class AppModel {
     // MARK: Voice mode
 
     func startVoiceMode(topic: String?) {
+        // Nothing would transcribe what was said.
+        guard state.transcription else { return }
         voiceMode?.end()
         let mode = VoiceMode(topic: topic, model: self, speaker: speaker)
         voiceMode = mode

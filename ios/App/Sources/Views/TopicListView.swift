@@ -526,6 +526,7 @@ struct TopicListChrome: ViewModifier {
             .accessibilityLabel("More")
             .accessibilityIdentifier("home-more")
         }
+        if listing.transcription {
         ToolbarItem(placement: .topBarTrailing) {
             Button {
                 Haptics.select()
@@ -536,6 +537,7 @@ struct TopicListChrome: ViewModifier {
             }
             .accessibilityLabel("Talk to Master")
             .accessibilityIdentifier("voice-master")
+        }
         }
         if listing.personalHub {
             ToolbarItem(placement: .topBarTrailing) {
@@ -811,11 +813,11 @@ extension ChatAction {
     @MainActor
     static func uiMenu(
         for topic: Topic, title: String, interrupt: Bool, pinned: Bool, interrupting: Bool, open: Bool = false,
-        choose: @escaping (ChatAction) -> Void
+        voice: Bool = true, choose: @escaping (ChatAction) -> Void
     ) -> UIMenu {
         UIMenu(
             title: title,
-            children: menu(for: topic, interrupt: interrupt, pinned: pinned, open: open).map { section in
+            children: menu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice).map { section in
                 UIMenu(
                     options: .displayInline,
                     children: section.map { action in
@@ -945,7 +947,8 @@ struct ChatActions: ViewModifier {
 
     /// The shared list: Interrupt first where the terminal shows, so it never moves.
     @ViewBuilder private var items: some View {
-        let sections = ChatAction.menu(for: topic, interrupt: interrupt, pinned: model.pins.pinned(chat: topic.id))
+        let sections = ChatAction.menu(
+            for: topic, interrupt: interrupt, pinned: model.pins.pinned(chat: topic.id), voice: model.listing.transcription)
         ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
             if index > 0 { Divider() }
             ForEach(section, id: \.self) { action in
