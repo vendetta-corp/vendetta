@@ -27,6 +27,8 @@ pub enum Refusal {
     TooLarge,
     Unsupported,
     Unreadable,
+    /// Muxscope could not keep its copy (a full or failing disk).
+    Unkept,
 }
 
 impl std::fmt::Display for Refusal {
@@ -35,6 +37,7 @@ impl std::fmt::Display for Refusal {
             Self::TooLarge => "larger than 256 MiB",
             Self::Unsupported => "not an H.264 or HEVC MP4/MOV",
             Self::Unreadable => "the file could not be read",
+            Self::Unkept => "Muxscope could not keep a copy",
         })
     }
 }
