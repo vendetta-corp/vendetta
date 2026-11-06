@@ -24,6 +24,8 @@ pub(super) struct Collection {
     members: Vec<Incoming>,
     target: Option<(String, String)>,
     rejection: Option<Rejection>,
+    /// The member count a transport that sends albums whole gave.
+    size: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -258,6 +260,7 @@ impl Router {
             members: vec![update.clone()],
             target,
             rejection: None,
+            size: update.album_size,
         });
         Ok(true)
     }
@@ -290,6 +293,7 @@ impl Router {
             let Some(index) = self.albums.iter().position(|album| {
                 let receipt = &self.state.albums[album.receipt];
                 (album.last.elapsed() >= QUIET
+                    || album.size.is_some_and(|size| album.members.len() >= size)
                     || album.first.elapsed() >= DEADLINE
                     || album.rejection.is_some())
                     && !self.albums.iter().any(|earlier| {

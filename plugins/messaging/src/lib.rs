@@ -343,6 +343,10 @@ pub(crate) struct Incoming {
     /// Additional members in message order; only populated after quiet collection.
     pub album: Vec<Incoming>,
     pub album_target: Option<(String, String)>,
+    /// How many members the album has, on each member, when the transport
+    /// sends an album whole (the app): it goes once all are in, without the
+    /// quiet wait for members still arriving.
+    pub album_size: Option<usize>,
     /// The owner's marks on media, as the block the prompt carries after the
     /// text; the photos are their pictures. Set by the app only.
     pub marks: Option<String>,

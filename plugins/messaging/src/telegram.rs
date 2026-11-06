@@ -1053,6 +1053,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         album: Vec::new(),
         album_target: None,
         marks: None,
+        album_size: None,
     };
     // An update has one event. Unknown, edited, service, and mixed events fail
     // closed, without deriving authorization or content from nested messages.
