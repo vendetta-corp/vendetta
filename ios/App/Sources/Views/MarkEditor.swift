@@ -306,7 +306,7 @@ struct MarkEditor: View {
 
     /// As tall as its rows, up to a few, so the picture keeps the room.
     private var listHeight: CGFloat {
-        draft.marks.isEmpty ? 52 : min(CGFloat(draft.marks.count) * 56, isVideo ? 112 : 168)
+        draft.marks.isEmpty ? 52 : min(CGFloat(draft.marks.count) * 66, isVideo ? 132 : 198)
     }
 
     /// The selected mark's note, written under the picture so its place stays in view.
