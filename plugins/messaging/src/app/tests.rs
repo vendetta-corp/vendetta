@@ -2142,3 +2142,75 @@ fn an_image_the_store_cannot_keep_is_said_not_failed() {
         "Image from the reply was not attached: Muxscope could not keep a copy."
     );
 }
+
+#[test]
+fn history_copies_files_within_a_budget_per_tick_and_skips_refused_ones() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let files = tempfile::tempdir().unwrap();
+    let fixture =
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"))
+            .unwrap();
+    // A "video" that is not one, the size of a real one.
+    let bad = files.path().join("bad.mp4");
+    fs::write(&bad, vec![7u8; fixture.len()]).unwrap();
+    let mut paths = vec![bad.clone()];
+    for shade in 0..5u8 {
+        let path = files.path().join(format!("plot-{shade}.png"));
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+            encoder.set_color(png::ColorType::Grayscale);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[shade; 4]).unwrap();
+        }
+        fs::write(&path, bytes).unwrap();
+        paths.push(path);
+    }
+    let entries: Vec<crate::HistoryEntry> = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let text = format!("Reply {index} [file]({})", path.display());
+            crate::HistoryEntry {
+                owner: false,
+                anchor: Some(muxscope_protocol::reference::reply_anchor(&text)),
+                text,
+                ts_ms: 1_700_000_000_000 + index as i64,
+                key: index as u64,
+                response: false,
+                thinking: false,
+                origin: None,
+                files: vec![path.clone()],
+            }
+        })
+        .collect();
+    crate::Transport::new_tick(&mut app);
+    let error = app.show_history(&destination, &entries).unwrap_err();
+    assert!(
+        error.downcast_ref::<crate::HistoryDeferred>().is_some(),
+        "{error}"
+    );
+    assert!(
+        hub.lock().messages.values().flatten().next().is_none(),
+        "nothing shows yet"
+    );
+
+    // The refused file becomes a real video, unchanged in size and time:
+    // it is not copied again.
+    let modified = fs::metadata(&bad).unwrap().modified().unwrap();
+    fs::write(&bad, &fixture).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&bad)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    crate::Transport::new_tick(&mut app);
+    app.show_history(&destination, &entries).unwrap();
+    let state = hub.lock();
+    let shown: Vec<&wire::Message> = state.messages.values().flatten().collect();
+    assert_eq!(shown.len(), 6);
+    assert!(shown[0].blobs.is_empty(), "a refused file was copied again");
+    assert!(shown[1..].iter().all(|message| message.blobs.len() == 1));
+}

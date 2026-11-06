@@ -1635,7 +1635,23 @@ pub(crate) struct App {
     public_url: Option<String>,
     /// What is delivered now belongs to a quiet turn: no push.
     quiet: bool,
+    /// What history backfills copied into the store this router tick.
+    backfilled: Backfilled,
 }
+
+/// One tick's history copying, bounded so a start with many agents never
+/// holds the router: the rest waits for later ticks.
+#[derive(Default)]
+struct Backfilled {
+    files: usize,
+    bytes: u64,
+}
+
+/// New files history backfills copy per router tick, and their bytes; the
+/// first file of a tick may be larger. Both stay far below the store's
+/// bounds, so a tick's copies never remove one another.
+const HISTORY_FILES_PER_TICK: usize = 4;
+const HISTORY_BYTES_PER_TICK: u64 = 64 * 1024 * 1024;
 
 impl App {
     pub(crate) fn connect(
@@ -1665,6 +1681,7 @@ impl App {
             pages: pages_directory(),
             public_url: None,
             quiet: false,
+            backfilled: Backfilled::default(),
         }
     }
 
@@ -2929,6 +2946,10 @@ impl Transport for App {
         true
     }
 
+    fn new_tick(&mut self) {
+        self.backfilled = Backfilled::default();
+    }
+
     fn pin_video(
         &mut self,
         destination: &Destination,
@@ -3061,7 +3082,7 @@ impl Transport for App {
         entries: &[crate::HistoryEntry],
     ) -> Result<()> {
         let topic = Self::check(&self.hub.lock(), destination)?;
-        let mut media = self.history_media(topic.as_deref(), entries);
+        let mut media = self.history_media(topic.as_deref(), entries)?;
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let mut batch = Vec::new();
@@ -3335,42 +3356,74 @@ impl App {
     /// The photos and videos each final reply in `entries` linked, by entry:
     /// the copies its live delivery kept, or, for a reply never delivered
     /// live, its files as they are now, kept from here on. Copies since
-    /// removed are listed gone (`size: 0`).
+    /// removed are listed gone (`size: 0`). Copying new files stays within
+    /// this tick's budget; past it, [`crate::HistoryDeferred`], and what was
+    /// copied is found kept next time.
     fn history_media(
-        &self,
+        &mut self,
         topic: Option<&str>,
         entries: &[crate::HistoryEntry],
-    ) -> HashMap<usize, Vec<wire::BlobRef>> {
+    ) -> Result<HashMap<usize, Vec<wire::BlobRef>>> {
         use crate::media_store::Exported;
-        let mut found = HashMap::new();
-        let mut pinned = 0;
-        for (index, entry) in entries.iter().enumerate() {
-            let Some(anchor) = entry
-                .anchor
-                .as_deref()
-                .filter(|anchor| valid_anchor(anchor))
-            else {
-                continue;
-            };
-            let mut blobs = Vec::new();
+        use std::os::unix::fs::MetadataExt;
+        let replies: Vec<(usize, &str, &crate::HistoryEntry)> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                let anchor = entry
+                    .anchor
+                    .as_deref()
+                    .filter(|anchor| valid_anchor(anchor))?;
+                Some((index, anchor, entry))
+            })
+            .collect();
+        // Copy what no delivery kept first, so a copy made now can only
+        // remove older ones, never one this reply list shows.
+        for (_, anchor, entry) in &replies {
             for path in &entry.files {
-                let exported = self.hub.media().exported(topic, anchor, path);
-                let reference = match exported {
-                    Some(Exported::Kept(id)) => self.hub.media().blob_ref(&id),
-                    Some(Exported::Gone(reference)) => Some(reference),
-                    None if pinned < MAX_HISTORY_PINS => {
-                        pinned += 1;
-                        self.pin_history_file(topic, anchor, path)
-                    }
-                    None => None,
+                if self.hub.media().exported(topic, anchor, path).is_some() {
+                    continue;
+                }
+                let Ok(metadata) = fs::metadata(path) else {
+                    continue;
                 };
-                blobs.extend(reference);
+                let modified = i128::from(metadata.mtime()) * 1_000_000_000
+                    + i128::from(metadata.mtime_nsec());
+                if self.hub.media().was_refused(path, metadata.len(), modified) {
+                    continue;
+                }
+                let budget = &self.backfilled;
+                if budget.files >= HISTORY_FILES_PER_TICK
+                    || (budget.files > 0 && budget.bytes + metadata.len() > HISTORY_BYTES_PER_TICK)
+                {
+                    return Err(crate::HistoryDeferred.into());
+                }
+                self.backfilled.files += 1;
+                self.backfilled.bytes += metadata.len();
+                if self.pin_history_file(topic, anchor, path).is_none() {
+                    let _ = self
+                        .hub
+                        .media()
+                        .record_refused(path, metadata.len(), modified);
+                }
             }
+        }
+        let mut found = HashMap::new();
+        let media = self.hub.media();
+        for (index, anchor, entry) in replies {
+            let blobs: Vec<wire::BlobRef> = entry
+                .files
+                .iter()
+                .filter_map(|path| match media.exported(topic, anchor, path)? {
+                    Exported::Kept(id) => media.blob_ref(&id),
+                    Exported::Gone(reference) => Some(reference),
+                })
+                .collect();
             if !blobs.is_empty() {
                 found.insert(index, blobs);
             }
         }
-        found
+        Ok(found)
     }
 
     fn pin_history_file(
@@ -3430,9 +3483,6 @@ fn gone(item: &crate::marks::Parsed) -> wire::BlobRef {
         duration_ms: item.media.duration_ms,
     }
 }
-
-/// The most files one history backfill copies that no live reply kept.
-const MAX_HISTORY_PINS: usize = 20;
 
 struct AppAudio {
     hub: Arc<Hub>,

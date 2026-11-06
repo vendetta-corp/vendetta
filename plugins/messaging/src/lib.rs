@@ -435,6 +435,19 @@ pub(crate) enum RenameOutcome {
 
 /// The platform explicitly refused a request: nothing was delivered, so a later
 /// attempt is not a replay. Rate limits carry the platform's requested delay.
+/// A history backfill went over its budget for this tick: nothing was shown,
+/// and the router asks again on a later tick.
+#[derive(Debug)]
+pub(crate) struct HistoryDeferred;
+
+impl std::fmt::Display for HistoryDeferred {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("history backfill deferred to a later tick")
+    }
+}
+
+impl std::error::Error for HistoryDeferred {}
+
 #[derive(Debug)]
 pub(crate) struct Refused {
     pub(crate) retry_after: Option<Duration>,
@@ -672,6 +685,8 @@ pub(crate) trait Transport: Send {
         image: &muxscope_media::Image,
         caption: Option<&str>,
     ) -> Result<()>;
+    /// A router tick begins: budgets that bound one tick's work start over.
+    fn new_tick(&mut self) {}
     /// Whether a final reply's local videos attach here; elsewhere they stay links.
     fn takes_videos(&self) -> bool {
         false
