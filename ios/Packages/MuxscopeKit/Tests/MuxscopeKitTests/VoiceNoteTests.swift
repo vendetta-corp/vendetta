@@ -71,7 +71,7 @@ final class VoiceFeatureTests: XCTestCase {
     func testTheServersVoiceLimitAndTranscriptionAreKept() throws {
         var state = ChatState()
         XCTAssertNil(state.voiceMaxSeconds)
-        XCTAssertTrue(state.transcription)
+        XCTAssertFalse(state.transcription, "no voice until Muxscope says it transcribes")
         XCTAssertEqual(VoiceLimit.seconds(server: state.voiceMaxSeconds), 300)
         _ = state.apply(["type": "welcome", "epoch": "e", "seq": 1, "device": "d",
                          "features": features(["voice_max_seconds": 900, "transcription": true])])
@@ -85,10 +85,10 @@ final class VoiceFeatureTests: XCTestCase {
         let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
         XCTAssertEqual(saved.voiceMaxSeconds, 600)
         XCTAssertFalse(saved.transcription)
-        // A server that does not say whether it transcribes is taken to.
+        // A server that does not say it transcribes offers no voice.
         _ = state.apply(["type": "welcome", "epoch": "e", "seq": 3, "device": "d",
                          "features": features(["voice_max_seconds": 1800])])
-        XCTAssertTrue(state.transcription)
+        XCTAssertFalse(state.transcription)
         XCTAssertEqual(state.voiceMaxSeconds, 1800)
     }
 
@@ -109,5 +109,28 @@ final class VoiceMenuTests: XCTestCase {
         XCTAssertTrue(ChatAction.menu(for: chat, interrupt: false, pinned: false).joined().contains(.voiceNote))
         XCTAssertFalse(ChatAction.menu(for: chat, interrupt: false, pinned: false, voice: false).joined().contains(.voiceNote))
         XCTAssertEqual(ChatAction.menu(for: chat, interrupt: true, pinned: false, open: true, voice: false).first, [.open])
+    }
+}
+
+final class SharedVoiceTimeTests: XCTestCase {
+    func clip(_ seconds: Int) -> Blob { Blob(id: UUID().uuidString, mime: "audio/mp4", size: 1000, duration: seconds) }
+
+    /// A send's recordings share Muxscope's limit: a new remark gets what the
+    /// others leave, one recorded again gets its own time back, and none is
+    /// left once they take it all.
+    func testASendsRecordingsShareTheLimit() {
+        var draft = MarkDraft(message: "1", topic: "t", blobs: ["m-a"])
+        XCTAssertEqual(draft.voiceSecondsLeft(maxSeconds: 30), 30)
+        let first = clip(12)
+        draft.add(Mark(blob: "m-a", region: .rect(MarkRect(x: 0, y: 0, w: 0.1, h: 0.1)), voice: first))
+        draft.add(Mark(blob: "m-a", region: .rect(MarkRect(x: 0.5, y: 0.5, w: 0.1, h: 0.1))))
+        XCTAssertEqual(draft.voiceSecondsLeft(maxSeconds: 30), 18)
+        XCTAssertEqual(draft.voiceSecondsLeft(maxSeconds: 30, replacing: first), 30)
+        draft.replyVoice = clip(18)
+        XCTAssertEqual(draft.voiceSecondsLeft(maxSeconds: 30), 0)
+        XCTAssertNil(draft.voiceProblem(maxSeconds: 30), "exactly the limit goes")
+        draft.replyVoice = clip(25)
+        XCTAssertEqual(draft.voiceSecondsLeft(maxSeconds: 30), 0)
+        XCTAssertNotNil(draft.voiceProblem(maxSeconds: 30))
     }
 }

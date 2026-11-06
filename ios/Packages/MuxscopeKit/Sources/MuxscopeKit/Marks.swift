@@ -277,6 +277,14 @@ public struct MarkDraft: Equatable, Sendable, Codable {
     /// Every recording the draft holds: the marks' notes, then the reply.
     public var clips: [Blob] { marks.compactMap(\.voice) + (replyVoice.map { [$0] } ?? []) }
 
+    /// The seconds a new recording may take, all of the send's clips sharing
+    /// `maxSeconds`; `replacing` is the clip it takes the place of, whose time
+    /// is free again.
+    public func voiceSecondsLeft(maxSeconds: Int, replacing: Blob? = nil) -> Int {
+        let used = clips.filter { $0.id != replacing?.id }.reduce(0) { $0 + ($1.duration ?? 0) }
+        return max(0, maxSeconds - used)
+    }
+
     /// Why its recordings can't go together, else nil.
     public func voiceProblem(maxSeconds: Int = MarkDraft.maxVoiceSeconds) -> String? {
         let clips = clips

@@ -12,7 +12,7 @@ public struct Listing: Equatable, Sendable {
     private(set) var activity: [String: Int64] = [:]
     public private(set) var personalHub = false
     /// The server transcribes voice, so the lists offer voice notes.
-    public private(set) var transcription = true
+    public private(set) var transcription = false
 
     public init() {}
 
