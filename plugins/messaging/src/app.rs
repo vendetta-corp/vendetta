@@ -3830,6 +3830,14 @@ impl Hub {
                 "Spoken notes have no measured length"
             );
             let seconds: u32 = clips.iter().map(|clip| clip.duration.unwrap_or(0)).sum();
+            // Measuring stops just past what Muxscope transcribes of one recording.
+            ensure!(
+                clips.iter().all(|clip| clip
+                    .duration
+                    .is_some_and(|seconds| seconds <= muxscope_transcription::MAX_AUDIO_SECONDS)),
+                "A spoken note runs past {}, more than Muxscope transcribes. Nothing was sent: record less, then send it again.",
+                crate::spoken::clock(muxscope_transcription::MAX_AUDIO_SECONDS)
+            );
             let limit = self.voice_max_seconds.load(Ordering::Relaxed);
             ensure!(
                 seconds <= limit + GRACE_SECONDS,

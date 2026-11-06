@@ -1825,6 +1825,28 @@ impl muxscope_transcription::Transcriber for Scripted {
         ensure!(!stop.load(SeqCst), "cancelled");
         self.says[&tag].map(str::to_owned).context("scripted failure")
     }
+
+    /// A text beginning `(cut) ` reports the recording ran past its limit.
+    fn transcribe_up_to(
+        &self,
+        audio: muxscope_transcription::Audio,
+        max_seconds: u32,
+        stop: &AtomicBool,
+    ) -> Result<muxscope_transcription::Transcript> {
+        let text = self.transcribe(audio, stop)?;
+        Ok(match text.strip_prefix("(cut) ") {
+            Some(text) => muxscope_transcription::Transcript {
+                text: text.into(),
+                seconds: max_seconds,
+                cut: true,
+            },
+            None => muxscope_transcription::Transcript {
+                text,
+                seconds: 1,
+                cut: false,
+            },
+        })
+    }
 }
 
 struct Spoken {
@@ -2160,6 +2182,21 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
         app_messages(&spoken.hub)
     );
 
+    // A clip heard only in part fails it whole: a mark never loses its note.
+    let mut spoken = spoken_fixture(&[(1, Some("fine")), (2, Some("(cut) half"))], &[]);
+    let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1]), clip(2, vec![2])]).unwrap();
+    let started = Instant::now();
+    while owner_message(&spoken.hub, &id)["outcome"].is_null() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        spoken.router.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(owner_message(&spoken.hub, &id)["outcome"], "rejected");
+    assert!(sent_to(&spoken.harness, "live-a").is_empty());
+    assert!(app_messages(&spoken.hub).iter().any(|message| message["text"]
+        .as_str()
+        .is_some_and(|text| text.contains("longer than Muxscope transcribes"))));
+
     // Past the send's one deadline, the slow clip fails it.
     let mut spoken = spoken_fixture(&[(1, Some("slow"))], &[1]);
     spoken.router.spoken_deadline = Duration::from_millis(50);
@@ -2224,6 +2261,14 @@ fn app_spoken_marks_are_checked_whole_before_anything_goes() {
     let mut over = clip(1, vec![1]);
     over.duration = Some(66);
     refused(None, vec![over], "runs 1:06; one send takes at most 1:00");
+    // A clip measured past what Muxscope transcribes is refused, whatever the limit.
+    spoken
+        .hub
+        .voice_max_seconds
+        .store(1800, std::sync::atomic::Ordering::Relaxed);
+    let mut endless = clip(1, vec![1]);
+    endless.duration = Some(muxscope_transcription::MAX_AUDIO_SECONDS + 1);
+    refused(None, vec![endless], "runs past 30:00");
     spoken
         .hub
         .voice_max_seconds

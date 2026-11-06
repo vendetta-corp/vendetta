@@ -5587,6 +5587,14 @@ impl Router {
             }
             crate::spoken::Outcome::Heard(texts) => texts,
         };
+        // A marked send is never cut: a mark would lose its note.
+        if kinds
+            .iter()
+            .zip(&texts)
+            .any(|(kind, said)| matches!(kind, ClipKind::Mark(_)) && said.cut)
+        {
+            return self.refuse_settled(&update, "The voice in this marked message is longer than Muxscope transcribes in one send. Nothing was sent: record less, then send it again.");
+        }
         // Checked again as before, once the recordings are heard.
         let fresh = self.target(key, root);
         let question = match &fresh {
