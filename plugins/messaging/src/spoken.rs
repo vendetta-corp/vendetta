@@ -1,6 +1,7 @@
-//! A marked send's recordings, transcribed off the router thread: at most two
-//! at a time across every send, each within the transcriber's own deadline and
-//! all of a send's within one, so other chats are served meanwhile.
+//! An owner send's recordings, transcribed off the router thread: a voice
+//! note and the voice notes it replies to, or a marked send's spoken notes. At
+//! most two at a time across every send, each within the transcriber's own
+//! deadline and all of a send's within one, so other chats are served meanwhile.
 use std::{
     collections::VecDeque,
     sync::{
@@ -15,9 +16,10 @@ use std::{
 use anyhow::Result;
 use muxscope_transcription::{Audio, Transcriber};
 
-/// The declared length of a marked send's recordings together.
-pub(crate) const SPOKEN_TOTAL_SECONDS: u32 = 15 * 60;
-/// Their bytes together, beside the 16 MiB of marked pictures.
+/// How far past `[plugins.messaging.voice] max_seconds` a marked send's
+/// measured voice may run before it is refused: recorders stop a little late.
+pub(crate) const GRACE_SECONDS: u32 = 5;
+/// A marked send's recordings' bytes together, beside the 16 MiB of marked pictures.
 pub(crate) const SPOKEN_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 /// Recordings transcribed at once, across every send of a router.
 pub(crate) const AT_ONCE: usize = 2;
@@ -68,41 +70,75 @@ impl Drop for Place {
     }
 }
 
+/// A length as the owner reads it: `4:05`, or `1:02:03` past an hour.
+pub(crate) fn clock(seconds: u32) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// One recording to transcribe: what the owner calls it (such as "the spoken
+/// note of mark 2"), its audio, and how much of it to hear.
+pub(crate) struct Clip {
+    pub label: String,
+    pub audio: Audio,
+    pub max_seconds: u32,
+}
+
+/// One recording's transcript, and how much of it was heard.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Said {
+    pub text: String,
+    pub seconds: u32,
+    /// The recording ran past its limit; only the first `seconds` were heard.
+    pub cut: bool,
+}
+
 /// What became of a send's recordings.
 pub(crate) enum Outcome {
     /// Every transcript, in the order the clips were sent.
-    Heard(Vec<String>),
+    Heard(Vec<Said>),
     /// Why the send fails; nothing reaches the agent.
     Failed(String),
 }
 
-/// One marked send's recordings being transcribed.
+/// One send's recordings being transcribed.
 pub(crate) struct Job {
+    /// What was sent, for the owner: "marked message" or "voice note".
+    subject: &'static str,
     labels: Vec<String>,
-    transcripts: Vec<Option<String>>,
-    receiver: Receiver<(usize, Result<String>)>,
+    transcripts: Vec<Option<Said>>,
+    receiver: Receiver<(usize, Result<muxscope_transcription::Transcript>)>,
     cancel: Arc<AtomicBool>,
     deadline: Instant,
 }
 
 impl Job {
-    /// Starts transcribing `clips` (each with what the owner calls it, such
-    /// as "the spoken note of mark 2"). On an error nothing keeps running.
+    /// Starts transcribing `clips` of a `subject` ("marked message" or
+    /// "voice note"). On an error nothing keeps running.
     pub(crate) fn start(
         transcriber: Arc<dyn Transcriber>,
         places: &Places,
-        clips: Vec<(String, Audio)>,
+        subject: &'static str,
+        clips: Vec<Clip>,
         deadline: Duration,
     ) -> Result<Self> {
         let cancel = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = mpsc::channel();
         let count = clips.len();
-        let (labels, audio): (Vec<_>, Vec<_>) = clips.into_iter().unzip();
-        let queue = Arc::new(Mutex::new(
-            audio.into_iter().enumerate().collect::<VecDeque<_>>(),
-        ));
+        let mut labels = Vec::with_capacity(count);
+        let mut queue = VecDeque::with_capacity(count);
+        for (index, clip) in clips.into_iter().enumerate() {
+            labels.push(clip.label);
+            queue.push_back((index, clip.audio, clip.max_seconds));
+        }
+        let queue = Arc::new(Mutex::new(queue));
         // Dropped on any error below, which cancels the threads already started.
         let job = Self {
+            subject,
             labels,
             transcripts: vec![None; count],
             receiver,
@@ -128,11 +164,13 @@ impl Job {
                 .spawn(move || {
                     loop {
                         let next = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
-                        let Some((index, audio)) = next else { break };
+                        let Some((index, audio, max_seconds)) = next else {
+                            break;
+                        };
                         let Some(_place) = places.take(&cancel) else {
                             break;
                         };
-                        let result = transcriber.transcribe(audio, &cancel);
+                        let result = transcriber.transcribe_up_to(audio, max_seconds, &cancel);
                         if sender.send((index, result)).is_err() {
                             break;
                         }
@@ -144,20 +182,25 @@ impl Job {
 
     /// The outcome once settled; `None` while clips are still being heard.
     pub(crate) fn poll(&mut self, now: Instant) -> Option<Outcome> {
+        let subject = self.subject;
         loop {
             match self.receiver.try_recv() {
-                Ok((index, Ok(text))) if acceptable(&text) => {
-                    self.transcripts[index] = Some(text);
+                Ok((index, Ok(transcript))) if acceptable(&transcript.text) => {
+                    self.transcripts[index] = Some(Said {
+                        text: transcript.text,
+                        seconds: transcript.seconds,
+                        cut: transcript.cut,
+                    });
                 }
                 Ok((index, Ok(_))) => {
                     return Some(self.fail(format!(
-                        "Transcribing {} returned empty, oversized, or invalid text. The marked message was not sent; send it again.",
+                        "Transcribing {} returned empty, oversized, or invalid text. The {subject} was not sent; send it again.",
                         self.labels[index]
                     )));
                 }
                 Ok((index, Err(_))) => {
                     return Some(self.fail(format!(
-                        "Transcribing {} failed. Check the configured transcription service, then send the marked message again. Nothing was sent.",
+                        "Transcribing {} failed. Check the configured transcription service, then send the {subject} again. Nothing was sent.",
                         self.labels[index]
                     )));
                 }
@@ -166,9 +209,9 @@ impl Job {
                     if self.transcripts.iter().all(Option::is_some) {
                         break;
                     }
-                    return Some(self.fail(
-                        "Transcription ended without every transcript. The marked message was not sent; send it again.".into(),
-                    ));
+                    return Some(self.fail(format!(
+                        "Transcription ended without every transcript. The {subject} was not sent; send it again."
+                    )));
                 }
             }
         }
@@ -182,7 +225,7 @@ impl Job {
         }
         (now >= self.deadline).then(|| {
             self.fail(format!(
-                "Transcribing the marked message's voice took longer than {} seconds. Nothing was sent; send it again.",
+                "Transcribing the {subject}'s voice took longer than {} seconds. Nothing was sent; send it again.",
                 DEADLINE.as_secs()
             ))
         })
@@ -200,9 +243,7 @@ impl Drop for Job {
     }
 }
 
-/// The check a voice note's transcript passes, for a spoken note.
-// Copied from the router's voice loop to stay out of it; sharing one helper is
-// a follow-up for whichever voice change merges second.
+/// The check every transcript passes before it reaches an agent.
 pub(crate) fn acceptable(text: &str) -> bool {
     !text.trim().is_empty()
         && text.len() <= 65536
@@ -236,11 +277,15 @@ mod tests {
         }
     }
 
-    fn clip() -> (String, Audio) {
+    fn clip() -> Clip {
         let wav = STANDARD
             .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
             .unwrap();
-        ("a clip".into(), Audio::from_bytes(wav).unwrap())
+        Clip {
+            label: "a clip".into(),
+            audio: Audio::from_bytes(wav).unwrap(),
+            max_seconds: 900,
+        }
     }
 
     #[test]
@@ -252,7 +297,16 @@ mod tests {
         });
         let places = Places::default();
         let mut jobs: Vec<Job> = (0..2)
-            .map(|_| Job::start(counting.clone(), &places, vec![clip(), clip()], DEADLINE).unwrap())
+            .map(|_| {
+                Job::start(
+                    counting.clone(),
+                    &places,
+                    "marked message",
+                    vec![clip(), clip()],
+                    DEADLINE,
+                )
+                .unwrap()
+            })
             .collect();
         let started = Instant::now();
         while counting.running.load(Ordering::SeqCst) < AT_ONCE {
@@ -266,7 +320,15 @@ mod tests {
             let started = Instant::now();
             loop {
                 match job.poll(Instant::now()) {
-                    Some(Outcome::Heard(texts)) => break assert_eq!(texts, ["heard", "heard"]),
+                    Some(Outcome::Heard(texts)) => {
+                        break assert_eq!(
+                            texts
+                                .iter()
+                                .map(|said| said.text.as_str())
+                                .collect::<Vec<_>>(),
+                            ["heard", "heard"]
+                        );
+                    }
                     Some(Outcome::Failed(why)) => panic!("{why}"),
                     None => {
                         assert!(started.elapsed() < Duration::from_secs(30));

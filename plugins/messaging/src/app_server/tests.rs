@@ -335,6 +335,40 @@ fn uploads_round_trip_and_invalid_media_is_rejected() {
 }
 
 #[test]
+fn a_voice_note_is_as_long_as_the_server_measures_it() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("muxscope").unwrap();
+    let topic = app
+        .create("✓ muxscope / tests", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let (mut socket, _, snapshot) = pair(&fixture);
+    assert_eq!(snapshot["features"]["voice_max_seconds"], 900);
+    // Three seconds of 8 kHz WAV, declared as far longer.
+    let samples = 8_000 * 3;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + samples * 2u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend_from_slice(&8_000u32.to_le_bytes());
+    wav.extend_from_slice(&16_000u32.to_le_bytes());
+    wav.extend_from_slice(b"\x02\0\x10\0data");
+    wav.extend_from_slice(&(samples * 2).to_le_bytes());
+    wav.resize(wav.len() + samples as usize * 2, 0);
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"v","topic":topic,
+               "attachments":[{"kind":"voice","mime":"audio/wav","duration":999,
+                               "data":STANDARD.encode(&wav)}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(message["blobs"][0]["duration"], 3);
+}
+
+#[test]
 fn revoked_devices_are_disconnected() {
     let fixture = fixture();
     let (mut socket, token, _) = pair(&fixture);

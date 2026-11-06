@@ -2208,10 +2208,26 @@ fn app_spoken_marks_are_checked_whole_before_anything_goes() {
     refused(None, vec![clip(1, Vec::new()), clip(1, Vec::new())], "one spoken message");
     let mut silent = clip(1, vec![1]);
     silent.duration = None;
-    refused(None, vec![silent], "give their duration");
+    refused(None, vec![silent], "no measured length");
+    // The measured total may run the grace past the limit, never more.
+    let limit = spoken
+        .hub
+        .voice_max_seconds
+        .load(std::sync::atomic::Ordering::Relaxed);
     let mut long = clip(1, vec![1]);
-    long.duration = Some(crate::spoken::SPOKEN_TOTAL_SECONDS);
-    refused(None, vec![long, clip(1, vec![2])], "exceed 15 minutes");
+    long.duration = Some(limit + crate::spoken::GRACE_SECONDS);
+    refused(None, vec![long, clip(1, vec![2])], "one send takes at most 15:00");
+    spoken
+        .hub
+        .voice_max_seconds
+        .store(60, std::sync::atomic::Ordering::Relaxed);
+    let mut over = clip(1, vec![1]);
+    over.duration = Some(66);
+    refused(None, vec![over], "runs 1:06; one send takes at most 1:00");
+    spoken
+        .hub
+        .voice_max_seconds
+        .store(limit, std::sync::atomic::Ordering::Relaxed);
     spoken
         .hub
         .transcription

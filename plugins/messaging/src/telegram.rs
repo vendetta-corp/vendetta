@@ -5,7 +5,12 @@ use super::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use muxscope_media::{Image, MAX_IMAGE_BYTES};
-use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
+use muxscope_transcription::{Audio, MAX_AUDIO_BYTES};
+
+/// The most the Bot API's getFile serves; a larger voice note is told, never fetched.
+const MAX_VOICE_DOWNLOAD: usize = 20 * 1024 * 1024;
+/// Telegram's own upload ceiling: a voice note's reported size within it is kept.
+const MAX_VOICE_REFERENCE: usize = 2 * 1024 * 1024 * 1024;
 use serde_json::{Value, json};
 use std::{
     collections::{HashSet, hash_map::RandomState},
@@ -838,15 +843,21 @@ impl Transport for Telegram {
     }
 
     fn download_voice(&mut self, voice: &RemoteVoice) -> Result<Audio> {
-        ensure!(
-            voice.duration > 0 && voice.duration <= MAX_AUDIO_SECONDS,
-            "Invalid or oversized Telegram voice duration"
-        );
+        ensure!(voice.duration > 0, "Invalid Telegram voice duration");
+        if voice
+            .size
+            .is_some_and(|size| size > MAX_VOICE_DOWNLOAD as u64)
+        {
+            return Err(crate::OversizedVoice(
+                "This voice note is over 20 MB, more than Telegram lets Muxscope download; send it in shorter parts".into(),
+            )
+            .into());
+        }
         Audio::from_bytes(self.download_file(
             &voice.id,
             &voice.unique_id,
             voice.size,
-            MAX_AUDIO_BYTES,
+            MAX_VOICE_DOWNLOAD.min(MAX_AUDIO_BYTES),
             false,
         )?)
     }
@@ -1053,6 +1064,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         album: Vec::new(),
         album_target: None,
         marks: None,
+        heard_voice: None,
         album_size: None,
     };
     // An update has one event. Unknown, edited, service, and mixed events fail
@@ -1472,10 +1484,12 @@ fn remote_voice(file: &Value) -> Option<RemoteVoice> {
     {
         return None;
     }
+    // Any length: past the voice limit only its start is transcribed, and an
+    // oversized file is told, both by the router, never dropped here.
     let duration = file["duration"]
         .as_u64()
-        .filter(|duration| *duration > 0 && *duration <= u64::from(MAX_AUDIO_SECONDS))?;
-    let (id, unique_id, size) = file_reference(file, MAX_AUDIO_BYTES)?;
+        .filter(|duration| *duration > 0 && *duration <= u64::from(u32::MAX))?;
+    let (id, unique_id, size) = file_reference(file, MAX_VOICE_REFERENCE)?;
     Some(RemoteVoice {
         id: id.to_owned(),
         unique_id: unique_id.to_owned(),
@@ -3254,7 +3268,7 @@ mod tests {
                 "chat" => original["chat"]["id"] = json!(43),
                 "topic" => original["message_thread_id"] = json!(99),
                 "mixed" => original["text"] = json!("Not an audio-only note"),
-                "duration" => original["voice"]["duration"] = json!(MAX_AUDIO_SECONDS + 1),
+                "duration" => original["voice"]["duration"] = json!(0),
                 "edited" => original["edit_date"] = json!(123),
                 _ => unreachable!(),
             }
@@ -3369,9 +3383,11 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("file_size");
+        // Longer and larger than anything Muxscope transcribes or fetches:
+        // still received, for the router to cut or tell.
         let mut bounded = voice_message();
-        bounded["voice"]["duration"] = json!(MAX_AUDIO_SECONDS);
-        bounded["voice"]["file_size"] = json!(MAX_AUDIO_BYTES);
+        bounded["voice"]["duration"] = json!(25 * 60);
+        bounded["voice"]["file_size"] = json!(MAX_VOICE_DOWNLOAD + 1);
         let mut root = voice_message();
         root.as_object_mut().unwrap().remove("message_thread_id");
         let server = Server::new(vec![
@@ -3402,13 +3418,10 @@ mod tests {
         assert_eq!(updates[0].voice.as_ref().unwrap().duration, 1);
         assert_eq!(updates[0].voice.as_ref().unwrap().size, Some(1024));
         assert_eq!(updates[1].voice.as_ref().unwrap().size, None);
-        assert_eq!(
-            updates[2].voice.as_ref().unwrap().duration,
-            MAX_AUDIO_SECONDS
-        );
+        assert_eq!(updates[2].voice.as_ref().unwrap().duration, 25 * 60);
         assert_eq!(
             updates[2].voice.as_ref().unwrap().size,
-            Some(MAX_AUDIO_BYTES as u64)
+            Some(MAX_VOICE_DOWNLOAD as u64 + 1)
         );
         assert!(updates[3].destination.thread.is_none());
     }
@@ -3484,8 +3497,8 @@ mod tests {
             ("duration", json!(0)),
             ("duration", json!(-1)),
             ("duration", json!(1.5)),
-            ("duration", json!(MAX_AUDIO_SECONDS + 1)),
-            ("file_size", json!(MAX_AUDIO_BYTES + 1)),
+            ("duration", json!(u64::from(u32::MAX) + 1)),
+            ("file_size", json!(MAX_VOICE_REFERENCE + 1)),
             ("file_size", json!(-1)),
             ("file_size", json!("1024")),
             ("mime_type", json!("image/png")),
@@ -3552,11 +3565,11 @@ mod tests {
         let mut invalid = voice();
         invalid.duration = 0;
         assert!(bot.download_voice(&invalid).is_err());
-        invalid.duration = MAX_AUDIO_SECONDS + 1;
-        assert!(bot.download_voice(&invalid).is_err());
         invalid.duration = 1;
-        invalid.size = Some(MAX_AUDIO_BYTES as u64 + 1);
-        assert!(bot.download_voice(&invalid).is_err());
+        invalid.size = Some(MAX_VOICE_DOWNLOAD as u64 + 1);
+        let oversized = bot.download_voice(&invalid).err().unwrap();
+        assert!(crate::oversized_voice(&oversized), "{oversized:#}");
+        assert!(format!("{oversized:#}").contains("over 20 MB"));
         assert_eq!(server.requests().len(), 1);
         for chunked in [false, true] {
             let server = Server::new(vec![
@@ -3564,7 +3577,7 @@ mod tests {
                 file_reply(voice_file_info()),
                 Reply {
                     chunked,
-                    ..Reply::bytes(vec![0; MAX_AUDIO_BYTES + 1])
+                    ..Reply::bytes(vec![0; MAX_VOICE_DOWNLOAD + 1])
                 },
             ]);
             let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
