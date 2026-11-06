@@ -7,6 +7,18 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use muxscope_media::{Image, MAX_IMAGE_BYTES};
 use muxscope_transcription::{Audio, MAX_AUDIO_BYTES};
 
+/// Telegram will not serve a file this large to a bot.
+#[derive(Debug)]
+struct FileTooBig;
+
+impl std::fmt::Display for FileTooBig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Telegram file is too big to download")
+    }
+}
+
+impl std::error::Error for FileTooBig {}
+
 /// The most the Bot API's getFile serves; a larger voice note is told, never fetched.
 const MAX_VOICE_DOWNLOAD: usize = 20 * 1024 * 1024;
 /// Telegram's own upload ceiling: a voice note's reported size within it is kept.
@@ -310,6 +322,15 @@ impl Telegram {
             {
                 return Err(MessageNotModified.into());
             }
+            if method == "getFile"
+                && status == 400
+                && envelope["ok"] == false
+                && envelope["description"]
+                    .as_str()
+                    .is_some_and(|description| description.contains("file is too big"))
+            {
+                return Err(FileTooBig.into());
+            }
             if (400..500).contains(&status)
                 && envelope["ok"] == false
                 && envelope["error_code"].as_u64() == Some(u64::from(status))
@@ -419,6 +440,12 @@ impl Telegram {
             deadline,
             allow_retry,
         )?;
+        if file["file_size"]
+            .as_u64()
+            .is_some_and(|size| size > limit as u64)
+        {
+            return Err(FileTooBig.into());
+        }
         let (_, returned_unique_id, _) = file_reference(&file, limit)
             .ok_or_else(|| anyhow!("Telegram returned an invalid or oversized file"))?;
         ensure!(
@@ -853,13 +880,22 @@ impl Transport for Telegram {
             )
             .into());
         }
-        Audio::from_bytes(self.download_file(
-            &voice.id,
-            &voice.unique_id,
-            voice.size,
-            MAX_VOICE_DOWNLOAD.min(MAX_AUDIO_BYTES),
-            false,
-        )?)
+        let bytes = self
+            .download_file(
+                &voice.id,
+                &voice.unique_id,
+                voice.size,
+                MAX_VOICE_DOWNLOAD.min(MAX_AUDIO_BYTES),
+                false,
+            )
+            // A size Telegram did not say up front comes back as too big.
+            .map_err(|error| match error.downcast_ref::<FileTooBig>() {
+                Some(_) => anyhow::Error::new(crate::OversizedVoice(
+                    "This voice note is over 20 MB, more than Telegram lets Muxscope download; send it in shorter parts".into(),
+                )),
+                None => error,
+            })?;
+        Audio::from_bytes(bytes)
     }
 
     fn send_image(
@@ -3585,6 +3621,40 @@ mod tests {
             assert!(bot.download_voice(&voice()).is_err());
             assert_eq!(server.requests().len(), 3);
         }
+    }
+
+    #[test]
+    fn a_voice_note_telegram_finds_too_big_is_told_as_oversized() {
+        let mut no_size = voice();
+        no_size.size = None;
+        let mut large = voice_file_info();
+        large["file_size"] = json!(MAX_VOICE_DOWNLOAD + 1);
+        for reply in [
+            Reply::json(
+                400,
+                json!({"ok": false, "error_code": 400, "description": "Bad Request: file is too big"}),
+            ),
+            file_reply(large),
+        ] {
+            let server = Server::new(vec![identity(), reply]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let error = bot.download_voice(&no_size).err().unwrap();
+            assert!(crate::oversized_voice(&error), "{error:#}");
+            // Only getFile went out; the file itself was never asked for.
+            assert_eq!(server.requests().len(), 2);
+        }
+        // Another refusal is not mistaken for size.
+        let server = Server::new(vec![
+            identity(),
+            Reply::json(
+                400,
+                json!({"ok": false, "error_code": 400, "description": "Bad Request: wrong file_id"}),
+            ),
+        ]);
+        let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+        assert!(!crate::oversized_voice(
+            &bot.download_voice(&no_size).err().unwrap()
+        ));
     }
 
     #[test]
