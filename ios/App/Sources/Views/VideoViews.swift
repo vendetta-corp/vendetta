@@ -672,11 +672,37 @@ struct VideoPage: View {
 }
 
 /// A button that acts once when tapped and repeats while held.
+/// Repeats an action while held, starting only after a hold: a tap is one.
+@MainActor
+final class Repeater {
+    static let delay: TimeInterval = 0.4
+    static let interval: TimeInterval = 0.1
+    private var timer: Timer?
+
+    func begin(delay: TimeInterval = Repeater.delay, every interval: TimeInterval = Repeater.interval, _ action: @escaping @MainActor () -> Void) {
+        stop()
+        timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                action()
+                self.timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+                    MainActor.assumeIsolated { action() }
+                }
+            }
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
 struct RepeatButton: View {
     let symbol: String
     let label: String
     let action: () -> Void
-    @State private var timer: Timer?
+    @State private var repeater = Repeater()
 
     var body: some View {
         Image(systemName: symbol)
@@ -684,14 +710,9 @@ struct RepeatButton: View {
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .onTapGesture { action() }
-            .onLongPressGesture(minimumDuration: 0.35) {
+            .onLongPressGesture(minimumDuration: Repeater.delay) {
             } onPressingChanged: { pressing in
-                timer?.invalidate()
-                timer = nil
-                guard pressing else { return }
-                timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-                    MainActor.assumeIsolated { action() }
-                }
+                if pressing { repeater.begin(action) } else { repeater.stop() }
             }
             .accessibilityElement()
             .accessibilityLabel(label)
