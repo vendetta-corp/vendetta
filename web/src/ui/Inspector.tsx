@@ -7,7 +7,7 @@ import { displayed, images, isStatus, machineDown, stateLabel } from "../kit/mod
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MachineMark, MutedMark, Spinner, StateDot, cx, useBlobUrl } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MachineMark, MutedMark, Spinner, StateDot, TeamTags, cx, useBlobUrl } from "./common";
 import { Gallery } from "./Media";
 import { PlanView } from "./MessageRow";
 
@@ -132,6 +132,7 @@ export function Inspector({ topic }: { topic?: string }) {
         <div className="inspector__who">
           <h2>
             {name}
+            <TeamTags topic={topic} link className="inspector__tag" />
             <MachineMark machine={info.machine} />
             {info.muted && <MutedMark />}
             {info.kept && <KeptMark />}

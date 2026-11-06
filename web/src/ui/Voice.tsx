@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import type { VoicePhase } from "../model/speech";
 import { store, useApp } from "../model/store";
-import { Button, cx } from "./common";
+import { Button, TeamTags, cx } from "./common";
 
 function phaseText(phase: VoicePhase, heard: boolean): { status: string; hint: string; tone: string } {
   switch (phase) {
@@ -83,6 +83,7 @@ export function VoicePanel({ showsChat, floating }: { showsChat?: boolean; float
       {showsChat && (
         <button type="button" className="voice-panel__who" onClick={() => store.show({ kind: "topic", topic: voice.topic })}>
           {name}
+          <TeamTags topic={voice.topic} />
         </button>
       )}
       <div className={cx("orb", `tone-${tone}`)} role="img" aria-label={status}>
@@ -118,7 +119,10 @@ export function VoicePill() {
         <PhaseIcon phase={phase} />
       </span>
       <button type="button" className="voice-pill__text" onClick={() => store.show({ kind: "topic", topic: voice.topic })}>
-        <strong>{name}</strong>
+        <strong>
+          {name}
+          <TeamTags topic={voice.topic} className="voice-pill__tag" />
+        </strong>
         <span>{status}</span>
       </button>
       <Button variant="ghost" size="sm" label="End voice mode" icon={<X size={15} />} onClick={() => store.endVoiceMode()} />

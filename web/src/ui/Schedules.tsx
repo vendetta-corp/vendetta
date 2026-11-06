@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { NEW_PROVIDERS, RESUME_PROVIDERS, REUSE_PROVIDERS, type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, once, parseRuns, runLabel, scheduleConfig, target } from "../kit/schedules";
 import { formatMoment, localZone, stamp } from "../kit/time";
 import { routePath, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, TeamTags, cx } from "./common";
 
 function when(date: Date): string {
   return formatMoment(date);
@@ -122,9 +122,12 @@ function RememberedAgent({ conversation }: { conversation?: ScheduleConversation
   return (
     <dd>
       {topic && title ? (
-        <a href={`#/topic/${encodeURIComponent(topic)}`} title="Open its chat">
-          {title}
-        </a>
+        <>
+          <a href={`#/topic/${encodeURIComponent(topic)}`} title="Open its chat">
+            {title}
+          </a>
+          <TeamTags topic={topic} className="schedule-agent__tag" />
+        </>
       ) : (
         <span className="mono">{conversation.sessionId}</span>
       )}

@@ -3,7 +3,7 @@ import * as chat from "./chatState";
 import { RULE, chatMenu } from "./chatMenu";
 import { fromWireTopic } from "./models";
 import { type Launch, arrange, pendingLaunches, withLaunches } from "./support";
-import { between, foldTeams, inTeams, managerChoices, teamSize, toggleFold } from "./teams";
+import { MEMBER_TAG_LENGTH, between, clip, foldTeams, inTeams, isManager, managerChoices, memberTag, rowMemberTag, teamSize, toggleFold } from "./teams";
 import type * as Wire from "./wire";
 
 const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ...fields });
@@ -188,5 +188,47 @@ describe("a manager's launch", () => {
     expect(pendingLaunches([launch], state, 1000 + 300_000)).toEqual([]);
     const placed = withLaunches(chat.tree(state), [launch]);
     expect(placed.sections[0]).toMatchObject({ title: "dot", rows: [], topics: [], launches: [launch] });
+  });
+});
+
+describe("team tags", () => {
+  const tagged = (state: chat.ChatState, tree: chat.Tree, title: string) =>
+    sectionOf(tree, title)?.rows.map((r) => `${r.topic.id}${isManager(r.topic) ? " [Manager]" : ""}${rowMemberTag(state, r) ? ` ↳ ${rowMemberTag(state, r)}` : ""}`);
+
+  it("tags managers always, and members only where they are not beneath their manager", () => {
+    const state = world();
+    expect(tagged(state, chat.tree(state), "muxscope")).toEqual(["c", "lead [Manager]", "b", "a", "x"]);
+    // A search that leaves the manager out lists its members on their own, tagged.
+    const found = chat.tree(state, "b");
+    expect(tagged(state, found, "muxscope")).toEqual(["b ↳ lead"]);
+    // Live rows without an exited manager: the members stand alone, tagged.
+    const exited = world((t) => t.map((x) => (x.id === "lead" ? { ...x, state: "exited" } : x)));
+    expect(tagged(exited, chat.tree(exited, "", false), "muxscope")).toEqual(["b ↳ lead", "c", "a ↳ lead"]);
+  });
+
+  it("names the manager as it is titled now, clipped", () => {
+    const long = world((t) => t.map((x) => (x.id === "lead" ? { ...x, title: "Review team agents and await requests" } : x)));
+    const name = memberTag(long, "a");
+    expect(name).toBe(clip("Review team agents and await requests"));
+    expect(name).toBe("Review team agents and…");
+    expect(Array.from(name ?? "").length).toBeLessThanOrEqual(MEMBER_TAG_LENGTH);
+    expect(name?.endsWith("…")).toBe(true);
+    expect(clip("short")).toBe("short");
+    expect(clip("x".repeat(MEMBER_TAG_LENGTH))).toBe("x".repeat(MEMBER_TAG_LENGTH));
+  });
+
+  it("tags no member whose manager is unknown here, and never the Master", () => {
+    const gone = world((t) => t.filter((x) => x.id !== "lead"));
+    expect(memberTag(gone, "a")).toBeUndefined();
+    expect(memberTag(world(), "c")).toBeUndefined();
+    expect(memberTag(world(), "missing")).toBeUndefined();
+    const underMaster = world((t) => t.map((x) => (x.id === "a" ? { ...x, managed_by: "tm" } : x)));
+    expect(memberTag(underMaster, "a")).toBeUndefined();
+    const self = world((t) => t.map((x) => (x.id === "c" ? { ...x, managed_by: "c" } : x)));
+    expect(memberTag(self, "c")).toBeUndefined();
+    const masterManager = world((t) => t.map((x) => (x.id === "tm" ? { ...x, manager: true } : x)));
+    expect(isManager(masterManager.topics.tm)).toBe(false);
+    expect(isManager(world().topics.lead)).toBe(true);
+    expect(isManager(undefined)).toBe(false);
   });
 });

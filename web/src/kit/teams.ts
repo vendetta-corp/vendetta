@@ -85,3 +85,38 @@ export function toggleFold(folded: readonly string[], manager: string, known: (i
   const kept = folded.filter((id) => id !== manager && known(id));
   return folded.includes(manager) ? kept : [...kept, manager];
 }
+
+// MARK: Tags
+
+/** How much of a manager's name a member's tag shows before it ends in `…`. */
+export const MEMBER_TAG_LENGTH = 24;
+
+/** An agent wears the Manager tag wherever its name shows: it manages a team, and is not the Master. */
+export function isManager(topic: Pick<Topic, "manager" | "master"> | undefined): boolean {
+  return !!topic && topic.manager && !topic.master;
+}
+
+/** A name cut to `length` characters, ending in `…` when cut. */
+export function clip(name: string, length = MEMBER_TAG_LENGTH): string {
+  const chars = Array.from(name.trim());
+  return chars.length > length ? `${chars.slice(0, length - 1).join("").trimEnd()}…` : chars.join("");
+}
+
+/**
+ * The manager's name a member's tag shows, wherever the member is not drawn
+ * beneath its manager: its current title, clipped. None when the chat is in no
+ * team, or its manager is not known here; never a guess.
+ */
+export function memberTag(state: Pick<ChatState, "topics">, topic: string | undefined): string | undefined {
+  const member = topic ? state.topics[topic] : undefined;
+  if (!member || member.master || !member.managedBy || member.managedBy === member.id) return undefined;
+  const manager = state.topics[member.managedBy];
+  if (!manager || manager.master) return undefined;
+  const name = clip(manager.title);
+  return name || undefined;
+}
+
+/** A list row's member tag: none beneath its manager, which already says whose it is. */
+export function rowMemberTag(state: Pick<ChatState, "topics">, row: TreeRow): string | undefined {
+  return row.depth === 1 ? undefined : memberTag(state, row.topic.id);
+}

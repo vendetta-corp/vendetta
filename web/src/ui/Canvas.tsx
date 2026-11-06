@@ -63,7 +63,7 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, Spinner, cx, mod, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, Spinner, TeamTags, cx, mod, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
@@ -1021,6 +1021,7 @@ function WindowFrame({
       <div className="canvas-window__bar" data-handle onPointerDown={(event) => onGrab(event, w.key)} title={`${title} · ${ended ? "Ended" : stateLabel[state]}. Drag to move; double-click to open the chat.`}>
         <Avatar name={title} state={state} master={topic?.master} avatar={topic?.avatar} size={20} dim={machineDown(machine)} />
         <span className="canvas-window__title">{title}</span>
+        <TeamTags topic={w.topic} className="canvas-window__tag" />
         <MachineMark machine={machine} className="canvas-window__machine" />
         {topic?.muted && <MutedMark className="canvas-window__muted" />}
         {kept && <KeptMark className="canvas-window__kept" />}
@@ -1152,6 +1153,7 @@ function Prompt({ window: w, rect, size }: { window: CanvasWindow; rect: Rect; s
       <div className="canvas-prompt__head">
         <span className="canvas-prompt__to">
           To <strong>{name}</strong>
+          <TeamTags topic={w.topic} className="canvas-prompt__tag" />
           {topic && <span className="muted"> · {stateLabel[topic.state]}</span>}
         </span>
         {sent && (

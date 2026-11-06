@@ -33,6 +33,7 @@ const groups = [
   { id: "g-coach", name: "peak-coach" },
   { id: "g-groceries", name: "groceries" },
   { id: "g-garden", name: "garden" },
+  { id: "g-docs", name: "docs-site" },
 ];
 
 const topics: Record<string, J> = {
@@ -54,6 +55,10 @@ const topics: Record<string, J> = {
   // In project machines: one running, whose screen the worker reads through it, and one stopped, its conversation exited.
   t9: { id: "t9", title: "Pantry sync", state: "idle", group: "g-groceries", master: false, read: "0", created_ms: now - 70 * minute },
   t10: { id: "t10", title: "Watering plan", state: "exited", group: "g-garden", master: false, read: "0", created_ms: now - 8 * 60 * minute },
+  // A manager in docs-site whose member runs in acme-art.shop: listed beneath it, tagged with its name everywhere else.
+  // Both stay off the board, whose fixtures lay out the agents above.
+  t11: { id: "t11", title: "Docs lead", state: "idle", group: "g-docs", master: false, manager: true, read: "0", created_ms: now - 20 * 60 * minute, offBoard: true },
+  t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managed_by: "t11", read: "0", created_ms: now - 19 * 60 * minute, offBoard: true },
 };
 
 /** The project machine each machine agent's chat runs in, as `machine {name, state}`; `/machine?name=&state=` changes one. */
@@ -1009,7 +1014,7 @@ function endedWindows(live: J[], all: boolean): J[] {
 
 function canvasWindows(exited = false): J[] {
   const entries = historyEntries();
-  const live = Object.values(topics).filter((t) => t.state !== "exited");
+  const live = Object.values(topics).filter((t) => t.state !== "exited" && !t.offBoard);
   const windows = live.map((t) => {
     const entry = entries.find((e) => e.topic === t.id);
     const key = t.master ? "k-master" : (entry?.conversation_key ?? `k-${t.id}`);
@@ -1401,7 +1406,7 @@ const sockets = new Set<any>();
 
 /** A chat as the server sends it: `manager`, `muted`, and `kept` always, `managed_by` only while that manager has a chat, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
-  const { managed_by, ...rest } = t;
+  const { managed_by, offBoard: _offBoard, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
   const project = groups.find((g) => g.id === t.group)?.name ?? "";
   return {
@@ -2612,6 +2617,22 @@ Bun.serve({
       delete topic.tools;
       emit({ type: "topic", topic });
       return new Response("exited");
+    }
+    if (url.pathname === "/retitle") {
+      // A chat's title changes, as an owner's rename elsewhere does.
+      const topic = topics[url.searchParams.get("topic") ?? ""];
+      if (!topic) return new Response("no such topic", { status: 404 });
+      topic.title = url.searchParams.get("title") ?? topic.title;
+      emit({ type: "topic", topic });
+      return new Response("retitled");
+    }
+    if (url.pathname === "/forget") {
+      // A chat is deleted elsewhere: its members keep naming it until the server says otherwise.
+      const id = url.searchParams.get("topic") ?? "";
+      if (!topics[id]) return new Response("no such topic", { status: 404 });
+      delete topics[id];
+      emit({ type: "topic_deleted", topic: id });
+      return new Response("forgotten");
     }
     if (url.pathname === "/ask") {
       // The agent asks one of the `askable` questions now, its chat waiting on it.
