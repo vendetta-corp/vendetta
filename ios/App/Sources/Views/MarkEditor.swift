@@ -26,6 +26,10 @@ struct MarkEditor: View {
     @State private var times: [String: Double]
     @State private var pictures: [String: UIImage] = [:]
     @State private var frameTask: Task<Void, Never>?
+    /// While scrubbing, the nearest key frame, quick and approximate: shown
+    /// apart from exact frames and never drawn on.
+    @State private var preview: (blob: String, image: UIImage)?
+    @State private var frameProblem: String?
     @State private var pendingIn: Double?
     @State private var scrubbing = false
     @State private var strips: [String: [UIImage]] = [:]
@@ -76,6 +80,19 @@ struct MarkEditor: View {
         return item?.blob.aspectRatio ?? 16 / 9
     }
 
+    /// The exact frame once there is one; while scrubbing or waiting for it, the approximate one.
+    private var shownImage: UIImage? {
+        if let exact = pictures[key], !scrubbing { return exact }
+        if isVideo, let preview, preview.blob == current { return preview.image }
+        return pictures[key]
+    }
+
+    /// A time the editor can show an exact frame at.
+    private func clamped(_ seconds: Double) -> Double {
+        guard let playback else { return max(0, seconds) }
+        return VideoFrames.clamp(seconds, duration: playback.duration, durationMs: playback.blob.durationMs, fps: playback.fps)
+    }
+
     /// The picture's cache key: a photo, or a video at a frame.
     private var key: String { isVideo ? "\(current)@\(timeMs)" : current }
 
@@ -84,7 +101,7 @@ struct MarkEditor: View {
             VStack(spacing: 0) {
                 if items.count > 1 { mediaStrip }
                 MarkCanvas(
-                    image: pictures[key] ?? (isVideo ? pictures.first { $0.key.hasPrefix(current + "@") }?.value : nil),
+                    image: shownImage,
                     aspect: aspect, marks: shown, selected: selected, tool: tool,
                     create: create, select: { selected = $0 },
                     change: { id, region in
@@ -95,8 +112,19 @@ struct MarkEditor: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Marks go only on the exact frame.
+                .allowsHitTesting(pictures[key] != nil)
+                .overlay(alignment: .bottom) {
+                    if let frameProblem, isVideo {
+                        Label(frameProblem, systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .padding(8)
+                            .background(.black.opacity(0.7), in: Capsule())
+                            .padding(8)
+                    }
+                }
                 .overlay {
-                    if pictures[key] == nil && !(isVideo && pictures.keys.contains { $0.hasPrefix(current + "@") }) {
+                    if pictures[key] == nil, shownImage == nil || !scrubbing {
                         ProgressView().tint(.white)
                     }
                 }
@@ -195,17 +223,17 @@ struct MarkEditor: View {
                 pendingStart: pendingIn,
                 began: { scrubbing = true },
                 moved: { seconds in
-                    times[current] = seconds
+                    times[current] = clamped(seconds)
                     showFrame(exact: false)
                 },
                 ended: { seconds in
                     scrubbing = false
-                    times[current] = seconds
+                    times[current] = clamped(seconds)
                     showFrame(exact: true)
                 },
                 tapped: { marker in
                     selected = marker.id
-                    times[current] = marker.start
+                    times[current] = clamped(marker.start)
                     showFrame(exact: true)
                     Haptics.select()
                 }
@@ -507,16 +535,16 @@ struct MarkEditor: View {
         selected = mark.id
         if mark.blob != current { current = mark.blob }
         if let time = mark.time {
-            times[mark.blob] = Double(time.frameMs) / 1000
+            times[mark.blob] = clamped(Double(time.frameMs) / 1000)
             if mark.blob == current { showFrame(exact: true) }
         }
     }
 
     private func step(_ frames: Int) {
         guard let playback else { return }
-        let next = min(max(0, time + Double(frames) / playback.fps), playback.duration)
-        // Land on a frame's start, so frames stay apart.
-        times[current] = (next * playback.fps).rounded() / playback.fps
+        // Land on a frame's start, so frames stay apart, and never past the last readable one.
+        let next = ((time + Double(frames) / playback.fps) * playback.fps).rounded() / playback.fps
+        times[current] = clamped(next)
         showFrame(exact: true)
     }
 
@@ -527,6 +555,7 @@ struct MarkEditor: View {
         if item.blob.isVideo {
             guard let playback = videos[id] else { return }
             await playback.start(model: model, at: times[id] ?? 0)
+            if id == current { times[id] = clamped(times[id] ?? 0) }
             showFrame(exact: true)
             if strips[id] == nil, let asset = playback.asset {
                 strips[id] = await Posters.strip(id, asset: asset, duration: playback.duration, count: 12)
@@ -542,16 +571,30 @@ struct MarkEditor: View {
     private func showFrame(exact: Bool) {
         guard let playback, let asset = playback.asset else { return }
         let key = self.key
-        if pictures[key] != nil, exact { return }
+        let blob = current
         let seconds = time
         frameTask?.cancel()
+        // An exact frame already read is shown as it is.
+        if exact, pictures[key] != nil { return }
         frameTask = Task {
-            guard let image = await Posters.frame(asset, at: seconds, maxPixels: exact ? 2048 : 640, exact: exact), !Task.isCancelled
-            else { return }
+            if !exact {
+                guard let image = await Posters.frame(asset, at: seconds, maxPixels: 640, exact: false), !Task.isCancelled else { return }
+                preview = (blob, image)
+                return
+            }
+            guard let (image, at) = await Posters.exactFrame(asset, at: seconds, fps: playback.fps, maxPixels: 2048) else {
+                if !Task.isCancelled { frameProblem = "This frame can't be read. Step back a frame." }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            frameProblem = nil
+            // A frame read just before the one asked is where the editor stands.
+            if at != seconds, times[blob] == seconds { times[blob] = at }
+            let shownKey = "\(blob)@\(Int((at * 1000).rounded()))"
             // Few frames stay in memory: the one shown and those marked.
             let keep = Set(draft.marks.compactMap { mark in mark.time.map { "\(mark.blob)@\($0.frameMs)" } })
-            pictures = pictures.filter { !$0.key.contains("@") || keep.contains($0.key) || $0.key == key }
-            if exact || pictures[key] == nil { pictures[key] = image }
+            pictures = pictures.filter { !$0.key.contains("@") || keep.contains($0.key) || $0.key == key || $0.key == shownKey }
+            pictures[shownKey] = image
         }
     }
 
@@ -568,7 +611,8 @@ struct MarkEditor: View {
         var attachments: [(attachment: OutgoingAttachment, numbers: [Int])] = []
         for picture in draft.pictures {
             guard let base = await baseImage(picture) else {
-                problem = "A picture to mark couldn't be loaded. Try again."
+                let numbers = picture.numbers.map(String.init).joined(separator: ", ")
+                problem = "The picture for mark \(numbers) can't be read. Try again, or move that mark to another frame."
                 return
             }
             let marks = draft.marks.filter { picture.numbers.contains($0.number) }
@@ -602,7 +646,7 @@ struct MarkEditor: View {
             guard let playback = videos[blob.id] else { return nil }
             await playback.start(model: model)
             guard let asset = playback.asset else { return nil }
-            return await Posters.frame(asset, at: Double(picture.timeMs ?? 0) / 1000, maxPixels: 2048, exact: true)
+            return await Posters.exactFrame(asset, at: Double(picture.timeMs ?? 0) / 1000, fps: playback.fps, maxPixels: 2048)?.image
         }
         if let image = pictures[blob.id] { return image }
         guard let url = await model.blobURL(blob.id) else { return nil }

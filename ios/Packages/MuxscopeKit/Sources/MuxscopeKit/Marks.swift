@@ -526,3 +526,23 @@ public struct MarkSend: Codable, Equatable, Sendable {
         .sorted()
     }
 }
+
+/// Where frames can be marked: an exact frame at the very end usually can't
+/// be read, so times stop one frame before it, within the length Muxscope gives.
+public enum VideoFrames {
+    public static func last(duration: Double, durationMs: Int?, fps: Double) -> Double {
+        let known = [duration > 0 ? duration : nil, durationMs.map { Double($0) / 1000 }].compactMap { $0 }
+        guard let end = known.min() else { return 0 }
+        return max(0, end - 1 / max(fps, 1))
+    }
+
+    public static func clamp(_ time: Double, duration: Double, durationMs: Int?, fps: Double) -> Double {
+        min(max(0, time), last(duration: duration, durationMs: durationMs, fps: fps))
+    }
+
+    /// Times to read an exact frame at: the one asked, then up to `tries` frames before it.
+    public static func attempts(_ time: Double, fps: Double, tries: Int = 3) -> [Double] {
+        let frame = 1 / max(fps, 1)
+        return (0...tries).map { max(0, time - Double($0) * frame) }.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
+    }
+}
