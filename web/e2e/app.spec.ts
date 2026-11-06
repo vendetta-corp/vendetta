@@ -607,11 +607,18 @@ test("a voice note whose connection drops before Muxscope confirms it reads unco
 
 /** Voice notes the mock has received: their format and a hash of their audio. */
 const voicesSent = async (): Promise<{ mime: string; size: number; head: string; hash: string; duration?: number }[]> => (await fetch(`${MOCK}/voices`)).json();
-/** A tiny limit, as Muxscope will say it, so a test reaches it in seconds. */
-const tinyLimit = { voiceMaxSeconds: "8" };
+/** Opens the app with the server saying these about voice, as `voice_max_seconds` and `transcription`. */
+async function openSaying(page: Page, route: string, features: { voice_max_seconds?: number; transcription?: boolean }) {
+  await open(page, route);
+  const query = Object.entries(features).map(([k, v]) => `${k}=${v}`).join("&");
+  await fetch(`${MOCK}/features?${query}`);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+}
 
 test("shows the time left in a recording's last minute, and sends it when the limit is reached", async ({ page }) => {
-  await open(page, "#/topic/t5", tinyLimit);
+  // A tiny limit from Muxscope, so the test reaches it in seconds.
+  await openSaying(page, "#/topic/t5", { voice_max_seconds: 8 });
   const mic = page.getByRole("button", { name: "Record a voice message" });
   await mic.focus();
   // From the keyboard it records hands-free, until the limit.
@@ -635,7 +642,7 @@ test("shows the time left in a recording's last minute, and sends it when the li
 });
 
 test("a voice note from the list stops and sends at the limit, with the time left before it", async ({ page }) => {
-  await open(page, "#/", tinyLimit);
+  await openSaying(page, "#/", { voice_max_seconds: 8 });
   await row(page, "Checkout copy").hover();
   await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
   const dialog = page.getByRole("dialog");
@@ -654,6 +661,49 @@ test("no time left shows until the last minute of the limit", async ({ page }) =
   await page.waitForTimeout(600);
   await expect(page.getByRole("status", { name: "Recording" }).getByRole("timer")).toHaveCount(0);
   await page.getByRole("button", { name: "Delete recording" }).click();
+});
+
+test("keeps the voice limit Muxscope last said in this browser", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  const saved = () => page.evaluate(() => localStorage.getItem("muxscope.voiceMaxSeconds"));
+  await expect.poll(saved).toBe("900");
+  await fetch(`${MOCK}/features?voice_max_seconds=120`);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect.poll(saved).toBe("120");
+  // Two minutes: the time left shows from the start of the last one.
+  const mic = page.getByRole("button", { name: "Record a voice message" });
+  await mic.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Recording" }).getByRole("timer")).toHaveCount(0);
+  await page.getByRole("button", { name: "Delete recording" }).click();
+});
+
+test("offers no voice while Muxscope has no transcription", async ({ page }) => {
+  await openSaying(page, "#/topic/t5", { transcription: false });
+  await expect(page.getByRole("button", { name: "Record a voice message" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Talk to Master" })).toHaveCount(0);
+  const chat = page.getByRole("main", { name: "Product photos" });
+  await expect(chat.getByRole("button", { name: "Voice mode" })).toHaveCount(0);
+  await expect(chat.locator(".modes").getByRole("button", { name: /Voice/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Voice note to / })).toHaveCount(0);
+  await row(page, "Checkout copy").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Send voice note" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Voice mode" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // Alt+M says why instead.
+  await page.keyboard.press("Alt+m");
+  await expect(page.locator(".toast")).toHaveText("Voice is off: Muxscope has no transcription set up.");
+  // Typing still sends.
+  await page.getByLabel("Message", { exact: true }).fill("Typed instead");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+  await page.getByLabel("Message", { exact: true }).fill("");
+  // Once it has transcription again, voice is back.
+  await fetch(`${MOCK}/features?transcription=true`);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Record a voice message" })).toBeVisible();
 });
 
 test("records compressed audio where this browser can, and sends it as WebM", async ({ page }) => {

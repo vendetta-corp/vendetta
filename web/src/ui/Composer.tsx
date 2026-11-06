@@ -81,11 +81,14 @@ function AttachmentTray({ attachments, onRemove }: { attachments: Outgoing[]; on
 
 /** Talk instead of typing, and, in agent chats, queue sends for after the agent's turn. */
 export function ComposerModes({ topic, queueMode, setQueueMode, compact }: { topic?: string; queueMode: boolean; setQueueMode: (value: boolean) => void; compact?: boolean }) {
+  const voiceOn = useApp((s) => s.state.transcription);
   return (
     <div className={cx("modes", compact && "modes--compact")}>
-      <Button size="sm" variant="ghost" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)} title="Talk with the agent and hear its replies" label={compact ? "Voice mode" : undefined}>
-        {compact ? undefined : "Voice"}
-      </Button>
+      {voiceOn && (
+        <Button size="sm" variant="ghost" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)} title="Talk with the agent and hear its replies" label={compact ? "Voice mode" : undefined}>
+          {compact ? undefined : "Voice"}
+        </Button>
+      )}
       {topic && (
         <Button
           size="sm"
@@ -425,6 +428,7 @@ export function Composer({
   const recorder = recorderRef.current;
   const recording = useApp(() => recorder.active);
   const limit = useApp(() => recorder.limitReached);
+  const voiceOn = useApp((s) => s.state.transcription);
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
@@ -661,8 +665,13 @@ export function Composer({
           >
             {queues ? <ListPlus size={18} /> : <ArrowUp size={18} />}
           </button>
-        ) : (
+        ) : voiceOn || recording ? (
           <VoiceButton recorder={recorder} onNote={sendNote} cancelling={cancelling} setCancelling={setCancelling} />
+        ) : (
+          // Without transcription there is no voice note: only text to send.
+          <button type="button" className="send-button" disabled aria-label="Send" title="Type a message to send">
+            <ArrowUp size={18} />
+          </button>
         )}
       </div>
       <input
