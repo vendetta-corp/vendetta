@@ -1358,6 +1358,9 @@ pub(crate) struct Router {
     /// The title each chat's agent had when its chat was last synced, by
     /// conversation key: one that changed since is synced first.
     synced_titles: HashMap<String, String>,
+    /// The owner name each exited chat was last archived under, by
+    /// conversation key: one that changed since is archived first.
+    archived_names: HashMap<String, String>,
     /// Conversations whose transcript history this process already showed.
     history_shown: HashSet<String>,
     next_topic: usize,
@@ -1483,6 +1486,7 @@ impl Router {
             stop,
             handles: HashMap::new(),
             synced_titles: HashMap::new(),
+            archived_names: HashMap::new(),
             history_shown: HashSet::new(),
             next_topic: 0,
             next_agent: 0,
@@ -6245,6 +6249,7 @@ impl Router {
         let old_key = self.state.topics[index].conversation_key.clone();
         self.handles.remove(&old_key);
         self.synced_titles.remove(&old_key);
+        self.archived_names.remove(&old_key);
         self.questions.remove(&old_key);
         self.live_text.remove(&old_key);
         self.delete_confirmations.remove(&old_key);
@@ -6268,6 +6273,44 @@ impl Router {
         // StateFile marks a failed commit broken; active() then blocks every
         // subsequent control operation until restart loads the durable binding.
         self.save()
+    }
+
+    /// Chats whose name changed since they were last synced, as by a rename,
+    /// in `order`, leaving out `fresh`: a live chat whose agent's title
+    /// changed, or an exited one whose owner name did. Each comes once per
+    /// change, whatever the platform makes of the name; never one whose last
+    /// rename is still uncertain or deferred.
+    fn renamed_topics(&mut self, agents: &[Agent], order: &[usize], fresh: &[usize]) -> Vec<usize> {
+        let names = self.owner_names().unwrap_or_default();
+        order
+            .iter()
+            .copied()
+            .filter(|index| !fresh.contains(index))
+            .filter(|&index| {
+                let topic = &self.state.topics[index];
+                if topic.rename.is_some() || topic.rename_after_ms.is_some() {
+                    return false;
+                }
+                let key = &topic.conversation_key;
+                let mut live = agents
+                    .iter()
+                    .filter(|agent| &agent.conversation_key == key)
+                    .peekable();
+                if live.peek().is_none() {
+                    // As reconcile archives it: no agent under its process either.
+                    return !agents
+                        .iter()
+                        .any(|agent| agent.process_key == topic.process_key)
+                        && names.get(key) != self.archived_names.get(key);
+                }
+                live.any(|agent| {
+                    self.synced_titles
+                        .get(key)
+                        .is_some_and(|last| *last != agent.title)
+                })
+            })
+            .take(TOPICS_PER_TICK)
+            .collect()
     }
 
     fn reconcile(&mut self, agents: &[Agent]) -> Result<()> {
@@ -6354,36 +6397,7 @@ impl Router {
             })
             .take(TOPICS_PER_TICK)
             .collect();
-        // And chats whose name changed, as by a rename, rather than wait for
-        // the rotation to reach them, however many agents are writing; never
-        // one whose last rename is still uncertain or deferred.
-        let names = self.owner_names().unwrap_or_default();
-        let renamed: Vec<usize> = order
-            .iter()
-            .copied()
-            .filter(|index| !fresh.contains(index))
-            .filter(|&index| {
-                let topic = &self.state.topics[index];
-                if topic.rename.is_some() || topic.rename_after_ms.is_some() {
-                    return false;
-                }
-                let mut live = agents
-                    .iter()
-                    .filter(|agent| agent.conversation_key == topic.conversation_key)
-                    .peekable();
-                if live.peek().is_none() {
-                    return names
-                        .get(&topic.conversation_key)
-                        .is_some_and(|title| named_topic_name(topic, title).is_some());
-                }
-                live.any(|agent| {
-                    self.synced_titles
-                        .get(&agent.conversation_key)
-                        .is_some_and(|last| *last != agent.title)
-                })
-            })
-            .take(TOPICS_PER_TICK)
-            .collect();
+        let renamed = self.renamed_topics(agents, &order, &fresh);
         fresh.extend(renamed);
         let rotation: Vec<usize> = (0..count.min(TOPICS_PER_TICK))
             .map(|step| (self.next_topic + step) % count)
@@ -6801,6 +6815,7 @@ impl Router {
         self.questions.remove(&key);
         self.handles.remove(&key);
         self.synced_titles.remove(&key);
+        self.archived_names.remove(&key);
         self.live_text.remove(&key);
         self.state.update = None;
         self.save()
@@ -6913,6 +6928,7 @@ impl Router {
                 let old_key = self.state.topics[index].conversation_key.clone();
                 self.handles.remove(&old_key);
                 self.synced_titles.remove(&old_key);
+                self.archived_names.remove(&old_key);
                 self.live_text.remove(&old_key);
                 let topic = &mut self.state.topics[index];
                 topic.conversation_key = agent.conversation_key.clone();
@@ -7781,16 +7797,19 @@ impl Router {
     }
 
     fn archive(&mut self, index: usize) -> Result<bool> {
+        let key = self.state.topics[index].conversation_key.clone();
+        // A name the owner gave the exited conversation retitles its topic.
+        let owner = self.owner_name(&key);
+        match &owner {
+            Some(title) => self.archived_names.insert(key.clone(), title.clone()),
+            None => self.archived_names.remove(&key),
+        };
         let topic = &self.state.topics[index];
         if self.idle_exit_unconfirmed(&topic.conversation_key, &topic.process_key) {
             // Discovery absence is not proof that a signaled process actually exited.
             return Ok(false);
         }
-        let key = topic.conversation_key.clone();
-        // A name the owner gave the exited conversation retitles its topic.
-        let named = self
-            .owner_name(&key)
-            .and_then(|title| named_topic_name(&self.state.topics[index], &title));
+        let named = owner.and_then(|title| named_topic_name(&self.state.topics[index], &title));
         let topic = &self.state.topics[index];
         if let Some(name) = named {
             self.rename_topic(index, name)?;
@@ -7829,6 +7848,7 @@ impl Router {
         self.save()?;
         self.handles.remove(&key);
         self.synced_titles.remove(&key);
+        self.archived_names.remove(&key);
         self.live_text.remove(&key);
         Ok(true)
     }
@@ -22172,6 +22192,76 @@ mod tests {
             "{}",
             router.state.topics[far].name
         );
+    }
+
+    /// An exited chat renamed to `name` is put first once, then never again
+    /// until the next rename, whatever its platform makes of the name.
+    fn exited_rename_settles(name: &str, discord: bool) {
+        let (_directory, harness, mut router, inbox, far) = many_chats();
+        let key = router.state.topics[far].conversation_key.clone();
+        harness
+            .lock()
+            .agents
+            .retain(|agent| agent["conversation_key"] != key.as_str());
+        harness.lock().status_enabled = discord;
+        inbox.push(muxscope_protocol::Event::Agents);
+        // Archived once under its own name first.
+        for _ in 0..8 {
+            router.tick().unwrap();
+        }
+        harness.lock().history = vec![json!({
+            "conversation_key": key, "named": true, "title": name,
+            "state": "exited", "provider": "omp"
+        })];
+        inbox.push(muxscope_protocol::Event::History);
+        let all: Vec<usize> = (0..router.state.topics.len()).collect();
+        let agents = router.discover_observed().unwrap();
+        assert!(
+            router.renamed_topics(&agents, &all, &[]).contains(&far),
+            "not put first"
+        );
+        harness.lock().renamed.clear();
+        router.tick().unwrap();
+        let renames = harness.lock().renamed.len();
+        assert!(renames <= 1, "{renames} renames");
+        for _ in 0..3 {
+            let agents = router.discover_observed().unwrap();
+            assert!(
+                !router.renamed_topics(&agents, &all, &[]).contains(&far),
+                "put first again: {}",
+                router.state.topics[far].name
+            );
+            router.tick().unwrap();
+        }
+        assert_eq!(harness.lock().renamed.len(), renames, "renamed again");
+        // The next rename puts it first again.
+        harness.lock().history[0]["title"] = json!("Another name");
+        inbox.push(muxscope_protocol::Event::History);
+        let agents = router.discover_observed().unwrap();
+        assert!(
+            router.renamed_topics(&agents, &all, &[]).contains(&far),
+            "next rename"
+        );
+    }
+
+    #[test]
+    fn an_exited_chat_with_a_long_owner_name_is_put_first_once() {
+        exited_rename_settles(&"Long name ".repeat(20), false);
+    }
+
+    #[test]
+    fn an_exited_chat_whose_owner_name_holds_a_control_character_is_put_first_once() {
+        exited_rename_settles("Owner\u{7}name", false);
+    }
+
+    #[test]
+    fn an_exited_discord_chat_whose_name_stays_is_put_first_once() {
+        exited_rename_settles("Owner name", true);
+    }
+
+    #[test]
+    fn an_exited_omp_chat_with_an_omp_styled_owner_name_is_put_first_once() {
+        exited_rename_settles("π Owner name", false);
     }
 
     #[test]
