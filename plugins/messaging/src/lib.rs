@@ -4,6 +4,7 @@
 mod apns;
 mod app;
 mod app_devices;
+mod app_media;
 mod app_server;
 mod app_web;
 mod app_wire;

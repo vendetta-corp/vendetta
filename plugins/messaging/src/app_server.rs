@@ -73,7 +73,13 @@ struct Shared {
     client: Mutex<Option<Arc<muxscope_protocol::Client>>>,
     calls: AtomicUsize,
     failures: Mutex<VecDeque<Instant>>,
+    /// Every connection thread, app and media.
     active: AtomicUsize,
+    /// WebSocket and web client connections, up to `MAX_CONNECTIONS`.
+    app_active: AtomicUsize,
+    /// Media streams, up to `app_media::CONNECTIONS`.
+    media_active: AtomicUsize,
+    media_urls: Mutex<crate::app_media::Grants>,
     stop: Arc<AtomicBool>,
 }
 
@@ -134,6 +140,9 @@ pub(crate) fn start(
         calls: AtomicUsize::new(0),
         failures: Mutex::new(VecDeque::new()),
         active: AtomicUsize::new(0),
+        app_active: AtomicUsize::new(0),
+        media_active: AtomicUsize::new(0),
+        media_urls: Mutex::new(Default::default()),
         stop,
     });
     if shared.personal_hub {
@@ -362,7 +371,9 @@ fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
             while !shared.stop.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        if shared.active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+                        if shared.active.fetch_add(1, Ordering::AcqRel)
+                            >= MAX_CONNECTIONS + crate::app_media::CONNECTIONS
+                        {
                             shared.active.fetch_sub(1, Ordering::AcqRel);
                             continue;
                         }
@@ -402,6 +413,38 @@ fn throttled(shared: &Shared) -> bool {
 fn fail(shared: &Shared) {
     let mut failures = shared.failures.lock().unwrap_or_else(|p| p.into_inner());
     failures.push_back(Instant::now());
+}
+
+/// The file a media URL's token grants, while its device is paired.
+fn media_lookup(shared: &Shared, token: &str) -> crate::app_media::Found {
+    use crate::app_media::Found;
+    let now = crate::app_devices::now_ms();
+    let Some(grant) = shared
+        .media_urls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(token, now)
+    else {
+        return Found::Missing;
+    };
+    let paired = shared.store.read().is_ok_and(|devices| {
+        devices
+            .devices
+            .iter()
+            .any(|record| record.id == grant.device)
+    });
+    if !paired {
+        return Found::Missing;
+    }
+    match shared.hub.media().open_file(&grant.blob) {
+        Some((file, meta)) => Found::File {
+            file,
+            meta,
+            etag: grant.blob.clone(),
+            expires_ms: grant.expires_ms,
+        },
+        None => Found::Gone,
+    }
 }
 
 /// Frames at least this long go deflated.
@@ -472,11 +515,40 @@ fn only_endpoint(request: &Request, response: Response) -> Result<Response, Erro
     }
 }
 
+/// Holds one of a bounded number of slots while alive.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl<'a> Slot<'a> {
+    fn take(counter: &'a AtomicUsize, limit: usize) -> Option<Self> {
+        if counter.fetch_add(1, Ordering::AcqRel) >= limit {
+            counter.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self(counter))
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(HANDSHAKE))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     stream.set_nodelay(true)?;
+    // Players open several media streams; they never take the app's slots.
+    if crate::app_media::is_media(&stream)? {
+        let Some(_slot) = Slot::take(&shared.media_active, crate::app_media::CONNECTIONS) else {
+            return Ok(());
+        };
+        return crate::app_media::serve(stream, |token| media_lookup(shared, token));
+    }
+    let Some(_slot) = Slot::take(&shared.app_active, MAX_CONNECTIONS) else {
+        return Ok(());
+    };
     // A plain page request gets the web client's files; it still holds one of the
     // connection slots, and both its head and its response are time-bounded.
     if let Some(root) = &shared.web
@@ -878,6 +950,35 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     "type":"blob","blob":id,"mime":blob.mime,"file_name":blob.file_name,
                     "duration":blob.duration,"owner":blob.owner,"topic":blob.topic,
                     "data":STANDARD.encode(blob.bytes.as_slice()),
+                })))
+            }
+            "media" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|request| !request.is_empty() && request.len() <= 64)
+                    .context("Missing request")?;
+                let blob = value["blob"].as_str().unwrap_or_default();
+                let found = crate::media_store::is_pinned(blob)
+                    .then(|| shared.hub.media().meta(blob).cloned())
+                    .flatten();
+                let Some(meta) = found else {
+                    let gone = crate::media_store::is_pinned(blob);
+                    return Ok(Some(json!({
+                        "type":"media_result","request":request,"ok":false,"gone":gone,
+                        "message": if gone { "This media is no longer kept" } else { "Unknown media" },
+                    })));
+                };
+                let (token, expires_ms) = shared
+                    .media_urls
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .issue(device, blob, crate::app_devices::now_ms())?;
+                let name = meta.name.clone().unwrap_or_else(|| {
+                    format!("media.{}", meta.mime.rsplit('/').next().unwrap_or("bin"))
+                });
+                Ok(Some(json!({
+                    "type":"media_result","request":request,"ok":true,
+                    "url":crate::app_media::url(&token, &name),"expires_ms":expires_ms,
                 })))
             }
             "presence" => {
