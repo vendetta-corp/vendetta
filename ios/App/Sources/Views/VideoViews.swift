@@ -339,7 +339,8 @@ struct VideoTile: View {
     let blob: Blob
     /// Alone in its message, so it may play in place.
     var inline: Bool
-    var open: (Double) -> Void
+    /// Opens it full screen at a time, playing if it was.
+    var open: (Double, Bool) -> Void
     @State private var poster: UIImage?
     @State private var playback: VideoPlayback?
     /// Muxscope said the copy is gone when asked for it.
@@ -386,7 +387,7 @@ struct VideoTile: View {
             self.playback = playback
             Task { await playback.start(model: model, play: true) }
         } else {
-            open(0)
+            open(0, false)
         }
     }
 
@@ -409,8 +410,9 @@ struct VideoTile: View {
                         Spacer()
                         TileButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Full screen") {
                             let time = playback.time
+                            let playing = playback.playing
                             playback.pause()
-                            open(time)
+                            open(time, playing)
                         }
                         .accessibilityIdentifier("video-expand")
                     }
@@ -526,7 +528,7 @@ struct VideoPage: View {
             case .failed(let message):
                 VStack(spacing: 12) {
                     Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.white)
-                    Button("Try Again") { Task { await playback.start(model: model, at: playback.time) } }
+                    Button("Try Again") { Task { await playback.retry(model: model) } }
                         .buttonStyle(.bordered)
                         .tint(.white)
                 }
