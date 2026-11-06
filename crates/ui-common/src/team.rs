@@ -136,6 +136,23 @@ impl Roster {
     }
 }
 
+/// The tags a conversation's name carries where it is not drawn beneath
+/// its manager.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tags {
+    pub manager: bool,
+    pub member: Option<String>,
+}
+
+impl Roster {
+    pub fn tags(&self, key: &str) -> Tags {
+        Tags {
+            manager: self.is_manager(key),
+            member: self.member_tag(key),
+        }
+    }
+}
+
 /// A name and its tags fitted to a row's width.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fitted {
