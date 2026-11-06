@@ -11,6 +11,8 @@ Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
 client from `[plugins.messaging.app] web` (by default
 `~/.local/share/muxscope/web` when it holds `index.html`), so the page and its
 WebSocket share an origin. Only regular files inside that folder are served.
+`/media/…` on the same port streams [videos](#videos), with or without a web
+folder.
 
 ## Authentication
 
@@ -107,15 +109,16 @@ Events (`type`):
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
 
 A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`),
-`ts` (ms), `kind` (`text`, `image`, `audio`, `voice`, `document`, `album`),
+`ts` (ms), `kind` (`text`, `image`, `video`, `audio`, `voice`, `document`, `album`),
 `text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
 Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
-`[{id,mime,size,width?,height?,file_name?,duration?}]`, `client_id`, `outcome`, `receipt`, `edited`,
+`[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?}]` (`duration` an audio's
+seconds, `duration_ms` a video's), `client_id`, `outcome`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
-`timer`, `anchor`, `refs`, `origin`, and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`timer`, `anchor`, `refs`, `origin`, `marks` and `marked` (see [Marks](#marks)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -208,10 +211,11 @@ the client sends).
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data,file_name?,duration?}], page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `press {topic, message, data}` | later `toast {text}` and router output |
 | `read {topic, upto}` | `read` event |
-| `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id` |
+| `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
+| `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Videos](#videos)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `push_token {token, sandbox}` | `push_registered` |
 | `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
@@ -237,7 +241,8 @@ accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
 A reply to a question prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
-quoted context. A `reply_to` the server no longer holds fails the send.
+quoted context. A `reply_to` the server no longer holds fails the send. A reply
+to an image, video, or album may carry [marks](#marks).
 
 A Claude Code session's main-loop permission dialog comes as a message naming the
 call, `Approval needed`, with `Allow` and `Deny` buttons bound to that dialog of that
@@ -245,6 +250,85 @@ process; a press answers it once (`answer_agent_approval`), its buttons go, and 
 notice says what was done. Approved, the call ends unrun and the agent makes it again,
 which runs once; declined, it is refused. The buttons go when the dialog closes in the
 terminal or changes. Other dialogs appear only as topic state and a notice.
+
+### Videos
+
+An agent's final reply that links a local `.mp4`, `.m4v`, or `.mov` (as for
+images: absolute, `file://`, or relative to its working directory; at most 10)
+brings each as a `video` message after the reply's text, its one blob
+`{id,mime,size,width,height,duration_ms,file_name}`: `video/mp4` or
+`video/quicktime`, H.264 or HEVC with AAC audio, up to 256 MiB, `width` and
+`height` as displayed (rotation applied). Other videos, and a machine agent's,
+stay links, with a line saying why. A history copy of such a reply carries its
+videos as `blobs` on that Markdown message. An `album` may mix images and videos;
+clients tell them apart by `mime`. Clients make poster frames themselves, and the
+gallery lists videos with images.
+
+The server copies each video when it sends it into a private store (2 GiB, 512
+files, oldest removed first), so its blob ID, `m-` and a content hash, always
+plays what the message first showed and survives restarts. A video removed from
+the store is gone: never another one in its place. A history copy names the
+copy its reply first got, or, for a reply never sent live, the file as it is
+when first seen.
+
+Videos are streamed, not fetched. `media {request, blob}` takes any `m-` blob
+and replies `media_result` with `ok: true`, `url`, a path to resolve against the
+endpoint's origin (`wss://` as `https://`), and `expires_ms`, an hour away; or
+`ok: false` with `message`, and `gone: true` for a removed video. The URL is for
+this device and blob only; revoking the device revokes it. Ask again whenever a
+player opens and within 5 minutes of expiry. It needs no headers or cookies, so
+`AVURLAsset` and `<video src>` use it as is. `GET` and `HEAD` answer `200`, `206`
+for one byte range (an open-ended range gets up to 16 MiB), or `416`, with
+`Accept-Ranges: bytes`, the content type, and an `ETag`; `404` means the URL is
+expired or revoked, `410` that the video is gone.
+
+### Marks
+
+A `send` whose `reply_to` is an `image`, `video`, or `album` message may carry
+`marks`, the owner's notes on places in its blobs, numbered in the order shown
+across the message:
+
+```json
+{"type":"send","client_id":"c-81","topic":"42","text":"Fix these.","reply_to":"1793959200123",
+ "marks":[
+  {"number":1,"blob":"m-3f2a…","note":"Logo pops in too early","at_ms":3200,
+   "rect":{"x":0.1,"y":0.2,"w":0.32,"h":0.35}},
+  {"number":2,"blob":"m-3f2a…","note":"Make this part slower","start_ms":5000,"end_ms":7500},
+  {"number":3,"blob":"b1793959200124","note":"Label overlaps the axis",
+   "stroke":{"width":0.02,"points":[[0.30,0.10],[0.32,0.12],[0.48,0.22]]}}],
+ "attachments":[
+  {"kind":"photo","mime":"image/jpeg","data":"…","marks":[1]},
+  {"kind":"photo","mime":"image/jpeg","data":"…","marks":[3]}]}
+```
+
+- 1 to 20 marks, `number` 1 to N in order, each on a blob of the replied-to
+  message, `note` up to 1,000 characters (newlines allowed, may be empty).
+- On a photo: `rect` `{x,y,w,h}` or a highlight `stroke` `{width,points}`
+  (2 to 64 points, `width` up to 0.25 of the image's width), normalized 0 to 1
+  to the image as displayed, from its top left.
+- On a video: `at_ms` (a frame) or `start_ms` and `end_ms` (a segment), within
+  `duration_ms`, and optionally a `rect` or `stroke` on that frame or the
+  segment's first.
+- `attachments` are only the marked pictures: one JPEG or PNG per marked photo or
+  frame, up to 2048 pixels long, showing its highlights and their numbers, never
+  the notes, `marks` the numbers it shows. Every mark with a place on the
+  picture is on exactly one. The photo bounds hold: 10 pictures, 8 MiB each,
+  16 MiB in all.
+
+Anything invalid fails the whole send; nothing reaches the agent. Then it goes
+like any photo prompt, with the same guards, and no `receipt`.
+
+The owner's message keeps `marks`, each `blob` the server's `m-` copy, and
+`marked`, those blobs (`blobs` entries, not in the gallery); clients draw the
+marks over them. The pictures are not on it.
+
+The agent receives the owner's text, then a `Muxscope marks:` block: for each
+marked item the path it was sent from, the server's copy, its size and length,
+and each mark's number, time (`m:ss.mmm` and ms), place (normalized and in
+pixels), and note as a JSON string; the pictures follow as images, or as private
+files for agents that take none. History copies are read back from that block,
+so they carry the same `marks` and `marked`; a `marked` blob no longer kept has
+`size: 0`, and clients show it unavailable.
 
 ### Tasks
 
