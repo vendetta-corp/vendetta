@@ -174,6 +174,8 @@ enum Operation<'a> {
     Submit {
         text: &'a str,
         require_idle: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        naming: Option<&'a crate::claude_bridge::Naming>,
     },
     Answer {
         question_id: &'a str,
@@ -355,6 +357,7 @@ pub(crate) fn send_text(
     process_start: &str,
     text: &str,
     require_idle: bool,
+    naming: Option<&crate::claude_bridge::Naming>,
 ) -> Result<Option<(String, Delivery)>> {
     let client = directory()
         .and_then(|directory| Client::new(agent, process_start, directory))
@@ -381,7 +384,11 @@ pub(crate) fn send_text(
     // Claude's bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
     let operation = if agent.provider == Provider::Claude {
-        Operation::Submit { text, require_idle }
+        Operation::Submit {
+            text,
+            require_idle,
+            naming,
+        }
     } else {
         Operation::Text { text }
     };

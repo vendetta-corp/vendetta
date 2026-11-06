@@ -151,6 +151,8 @@ pub struct Control {
     /// What Muxscope sends in its own name (a brief, a team change or
     /// update), while it sends it.
     sending_as: Option<crate::prompts::Origin>,
+    /// How what Muxscope sends in its own name names its session.
+    naming: Option<crate::claude_bridge::Naming>,
     /// This connection's handles for machine agents and entries.
     machine_handles: crate::machines::route::Handles,
     /// How deep in its own calls this control is: only a caller's own call,
@@ -266,6 +268,14 @@ struct Send {
     /// are always the agent's.
     #[serde(default)]
     origin: Option<crate::prompts::Origin>,
+}
+
+/// How one prompt names the conversation it goes to.
+struct Named {
+    conversation: String,
+    naming: crate::claude_bridge::Naming,
+    /// The manager waited for this prompt to name it.
+    waited: bool,
 }
 
 #[derive(Deserialize)]
@@ -452,6 +462,9 @@ fn place_in_teams(agents: &mut [Value]) {
         let _ = crate::kept::update(|kept| Ok(crate::kept::rename(kept, &named)));
     }
     let kept = crate::kept::current();
+    if !named.is_empty() {
+        let _ = crate::names::rename(&named);
+    }
     for agent in agents {
         place(&teams, &mutes, &kept, agent);
     }
@@ -737,6 +750,7 @@ impl Control {
             relay: false,
             prompts: crate::prompts::installed(),
             sending_as: None,
+            naming: None,
             machine_handles: Default::default(),
             depth: 0,
             local_only: false,
@@ -1107,22 +1121,40 @@ impl Control {
     /// Sends a manager `text` as a prompt through the usual guards. `None`
     /// when it took it; else why not. Never retried.
     pub(crate) fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, false, "Team change")
+        self.tell(manager, text, false, "Team change", None)
     }
 
-    /// [`tell_manager`] with a new manager's brief.
-    fn brief(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, false, "Manager brief")
+    /// [`tell_manager`] with a new manager's brief, which names the manager
+    /// only from the owner's request, if it came with one.
+    fn brief(&mut self, manager: &str, text: &str, request: Option<&str>) -> Option<String> {
+        self.tell(manager, text, false, "Manager brief", request)
     }
 
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
     pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, true, "Team update")
+        self.tell(manager, text, true, "Team update", None)
     }
 
-    fn tell(&mut self, manager: &str, text: &str, update: bool, name: &str) -> Option<String> {
+    /// What Muxscope sends a manager never names it, but for the owner's
+    /// request in its brief.
+    fn tell(
+        &mut self,
+        manager: &str,
+        text: &str,
+        update: bool,
+        name: &str,
+        request: Option<&str>,
+    ) -> Option<String> {
         let mut quiet = false;
+        self.naming = Some(
+            request
+                .map(str::trim)
+                .filter(|request| !request.is_empty())
+                .map_or(crate::claude_bridge::Naming::None, |request| {
+                    crate::claude_bridge::Naming::From(request.to_owned())
+                }),
+        );
         self.sending_as = Some(crate::prompts::Origin::of(
             crate::prompts::OriginKind::Worker,
             Some(name.to_owned()),
@@ -1155,11 +1187,53 @@ impl Control {
             }))
         })();
         self.sending_as = None;
+        self.naming = None;
         let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
             crate::relay::end_quiet(manager);
         }
         refused
+    }
+
+    /// How a prompt to `id` names its session: as Muxscope's own send says,
+    /// or, for a manager that started with no request, from this first
+    /// prompt anyone else sends it. Never over the owner's name.
+    fn naming_for(&self, id: &str, text: &str) -> Option<Named> {
+        use crate::claude_bridge::Naming;
+        let conversation = self.message_target(id).ok()?.2;
+        let waited = self.naming.is_none();
+        if waited && !crate::teams::current().is_unnamed(&conversation) {
+            return None;
+        }
+        let naming = match self.naming.clone() {
+            _ if crate::names::owner().contains_key(&conversation) => Naming::None,
+            Some(naming) => naming,
+            None => Naming::From(text.to_owned()),
+        };
+        Some(Named {
+            conversation,
+            naming,
+            waited,
+        })
+    }
+
+    /// After a prompt was taken: a waiting manager is named, by its Mod for
+    /// Claude, else by Muxscope from the request.
+    fn named(&mut self, named: Option<Named>, provider: Provider) {
+        let Some(named) = named else {
+            return;
+        };
+        if named.waited {
+            let _ = crate::teams::update(|teams| {
+                teams.set_unnamed(&named.conversation, false);
+                Ok(())
+            });
+        }
+        if provider != Provider::Claude
+            && let crate::claude_bridge::Naming::From(text) = &named.naming
+        {
+            let _ = crate::names::request(&named.conversation, &crate::names::from_request(text));
+        }
     }
 
     /// Notes final replies of a muted member its manager read, so the
@@ -1245,10 +1319,13 @@ impl Control {
                         .map(|listed| crate::teams::brief(project, &listed, task));
                     let told = brief
                         .map_err(|error| format!("{error:#}"))
-                        .and_then(|brief| self.brief(&key, &brief).map_or(Ok(()), Err));
+                        .and_then(|brief| self.brief(&key, &brief, task).map_or(Ok(()), Err));
                     if told.is_ok() {
+                        // With no request, the owner's first prompt names it.
+                        let unnamed = task.is_none_or(|task| task.trim().is_empty());
                         let _ = crate::teams::update(|teams| {
                             teams.mark_briefed(&key);
+                            teams.set_unnamed(&key, unnamed);
                             Ok(())
                         });
                     }
@@ -1333,7 +1410,7 @@ impl Control {
         let told = if change.briefed {
             self.tell_manager(manager, &text)
         } else {
-            self.brief(manager, &text)
+            self.brief(manager, &text, None)
         };
         match told {
             None => {
@@ -3839,6 +3916,9 @@ impl Control {
                     }
                 };
                 let (_, agent) = self.resolve(&args.id)?;
+                let named = (!args.text.trim_start().starts_with('/'))
+                    .then(|| self.naming_for(&args.id, &args.text))
+                    .flatten();
                 // Slash commands run as typed and have no read to wait for. A
                 // transcript watch starts before the prompt can reach it.
                 let tracked = (!args.text.trim_start().starts_with('/'))
@@ -3866,9 +3946,11 @@ impl Control {
                         start,
                         &args.text,
                         args.require_idle,
+                        named.as_ref().map(|named| &named.naming),
                     ) {
                         Ok(claude) => {
                             self.prompted(&args.id);
+                            self.named(named, agent.provider);
                             let mut receipt =
                                 json!({"id":args.id,"submitted":true,"completed":false});
                             match claude {
@@ -3907,6 +3989,7 @@ impl Control {
                 };
                 target.submit(&args.text)?;
                 self.prompted(&args.id);
+                self.named(named, agent.provider);
                 let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
                 self.track_prompt(
                     &mut receipt,
@@ -3973,6 +4056,13 @@ impl Control {
                     "The Master is always called {MASTER}"
                 );
                 let name = crate::names::set(&conversation, &args.name)?;
+                // The owner named it: no prompt of theirs names it after this.
+                if crate::teams::current().is_unnamed(&conversation) {
+                    let _ = crate::teams::update(|teams| {
+                        teams.set_unnamed(&conversation, false);
+                        Ok(())
+                    });
+                }
                 Ok(json!({"conversation_key":conversation,"name":name}))
             }
             "agent_info" => {
@@ -4297,7 +4387,7 @@ impl Control {
                 let limit = args.limit.unwrap_or(256);
                 ensure!((1..=2000).contains(&limit), "limit must be 1 to 2000");
                 let (_, panes) = self.snapshot()?;
-                let names = crate::names::current();
+                let names = crate::names::owner();
                 let mut entries = Vec::new();
                 let master = self.master_project();
                 for mut entry in history::refresh(&panes, &self.unplaced, limit) {

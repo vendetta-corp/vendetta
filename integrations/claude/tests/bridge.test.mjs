@@ -972,6 +972,54 @@ test('a fresh session is renamed from its first Muxscope prompt before that prom
   assert.equal(events.filter(([kind]) => kind === 'rename').length, 1);
 });
 
+test('a manager is named from its owner\'s request, never from its brief or team updates', { timeout: 2000 }, async () => {
+  const { bridge, $ } = fixture();
+  let turns = 0;
+  const events = [];
+  $.held = heldStore();
+  $.prompt.submit = async ({ text }) => { turns++; events.push(['prompt', text]); return { text }; };
+  $.session.turns = async () => turns;
+  $.model = { complete: async request => ({ isAnswered: true, text: `Title for ${request.prompt}` }) };
+  $.command = { run: async input => { events.push(['rename', input.args]); return {}; } };
+  const submit = (text, naming) => bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text, naming }, bridge.socket);
+  // The brief of a manager with no request runs as it is, unnamed.
+  await submit('You are a Muxscope manager… wait for the owner\'s request.', 'none');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(events.map(([kind]) => kind), ['prompt']);
+  bridge.state = 'idle';
+  await submit('Muxscope team update: …', 'none');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(events.map(([kind]) => kind), ['prompt', 'prompt']);
+  // The owner's first prompt names it before it runs, though it is not fresh.
+  bridge.state = 'idle';
+  await submit('Ship the video player', { from: 'Ship the video player' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(events.slice(2), [['rename', 'Title for Ship the video player'], ['prompt', 'Ship the video player']]);
+  // A manager briefed with a request is named from the request alone.
+  turns = 0; events.length = 0; bridge.firstNamed = null; bridge.state = 'idle';
+  await submit('You are a Muxscope manager…\n\nThe owner\'s request:\nFix the login', { from: 'Fix the login' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(events[0], ['rename', 'Title for Fix the login']);
+});
+
+test('a manager renamed in its terminal, or started with --name, keeps its name', { timeout: 2000 }, async () => {
+  const { bridge, $ } = fixture();
+  const renames = [];
+  $.held = heldStore();
+  $.prompt.submit = async ({ text }) => ({ text });
+  $.session.turns = async () => 3;
+  $.model = { complete: async () => ({ isAnswered: true, text: 'Request title' }) };
+  $.command = { run: async input => { renames.push(input); return {}; } };
+  await bridge.goalTitle($, { command: { name: 'rename', args: 'Mine' }, origin: { kind: 'user' } }, bridge.epoch);
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Ship it', naming: { from: 'Ship it' } }, bridge.socket);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(renames, []);
+  bridge.renamed = null; bridge.named = 'session'; bridge.state = 'idle';
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Ship it', naming: { from: 'Ship it' } }, bridge.socket);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(renames, []);
+});
+
 test('titled or concurrently typed sessions keep their names; model failure falls back', { timeout: 2000 }, async () => {
   const { bridge, $ } = fixture();
   let turns = 4;
