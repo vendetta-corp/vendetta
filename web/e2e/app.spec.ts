@@ -4337,8 +4337,15 @@ test("tags managers wherever their names show, and members wherever they are not
   await page.getByRole("radio", { name: "History" }).click();
   const history = (title: string) => page.locator(".sidebar .row--history").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${title}$`) }) });
   await expect(history("Fix the HUD resize").locator(".team-tag--manager")).toHaveText("Manager");
-  await expect(history("Web client parity").locator(".team-tag--member")).toContainText("↳ Fix the HUD resize");
-  await expect(history("Changelog sweep").locator(".team-tag--member")).toContainText("↳ Docs lead");
+  // A member's manager goes on the metadata line, so its own name keeps the first.
+  await expect(history("Web client parity").locator(".row__subtitle .team-tag--member")).toContainText("↳ Fix the HUD resize");
+  await expect(history("Web client parity").locator(".row__top .team-tag")).toHaveCount(0);
+  await expect(history("Web client parity").locator(".row__subtitle")).toHaveText("muxscopeClaude↳ Fix the HUD resizeManaged by Fix the HUD resize");
+  await expect(history("Changelog sweep").locator(".row__subtitle .team-tag--member")).toContainText("↳ Docs lead");
+  await expect(history("Fix the HUD resize").locator(".row__subtitle .team-tag")).toHaveCount(0);
+  // The whole first line shows the member's own name.
+  const name = history("Resumed audit").locator(".row__title");
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(history("Release notes").locator(".team-tag")).toHaveCount(0);
   // A member's chat header names its manager, and opens its chat.
   await page.goto("/#/topic/t1");
