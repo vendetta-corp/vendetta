@@ -91,6 +91,10 @@ impl Shared {
             personal_hub: self.personal_hub,
             narration: self.narrator.is_some(),
             narration_rewrite: self.rewrites,
+            transcription: self
+                .hub
+                .transcription
+                .load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 }

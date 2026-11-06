@@ -391,6 +391,25 @@ pub struct Message {
     /// never in the gallery.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marked: Vec<BlobRef>,
+    /// The owner's voice in a marked send: one per spoken mark note, and one
+    /// without `mark` for the message's own text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spoken: Vec<Spoken>,
+}
+
+/// A spoken note on a marked send, or its spoken text.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spoken {
+    /// The mark it is the note of; absent for the message's own text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<u32>,
+    /// The recording, live only: `fetch` serves it until the plugin restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<BlobRef>,
+    /// What it said, once transcribed and sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<String>,
 }
 
 fn is_zero(value: &Rev) -> bool {
@@ -740,6 +759,9 @@ pub struct Features {
     pub narration: bool,
     /// Replies are rewritten for listening, so clients send them whole.
     pub narration_rewrite: bool,
+    /// Voice can be transcribed, which spoken marks need.
+    #[serde(default)]
+    pub transcription: bool,
 }
 
 /// The full state, sent when a device cannot resume from its cursor.
@@ -1325,6 +1347,7 @@ impl Message {
             rev: 0,
             marks: Vec::new(),
             marked: Vec::new(),
+            spoken: Vec::new(),
         }
     }
 

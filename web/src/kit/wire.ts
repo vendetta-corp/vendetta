@@ -181,6 +181,16 @@ export interface Origin {
 	topic?: string;
 }
 
+/** A spoken note on a marked send, or its spoken text. */
+export interface Spoken {
+	/** The mark it is the note of; absent for the message's own text. */
+	mark?: number;
+	/** The recording, live only: `fetch` serves it until the plugin restarts. */
+	blob?: BlobRef;
+	/** What it said, once transcribed and sent. */
+	transcript?: string;
+}
+
 export interface Message {
 	id: string;
 	/** Absent for the root chat. */
@@ -264,6 +274,11 @@ export interface Message {
 	 * never in the gallery.
 	 */
 	marked?: BlobRef[];
+	/**
+	 * The owner's voice in a marked send: one per spoken mark note, and one
+	 * without `mark` for the message's own text.
+	 */
+	spoken?: Spoken[];
 }
 
 /**
@@ -426,6 +441,8 @@ export interface Features {
 	narration: boolean;
 	/** Replies are rewritten for listening, so clients send them whole. */
 	narration_rewrite: boolean;
+	/** Voice can be transcribed, which spoken marks need. */
+	transcription?: boolean;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */
