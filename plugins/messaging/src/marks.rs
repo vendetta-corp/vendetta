@@ -154,6 +154,7 @@ pub(crate) fn validate(
 }
 
 /// A marked item as the agent reads about it.
+#[derive(Clone, Debug)]
 pub(crate) struct Item {
     pub id: String,
     pub media: Media,
@@ -162,6 +163,73 @@ pub(crate) struct Item {
     pub sent_from: String,
     /// The private copy, already worded.
     pub pinned: String,
+}
+
+/// A marked send on its way to the agent: checked, with the owner's voice
+/// still to be transcribed when it has any.
+#[derive(Clone)]
+pub(crate) struct Pending {
+    pub marks: Vec<Mark>,
+    pub items: Vec<Item>,
+    pub pictures: Vec<Vec<u32>>,
+    /// The recordings, in the order sent.
+    pub clips: Vec<Clip>,
+    /// Their transcripts, once every clip has one.
+    pub heard: Option<Heard>,
+}
+
+/// A recording on a marked send: a mark's note, or the message's text.
+#[derive(Clone)]
+pub(crate) struct Clip {
+    pub mark: Option<u32>,
+    pub voice: crate::RemoteVoice,
+}
+
+/// A marked send's recordings, transcribed, and the agent they were for.
+#[derive(Clone)]
+pub(crate) struct Heard {
+    /// The message's own text, spoken.
+    pub said: Option<String>,
+    pub notes: BTreeMap<u32, String>,
+    /// The exact agent (ID, process, conversation) when the clips went out.
+    pub agent: (String, String, String),
+}
+
+impl Pending {
+    /// Recordings wait for their transcripts before the block can be written.
+    pub(crate) fn awaiting(&self) -> bool {
+        !self.clips.is_empty() && self.heard.is_none()
+    }
+
+    /// The block the agent's prompt carries.
+    pub(crate) fn block(&self) -> String {
+        let voice = self
+            .heard
+            .as_ref()
+            .map_or_else(Voice::default, |heard| Voice {
+                message: heard.said.is_some(),
+                notes: heard.notes.clone(),
+            });
+        render(&self.marks, &self.items, &self.pictures, &voice)
+    }
+
+    /// What each clip said, by its mark (`None` for the message's text).
+    pub(crate) fn transcripts(&self) -> Vec<(Option<u32>, String)> {
+        let Some(heard) = &self.heard else {
+            return Vec::new();
+        };
+        heard
+            .said
+            .iter()
+            .map(|said| (None, said.clone()))
+            .chain(
+                heard
+                    .notes
+                    .iter()
+                    .map(|(mark, note)| (Some(*mark), note.clone())),
+            )
+            .collect()
+    }
 }
 
 /// Each marked blob, in first-mark order.
@@ -755,7 +823,13 @@ Photo 2 plot.png
         };
         let block = render(&marks, &items(), &[vec![1], vec![3]], &notes);
         assert!(!block.contains("message above was spoken"));
-        assert!(block.lines().next().unwrap().ends_with("read past misheard words."));
+        assert!(
+            block
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with("read past misheard words.")
+        );
         assert_eq!(parse(&block).unwrap().voice, notes);
         // A spoken note that does not read back whole is plain text.
         for broken in [

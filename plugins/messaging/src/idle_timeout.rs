@@ -198,6 +198,10 @@ impl Router {
             || topic.question_pending
             || agent.question_pending
             || self.held_prompts.contains_key(&agent.conversation_key)
+            || self
+                .spoken
+                .iter()
+                .any(|job| job.key == agent.conversation_key)
             || topic.destination.as_ref().is_some_and(|destination| {
                 self.notice_pending(destination)
                     || self

@@ -2105,8 +2105,9 @@ fn marks_name_media_of_the_message_they_reply_to() {
     assert!(
         update
             .marks
-            .as_deref()
+            .as_ref()
             .unwrap()
+            .block()
             .starts_with("Muxscope marks: ")
     );
     assert!(update.photo.is_some() && update.reply_photo.is_none());

@@ -16,6 +16,7 @@ mod inbox;
 mod marks;
 mod media_store;
 mod narration;
+mod spoken;
 use inbox::Inbox;
 mod photo_cache;
 mod presentation;
@@ -347,9 +348,10 @@ pub(crate) struct Incoming {
     /// sends an album whole (the app): it goes once all are in, without the
     /// quiet wait for members still arriving.
     pub album_size: Option<usize>,
-    /// The owner's marks on media, as the block the prompt carries after the
-    /// text; the photos are their pictures. Set by the app only.
-    pub marks: Option<String>,
+    /// The owner's marks on media, checked, for the block the prompt carries
+    /// after the text, with any spoken notes still to transcribe; the photos
+    /// are their pictures. Set by the app only.
+    pub marks: Option<marks::Pending>,
 }
 
 #[derive(Clone)]
@@ -729,6 +731,19 @@ pub(crate) trait Transport: Send {
     ) -> Result<bool> {
         Ok(false)
     }
+    /// Shows a marked send's transcripts (by mark; `None` for its own text)
+    /// on the owner's message, with its content key, once it went.
+    fn show_spoken(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _transcripts: &[(Option<u32>, String)],
+        _key: &str,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+    /// Tells the transport whether voice can be transcribed.
+    fn offer_transcription(&mut self, _available: bool) {}
     /// Whether progress after an owner prompt starts a new message below it,
     /// rather than editing the one above.
     fn progress_follows_input(&self) -> bool {

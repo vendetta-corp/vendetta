@@ -386,7 +386,7 @@ impl Router {
         Ok(())
     }
 
-    fn dispatch_collected_input(&mut self, update: &Incoming) -> Result<()> {
+    pub(super) fn dispatch_collected_input(&mut self, update: &Incoming) -> Result<()> {
         self.state.update = Some(UpdateClaim {
             sequence: update.sequence,
             destination: update.destination.clone(),
