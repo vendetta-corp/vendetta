@@ -150,9 +150,13 @@ fn providers() -> Vec<String> {
 pub fn run() -> Result<()> {
     muxscope_protocol::exit_on_panic();
     // Non-dumpable: an agent of the same user cannot open this process's
-    // /proc files, its stdin among them, to write lines of its own.
+    // /proc files, its stdin among them, to write lines of its own. Machines
+    // are Linux containers; elsewhere there is no /proc to close.
     // SAFETY: PR_SET_DUMPABLE takes integer arguments and reads no memory.
-    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0)
+    };
     let machine = std::env::var(INSIDE_ENV).context("machine-report runs only in a machine")?;
     let socket = muxscope_protocol::socket_path()?;
     // The worker may still be starting.
