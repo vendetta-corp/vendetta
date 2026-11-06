@@ -384,12 +384,15 @@ voice notes, with `duration` in seconds):
 - Without `features.transcription` the send fails with `send_failed`; clients
   check it before offering to record.
 
-Before the prompt goes, the server transcribes every clip in order with the
-configured `[transcription]`, as it does a voice note: the same checks of the
-audio and its text, and the agent checked again after each clip. Starting a clip
-more than 5 minutes after the first started fails the send. Any failure fails it
-whole, with `outcome: rejected` and a notice; nothing reaches the agent. Clients
-keep the draft, recordings included, until the message is `accepted`.
+Before the prompt goes, the server transcribes the clips with the configured
+`[transcription]`, two at a time, with the same checks of the audio and its text
+as a voice note. Other chats are served meanwhile; the same chat's later messages
+wait and go after it, in order. Each clip keeps the transcriber's own deadline,
+and the whole send has 600 s from the first clip's start. Once every transcript is
+in, the agent is checked again, as after a voice note. Any failure, a changed agent,
+or the deadline fails the send whole, with `outcome: rejected` and a notice naming
+the clip; nothing reaches the agent. Clients keep the draft, recordings included,
+until the message is `accepted`.
 
 The owner's message carries `spoken`, one `{mark?, blob?, transcript?}` per clip
 (`mark` absent for the reply's text): `blob` the clip, which `fetch` serves until
