@@ -10,6 +10,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub mod video;
+
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: usize = 64_000_000;
 // Matching the messaging worker's safe-file handling.
@@ -94,6 +96,8 @@ pub struct Image {
     kind: ImageType,
     width: usize,
     height: usize,
+    /// The file it was read from, when it came from one.
+    source: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -143,6 +147,7 @@ impl Image {
             kind,
             width: size.width,
             height: size.height,
+            source: None,
         })
     }
 
@@ -153,7 +158,9 @@ impl Image {
             .custom_flags(NOFOLLOW | NONBLOCK)
             .open(path)
             .context("Cannot safely open image file")?;
-        Self::read_file(file)
+        let mut image = Self::read_file(file)?;
+        image.source = Some(path.to_owned());
+        Ok(image)
     }
 
     /// Pins every directory component so a local:// reference cannot escape through symlinks.
@@ -188,7 +195,9 @@ impl Image {
                     .custom_flags(NOFOLLOW | NONBLOCK)
                     .open(path)
                     .context("Cannot safely open image artifact")?;
-                return Self::read_file(file);
+                let mut image = Self::read_file(file)?;
+                image.source = Some(root.join(relative));
+                return Ok(image);
             }
             directory = OpenOptions::new()
                 .read(true)
@@ -236,6 +245,19 @@ impl Image {
 
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// The file it was read from: absent for bytes that came inline.
+    pub fn source(&self) -> Option<&Path> {
+        self.source.as_deref()
     }
 
     pub fn mime(&self) -> &'static str {
