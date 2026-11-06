@@ -402,6 +402,8 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
         }
         items.push(item);
     }
+    // The block groups marks by what they mark; their numbers give the order.
+    marks.sort_by_key(|mark| mark.number);
     let numbered = marks
         .iter()
         .enumerate()
@@ -513,6 +515,7 @@ mod tests {
 
     const VIDEO: &str = "m-3f2a9c0d4b1e8f7a6c5d4e3f2a1b0c9d";
     const PHOTO: &str = "m-9b1e04c2d7a35f6e8b0c1d2e3f4a5b6c";
+    const OTHER: &str = "m-55555555555555555555555555555555";
 
     fn media() -> HashMap<String, Media> {
         HashMap::from([
@@ -709,6 +712,159 @@ Photo 2 plot.png
                     _ => PIECES[self.below(PIECES.len() as u64) as usize].to_owned(),
                 })
                 .collect()
+        }
+    }
+
+    #[test]
+    fn every_valid_set_of_marks_reads_back() {
+        let media = HashMap::from([
+            (VIDEO.to_owned(), media()[VIDEO].clone()),
+            (PHOTO.to_owned(), media()[PHOTO].clone()),
+            (
+                OTHER.to_owned(),
+                Media {
+                    video: true,
+                    width: 640,
+                    height: 360,
+                    duration_ms: Some(90_000),
+                },
+            ),
+        ]);
+        let mut random = Random(0x0123_4567_89ab_cdef);
+        let fraction = |random: &mut Random| random.below(10_001) as f64 / 10_000.0;
+        for _ in 0..2_000 {
+            let count = 1 + random.below(MAX_MARKS as u64) as usize;
+            let mut marks = Vec::new();
+            for number in 1..=count as u32 {
+                let blob = [VIDEO, PHOTO, OTHER][random.below(3) as usize];
+                let item = &media[blob];
+                let mut mark = Mark {
+                    number,
+                    blob: blob.into(),
+                    note: {
+                        let length = random.below(40) as usize;
+                        random.text(length)
+                    }
+                    .chars()
+                    .map(|ch| {
+                        if ch.is_control() && ch != '\n' {
+                            'x'
+                        } else {
+                            ch
+                        }
+                    })
+                    .collect(),
+                    at_ms: None,
+                    start_ms: None,
+                    end_ms: None,
+                    rect: None,
+                    stroke: None,
+                };
+                if item.video {
+                    let duration = u64::from(item.duration_ms.unwrap());
+                    let start = random.below(duration) as u32;
+                    if random.below(2) == 0 {
+                        mark.at_ms = Some(start);
+                    } else {
+                        mark.start_ms = Some(start);
+                        mark.end_ms =
+                            Some(start + 1 + random.below(duration - u64::from(start)) as u32);
+                    }
+                }
+                match random.below(if item.video { 3 } else { 2 }) {
+                    0 => {
+                        let (a, b) = (fraction(&mut random), fraction(&mut random));
+                        let (c, d) = (fraction(&mut random), fraction(&mut random));
+                        if a != b && c != d {
+                            mark.rect = Some(MarkRect {
+                                x: a.min(b),
+                                y: c.min(d),
+                                w: (a - b).abs(),
+                                h: (c - d).abs(),
+                            });
+                        }
+                    }
+                    1 => {
+                        let points = 2 + random.below(63) as usize;
+                        mark.stroke = Some(MarkStroke {
+                            width: (1 + random.below(2_500)) as f64 / 10_000.0,
+                            points: (0..points)
+                                .map(|_| [fraction(&mut random), fraction(&mut random)])
+                                .collect(),
+                        });
+                    }
+                    _ => {}
+                }
+                if !item.video && mark.rect.is_none() && mark.stroke.is_none() {
+                    mark.stroke = Some(MarkStroke {
+                        width: 0.01,
+                        points: vec![[0.1, 0.1], [0.2, 0.2]],
+                    });
+                }
+                marks.push(mark);
+            }
+            let pictures: Vec<Vec<u32>> = marks
+                .iter()
+                .filter(|mark| mark.rect.is_some() || mark.stroke.is_some())
+                .map(|mark| vec![mark.number])
+                .collect();
+            validate(&marks, &pictures, &media).unwrap();
+            let items: Vec<Item> = order(&marks)
+                .into_iter()
+                .map(|id| Item {
+                    media: media[&id].clone(),
+                    name: format!("{}.mp4", &id[2..8]),
+                    sent_from: "/x".into(),
+                    pinned: format!(
+                        "/state/media/{}{}.mp4 (what the owner saw)",
+                        &id[2..],
+                        "0".repeat(32)
+                    ),
+                    id,
+                })
+                .collect();
+            let block = render(&marks, &items, &pictures);
+            let prompt = format!("Text.\n\n{block}");
+            let read = parse(&prompt).unwrap_or_else(|| panic!("{block}"));
+            assert_eq!(read.items.len(), items.len());
+            assert_eq!(read.marks.len(), marks.len(), "{block}");
+            for (back, mark) in read.marks.iter().zip(&marks) {
+                assert_eq!(
+                    (
+                        &back.number,
+                        &back.blob,
+                        &back.note,
+                        back.at_ms,
+                        back.start_ms,
+                        back.end_ms,
+                        &back.stroke
+                    ),
+                    (
+                        &mark.number,
+                        &mark.blob,
+                        &mark.note,
+                        mark.at_ms,
+                        mark.start_ms,
+                        mark.end_ms,
+                        &mark.stroke
+                    ),
+                    "{block}"
+                );
+                match (&back.rect, &mark.rect) {
+                    (Some(back), Some(rect)) => assert!(
+                        [
+                            back.x - rect.x,
+                            back.y - rect.y,
+                            back.w - rect.w,
+                            back.h - rect.h
+                        ]
+                        .iter()
+                        .all(|difference| difference.abs() < 1e-9),
+                        "{block}"
+                    ),
+                    (back, rect) => assert_eq!(back, rect),
+                }
+            }
         }
     }
 
