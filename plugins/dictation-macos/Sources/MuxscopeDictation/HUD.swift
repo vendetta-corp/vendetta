@@ -540,10 +540,20 @@
             spans(.spans([icon]))
               .frame(minWidth: font * 1.3)
           }
-          spans(row.text)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          HStack(spacing: 4) {
+            spans(row.text)
+              .lineLimit(1)
+              .truncationMode(.tail)
+            // The tag stays whole; the text before it gives way.
+            if !row.tag.isEmpty {
+              spans(row.tag)
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
+                .accessibilityLabel(tagLabel(row.tag))
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
           if !row.detail.isEmpty {
             spans(row.detail)
               .font(.system(size: font - 1))
@@ -576,6 +586,15 @@
           send(.click(card: model.card.id, row: index))
         }
       }
+    }
+
+    /// A member tag reads as who manages the agent.
+    private func tagLabel(_ tag: HUDText) -> String {
+      let text = tag.spans.map(\.text).joined()
+      if text.hasPrefix("↳ ") {
+        return "Managed by " + text.dropFirst(2)
+      }
+      return text
     }
 
     private func spans(_ text: HUDText) -> Text {

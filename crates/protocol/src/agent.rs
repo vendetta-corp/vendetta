@@ -81,6 +81,15 @@ pub struct AgentInfo {
     /// Its alerts reach the owner nowhere, or its manager instead.
     #[serde(default)]
     pub muted: bool,
+    /// Its conversation, by which teams name it.
+    #[serde(default)]
+    pub conversation_key: String,
+    /// It manages a team.
+    #[serde(default)]
+    pub manager: bool,
+    /// Its manager's conversation, when it is a member of a team.
+    #[serde(default)]
+    pub managed_by: Option<String>,
     /// The project machine it runs in; absent for the host's own agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Machine>,
