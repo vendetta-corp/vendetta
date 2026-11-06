@@ -326,3 +326,26 @@ final class VideoFramesTests: XCTestCase {
         XCTAssertEqual(VideoFrames.attempts(0.02, fps: 25), [0.02, 0])
     }
 }
+
+final class NoteRuleTests: XCTestCase {
+    func testNotesAreCheckedAsMuxscopeChecksThem() {
+        // A family emoji is one character but five scalars (people joined by ZWJ).
+        let family = "👨‍👩‍👧"
+        XCTAssertEqual(family.count, 1)
+        XCTAssertEqual(Mark.noteLength(family), 5)
+        XCTAssertFalse(Mark.hasControl(family), "joiners are format characters, not control")
+        XCTAssertFalse(Mark.hasControl("zero\u{200B}width and soft\u{00AD}hyphen"))
+        XCTAssertFalse(Mark.hasControl("two\nlines"))
+        XCTAssertTrue(Mark.hasControl("tab\there"))
+        XCTAssertTrue(Mark.hasControl("bell\u{07}"))
+        // Counted by scalars: 999 letters and a 5-scalar emoji are over.
+        let long = String(repeating: "a", count: 999) + family
+        XCTAssertGreaterThan(Mark.noteLength(long), Mark.maxNote)
+        XCTAssertEqual(Mark.noteLength(Mark.fitted(long)), Mark.maxNote)
+        var draft = MarkDraft(message: "1", topic: nil, blobs: ["m"])
+        draft.add(Mark(blob: "m", note: family + " fix", region: .rect(MarkRect(x: 0, y: 0, w: 0.1, h: 0.1))))
+        XCTAssertNil(draft.problem(media: [Blob(id: "m", mime: "image/png", size: 1)]))
+        draft.add(Mark(blob: "m", note: long, region: .rect(MarkRect(x: 0, y: 0, w: 0.1, h: 0.1))))
+        XCTAssertNotNil(draft.problem(media: [Blob(id: "m", mime: "image/png", size: 1)]))
+    }
+}

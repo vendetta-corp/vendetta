@@ -145,6 +145,23 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
 
     public static let maxNote = 1_000
 
+    /// A note's length as Muxscope counts it: Unicode scalars, not characters.
+    public static func noteLength(_ note: String) -> Int { note.unicodeScalars.count }
+
+    /// A note cut to what Muxscope takes, by scalars.
+    public static func fitted(_ note: String) -> String {
+        guard noteLength(note) > maxNote else { return note }
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: note.unicodeScalars.prefix(maxNote))
+        return String(scalars)
+    }
+
+    /// As Muxscope refuses them: control characters (category Cc) but newline.
+    /// Joiners and other format characters, as in joined emoji, are fine.
+    public static func hasControl(_ note: String) -> Bool {
+        note.unicodeScalars.contains { $0 != "\n" && $0.properties.generalCategory == .control }
+    }
+
     public init(
         id: String = UUID().uuidString, number: Int = 0, blob: String, note: String = "", time: MarkTime? = nil,
         region: MarkRegion? = nil, seq: Int = 0, voice: Blob? = nil
@@ -378,10 +395,8 @@ public struct MarkDraft: Equatable, Sendable, Codable {
         if marks.count > Self.maxMarks { return "At most \(Self.maxMarks) marks." }
         for mark in marks {
             guard let blob = media.first(where: { $0.id == mark.blob }) else { return "Mark \(mark.number) is on media that is gone." }
-            if mark.note.count > Mark.maxNote { return "Mark \(mark.number)'s note is longer than \(Mark.maxNote) characters." }
-            if mark.note.unicodeScalars.contains(where: { $0 != "\n" && CharacterSet.controlCharacters.contains($0) }) {
-                return "Mark \(mark.number)'s note has a control character."
-            }
+            if Mark.noteLength(mark.note) > Mark.maxNote { return "Mark \(mark.number)'s note is longer than \(Mark.maxNote) characters." }
+            if Mark.hasControl(mark.note) { return "Mark \(mark.number)'s note has a control character." }
             if let region = mark.region, !region.isValid { return "Mark \(mark.number) is outside the picture." }
             if blob.isVideo {
                 guard let time = mark.time else { return "Mark \(mark.number) needs a time." }
