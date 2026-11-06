@@ -158,6 +158,11 @@ final class VideoPlayback {
     @ObservationIgnored private var retries = 0
     /// Held while the owner drags the scrubber, so the time doesn't jump back.
     @ObservationIgnored var scrubbing = false
+    /// A seek asked before the item could take one, the latest only: a
+    /// seek before an item is ready is refused by the player.
+    @ObservationIgnored private(set) var pendingSeek: (seconds: Double, exact: Bool)?
+
+    private var ready: Bool { player.currentItem?.status == .readyToPlay }
 
     init(blob: Blob, muted: Bool = false) {
         self.blob = blob
@@ -260,15 +265,11 @@ final class VideoPlayback {
     /// it can: a paused player's time observer is quiet until then.
     private func awaitReady(_ item: AVPlayerItem) {
         Task { [weak self] in
-            for _ in 0..<200 {
+            for _ in 0..<600 {
                 guard let self, self.player.currentItem === item else { return }
                 switch item.status {
                 case .readyToPlay:
-                    if self.phase == .loading { self.phase = .ready }
-                    if self.playing, !self.atEnd {
-                        self.player.play()
-                        if self.rate != 1 { self.player.rate = self.rate }
-                    }
+                    self.becameReady()
                     return
                 case .failed:
                     await self.recover()
@@ -277,6 +278,20 @@ final class VideoPlayback {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
             }
+        }
+    }
+
+    /// The item can take seeks and play: the seek asked meanwhile, then play if asked.
+    private func becameReady() {
+        if phase == .loading { phase = .ready }
+        if let pending = pendingSeek {
+            pendingSeek = nil
+            let tolerance = pending.exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
+            player.seek(to: CMTime(seconds: pending.seconds, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in }
+        }
+        if playing, !atEnd {
+            player.play()
+            if rate != 1 { player.rate = rate }
         }
     }
 
@@ -306,8 +321,9 @@ final class VideoPlayback {
     private func tick(_: CMTime) {
         // The player's own time: the observer's argument is not always it.
         let now = player.currentTime().seconds
-        if !scrubbing, now.isFinite { self.time = now }
-        if phase == .loading, player.currentItem?.status == .readyToPlay { phase = .ready }
+        // Until a waiting seek lands, the time is where it goes.
+        if !scrubbing, pendingSeek == nil, now.isFinite { self.time = now }
+        if phase == .loading, ready { becameReady() }
         if playing, atEnd, player.timeControlStatus == .paused { playing = false }
         // Playing is the owner's intent: a player asked before it was ready starts once it is.
         if playing, player.timeControlStatus == .paused, player.currentItem?.status == .readyToPlay, !atEnd {
@@ -346,6 +362,11 @@ final class VideoPlayback {
     func seek(to seconds: Double, exact: Bool) {
         let target = min(max(0, seconds), duration > 0 ? duration : seconds)
         time = target
+        guard ready else {
+            pendingSeek = (target, exact)
+            return
+        }
+        pendingSeek = nil
         let cm = CMTime(seconds: target, preferredTimescale: 600)
         let tolerance = exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
         player.seek(to: cm, toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in }
@@ -354,7 +375,7 @@ final class VideoPlayback {
     /// One frame forward or back, paused.
     func step(_ frames: Int) {
         pause()
-        if let item = player.currentItem, frames > 0 ? item.canStepForward : item.canStepBackward {
+        if ready, let item = player.currentItem, frames > 0 ? item.canStepForward : item.canStepBackward {
             item.step(byCount: frames)
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 80_000_000)
