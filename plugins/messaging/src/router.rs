@@ -1296,6 +1296,8 @@ pub(crate) struct Router {
     transcriber: Option<Arc<dyn muxscope_transcription::Transcriber>>,
     /// Marked sends whose recordings are being transcribed, one per chat.
     spoken: Vec<SpokenSend>,
+    /// Two recordings transcribed at once across all of them.
+    spoken_places: crate::spoken::Places,
     spoken_deadline: Duration,
     synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
     speech_job: Option<SpeechJob>,
@@ -1415,6 +1417,7 @@ impl Router {
             transport,
             transcriber: transcriber.map(Arc::from),
             spoken: Vec::new(),
+            spoken_places: crate::spoken::Places::default(),
             spoken_deadline: crate::spoken::DEADLINE,
             synthesizer: None,
             speech_job: None,
@@ -5305,7 +5308,12 @@ impl Router {
                 }
             }
         }
-        let job = crate::spoken::Job::start(transcriber, clips, self.spoken_deadline)?;
+        let job = crate::spoken::Job::start(
+            transcriber,
+            &self.spoken_places,
+            clips,
+            self.spoken_deadline,
+        )?;
         self.state.spoken.push(SpokenReceipt {
             destination: update.destination.clone(),
             sequence: update.sequence,
