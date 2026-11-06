@@ -75,6 +75,7 @@ pub fn muxscope() -> PathBuf {
 }
 
 /// Open an agent through its own host, with no tmux client to choose.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn agent_anywhere(socket: &Path, pane: &str) -> Result<()> {
     let output = Command::new(muxscope())
         .arg("--socket")
