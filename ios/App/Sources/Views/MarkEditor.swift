@@ -353,9 +353,8 @@ struct MarkEditor: View {
                     Button("Done") { writing = false }
                         .accessibilityIdentifier("note-done")
                         .padding(.bottom, 6)
-                } else {
-                    micButton { note in setVoice(model.keepClip(note), on: id) }
                 }
+                micButton { note in setVoice(model.keepClip(note), on: id) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)

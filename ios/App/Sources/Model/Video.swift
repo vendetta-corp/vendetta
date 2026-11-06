@@ -415,7 +415,12 @@ enum Posters {
 
     /// Every decode runs here, one at a time and never on the main thread:
     /// one decoder busy at a time keeps the device responsive.
-    private static let decoder = DispatchQueue(label: "dev.gngeorgiev.muxscope.frames", qos: .userInitiated)
+    #if targetEnvironment(simulator)
+        // The Linux simulator's decoder isn't safe beside a playing video on another thread.
+        private static let decoder = DispatchQueue.main
+    #else
+        private static let decoder = DispatchQueue(label: "dev.gngeorgiev.muxscope.frames", qos: .userInitiated)
+    #endif
 
     /// The frame at `seconds`, at most `maxPixels` on its long side, oriented.
     static func frame(_ asset: AVAsset, at seconds: Double, maxPixels: CGFloat, exact: Bool) async -> UIImage? {
