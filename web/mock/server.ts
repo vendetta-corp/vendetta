@@ -571,6 +571,7 @@ const PROJECTS = [
   { name: "router-firmware", cwd: "/home/me/infra/router-firmware" },
   { name: "recipes", cwd: "/home/me/notes/recipes" },
   { name: "bike-telemetry", cwd: "/home/me/projects/bike-telemetry" },
+  { name: "docs-site", cwd: "/home/me/projects/docs-site" },
 ];
 
 /** `agents options`, as the worker's defaults list them, with a team model and effort configured for Claude. */
@@ -721,6 +722,8 @@ const historyEntries = (): J[] => {
     { id: "history-triage", provider: "codex", project: "muxscope", title: "Flaky test triage", state: "exited", updated_ms: now - 61.5 * 3_600_000, conversation_key: "k-triage" },
     // Auto-delete skips its project.
     { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
+    // A project only history knows: none of its conversations has a chat.
+    { id: "history-recipes", provider: "claude", project: "recipes", title: "Scale the bread recipe", state: "exited", updated_ms: now - 7 * 86_400_000, conversation_key: "k-recipes" },
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
     .filter((e) => !deletedHistory.has(e.conversation_key))
