@@ -90,6 +90,10 @@ struct Index {
     refused: VecDeque<RefusedFile>,
     #[serde(default)]
     reply_refusals: VecDeque<ReplyRefusal>,
+    /// Blob IDs of copies removed to stay within bounds, so they read as gone
+    /// rather than unknown.
+    #[serde(default)]
+    removed: VecDeque<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -261,6 +265,10 @@ fn evict(index: &mut Index, keep: &str) -> Vec<(String, Meta)> {
             return removed;
         };
         let meta = index.blobs.remove(&oldest).expect("found");
+        index.removed.push_back(blob_id(&oldest));
+        while index.removed.len() > MAX_EXPORTS {
+            index.removed.pop_front();
+        }
         removed.push((oldest, meta));
     }
 }
@@ -504,6 +512,18 @@ impl Store {
         })
     }
 
+    /// Whether a blob ID names a copy that was kept and since removed, as
+    /// opposed to one never kept here.
+    pub(crate) fn was_removed(&self, id: &str) -> bool {
+        self.find(id).is_none()
+            && (self.index.removed.iter().any(|removed| removed == id)
+                || self
+                    .index
+                    .exports
+                    .iter()
+                    .any(|export| blob_id(&export.sha) == id))
+    }
+
     /// Why a reply's linked video was not kept, when it was decided so.
     pub(crate) fn reply_refusal(
         &self,
@@ -565,6 +585,7 @@ impl Store {
         let sha = self.find(id).expect("kept").0.clone();
         self.apply("", |index| {
             index.blobs.remove(&sha);
+            index.removed.push_back(blob_id(&sha));
             Ok(())
         })
         .unwrap();
@@ -888,6 +909,8 @@ mod tests {
                 .unwrap();
         }
         assert!(store.meta(&first).is_none() && store.path(&first).is_none());
+        assert!(store.was_removed(&first) && !store.was_removed(&last));
+        assert!(!store.was_removed("m-00000000000000000000000000000000"));
         assert!(store.meta(&last).is_some());
         assert_eq!(store.index.blobs.len(), MAX_FILES);
         match store.exported(Some("7"), "a1", Path::new("/x/one.png")) {

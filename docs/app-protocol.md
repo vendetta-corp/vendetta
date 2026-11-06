@@ -284,8 +284,9 @@ shows twice or goes missing.
 `media {request, blob}` takes an `m-` blob and replies `media_result` with
 `ok: true`, `url`, a path to resolve against the endpoint's origin (`wss://` as
 `https://`), and `expires_ms`, an hour away; or `ok: false` with `message`, and
-`gone: true` for a removed copy. The URL is for this device and blob only;
-revoking the device ends it at once. Ask again whenever a player opens and
+`gone: true` only for a copy kept once and removed since. The URL is for this
+device and blob only; revoking the device ends it at once, a response being
+sent included. Ask again whenever a player opens and
 within 5 minutes of expiry. It needs no headers or cookies, so `AVURLAsset` and
 `<video src>` use it as is. `GET` and `HEAD` answer `200`, `206` for one byte
 range (the whole range asked for, open-ended ones included), or `416`, with

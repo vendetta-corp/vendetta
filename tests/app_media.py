@@ -243,7 +243,7 @@ def main():
             assert granted['ok'] and granted['url'].startswith('/media/') and granted['url'].endswith('/intro.mp4'), granted
             assert granted['expires_ms'] > time.time() * 1000 + 3500 * 1000, granted
             unknown = request('media', 'media_result', blob='m-' + '0' * 32)
-            assert not unknown['ok'] and unknown['gone'], unknown
+            assert not unknown['ok'] and 'gone' not in unknown, unknown
             url = granted['url']
             stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
 

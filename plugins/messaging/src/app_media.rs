@@ -27,6 +27,20 @@ const IDLE: Duration = Duration::from_secs(15);
 const STALL: Duration = Duration::from_secs(15);
 const LIFETIME: Duration = Duration::from_secs(10 * 60);
 const MAX_REQUESTS: usize = 100;
+/// How often a response being sent rechecks its URL, so revoking the device
+/// ends it.
+#[cfg(not(test))]
+const REVALIDATE: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const REVALIDATE: Duration = Duration::ZERO;
+
+/// What answering a connection's requests needs.
+struct Serving<'a> {
+    born: Instant,
+    lookup: &'a dyn Fn(&str) -> Found,
+    /// Whether a token still grants its copy, rechecked while a response is sent.
+    granted: &'a dyn Fn(&str) -> bool,
+}
 const CHUNK: usize = 64 * 1024;
 
 /// One device's capability for one blob.
@@ -234,8 +248,19 @@ fn range(header: Option<&str>, size: u64) -> Range {
 
 /// Serves media requests on one connection until it closes, idles, or ends
 /// its bounds.
-pub(crate) fn serve(stream: TcpStream, lookup: impl Fn(&str) -> Found) -> Result<()> {
+/// `granted` says whether a token still grants its copy, checked again while
+/// a response is sent.
+pub(crate) fn serve(
+    stream: TcpStream,
+    lookup: impl Fn(&str) -> Found,
+    granted: impl Fn(&str) -> bool,
+) -> Result<()> {
     let born = Instant::now();
+    let serving = Serving {
+        born,
+        lookup: &lookup,
+        granted: &granted,
+    };
     stream.set_write_timeout(Some(STALL))?;
     let mut heads = Heads {
         stream: stream.try_clone()?,
@@ -271,7 +296,7 @@ pub(crate) fn serve(stream: TcpStream, lookup: impl Fn(&str) -> Found) -> Result
                 .is_some_and(|value| value.eq_ignore_ascii_case("close"))
             || count == MAX_REQUESTS
             || born.elapsed() >= LIFETIME;
-        answer(&mut out, method, target, &headers, close, born, &lookup)?;
+        answer(&mut out, method, target, &headers, close, &serving)?;
         if close {
             return Ok(());
         }
@@ -285,8 +310,7 @@ fn answer(
     target: &str,
     headers: &[(String, String)],
     close: bool,
-    born: Instant,
-    lookup: &dyn Fn(&str) -> Found,
+    serving: &Serving,
 ) -> Result<()> {
     let plain = |out: &mut TcpStream, status: &str, extra: &[(&str, String)]| {
         respond(out, status, extra, 0, close)
@@ -303,7 +327,7 @@ fn answer(
         .strip_prefix(PREFIX)
         .and_then(|rest| rest.split('/').next())
         .unwrap_or_default();
-    let (mut file, meta, etag, expires_ms) = match lookup(token) {
+    let (mut file, meta, etag, expires_ms) = match (serving.lookup)(token) {
         Found::Missing => return plain(out, "404 Not Found", &[]),
         Found::Gone => return plain(out, "410 Gone", &[]),
         Found::File {
@@ -347,9 +371,16 @@ fn answer(
     file.seek(SeekFrom::Start(start))?;
     let mut left = length;
     let mut buffer = vec![0; CHUNK];
+    let mut checked = Instant::now();
     while left > 0 {
-        if born.elapsed() >= LIFETIME {
+        if serving.born.elapsed() >= LIFETIME {
             bail!("Media connection outlived its bound");
+        }
+        if checked.elapsed() >= REVALIDATE {
+            if !(serving.granted)(token) {
+                bail!("The media URL was revoked while being sent");
+            }
+            checked = Instant::now();
         }
         let want = left.min(CHUNK as u64) as usize;
         file.read_exact(&mut buffer[..want])
@@ -444,31 +475,35 @@ mod tests {
                 let stream = stream.unwrap();
                 thread::spawn(move || {
                     assert!(is_media(&stream).unwrap());
-                    let _ = serve(stream, |token| match token {
-                        "good" => {
-                            let dir = tempfile::tempdir().unwrap();
-                            let path = dir.path().join("v.mp4");
-                            std::fs::write(&path, bytes).unwrap();
-                            Found::File {
-                                file: File::open(&path).unwrap(),
-                                meta: Meta {
-                                    mime: "video/mp4".into(),
-                                    size: bytes.len() as u64,
-                                    width: 1,
-                                    height: 1,
-                                    duration_ms: Some(1),
-                                    name: None,
-                                    topics: Vec::new(),
-                                    owner: false,
-                                    pinned_ms: 0,
-                                },
-                                etag: "m-1".into(),
-                                expires_ms: crate::app_devices::now_ms() + 60_000,
+                    let _ = serve(
+                        stream,
+                        |token| match token {
+                            "good" => {
+                                let dir = tempfile::tempdir().unwrap();
+                                let path = dir.path().join("v.mp4");
+                                std::fs::write(&path, bytes).unwrap();
+                                Found::File {
+                                    file: File::open(&path).unwrap(),
+                                    meta: Meta {
+                                        mime: "video/mp4".into(),
+                                        size: bytes.len() as u64,
+                                        width: 1,
+                                        height: 1,
+                                        duration_ms: Some(1),
+                                        name: None,
+                                        topics: Vec::new(),
+                                        owner: false,
+                                        pinned_ms: 0,
+                                    },
+                                    etag: "m-1".into(),
+                                    expires_ms: crate::app_devices::now_ms() + 60_000,
+                                }
                             }
-                        }
-                        "gone" => Found::Gone,
-                        _ => Found::Missing,
-                    });
+                            "gone" => Found::Gone,
+                            _ => Found::Missing,
+                        },
+                        |token| token == "good",
+                    );
                 });
             }
         });
