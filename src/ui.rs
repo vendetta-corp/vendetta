@@ -14,6 +14,7 @@ use crossterm::{
     execute,
 };
 use muxscope_protocol::Provider;
+use muxscope_ui_common::team;
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
@@ -33,6 +34,8 @@ const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
 /// A manager's mark: its agents are listed beneath it.
 const MANAGER: Color = Color::Rgb(245, 194, 231);
+/// A member tag: its manager's color, quieter than the Manager tag.
+const MEMBER: Color = Color::Rgb(176, 140, 168);
 const KEPT: Color = Color::Rgb(116, 199, 236);
 /// The preview's server key for a machine agent's screen, which the worker
 /// serves: never a tmux server's.
@@ -148,12 +151,15 @@ impl Teams {
             if let Some(manager) = value["managed_by"].as_str() {
                 teams.managed_by.insert(key.to_owned(), manager.to_owned());
             }
+            // As the chooser names it: its title, else its tab, else its provider.
             let title = value["title"].as_str().unwrap_or_default();
-            let name = if title.is_empty() {
+            let name = if !title.trim().is_empty() {
+                title
+            } else if let Some(tab) = value["tab"].as_str().filter(|tab| !tab.is_empty()) {
+                tab
+            } else {
                 Provider::parse(value["provider"].as_str().unwrap_or_default())
                     .map_or("agent", crate::dialog::provider_name)
-            } else {
-                title
             };
             teams
                 .names
@@ -197,6 +203,13 @@ impl Teams {
             .get(key)
             .cloned()
             .unwrap_or_else(|| "an agent no longer listed".into())
+    }
+
+    /// The member tag of the conversation `key`: `↳` and its manager's name,
+    /// none when it is in no team or its manager is not listed.
+    fn member_tag(&self, key: &str) -> Option<String> {
+        let manager = self.managed_by.get(key)?;
+        team::manager_name(self.names.get(manager)?).map(|name| team::member_tag(&name))
     }
 
     /// How many members a manager's team has.
@@ -488,6 +501,24 @@ fn deletion_done(deletion: &Deletion) -> String {
     done
 }
 
+/// The Manager tag before a conversation's name in a confirmation, if it manages.
+fn team_lead(teams: &Teams, key: &str) -> Option<Span<'static>> {
+    teams.managers.contains(key).then(|| {
+        Span::styled(
+            format!("{} ", team::MANAGER_TAG),
+            Style::default().fg(MANAGER).bold(),
+        )
+    })
+}
+
+/// The member tag after a conversation's name in a confirmation, which
+/// lists every agent on its own.
+fn team_trail(teams: &Teams, key: &str) -> Option<Span<'static>> {
+    teams
+        .member_tag(key)
+        .map(|tag| Span::styled(format!(" {tag}"), Style::default().fg(MEMBER)))
+}
+
 /// Everything the deletion affects: each terminal, conversation, process,
 /// topic, and chat, then what is kept.
 /// What a confirmed deletion closes and deletes, in lines `columns` wide.
@@ -495,6 +526,7 @@ fn deletion_lines(
     deletion: &Deletion,
     icons: &IconSet,
     panes: &[Pane],
+    teams: &Teams,
     columns: usize,
 ) -> Vec<Line<'static>> {
     let muted = Style::default().fg(MUTED);
@@ -569,18 +601,23 @@ fn deletion_lines(
             .flat_map(|pane| pane.agents.iter())
             .find(|agent| agent.pid == entry.pid && !agent.title.is_empty());
         let title = clean(&live.map_or_else(|| entry.shown_title(), |agent| agent.title.clone()));
-        lines.push(Line::from(vec![
-            Span::styled(format!("  {glyph} "), Style::default().fg(color)),
-            Span::styled(
-                // Untitled, as history names it: by its tab, else its provider.
-                match (title.is_empty(), entry.tab.is_empty()) {
-                    (false, _) => title,
-                    (true, false) => clean(&entry.tab),
-                    (true, true) => entry.provider.clone(),
-                },
-                Style::default().fg(FG).bold(),
-            ),
-        ]));
+        let conversation = crate::lifecycle::conversation(entry);
+        let mut spans = vec![Span::styled(
+            format!("  {glyph} "),
+            Style::default().fg(color),
+        )];
+        spans.extend(team_lead(teams, &conversation));
+        spans.push(Span::styled(
+            // Untitled, as history names it: by its tab, else its provider.
+            match (title.is_empty(), entry.tab.is_empty()) {
+                (false, _) => title,
+                (true, false) => clean(&entry.tab),
+                (true, true) => entry.provider.clone(),
+            },
+            Style::default().fg(FG).bold(),
+        ));
+        spans.extend(team_trail(teams, &conversation));
+        lines.push(Line::from(spans));
         lines.push(Line::styled(
             format!(
                 "    {} · {} · {}",
@@ -1904,6 +1941,16 @@ impl App {
     }
 
     fn history_label(&self, entry: &crate::history::Entry, compact: bool) -> String {
+        let (place, name, tail) = self.history_parts(entry, compact);
+        format!("{place}{name}{tail}")
+    }
+
+    /// A history row's label as its place, its name, and what follows it.
+    fn history_parts(
+        &self,
+        entry: &crate::history::Entry,
+        compact: bool,
+    ) -> (String, String, String) {
         if let Some(pane) = self.panes.iter().find(|p| entry.matches_pane(p)) {
             let title = pane
                 .agents
@@ -1916,11 +1963,12 @@ impl App {
                 } else {
                     &entry.title
                 });
-            if compact {
-                format!("{}:{} {title}", pane.project(), pane.window_index)
+            let place = if compact {
+                format!("{}:{} ", pane.project(), pane.window_index)
             } else {
-                format!("{} / {}: {}", pane.project(), pane.window_index, title)
-            }
+                format!("{} / {}: ", pane.project(), pane.window_index)
+            };
+            (place, title.to_owned(), String::new())
         } else if let Some(found) = self.unplaced.iter().find(|found| {
             live_unplaced(entry)
                 && found.agent.pid == entry.pid
@@ -1931,11 +1979,12 @@ impl App {
             } else {
                 &found.agent.title
             };
-            if compact {
-                format!("{} {title}", entry.project)
+            let place = if compact {
+                format!("{} ", entry.project)
             } else {
-                format!("{} / {title}", entry.project)
-            }
+                format!("{} / ", entry.project)
+            };
+            (place, title.to_owned(), String::new())
         } else {
             let (project, title) = if entry.project.is_empty() {
                 let project = std::path::Path::new(&entry.cwd)
@@ -1959,9 +2008,13 @@ impl App {
             };
             // A narrow row keeps the name ahead of the marker that would push it off.
             if compact {
-                format!("{project} {title} (exited)")
+                (format!("{project} "), title.to_owned(), " (exited)".into())
             } else {
-                format!("{project} (exited) / {title}")
+                (
+                    format!("{project} (exited) / "),
+                    title.to_owned(),
+                    String::new(),
+                )
             }
         }
     }
@@ -2293,7 +2346,7 @@ impl App {
         frame.render_widget(block, area);
         let hints = self.jump_hints();
         let now = chrono::Utc::now().timestamp_millis();
-        // Each row's marks: manager, muted, kept. They fill one column as wide as
+        // Each row's marks: machine, muted, kept. They fill one column as wide as
         // the most any shown row has, so ages and titles line up.
         let marks = |entry: &crate::history::Entry| {
             let conversation = self.conversation(entry);
@@ -2302,12 +2355,6 @@ impl App {
                 marks.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Machine)),
                     MACHINE,
-                ));
-            }
-            if self.teams.managers.contains(&conversation) {
-                marks.push(Span::styled(
-                    format!("{} ", self.icons.get(Icon::Manager)),
-                    MANAGER,
                 ));
             }
             if self.teams.muted.contains(&conversation) {
@@ -2404,23 +2451,31 @@ impl App {
             let pad = marks_width.saturating_sub(Line::from(entry_marks.clone()).width());
             spans.extend(entry_marks);
             spans.push(Span::raw(" ".repeat(pad)));
-            let mut label = self.history_label(entry, compact);
+            let (place, name, mut tail) = self.history_parts(entry, compact);
             if let Some(deletes) = self.deletes_in(entry) {
-                label.push_str(&format!(" · {deletes}"));
+                tail.push_str(&format!(" · {deletes}"));
             }
             if !compact {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
-                label.push_str(&detail);
+                tail.push_str(&detail);
             }
             let room = rect
                 .width
                 .saturating_sub(Line::from(spans.clone()).width() as u16);
-            let label = fit(&clean(&label), room);
-            spans.push(if down.is_some() {
-                Span::styled(label, MUTED)
-            } else {
-                Span::raw(label)
-            });
+            // History lists every agent on its own, never beneath its manager.
+            let conversation = self.conversation(entry);
+            let member = self.teams.member_tag(&conversation);
+            spans.extend(self.tagged(
+                (&clean(&place), &clean(&name), &clean(&tail)),
+                self.teams.managers.contains(&conversation),
+                member.as_deref(),
+                usize::from(room),
+                if down.is_some() {
+                    Style::default().fg(MUTED)
+                } else {
+                    Style::default()
+                },
+            ));
             frame.render_widget(Paragraph::new(Line::from(spans)).style(style), rect);
         }
         if self.history_rows.is_empty() {
@@ -3733,6 +3788,133 @@ impl App {
         }
     }
 
+    /// The one conversation a row stands for: its archive's, or its one agent's.
+    fn row_conversation(&self, row: &Row) -> Option<String> {
+        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
+            return Some(self.conversation(entry));
+        }
+        if row.kind == Kind::Session {
+            return None;
+        }
+        let mut agents = row_agents(row, &self.panes, &self.unplaced);
+        match (agents.next(), agents.next()) {
+            (Some(agent), None) => self.teams.key(agent).map(str::to_owned),
+            _ => None,
+        }
+    }
+
+    /// The member tag a row shows: its manager's name, unless the row is
+    /// drawn beneath its manager's.
+    fn row_member_tag(&self, row: &Row) -> Option<String> {
+        let key = self.row_conversation(row)?;
+        let manager = self.teams.managed_by.get(&key)?;
+        let beneath = row
+            .parent
+            .as_deref()
+            .and_then(|parent| self.rows.iter().find(|other| other.key == parent))
+            .is_some_and(|parent| {
+                row_agents(parent, &self.panes, &self.unplaced)
+                    .any(|agent| self.teams.key(agent) == Some(manager.as_str()))
+            });
+        if beneath {
+            None
+        } else {
+            self.teams.member_tag(&key)
+        }
+    }
+
+    /// A tree row's label as its place (`2: `, or another project's
+    /// `project / `), its name, and its tail (the active tab's mark).
+    fn label_parts<'a>(&self, row: &Row, label: &'a str) -> (&'a str, &'a str, &'a str) {
+        let mut places = Vec::new();
+        if let Some(p) = row.pane.and_then(|index| self.panes.get(index)) {
+            places.push(format!("{} / ", p.project()));
+            if row.kind == Kind::Window {
+                places.push(format!("{}: ", p.window_index));
+            }
+        }
+        if let Some(&index) = row.agents.first() {
+            places.push(format!(
+                "{} / ",
+                self.unplaced_project(&self.unplaced[index].agent)
+            ));
+        }
+        if row.archive.is_some() {
+            if let Some((index, _)) = label.split_once(": ")
+                && index.chars().all(|ch| ch.is_ascii_digit())
+            {
+                places.push(format!("{index}: "));
+            }
+        }
+        let place = places
+            .iter()
+            .find(|place| label.starts_with(place.as_str()))
+            .map_or(0, String::len);
+        let (place, rest) = label.split_at(place);
+        let active = format!(" {}", self.icons.get(Icon::Active));
+        match rest.strip_suffix(active.as_str()) {
+            Some(name) => (place, name, &rest[name.len()..]),
+            None => (place, rest, ""),
+        }
+    }
+
+    /// A row's `place`, `name`, and `tail` in `cells`, with its team's tags
+    /// around the name: the name gives way before the tags, the tail before
+    /// the name, and the place keeps at most half the row.
+    fn tagged(
+        &self,
+        (place, name, tail): (&str, &str, &str),
+        manager: bool,
+        member: Option<&str>,
+        cells: usize,
+        style: Style,
+    ) -> Vec<Span<'static>> {
+        let place = if team::width(place) > cells / 2 {
+            team::head(place, cells / 2)
+        } else {
+            place.to_owned()
+        };
+        let rest = cells.saturating_sub(team::width(&place));
+        let whole = team::fit(
+            name,
+            manager,
+            self.icons.get(Icon::Manager),
+            member,
+            usize::MAX,
+        );
+        let tail_room = if whole.width() + team::width(tail) <= rest {
+            team::width(tail)
+        } else {
+            team::width(tail).min(rest / 3)
+        };
+        let fitted = team::fit(
+            name,
+            manager,
+            self.icons.get(Icon::Manager),
+            member,
+            rest - tail_room,
+        );
+        let tail = team::head(tail, rest.saturating_sub(fitted.width()));
+        let mut spans = Vec::new();
+        if !place.is_empty() {
+            spans.push(Span::styled(place, style));
+        }
+        if !fitted.manager.is_empty() {
+            spans.push(Span::styled(
+                fitted.manager,
+                Style::default().fg(MANAGER).bold(),
+            ));
+        }
+        spans.push(Span::styled(fitted.name, style));
+        if !fitted.member.is_empty() {
+            spans.push(Span::styled(fitted.member, Style::default().fg(MEMBER)));
+        }
+        if !tail.is_empty() {
+            spans.push(Span::styled(tail, style));
+        }
+        spans
+    }
+
     /// Asks to make the selected agent the manager of the tagged agents.
     fn absorb_mode(&mut self) {
         if self.team_change.is_some() {
@@ -4020,16 +4202,12 @@ impl App {
                 format!("{glyph} "),
                 Style::default().fg(provider_color),
             )];
-            if agent.manager {
-                spans.push(Span::styled(
-                    format!("{} ", self.icons.get(Icon::Manager)),
-                    Style::default().fg(MANAGER),
-                ));
-            }
+            spans.extend(team_lead(&self.teams, &agent.key));
             spans.push(Span::styled(
                 agent.name.clone(),
                 Style::default().fg(FG).bold(),
             ));
+            spans.extend(team_trail(&self.teams, &agent.key));
             lines.push(Line::from(spans));
             let place = match (&manager, &agent.managed_by) {
                 (_, None) if agent.manager => {
@@ -4097,17 +4275,27 @@ impl App {
         let mut lines = Vec::new();
         for target in targets {
             let (glyph, color) = self.icons.provider(target.provider);
-            lines.push(Line::from(vec![
-                Span::styled(format!("{glyph} "), Style::default().fg(color)),
-                Span::styled(
-                    if target.title.is_empty() {
-                        target.provider.to_string()
-                    } else {
-                        clean(&target.title)
-                    },
-                    Style::default().fg(FG).bold(),
-                ),
-            ]));
+            let key = self
+                .teams
+                .live
+                .get(&(target.provider, target.pid))
+                .cloned()
+                .unwrap_or_default();
+            let mut spans = vec![Span::styled(
+                format!("{glyph} "),
+                Style::default().fg(color),
+            )];
+            spans.extend(team_lead(&self.teams, &key));
+            spans.push(Span::styled(
+                if target.title.is_empty() {
+                    target.provider.to_string()
+                } else {
+                    clean(&target.title)
+                },
+                Style::default().fg(FG).bold(),
+            ));
+            spans.extend(team_trail(&self.teams, &key));
+            lines.push(Line::from(spans));
             lines.push(Line::styled(
                 format!(
                     "  {} · {} · {}",
@@ -4721,8 +4909,8 @@ impl App {
         );
         match &self.mode {
             Mode::Help => {
-                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n{} manager: the agents it manages are listed beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Manager), self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n[Manager] manages a team, listed beneath it\n↳ name: its manager, where not beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
                 let help = self.help_text(frame.area(), &legend);
                 self.overlay(frame, "Keys", help, 140);
             }
@@ -5055,11 +5243,6 @@ impl App {
                 let (provider, _) = self
                     .icons
                     .provider(Provider::parse(&self.history[archive].provider));
-                let manager = if self.manages(row) {
-                    format!("{} ", self.icons.get(Icon::Manager))
-                } else {
-                    String::new()
-                };
                 let muted = if self.row_muted(row) {
                     format!(" {}", self.icons.get(Icon::Muted))
                 } else {
@@ -5074,15 +5257,19 @@ impl App {
                     .deletes_in(&self.history[archive])
                     .map(|deletes| format!(" · {deletes}"))
                     .unwrap_or_default();
+                let label = clean(label);
+                let (place, name, _) = self.label_parts(row, &label);
+                let badges = format!("{provider}{muted}{kept} ");
+                let mut spans = vec![Span::raw(fit(&badges, available))];
+                spans.extend(self.tagged(
+                    (place, name, &format!(" (exited){deletes}")),
+                    self.manages(row),
+                    self.row_member_tag(row).as_deref(),
+                    usize::from(available).saturating_sub(team::width(&badges)),
+                    Style::default().fg(MUTED),
+                ));
                 frame.render_widget(
-                    Paragraph::new(fit(
-                        &format!(
-                            "{manager}{provider}{muted}{kept} {} (exited){deletes}",
-                            clean(label)
-                        ),
-                        available,
-                    ))
-                    .style(style.fg(MUTED)),
+                    Paragraph::new(Line::from(spans)).style(style.fg(MUTED)),
                     Rect::new(rect.x + (rect.width - available), rect.y, available, 1),
                 );
                 continue;
@@ -5111,12 +5298,6 @@ impl App {
                         &self.large_icons
                     },
                 );
-                if self.manages(row) {
-                    badges.spans.insert(
-                        0,
-                        Span::styled(format!("{} ", self.icons.get(Icon::Manager)), MANAGER),
-                    );
-                }
                 if self.row_muted(row) {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Muted)),
@@ -5153,8 +5334,15 @@ impl App {
                     spans
                 } else {
                     // Reserve the start of every agent row for provider and state.
-                    // Long titles can truncate; the badges must stay visible.
-                    badges.push(Span::styled(fit(&label, room), color));
+                    // Long titles can truncate; the badges and team tags must
+                    // stay visible.
+                    badges.extend(self.tagged(
+                        self.label_parts(row, &label),
+                        self.manages(row),
+                        self.row_member_tag(row).as_deref(),
+                        usize::from(room),
+                        Style::default().fg(color),
+                    ));
                     badges
                 };
                 frame.render_widget(
@@ -5275,12 +5463,27 @@ impl App {
         .split(inner);
         if let Some(p) = &selected {
             let title = titles(p.agents.iter());
+            // One agent's pane carries its team's tags; the preview shows it alone.
+            let key = match p.agents.as_slice() {
+                [agent] => self.teams.key(agent).unwrap_or_default().to_owned(),
+                _ => String::new(),
+            };
+            let name = clean(if title.is_empty() { &p.title } else { &title });
+            let spans = self.tagged(
+                ("", &name, ""),
+                self.teams.managers.contains(&key),
+                self.teams.member_tag(&key).as_deref(),
+                usize::from(pieces[0].width),
+                Style::default().fg(BLUE),
+            );
             frame.render_widget(
-                Paragraph::new(clean(&format!(
-                    "{}\n{}",
-                    if title.is_empty() { &p.title } else { &title },
-                    crate::dialog::short_path(&p.cwd, usize::from(pieces[0].width))
-                )))
+                Paragraph::new(vec![
+                    Line::from(spans),
+                    Line::raw(clean(&crate::dialog::short_path(
+                        &p.cwd,
+                        usize::from(pieces[0].width),
+                    ))),
+                ])
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
             );
@@ -5386,6 +5589,7 @@ impl App {
             deletion,
             &self.icons,
             &self.panes,
+            &self.teams,
             usize::from(width.saturating_sub(4)),
         ))
         .wrap(Wrap { trim: false });
@@ -7552,9 +7756,16 @@ mod tests {
                 .position(|c| matches!(c, '▸' | '└' | '▾'))
                 .unwrap()
         };
-        assert_eq!(indent(line("Fix A")), indent(line("Lead")) + 2);
-        assert!(line("Lead").contains("⚑ "), "{}", line("Lead"));
-        assert!(!line("Fix A").contains('⚑'));
+        // The preview's header names the selected member's manager; the tree does not.
+        assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead")) + 2);
+        assert!(!line("Fix A").contains("[Manager]"));
+        // Beneath their manager, members carry no member tag.
+        assert!(!line("Fix A").contains('↳'), "{}", line("Fix A"));
+        assert!(
+            !line("other / Fix B").contains('↳'),
+            "{}",
+            line("other / Fix B")
+        );
         // Compact, one column a level.
         let compact = rendered(&mut app, 60, 20);
         let compact_line = |text: &str| {
@@ -7593,7 +7804,7 @@ mod tests {
                 .unwrap()
                 .to_owned()
         };
-        assert_eq!(indent(line("Fix A")), indent(line("Lead")) + 2);
+        assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead")) + 2);
         // Released, members are back in their own tabs.
         app.teams.managed_by.clear();
         app.teams.managers.clear();
@@ -7632,6 +7843,90 @@ mod tests {
         let screen = rendered(&mut app, 200, 50);
         assert!(
             screen.contains("Its agents are listed beneath their manager's."),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn a_member_away_from_its_manager_names_it_and_the_name_gives_way_first() {
+        let mut app = team_fixture();
+        // The manager's project folded, its members stay in their own tabs,
+        // each naming its manager; Fix A's project is folded with it.
+        let project = app.rows[row_of(&app, "project")].key.clone();
+        app.expanded.insert(project, false);
+        app.rebuild();
+        let screen = rendered(&mut app, 120, 30);
+        let line = |screen: &str, text: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains(text))
+                .unwrap_or_else(|| panic!("{text} not drawn:\n{screen}"))
+                .to_owned()
+        };
+        assert!(line(&screen, "Fix B").contains("Fix B ↳ Lead"), "{screen}");
+        // Narrow, the name shortens and the tag stays whole.
+        app.teams
+            .names
+            .insert("k-200".into(), "Lead the release".into());
+        app.teams
+            .names
+            .insert("k-202".into(), "Fix the flaky parser test".into());
+        for pane in &mut app.panes {
+            for agent in &mut pane.agents {
+                if agent.pid == 202 {
+                    agent.title = "Fix the flaky parser test".into();
+                }
+            }
+        }
+        app.rebuild();
+        let narrow = rendered(&mut app, 40, 20);
+        let row = line(&narrow, "↳");
+        assert!(row.contains("↳ Lead the release"), "{narrow}");
+        assert!(row.contains("Fix t…"), "{narrow}");
+        assert!(!row.contains("Fix the flaky parser test"), "{narrow}");
+        // A manager the chooser does not list gives no tag.
+        app.teams.names.remove("k-200");
+        let screen = rendered(&mut app, 120, 30);
+        assert!(!screen.contains('↳'), "{screen}");
+    }
+
+    #[test]
+    fn history_tags_managers_and_names_every_members_manager() {
+        let mut app = team_fixture();
+        let lead = app.panes[0].clone();
+        let member = app.panes[2].clone();
+        let mut entries = [
+            activity(&lead, State::Idle, 2),
+            activity(&member, State::Running, 1),
+        ];
+        entries[0].pid = 200;
+        entries[0].title = "Lead".into();
+        entries[1].pid = 201;
+        entries[1].title = "Fix A".into();
+        for entry in &mut entries {
+            entry.provider = "omp".into();
+            entry.session_id = format!("s-{}", entry.pid);
+        }
+        let (lead_key, member_key) = (
+            crate::lifecycle::conversation(&entries[0]),
+            crate::lifecycle::conversation(&entries[1]),
+        );
+        app.teams.managers.insert(lead_key.clone());
+        app.teams.names.insert(lead_key.clone(), "Lead".into());
+        app.teams.managed_by.insert(member_key, lead_key);
+        app.history = entries.to_vec();
+        app.rebuild_history();
+        let screen = rendered(&mut app, 160, 30);
+        let history: Vec<&str> = screen
+            .lines()
+            .filter(|line| line.contains("project / "))
+            .collect();
+        assert!(
+            history.iter().any(|line| line.contains("[Manager] Lead")),
+            "{screen}"
+        );
+        assert!(
+            history.iter().any(|line| line.contains("Fix A ↳ Lead")),
             "{screen}"
         );
     }

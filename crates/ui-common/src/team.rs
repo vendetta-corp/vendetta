@@ -130,7 +130,9 @@ impl Roster {
     /// The member tag of `key`: none when it is in no team or its manager is
     /// not listed here.
     pub fn member_tag(&self, key: &str) -> Option<String> {
-        self.names.get(self.manager_of(key)?).map(|name| member_tag(name))
+        self.names
+            .get(self.manager_of(key)?)
+            .map(|name| member_tag(name))
     }
 }
 
@@ -196,7 +198,10 @@ mod tests {
 
     #[test]
     fn a_manager_name_drops_status_glyphs_and_shortens() {
-        assert_eq!(manager_name("✳ Fix the login").as_deref(), Some("Fix the login"));
+        assert_eq!(
+            manager_name("✳ Fix the login").as_deref(),
+            Some("Fix the login")
+        );
         assert_eq!(manager_name("  ").as_deref(), None);
         let long = manager_name("Review team agents and await requests").unwrap();
         assert!(long.chars().count() <= NAME_LIMIT);
@@ -214,7 +219,10 @@ mod tests {
         assert_eq!(fitted.member, " ↳ Lead");
         // Wide enough, nothing is cut.
         let fitted = fit("Tests", false, "⚑", Some("↳ Lead"), 40);
-        assert_eq!((fitted.name.as_str(), fitted.member.as_str()), ("Tests", " ↳ Lead"));
+        assert_eq!(
+            (fitted.name.as_str(), fitted.member.as_str()),
+            ("Tests", " ↳ Lead")
+        );
     }
 
     #[test]
@@ -225,7 +233,13 @@ mod tests {
         // A short name needs little room.
         assert_eq!(fit("Ok", true, "⚑", None, 12).manager, "[Manager] ");
         // The member tag shortens only once the name is down to a few cells.
-        let fitted = fit("Write the parser tests", false, "", Some("↳ Review team agents"), 14);
+        let fitted = fit(
+            "Write the parser tests",
+            false,
+            "",
+            Some("↳ Review team agents"),
+            14,
+        );
         assert_eq!(fitted.name, "Write…");
         assert_eq!(fitted.member, " ↳ Revi…");
     }
