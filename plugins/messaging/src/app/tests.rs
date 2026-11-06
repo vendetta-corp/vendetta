@@ -2256,3 +2256,74 @@ fn a_reply_decides_its_videos_once() {
         muxscope_media::video::Refusal::ReplyTooLarge
     );
 }
+
+#[test]
+fn spoken_text_comes_back_from_history_exactly() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    const VIDEO: &str = "m-3f2a9c0d4b1e8f7a6c5d4e3f2a1b0c9d";
+    let mark = wire::Mark {
+        number: 1,
+        blob: VIDEO.into(),
+        note: String::new(),
+        at_ms: Some(1),
+        start_ms: None,
+        end_ms: None,
+        rect: None,
+        stroke: None,
+    };
+    let item = crate::marks::Item {
+        id: VIDEO.into(),
+        media: crate::marks::Media {
+            video: true,
+            width: 2,
+            height: 2,
+            duration_ms: Some(10),
+        },
+        name: "a.mp4".into(),
+        sent_from: "/owned/a.mp4".into(),
+        pinned: format!("kept by Muxscope, not readable in your machine ({VIDEO})"),
+    };
+    let block = crate::marks::render(
+        std::slice::from_ref(&mark),
+        &[item],
+        &[],
+        &crate::marks::Voice {
+            message: true,
+            notes: Default::default(),
+        },
+    );
+    // What a transcript may hold that typed text would be read differently for.
+    let said = [
+        "first\n\n\n\nsecond",
+        "earlier\n\nCurrent message:\nnow",
+        "Sent from the Muxscope page \"Plan\" (/p/plan.html):\nhi",
+        "say \"Muxscope marks: \" and\n\nMuxscope marks: the owner marked nothing",
+        "line  \n  indented",
+    ];
+    let entries: Vec<crate::HistoryEntry> = said
+        .iter()
+        .enumerate()
+        .map(|(index, said)| crate::HistoryEntry {
+            owner: true,
+            anchor: None,
+            text: format!("{said}\n\n{block}"),
+            ts_ms: 1_700_000_000_000 + index as i64,
+            key: index as u64,
+            response: false,
+            thinking: false,
+            origin: None,
+            files: Vec::new(),
+        })
+        .collect();
+    app.show_history(&destination, &entries).unwrap();
+    let state = hub.lock();
+    let copies: Vec<&wire::Message> = state.messages.values().flatten().collect();
+    assert_eq!(copies.len(), said.len());
+    for (copy, said) in copies.iter().zip(said) {
+        assert_eq!(copy.text, "");
+        assert_eq!(copy.spoken[0].mark, None);
+        assert_eq!(copy.spoken[0].transcript.as_deref(), Some(said));
+        assert_eq!(copy.marks.len(), 1, "{said}");
+    }
+}

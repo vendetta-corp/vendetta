@@ -3144,7 +3144,12 @@ impl Transport for App {
             let (text, page) = if entry.owner && entry.origin.is_some() {
                 (entry.text.trim().to_owned(), None)
             } else if let Some(read) = &marked {
-                owner_text(read.before).unwrap_or_default()
+                // Spoken text comes back exactly as it went.
+                if read.voice.message {
+                    (read.before.to_owned(), None)
+                } else {
+                    owner_text(read.before).unwrap_or_default()
+                }
             } else if entry.owner {
                 match owner_text(&entry.text) {
                     Some(text) => text,
