@@ -3989,6 +3989,8 @@ button.thinking__label {
 /* Composer */
 .composer {
   display: grid;
+  /* Its rows never grow wider than the chat, however much a recording shows. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
   padding: var(--space-2xs) var(--space-md) var(--space-sm);
 }
@@ -4301,6 +4303,7 @@ button.thinking__label {
 }
 .recording {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-sm);
