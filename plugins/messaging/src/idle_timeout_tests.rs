@@ -599,3 +599,122 @@ fn idle_timeout_input_backlog_postpones_expiry_until_queued_owner_prompt_is_clai
         )]
     );
 }
+
+/// A marked send with one spoken note, for the generic harness.
+fn spoken_marked(router: &Router, harness: &Arc<Mutex<Harness>>, sequence: i64, text: Option<&str>) {
+    const VIDEO: &str = "m-3f2a9c0d4b1e8f7a6c5d4e3f2a1b0c9d";
+    harness
+        .lock()
+        .voices
+        .insert("spoken-clip".into(), tagged_wav(1));
+    let mut update = rich_update(sequence, router.state.topics[0].destination.clone().unwrap());
+    update.text = text.map(str::to_owned);
+    update.marks = Some(crate::marks::Pending {
+        marks: vec![crate::app_wire::Mark {
+            number: 1,
+            blob: VIDEO.into(),
+            note: String::new(),
+            at_ms: Some(1),
+            start_ms: None,
+            end_ms: None,
+            rect: None,
+            stroke: None,
+        }],
+        items: vec![crate::marks::Item {
+            id: VIDEO.into(),
+            media: crate::marks::Media {
+                video: true,
+                width: 2,
+                height: 2,
+                duration_ms: Some(10),
+            },
+            name: "a.mp4".into(),
+            sent_from: "/owned/a.mp4".into(),
+            pinned: format!("kept by Muxscope, not readable in your machine ({VIDEO})"),
+        }],
+        pictures: Vec::new(),
+        clips: vec![crate::marks::Clip {
+            mark: Some(1),
+            voice: super::super::RemoteVoice {
+                id: "spoken-clip".into(),
+                unique_id: "spoken-clip".into(),
+                size: None,
+                duration: 1,
+            },
+        }],
+        heard: None,
+    });
+    harness.lock().rich_updates.push(update);
+}
+
+/// A scripted transcriber that says "slow down" once the gate opens.
+fn gated_transcriber(router: &mut Router) -> (Arc<AtomicBool>, Arc<Mutex<HashSet<String>>>) {
+    let gate = Arc::new(AtomicBool::new(false));
+    let threads = Arc::new(Mutex::new(HashSet::new()));
+    router.transcriber = Some(Arc::new(Scripted {
+        says: HashMap::from([(1, Some("slow down"))]),
+        waits: vec![1],
+        gate: gate.clone(),
+        running: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        most: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        threads: threads.clone(),
+    }));
+    (gate, threads)
+}
+
+#[test]
+fn a_held_spoken_send_keeps_its_place_among_held_prompts() {
+    let (_directory, harness, mut router) = idle_fixture();
+    let (gate, _) = gated_transcriber(&mut router);
+    prepare_dead_resume(&harness);
+    harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
+    // A resumes the conversation and waits for it; B and C wait behind A.
+    spoken_marked(&router, &harness, 1, None);
+    update(&mut router, &harness, 2, "second B", false);
+    update(&mut router, &harness, 3, "third C", false);
+    let _ = router.tick();
+    assert!(mutations(&harness).is_empty());
+    harness.lock().agents[0]["state"] = json!("idle");
+    // Ready: A's clip is heard while B and C keep waiting, across ticks.
+    for _ in 0..4 {
+        let _ = router.tick();
+    }
+    assert!(mutations(&harness).is_empty(), "{:?}", mutations(&harness));
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = Instant::now();
+    while mutations(&harness).len() < 3 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?} {:?}",
+            mutations(&harness),
+            harness.lock().sent
+        );
+        let _ = router.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let sent: Vec<String> = mutations(&harness)
+        .iter()
+        .map(|(_, args)| args["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(sent[0].contains("Spoken note: \"slow down\""), "{sent:?}");
+    assert_eq!(sent[1..], ["second B", "third C"]);
+    assert!(!harness.lock().sent.iter().any(|part| part["text"]
+        .as_str()
+        .is_some_and(|text| text.contains("could not be completed"))));
+    assert!(router.state.held_inputs.is_empty());
+}
+
+#[test]
+fn a_spoken_send_with_a_command_is_refused_before_transcription() {
+    let (_directory, harness, mut router) = idle_fixture();
+    let (gate, threads) = gated_transcriber(&mut router);
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    spoken_marked(&router, &harness, 1, Some("/stop now"));
+    let _ = router.tick();
+    let _ = router.tick();
+    assert!(threads.lock().is_empty(), "transcribed before refusing");
+    assert!(mutations(&harness).is_empty());
+    assert!(harness.lock().sent.iter().any(|part| part["text"]
+        .as_str()
+        .is_some_and(|text| text.contains("Nothing was sent"))), "{:?}", harness.lock().sent);
+}

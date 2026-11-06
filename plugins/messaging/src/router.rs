@@ -78,6 +78,21 @@ enum AgentState {
     Unknown,
 }
 
+/// A marked send whose recordings are being transcribed, and the chat's input
+/// that waits behind it.
+struct SpokenSend {
+    job: crate::spoken::Job,
+    update: Incoming,
+    /// The conversation it goes to, and whether through the root chat.
+    key: String,
+    root: bool,
+    /// The exact agent (ID, process, conversation) when the clips went out.
+    agent: (String, String, String),
+    /// The agent of the held prompt it came from: its second pass is the same.
+    initial: Option<Agent>,
+    held: std::collections::VecDeque<Incoming>,
+}
+
 #[derive(Clone, Deserialize, PartialEq)]
 struct Agent {
     id: String,
@@ -1268,7 +1283,7 @@ pub(crate) struct Router {
     /// Shared with the threads that transcribe a marked send's recordings.
     transcriber: Option<Arc<dyn muxscope_transcription::Transcriber>>,
     /// Marked sends whose recordings are being transcribed, one per chat.
-    spoken: Vec<crate::spoken::Job>,
+    spoken: Vec<SpokenSend>,
     spoken_deadline: Duration,
     synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
     speech_job: Option<SpeechJob>,
@@ -3998,18 +4013,42 @@ impl Router {
         Ok(())
     }
 
+    /// Whether the chat has a marked send being transcribed.
+    fn spoken_pending(&self, destination: &Destination) -> bool {
+        self.spoken
+            .iter()
+            .any(|send| send.update.destination == *destination)
+    }
+
+    /// Holds input to a chat whose marked send is being transcribed behind
+    /// it; true when held. Button presses and the send's own second pass go.
+    fn hold_behind_spoken(&mut self, update: &Incoming) -> Result<bool> {
+        if update.callback.is_some()
+            || update
+                .marks
+                .as_ref()
+                .is_some_and(|pending| pending.heard.is_some())
+        {
+            return Ok(false);
+        }
+        let Some(send) = self
+            .spoken
+            .iter_mut()
+            .find(|send| send.update.destination == update.destination)
+        else {
+            return Ok(false);
+        };
+        if send.held.len() >= crate::spoken::MAX_HELD {
+            self.rejected_input(update, "Muxscope is still transcribing your marked message, and 16 more messages already wait behind it. This one was not sent; send it again once that one went.")?;
+            return Ok(true);
+        }
+        send.held.push_back(update.clone());
+        Ok(true)
+    }
+
     fn handle(&mut self, update: &Incoming) -> Result<()> {
         // Input to a chat whose marked send is being transcribed waits behind it.
-        if update.callback.is_none()
-            && let Some(job) = self
-                .spoken
-                .iter_mut()
-                .find(|job| *job.destination() == update.destination)
-        {
-            if job.held.len() >= crate::spoken::MAX_HELD {
-                return self.rejected_input(update, "Muxscope is still transcribing your marked message, and 16 more messages already wait behind it. This one was not sent; send it again once that one went.");
-            }
-            job.held.push_back(update.clone());
+        if self.hold_behind_spoken(update)? {
             return Ok(());
         }
         if self.session_update(update)? {
@@ -4019,6 +4058,10 @@ impl Router {
     }
 
     fn handle_input(&mut self, update: &Incoming, initial: Option<&Agent>) -> Result<()> {
+        // Every way into a chat waits behind its marked send being transcribed.
+        if self.hold_behind_spoken(update)? {
+            return Ok(());
+        }
         if update
             .callback
             .as_ref()
@@ -4405,7 +4448,12 @@ impl Router {
                 "The agent bound when album collection began has changed. Nothing was submitted.",
             );
         }
-        if self.held_prompts.contains_key(&key) && ordinary_prompt {
+        // A marked send's second pass was already in order when it first came.
+        let second_pass = update
+            .marks
+            .as_ref()
+            .is_some_and(|pending| pending.heard.is_some());
+        if self.held_prompts.contains_key(&key) && ordinary_prompt && !second_pass {
             return self.hold_followup_prompt(update, &key);
         }
         if command == Some("/status")
@@ -4797,7 +4845,13 @@ impl Router {
         // back here once they are, for the agent it was meant for.
         if let Some(pending) = &update.marks {
             if pending.awaiting() {
-                return self.start_spoken(update, &key, root && initial.is_none(), &current);
+                return self.start_spoken(
+                    update,
+                    &key,
+                    root && initial.is_none(),
+                    &current,
+                    initial,
+                );
             }
             if let Some(heard) = &pending.heard
                 && (current.id != heard.agent.0
@@ -5203,7 +5257,12 @@ impl Router {
         key: &str,
         root: bool,
         agent: &Agent,
+        initial: Option<&Agent>,
     ) -> Result<()> {
+        ensure!(
+            !self.spoken_pending(&update.destination),
+            "A chat transcribes one marked send at a time"
+        );
         let Some(transcriber) = self.transcriber.clone() else {
             return self.rejected_input(
                 update,
@@ -5230,20 +5289,20 @@ impl Router {
                 }
             }
         }
-        let job = crate::spoken::Job::start(
-            transcriber,
-            update.clone(),
-            key.into(),
+        let job = crate::spoken::Job::start(transcriber, clips, self.spoken_deadline)?;
+        self.spoken.push(SpokenSend {
+            job,
+            update: update.clone(),
+            key: key.into(),
             root,
-            (
+            agent: (
                 agent.id.clone(),
                 agent.process_key.clone(),
                 agent.conversation_key.clone(),
             ),
-            clips,
-            self.spoken_deadline,
-        )?;
-        self.spoken.push(job);
+            initial: initial.cloned(),
+            held: std::collections::VecDeque::new(),
+        });
         Ok(())
     }
 
@@ -5252,15 +5311,19 @@ impl Router {
     fn poll_spoken(&mut self) -> Result<()> {
         let mut index = 0;
         while index < self.spoken.len() {
-            let Some(outcome) = self.spoken[index].poll(Instant::now()) else {
+            let Some(outcome) = self.spoken[index].job.poll(Instant::now()) else {
                 index += 1;
                 continue;
             };
-            let mut job = self.spoken.remove(index);
-            let mut update = job.update.clone();
-            let held = std::mem::take(&mut job.held);
-            let (key, root, agent) = (job.key.clone(), job.root, job.agent.clone());
-            drop(job);
+            let SpokenSend {
+                mut update,
+                key,
+                root,
+                agent,
+                initial,
+                held,
+                ..
+            } = self.spoken.remove(index);
             match outcome {
                 crate::spoken::Outcome::Failed(why) => self.rejected_input(&update, &why)?,
                 crate::spoken::Outcome::Heard(texts) => {
@@ -5305,7 +5368,7 @@ impl Router {
                             }
                         }
                         pending.heard = Some(heard);
-                        self.dispatch_collected_input(&update)?;
+                        self.send_heard(&update, initial.as_ref())?;
                     }
                 }
             }
@@ -5314,6 +5377,27 @@ impl Router {
             }
         }
         Ok(())
+    }
+
+    /// A marked send's second pass, as its first came: from a held prompt
+    /// with that prompt's agent, else as any input.
+    fn send_heard(&mut self, update: &Incoming, initial: Option<&Agent>) -> Result<()> {
+        self.state.update = Some(UpdateClaim {
+            sequence: update.sequence,
+            destination: update.destination.clone(),
+        });
+        self.save()?;
+        if let Err(error) = self.handle_input(update, initial) {
+            delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
+            if !self.notice_pending(&update.destination) {
+                let _ = self.notice(&update.destination, "The marked message could not be completed and will not be replayed. Any attempted submission may have an uncertain outcome; inspect the agent terminal before retrying.");
+            }
+        } else {
+            delivery_event(DeliveryEvent::Handled, update, None);
+        }
+        self.active()?;
+        self.state.update = None;
+        self.save()
     }
 
     fn validate_attachment_target(

@@ -1,6 +1,6 @@
-//! A marked send's recordings, transcribed off the router thread: a few at a
-//! time, each within the transcriber's own deadline and all within one for
-//! the send, so other chats are served meanwhile.
+//! A marked send's recordings, transcribed off the router thread: at most two
+//! of a send at a time, each within the transcriber's own deadline and
+//! all of a send's within one, so other chats are served meanwhile.
 use std::{
     collections::VecDeque,
     sync::{
@@ -15,14 +15,12 @@ use std::{
 use anyhow::Result;
 use muxscope_transcription::{Audio, Transcriber};
 
-use crate::{Destination, Incoming};
-
 /// The declared length of a marked send's recordings together.
 pub(crate) const SPOKEN_TOTAL_SECONDS: u32 = 15 * 60;
 /// Their bytes together, beside the 16 MiB of marked pictures.
 pub(crate) const SPOKEN_TOTAL_BYTES: usize = 16 * 1024 * 1024;
-/// Recordings transcribed at once.
-const AT_ONCE: usize = 2;
+/// Recordings of a send transcribed at once.
+pub(crate) const AT_ONCE: usize = 2;
 /// From the first recording's start to the last transcript.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(600);
 /// Later input to the same chat waits behind a send being transcribed.
@@ -36,16 +34,8 @@ pub(crate) enum Outcome {
     Failed(String),
 }
 
-/// One marked send being transcribed.
+/// One marked send's recordings being transcribed.
 pub(crate) struct Job {
-    pub update: Incoming,
-    /// The conversation it goes to, and whether through the root chat.
-    pub key: String,
-    pub root: bool,
-    /// The exact agent (ID, process, conversation) when the clips went out.
-    pub agent: (String, String, String),
-    /// The chat's later input, in order, sent once this one is settled.
-    pub held: VecDeque<Incoming>,
     labels: Vec<String>,
     transcripts: Vec<Option<String>>,
     receiver: Receiver<(usize, Result<String>)>,
@@ -55,13 +45,9 @@ pub(crate) struct Job {
 
 impl Job {
     /// Starts transcribing `clips` (each with what the owner calls it, such
-    /// as "the spoken note of mark 2").
+    /// as "the spoken note of mark 2"). On an error nothing keeps running.
     pub(crate) fn start(
         transcriber: Arc<dyn Transcriber>,
-        update: Incoming,
-        key: String,
-        root: bool,
-        agent: (String, String, String),
         clips: Vec<(String, Audio)>,
         deadline: Duration,
     ) -> Result<Self> {
@@ -72,7 +58,15 @@ impl Job {
         let queue = Arc::new(Mutex::new(
             audio.into_iter().enumerate().collect::<VecDeque<_>>(),
         ));
-        for _ in 0..count.min(AT_ONCE) {
+        // Dropped on any error below, which cancels the threads already started.
+        let job = Self {
+            labels,
+            transcripts: vec![None; count],
+            receiver,
+            cancel: cancel.clone(),
+            deadline: Instant::now() + deadline,
+        };
+        for _thread in 0..count.min(AT_ONCE) {
             let (transcriber, queue, sender, cancel) = (
                 transcriber.clone(),
                 queue.clone(),
@@ -80,16 +74,13 @@ impl Job {
                 cancel.clone(),
             );
             // Each call opens its own connection to the worker; a cancelled
-            // job ends its calls at their next check.
+            // send ends its calls at their next check.
             thread::Builder::new()
                 .name("spoken-transcription".into())
                 .spawn(move || {
                     loop {
                         let next = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
                         let Some((index, audio)) = next else { break };
-                        if cancel.load(Ordering::Relaxed) {
-                            break;
-                        }
                         let result = transcriber.transcribe(audio, &cancel);
                         if sender.send((index, result)).is_err() {
                             break;
@@ -97,22 +88,7 @@ impl Job {
                     }
                 })?;
         }
-        Ok(Self {
-            update,
-            key,
-            root,
-            agent,
-            held: VecDeque::new(),
-            labels,
-            transcripts: vec![None; count],
-            receiver,
-            cancel,
-            deadline: Instant::now() + deadline,
-        })
-    }
-
-    pub(crate) fn destination(&self) -> &Destination {
-        &self.update.destination
+        Ok(job)
     }
 
     /// The outcome once settled; `None` while clips are still being heard.

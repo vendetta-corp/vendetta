@@ -201,7 +201,7 @@ impl Router {
             || self
                 .spoken
                 .iter()
-                .any(|job| job.key == agent.conversation_key)
+                .any(|send| send.key == agent.conversation_key)
             || topic.destination.as_ref().is_some_and(|destination| {
                 self.notice_pending(destination)
                     || self
@@ -537,6 +537,10 @@ impl Router {
         for key in keys {
             let held = &self.held_prompts[&key];
             let update = held.updates.front().context("Empty held prompt queue")?;
+            // Held prompts wait behind the chat's marked send being transcribed.
+            if self.spoken_pending(&update.destination) {
+                continue;
+            }
             let index = self
                 .state
                 .topics
