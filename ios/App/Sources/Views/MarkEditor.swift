@@ -97,10 +97,17 @@ struct MarkEditor: View {
                         ProgressView().tint(.white)
                     }
                 }
-                if isVideo { videoControls }
-                tools
-                noteField
-                list
+                if composing {
+                    SendPanel(draft: $draft, sending: sending, problem: problem) {
+                        Task { await send() }
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else {
+                    if isVideo { videoControls }
+                    tools
+                    noteField
+                    list
+                }
             }
             .background(Color.black)
             .navigationTitle("Marks")
@@ -114,8 +121,12 @@ struct MarkEditor: View {
                     .accessibilityIdentifier("marks-close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") { composing = true }
-                        .disabled(draft.marks.isEmpty)
+                    Button(composing ? "Edit" : "Send") {
+                        withAnimation(.snappy) { composing.toggle() }
+                        selected = nil
+                        writing = false
+                    }
+                    .disabled(draft.marks.isEmpty)
                         .accessibilityIdentifier("marks-send")
                 }
             }
@@ -136,12 +147,6 @@ struct MarkEditor: View {
         }
         .onDisappear {
             videos.values.forEach { $0.stop() }
-        }
-        .sheet(isPresented: $composing) {
-            SendMarksSheet(draft: $draft, sending: sending, problem: problem) {
-                Task { await send() }
-            }
-            .presentationDetents([.medium])
         }
     }
 
@@ -536,48 +541,43 @@ struct MarkEditor: View {
     }
 }
 
-/// Optional words to go with the marks, then send.
-struct SendMarksSheet: View {
-    @Environment(\.dismiss) private var dismiss
+/// Under the picture, ready to send: what goes, optional words, and Send.
+struct SendPanel: View {
     @Binding var draft: MarkDraft
     var sending: Bool
     var problem: String?
     var send: () -> Void
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                let pictures = draft.pictures.count
-                Text("\(draft.marks.count == 1 ? "1 mark" : "\(draft.marks.count) marks")\(pictures > 0 ? " on \(pictures == 1 ? "1 picture" : "\(pictures) pictures")" : "")")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            let pictures = draft.pictures.count
+            Text("\(draft.marks.count == 1 ? "1 mark" : "\(draft.marks.count) marks")\(pictures > 0 ? " on \(pictures == 1 ? "1 picture" : "\(pictures) pictures")" : "")")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            HStack(alignment: .bottom, spacing: 10) {
                 TextField("Add a message (optional)", text: $draft.text, axis: .vertical)
-                    .lineLimit(2...6)
+                    .lineLimit(1...5)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("marks-text")
-                if let problem {
-                    Label(problem, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-                Spacer()
-            }
-            .padding()
-            .navigationTitle("Send Marks")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if sending {
-                        ProgressView()
-                    } else {
-                        Button("Send", action: send)
-                            .bold()
-                            .accessibilityIdentifier("marks-send-confirm")
+                if sending {
+                    ProgressView().frame(width: 44, height: 34)
+                } else {
+                    Button(action: send) {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
                     }
+                    .accessibilityLabel("Send marks")
+                    .accessibilityIdentifier("marks-send-confirm")
                 }
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(white: 0.08))
     }
 }
 
