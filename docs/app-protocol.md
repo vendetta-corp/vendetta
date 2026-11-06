@@ -259,8 +259,10 @@ An agent's final reply that links local images (as before) or videos, `.mp4`,
 `.m4v`, or `.mov` (absolute, `file://`, or relative to its working directory; at
 most 10 of each), brings each as an `image` or `video` message after the reply's
 text. A video's one blob is `{id,mime,size,width,height,duration_ms,file_name}`:
-`video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio, up to 256 MiB,
-`width` and `height` as displayed (rotation applied). Other videos, and a
+`video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio, up to 256 MiB
+(1 GiB for a reply's videos together), `width` and `height` as displayed
+(rotation applied). What becomes of each is decided once: a later attempt to
+deliver the reply shows the same, a copy removed since listed with `size: 0`. Other videos, and a
 [machine](machines.md) agent's, stay links, with a line beside the reply saying
 why. An `album` may mix images and videos; clients tell them apart by `mime`.
 Clients make poster frames themselves, and the gallery lists videos with images.
