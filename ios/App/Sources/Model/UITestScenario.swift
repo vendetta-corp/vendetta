@@ -109,7 +109,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var running: Set<String> = []
     /// Each manager's team, by chat, as the worker keeps it: Release lead runs
     /// Fix flaky tests here and Deploy in shop.
-    nonisolated(unsafe) static var teams: [String: [String]] = ["t-lead": ["t-running", "t-approval"]]
+    nonisolated(unsafe) static var teams: [String: [String]] = ["t-lead": ["t-running", "t-approval", "t-checklist"]]
     /// Muted chats, as the worker keeps them: Release lead started Fix flaky
     /// tests, so it started muted.
     nonisolated(unsafe) static var muted: Set<String> = ["t-running"]
@@ -1159,6 +1159,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topics.append(Self.topic("t-coach", "Training coach", "idle", group: "g-coach"))
         topics.append(Self.topic("t-media", "Site intro", "idle", group: "g-shop"))
         topics.append(Self.topic("t-lead", "Release lead", "idle", group: "g-mux"))
+        // A member with a long name, as History shows it.
+        topics.append(Self.topic("t-checklist", "Review the release checklist and notes", "idle", group: "g-mux"))
         topics.append(Self.topic("t-grocery", "Grocery list", "idle", group: "g-groceries"))
         topics.append(Self.topic("t-pantry", "Pantry check", "exited", group: "g-groceries"))
         for agent in Self.created {
@@ -1620,6 +1622,9 @@ extension MockSocket {
             // Release lead's team: the manager, and its member in another project.
             ["id": "h-9", "title": "Release lead", "provider": "claude", "project": "muxscope", "state": "idle",
              "updated_ms": .number(now - 180_000), "topic": "t-lead", "conversation_key": "conv-t-lead", "kept": false],
+            ["id": "h-11", "title": "Review the release checklist and notes", "provider": "claude", "project": "muxscope",
+             "state": "idle", "updated_ms": .number(now - 200_000), "topic": "t-checklist", "conversation_key": "conv-t-checklist",
+             "kept": false],
             ["id": "h-10", "title": "Deploy", "provider": "omp", "project": "shop", "state": "approval",
              "updated_ms": .number(now - 240_000), "topic": "t-approval", "conversation_key": "conv-t-approval", "kept": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",

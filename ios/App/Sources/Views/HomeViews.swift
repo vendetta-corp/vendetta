@@ -190,7 +190,7 @@ struct HistoryRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
                         .foregroundStyle(exited ? Color.secondary : Color.primary)
-                    TeamTagMark(topic: entry.topic.flatMap { model.listing.topics[$0] })
+                    TeamTagMark(topic: entry.topic.flatMap { model.listing.topics[$0] }, part: .manager)
                     KeptMark(kept: entry.kept)
                     MachineMark(machine: entry.machine)
                     if model.keeping.contains(model.keepKey(entry)) {
@@ -210,6 +210,7 @@ struct HistoryRow: View {
                         Text("·")
                         Text(entry.provider.capitalized)
                     }
+                    TeamTagMark(topic: entry.topic.flatMap { model.listing.topics[$0] }, part: .member, separated: true)
                     Spacer(minLength: 4)
                     DeletesIn(deletesMs: entry.deletesMs)
                     if model.deletingHistory.contains(entry.id) {
@@ -572,10 +573,14 @@ struct NewAgentSheet: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(.medium)).lineLimit(1)
-                    TeamTagMark(topic: topic)
+                    TeamTagMark(topic: topic, part: .manager)
                 }
                 if let topic {
-                    Text(model.state.projectName(topic)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(model.state.projectName(topic)).lineLimit(1)
+                        TeamTagMark(topic: topic, part: .member, separated: true)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 4)

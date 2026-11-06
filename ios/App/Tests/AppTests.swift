@@ -908,7 +908,7 @@ final class AppModelTests: XCTestCase {
         // Release lead in muxscope leads Fix flaky tests there and Deploy in shop.
         let lead = try XCTUnwrap(model.state.tree().sections.flatMap(\.rows).first { $0.id == "t-lead" })
         XCTAssertTrue(lead.topic.manager)
-        XCTAssertEqual(Set(lead.members.map(\.id)), ["t-running", "t-approval"])
+        XCTAssertEqual(Set(lead.members.map(\.id)), ["t-running", "t-approval", "t-checklist"])
         XCTAssertFalse(model.state.tree().sections.flatMap(\.rows).contains { $0.id == "t-approval" })
         // Adding Refactor to the team: its chat follows.
         let added = await model.assign(["t-question"], to: "t-lead")
