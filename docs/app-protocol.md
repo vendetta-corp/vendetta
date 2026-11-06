@@ -11,8 +11,8 @@ Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
 client from `[plugins.messaging.app] web` (by default
 `~/.local/share/muxscope/web` when it holds `index.html`), so the page and its
 WebSocket share an origin. Only regular files inside that folder are served.
-`/media/…` on the same port streams [videos](#videos), with or without a web
-folder.
+`/media/…` on the same port streams [photos and videos](#photos-and-videos), with
+or without a web folder.
 
 ## Authentication
 
@@ -47,7 +47,8 @@ about a fifth of its size. Shorter frames are text.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
-message ID; the server keeps messages and media in memory only.
+message ID; the server keeps messages in memory only, and photos and videos
+as [private copies](#photos-and-videos).
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -215,7 +216,7 @@ the client sends).
 | `press {topic, message, data}` | later `toast {text}` and router output |
 | `read {topic, upto}` | `read` event |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
-| `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Videos](#videos)) |
+| `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos and videos](#photos-and-videos)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `push_token {token, sandbox}` | `push_registered` |
 | `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
@@ -241,8 +242,8 @@ accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
 A reply to a question prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
-quoted context. A `reply_to` the server no longer holds fails the send. A reply
-to an image, video, or album may carry [marks](#marks).
+quoted context. A `reply_to` the server no longer holds fails the send, except
+with [marks](#marks).
 
 A Claude Code session's main-loop permission dialog comes as a message naming the
 call, `Approval needed`, with `Allow` and `Deny` buttons bound to that dialog of that
@@ -251,42 +252,52 @@ notice says what was done. Approved, the call ends unrun and the agent makes it 
 which runs once; declined, it is refused. The buttons go when the dialog closes in the
 terminal or changes. Other dialogs appear only as topic state and a notice.
 
-### Videos
+### Photos and videos
 
-An agent's final reply that links a local `.mp4`, `.m4v`, or `.mov` (as for
-images: absolute, `file://`, or relative to its working directory; at most 10)
-brings each as a `video` message after the reply's text, its one blob
-`{id,mime,size,width,height,duration_ms,file_name}`: `video/mp4` or
-`video/quicktime`, H.264 or HEVC with AAC audio, up to 256 MiB, `width` and
-`height` as displayed (rotation applied). Other videos, and a machine agent's,
-stay links, with a line saying why. A history copy of such a reply carries its
-videos as `blobs` on that Markdown message. An `album` may mix images and videos;
-clients tell them apart by `mime`. Clients make poster frames themselves, and the
-gallery lists videos with images.
+An agent's final reply that links local images (as before) or videos, `.mp4`,
+`.m4v`, or `.mov` (absolute, `file://`, or relative to its working directory; at
+most 10 of each), brings each as an `image` or `video` message after the reply's
+text. A video's one blob is `{id,mime,size,width,height,duration_ms,file_name}`:
+`video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio, up to 256 MiB,
+`width` and `height` as displayed (rotation applied). Other videos, and a
+[machine](machines.md) agent's, stay links, with a line beside the reply saying
+why. An `album` may mix images and videos; clients tell them apart by `mime`.
+Clients make poster frames themselves, and the gallery lists videos with images.
 
-The server copies each video when it sends it into a private store (2 GiB, 512
-files, oldest removed first), so its blob ID, `m-` and a content hash, always
-plays what the message first showed and survives restarts. A video removed from
-the store is gone: never another one in its place. A history copy names the
-copy its reply first got, or, for a reply never sent live, the file as it is
-when first seen.
+The server keeps every photo the app shows, the agent's and the owner's, and
+every video, as a private copy named by its SHA-256 (2 GiB and 512 files in all,
+the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
+restarts, and always show what the message first showed, whatever happens to
+the file later. A removed copy is gone, never replaced by another. `fetch`
+serves `m-` images; videos are streamed.
 
-Videos are streamed, not fetched. `media {request, blob}` takes any `m-` blob
-and replies `media_result` with `ok: true`, `url`, a path to resolve against the
-endpoint's origin (`wss://` as `https://`), and `expires_ms`, an hour away; or
-`ok: false` with `message`, and `gone: true` for a removed video. The URL is for
-this device and blob only; revoking the device revokes it. Ask again whenever a
-player opens and within 5 minutes of expiry. It needs no headers or cookies, so
-`AVURLAsset` and `<video src>` use it as is. `GET` and `HEAD` answer `200`, `206`
-for one byte range (an open-ended range gets up to 16 MiB), or `416`, with
+A history copy of a final reply carries its photos and videos as `blobs` on that
+Markdown message: the copies its live delivery kept, or, for a reply never
+delivered live, its files as they are when first seen. A removed copy is listed
+with `size: 0`; clients show it unavailable. Each live `image` and `video`
+message of a reply has one content key in `same`, `r` and 16 hex digits, which
+its reply's history copy also carries: a client holding the reply's live
+messages drops the history copy, as with any shared key, so no photo or video
+shows twice or goes missing.
+
+`media {request, blob}` takes an `m-` blob and replies `media_result` with
+`ok: true`, `url`, a path to resolve against the endpoint's origin (`wss://` as
+`https://`), and `expires_ms`, an hour away; or `ok: false` with `message`, and
+`gone: true` for a removed copy. The URL is for this device and blob only;
+revoking the device ends it at once. Ask again whenever a player opens and
+within 5 minutes of expiry. It needs no headers or cookies, so `AVURLAsset` and
+`<video src>` use it as is. `GET` and `HEAD` answer `200`, `206` for one byte
+range (the whole range asked for, open-ended ones included), or `416`, with
 `Accept-Ranges: bytes`, the content type, and an `ETag`; `404` means the URL is
-expired or revoked, `410` that the video is gone.
+unknown, expired, or revoked (ask again), `410` that the copy is gone. Media
+connections keep alive (15 s idle, 100 requests, 10 minutes), up to 8 at once
+beside the app's own.
 
 ### Marks
 
-A `send` whose `reply_to` is an `image`, `video`, or `album` message may carry
-`marks`, the owner's notes on places in its blobs, numbered in the order shown
-across the message:
+A `send` replying to a message with photos or videos may carry `marks`, the
+owner's notes on places in them, numbered in the order shown across the
+message, and the pictures that show where:
 
 ```json
 {"type":"send","client_id":"c-81","topic":"42","text":"Fix these.","reply_to":"1793959200123",
@@ -294,41 +305,66 @@ across the message:
   {"number":1,"blob":"m-3f2a…","note":"Logo pops in too early","at_ms":3200,
    "rect":{"x":0.1,"y":0.2,"w":0.32,"h":0.35}},
   {"number":2,"blob":"m-3f2a…","note":"Make this part slower","start_ms":5000,"end_ms":7500},
-  {"number":3,"blob":"b1793959200124","note":"Label overlaps the axis",
+  {"number":3,"blob":"m-9b1e…","note":"Label overlaps the axis",
    "stroke":{"width":0.02,"points":[[0.30,0.10],[0.32,0.12],[0.48,0.22]]}}],
  "attachments":[
   {"kind":"photo","mime":"image/jpeg","data":"…","marks":[1]},
   {"kind":"photo","mime":"image/jpeg","data":"…","marks":[3]}]}
 ```
 
-- 1 to 20 marks, `number` 1 to N in order, each on a blob of the replied-to
-  message, `note` up to 1,000 characters (newlines allowed, may be empty).
-- On a photo: `rect` `{x,y,w,h}` or a highlight `stroke` `{width,points}`
-  (2 to 64 points, `width` up to 0.25 of the image's width), normalized 0 to 1
-  to the image as displayed, from its top left.
+- 1 to 20 marks, `number` 1 to N in order, `note` up to 1,000 characters
+  (newlines allowed, may be empty).
+- Each `blob` is an `m-` photo or video this chat showed, live or in a history
+  copy. When the server still holds the `reply_to` message, at least one is on
+  it (a reply's photos and videos are messages of their own, so one send marks
+  them all); after a restart, a `reply_to` it no longer holds is fine.
+- On a photo: `rect` `{x,y,w,h}` or a highlight `stroke` `{width,points}` (2 to
+  64 points, `width` up to 0.25 of the image's width), 0 to 1 of the image as
+  displayed, from its top left.
 - On a video: `at_ms` (a frame) or `start_ms` and `end_ms` (a segment), within
   `duration_ms`, and optionally a `rect` or `stroke` on that frame or the
   segment's first.
-- `attachments` are only the marked pictures: one JPEG or PNG per marked photo or
-  frame, up to 2048 pixels long, showing its highlights and their numbers, never
-  the notes, `marks` the numbers it shows. Every mark with a place on the
-  picture is on exactly one. The photo bounds hold: 10 pictures, 8 MiB each,
-  16 MiB in all.
+- `attachments` are only the marked pictures: JPEG or PNG, up to 2048 pixels
+  long, one per marked photo or video frame, showing its highlights and their
+  numbers, never the notes; `marks` lists the numbers it shows. Every mark with
+  a place is on exactly one picture. At most 10 pictures, 8 MiB each and 16 MiB
+  in all.
 
-Anything invalid fails the whole send; nothing reaches the agent. Then it goes
-like any photo prompt, with the same guards, and no `receipt`.
+Anything invalid fails the whole send with `send_failed`; nothing reaches the
+agent. Then it goes as any photo prompt does, with the same guards; several
+pictures go once their album is complete, as owner albums do.
 
-The owner's message keeps `marks`, each `blob` the server's `m-` copy, and
-`marked`, those blobs (`blobs` entries, not in the gallery); clients draw the
-marks over them. The pictures are not on it.
+The owner's message is `text` with `marks`, each `blob` as sent, and `marked`,
+those blobs in first-mark order (not in the gallery); clients draw the marks
+over them. The pictures are not on it.
 
-The agent receives the owner's text, then a `Muxscope marks:` block: for each
-marked item the path it was sent from, the server's copy, its size and length,
-and each mark's number, time (`m:ss.mmm` and ms), place (normalized and in
-pixels), and note as a JSON string; the pictures follow as images, or as private
-files for agents that take none. History copies are read back from that block,
-so they carry the same `marks` and `marked`; a `marked` blob no longer kept has
-`size: 0`, and clients show it unavailable.
+The agent receives the owner's text, then a block, then the pictures as images
+(or private files for agents that take none):
+
+```
+Fix these.
+
+Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
+
+Video 1 intro.mp4
+- Sent from: /home/owner/site/out/intro.mp4
+- Pinned copy: /home/owner/.local/state/muxscope/notifications/media/3f2a….mp4 (what the owner saw)
+- 1920x1080, 0:12.480 (12480 ms)
+- Mark 1 at 0:03.200 (3200 ms); rectangle x 0.1000-0.4200, y 0.2000-0.5500 (pixels 192,216 to 806,594); image 1. Note: "Logo pops in too early"
+- Mark 2 from 0:05.000 to 0:07.500 (5000-7500 ms). Note: "Make this part slower"
+
+Photo 2 plot.png
+- Sent from: /home/owner/site/out/plot.png
+- Pinned copy: /home/owner/.local/state/muxscope/notifications/media/9b1e….png (what the owner saw)
+- 1600x900
+- Mark 3 highlight over x 0.2900-0.4900, y 0.0822-0.2378 (pixels 464,74 to 784,214); image 2. Note: "Label overlaps the axis"
+  Highlight path (width 0.0200): 0.3000,0.1000 0.3200,0.1200 0.4800,0.2200
+```
+
+A history copy of the prompt is read back from that block: its `text` is what
+precedes it, and it carries the same `marks` and `marked` (a copy no longer kept
+with `size: 0`). A block that does not read back whole stays plain text. The live
+message and its history copy share a content key over the block.
 
 ### Tasks
 

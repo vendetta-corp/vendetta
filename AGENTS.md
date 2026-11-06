@@ -53,7 +53,10 @@ messaging is explicitly configured.
   (`auto_delete_plan`), and the worker's watched pass, through `src/deletion.rs`'s confirmed-deletion path.
 - `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
 - `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
-- `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files.
+- `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files;
+  `crates/media/src/video.rs`, video links and the MP4/QuickTime probe.
+- `plugins/messaging/src/media_store.rs`, `app_media.rs`, and `marks.rs`: the app's kept photos and videos by
+  content hash, their byte-range URLs, and the owner's marks: checks, the prompt block, and reading it back.
 - `crates/credentials`: command/env token sources.
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
@@ -231,6 +234,12 @@ messaging is explicitly configured.
   file references and never replace the latest final-answer reference. Never
   export user attachments or scan terminal references. Preserve whole-Markdown
   context across reply chunks, private cache bounds, and uncertain image receipts.
+  The app keeps each photo and video it shows as a private copy named by its hash: a
+  message always shows what it first showed, and a removed copy is gone, never another
+  in its place. A media URL serves one device one copy for an hour, ended when the device
+  is revoked. The owner's marks reach the agent only through a send's normal guards,
+  checked whole first against media the chat showed; a history copy reads them back from
+  the prompt or shows plain text.
 - Claude uses the official native Mod API, not a replacement headless client.
   The helper must be a verified direct child of the exact native root process.
   Root rendering cannot overwrite active turns/tools; stale state never grants
@@ -549,6 +558,9 @@ supervises the real `muxscope-messaging` binary and the example in `docs/plugins
 owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+App media or marks changes also run `python3 tests/app_media.py`, which has real OMP on
+synthetic loopback model traffic link a photo and a video, streams the video's ranges,
+sends marks and checks the exact prompt, and checks the history copies after a restart.
 Messaging changes for project machines also run `python3 tests/app_machine.py`, which runs
 the real plugin against a stand-in worker listing a machine agent. With Docker, also run
 `python3 tests/app_machine_live.py`, which pairs a device with an owned worker linking an owned
