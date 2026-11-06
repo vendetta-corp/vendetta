@@ -10,13 +10,51 @@ import UIKit
 struct PlayerSurface: UIViewRepresentable {
     let player: AVPlayer
     var fill = false
+    /// Marks drawn over the picture, where the player draws it.
+    var marks: [Mark] = []
+    /// Width over height, until the player knows where it draws.
+    var aspect: Double = 16 / 9
     /// Hands back the Picture in Picture controller once there is one.
     var pip: ((AVPictureInPictureController) -> Void)? = nil
+
+    /// Where marks go: the picture's rect in the player's own view, as the
+    /// player lays it out, else the picture fitted to the view.
+    static func pictureRect(videoRect: CGRect, bounds: CGRect, aspect: Double) -> CGRect {
+        if videoRect.width > 1, videoRect.height > 1 { return videoRect }
+        guard aspect > 0, aspect.isFinite else { return bounds }
+        return AVMakeRect(aspectRatio: CGSize(width: aspect, height: 1), insideRect: bounds)
+    }
 
     final class Surface: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
         var pip: AVPictureInPictureController?
+        let overlay = Overlay()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            addSubview(overlay)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            overlay.frame = bounds
+            overlay.setNeedsDisplay()
+        }
+    }
+
+    /// Draws in the player view's own space, so marks sit on the picture whatever the safe area.
+    final class Overlay: DrawingView {
+        var marks: [Mark] = []
+        var aspect: Double = 16 / 9
+
+        override func draw(_ rect: CGRect) {
+            guard let context = UIGraphicsGetCurrentContext(), let surface = superview as? Surface else { return }
+            let picture = PlayerSurface.pictureRect(videoRect: surface.playerLayer.videoRect, bounds: bounds, aspect: aspect)
+            MarkDrawing.draw(marks, in: picture, context: context)
+        }
     }
 
     func makeUIView(context: Context) -> Surface {
@@ -33,6 +71,13 @@ struct PlayerSurface: UIViewRepresentable {
 
     func updateUIView(_ view: Surface, context: Context) {
         if view.playerLayer.player !== player { view.playerLayer.player = player }
+        // Drawn again on each update while it has marks: the player's picture
+        // rect settles once its item is ready, which comes as an update.
+        if view.overlay.marks != marks || view.overlay.aspect != aspect || !marks.isEmpty {
+            view.overlay.marks = marks
+            view.overlay.aspect = aspect
+            view.overlay.setNeedsDisplay()
+        }
     }
 }
 
@@ -472,9 +517,8 @@ struct VideoPage: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            PlayerSurface(player: playback.player) { pip = $0 }
+            PlayerSurface(player: playback.player, marks: frameMarks, aspect: playback.blob.aspectRatio ?? 16 / 9) { pip = $0 }
                 .ignoresSafeArea()
-                .overlay { FrameMarks(marks: frameMarks, aspect: playback.blob.aspectRatio ?? 16 / 9) }
             switch playback.phase {
             case .gone(let message):
                 ContentUnavailableView(message, systemImage: "video.slash")
