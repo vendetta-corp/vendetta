@@ -2036,13 +2036,13 @@ struct CanvasPrompt: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        TeamTagMark(topic: topic, part: .manager)
                         if let topic { MutedMark(topic: topic) }
                         KeptMark(kept: topic?.kept ?? window.kept)
                         // The project beneath names the machine.
                         MachineMark(machine: topic.map(\.machine) ?? window.machine, name: false)
                     }
                     HStack(spacing: 4) {
+                        TeamTagMark(topic: topic, part: .manager, followed: true)
                         Text([state.label, window.project].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1)
                         TeamTagMark(topic: topic, part: .member, separated: true)
                         if let sent = lastSent(window.topic) {

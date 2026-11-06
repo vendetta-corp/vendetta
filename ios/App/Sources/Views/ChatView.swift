@@ -54,6 +54,69 @@ struct ChatView: View {
     /// This chat's part of the state: the chat redraws when it changes, not when any chat does.
     private var feed: ChatFeed { model.feed(topic) }
     private var info: Topic? { feed.topic }
+
+    /// The chat's name and, below it, its state; a manager's tag beside the
+    /// name, or with `managerInline` false, leading the line below.
+    @ViewBuilder
+    private func chatTitle(_ title: String, managerInline: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if managerInline && info?.manager == true && !typeSize.isAccessibilitySize {
+                    // Beside the tag, the name is whole or this layout is not used.
+                    Text(title).font(.headline).lineLimit(1).fixedSize()
+                } else {
+                    Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                if let info {
+                    // A member's manager goes on the line below, where it has room.
+                    if (info.manager && managerInline) || typeSize.isAccessibilitySize { ManagerLink(topic: info) }
+                    MutedMark(topic: info)
+                    KeptMark(kept: info.kept)
+                    // Its state, if not running, shows beside the chat's below.
+                    MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
+                }
+                if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
+                    : model.interrupting.contains(topic) ? "Interrupting"
+                    : model.renaming.contains(topic) ? "Renaming"
+                    : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting")
+                    : model.keeping.contains(topic) ? (info?.kept == true ? "No longer keeping" : "Keeping") : nil
+                {
+                    Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
+                        .accessibilityLabel(busy)
+                }
+            }
+            if let info, !typeSize.isAccessibilitySize {
+                let state = model.shownState(info)
+                HStack(spacing: 4) {
+                    // A manager whose name needs the whole line: its tag leads this one.
+                    if info.manager && !managerInline {
+                        ManagerLink(topic: info)
+                        Text("·")
+                    }
+                    if state == .starting {
+                        Spinner(color: state.color, lineWidth: 1.5).frame(width: 9, height: 9)
+                    } else {
+                        Circle().fill(state.color).frame(width: 7, height: 7)
+                    }
+                    Text(state.label)
+                    if !info.manager, info.managedBy != nil { ManagerLink(topic: info, separated: true) }
+                    if let machine = info.machine, machine.dimmed {
+                        Text("·")
+                        MachineMark(machine: machine, name: false)
+                    }
+                    // A stopped chat auto-delete will remove says when.
+                    if state == .exited, info.deletesMs != nil {
+                        Text("·")
+                        DeletesIn(deletesMs: info.deletesMs)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .contentTransition(.opacity)
+            }
+        }
+    }
     private var messages: [Message] { feed.messages }
     private var chatMedia: [MediaItem] { MediaItem.list(messages) }
 
@@ -300,51 +363,16 @@ struct ChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    HStack(spacing: 6) {
-                        Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                        if let info {
-                            // A member's manager goes on the line below, where it has room.
-                            if info.manager || typeSize.isAccessibilitySize { ManagerLink(topic: info) }
-                            MutedMark(topic: info)
-                            KeptMark(kept: info.kept)
-                            // Its state, if not running, shows beside the chat's below.
-                            MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
+                Group {
+                    if info?.manager == true && !typeSize.isAccessibilitySize {
+                        // The Manager tag stays beside a name that fits whole, else leads the line below.
+                        ViewThatFits(in: .horizontal) {
+                            // With room to spare beside the bar's buttons, which may be wide.
+                            chatTitle(title, managerInline: true).padding(.horizontal, 50)
+                            chatTitle(title, managerInline: false)
                         }
-                        if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
-                            : model.interrupting.contains(topic) ? "Interrupting"
-                            : model.renaming.contains(topic) ? "Renaming"
-                            : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting")
-                            : model.keeping.contains(topic) ? (info?.kept == true ? "No longer keeping" : "Keeping") : nil
-                        {
-                            Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
-                                .accessibilityLabel(busy)
-                        }
-                    }
-                    if let info, !typeSize.isAccessibilitySize {
-                        let state = model.shownState(info)
-                        HStack(spacing: 4) {
-                            if state == .starting {
-                                Spinner(color: state.color, lineWidth: 1.5).frame(width: 9, height: 9)
-                            } else {
-                                Circle().fill(state.color).frame(width: 7, height: 7)
-                            }
-                            Text(state.label)
-                            if !info.manager, info.managedBy != nil { ManagerLink(topic: info, separated: true) }
-                            if let machine = info.machine, machine.dimmed {
-                                Text("·")
-                                MachineMark(machine: machine, name: false)
-                            }
-                            // A stopped chat auto-delete will remove says when.
-                            if state == .exited, info.deletesMs != nil {
-                                Text("·")
-                                DeletesIn(deletesMs: info.deletesMs)
-                            }
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
+                    } else {
+                        chatTitle(title, managerInline: true)
                     }
                 }
                 // Like system bars, the title stops growing before accessibility sizes.

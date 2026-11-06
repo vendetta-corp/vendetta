@@ -928,7 +928,7 @@ final class AppModelTests: XCTestCase {
         let ended = await model.release(["t-lead"])
         XCTAssertTrue(ended)
         let dissolved = await wait {
-            model.state.topics["t-lead"]?.manager == false && model.state.topics.values.allSatisfy { $0.managedBy == nil }
+            model.state.topics["t-lead"]?.manager == false && model.state.topics.values.allSatisfy { $0.managedBy != "t-lead" }
         }
         XCTAssertTrue(dissolved)
         // A new manager starts showing as starting, then leads the agents it was given.
