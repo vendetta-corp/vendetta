@@ -10037,8 +10037,15 @@ mod tests {
             max_seconds: u32,
             stop: &AtomicBool,
         ) -> Result<muxscope_transcription::Transcript> {
+            // An unopened gate gives up after a minute, so a test of what
+            // happens meanwhile fails rather than hangs.
+            let opened = Instant::now();
             while !self.gate.load(Ordering::SeqCst) {
                 ensure!(!stop.load(Ordering::SeqCst), "Transcription cancelled");
+                ensure!(
+                    opened.elapsed() < Duration::from_secs(60),
+                    "Gate never opened"
+                );
                 std::thread::sleep(Duration::from_millis(2));
             }
             self.limits.lock().push(max_seconds);
@@ -10077,11 +10084,13 @@ mod tests {
         update(&mut router, &harness, 2, "typed second", false);
         // The router keeps ticking while the voice is heard; what came after
         // it in the chat waits behind it.
+        // Heard on the router thread, the first tick would wait out the
+        // gate's minute: 10 s tells them apart on any machine.
         let started = Instant::now();
         for _ in 0..3 {
             router.tick().unwrap();
         }
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(10));
         assert!(mutations(&harness).is_empty());
         gate.store(true, Ordering::SeqCst);
         settle_voice(&mut router).unwrap();
@@ -10385,7 +10394,7 @@ mod tests {
         let mut result = Ok(());
         while !router.spoken.is_empty() {
             assert!(
-                started.elapsed() < Duration::from_secs(5),
+                started.elapsed() < Duration::from_secs(30),
                 "Voice never settled"
             );
             std::thread::sleep(Duration::from_millis(2));

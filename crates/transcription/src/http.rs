@@ -154,16 +154,21 @@ pub(crate) mod tests {
         thread,
     };
 
+    /// How long the stand-in waits for a request and its bytes.
+    const WAIT: Duration = Duration::from_secs(3);
+
     pub(crate) fn accept(listener: &TcpListener) -> TcpStream {
+        accept_within(listener, WAIT)
+    }
+
+    fn accept_within(listener: &TcpListener, wait: Duration) -> TcpStream {
         listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + wait;
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false).unwrap();
-                    stream
-                        .set_write_timeout(Some(Duration::from_secs(3)))
-                        .unwrap();
+                    stream.set_write_timeout(Some(wait)).unwrap();
                     return stream;
                 }
                 Err(error)
@@ -177,9 +182,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
+        read_request_within(stream, WAIT)
+    }
+
+    fn read_request_within(stream: &mut TcpStream, wait: Duration) -> (String, Vec<u8>) {
+        stream.set_read_timeout(Some(wait)).unwrap();
         let mut headers = Vec::new();
         while !headers.ends_with(b"\r\n\r\n") {
             let mut byte = [0];
@@ -212,13 +219,24 @@ pub(crate) mod tests {
         status: u16,
         body: String,
     ) -> (SocketAddr, thread::JoinHandle<Vec<Request>>) {
+        serve_within(count, status, body, WAIT)
+    }
+
+    /// As [`serve`], waiting up to `wait` for each request: for callers that
+    /// do much work between requests on a slow machine.
+    pub(crate) fn serve_within(
+        count: usize,
+        status: u16,
+        body: String,
+        wait: Duration,
+    ) -> (SocketAddr, thread::JoinHandle<Vec<Request>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
             let mut requests = Vec::new();
             for _ in 0..count {
-                let mut stream = accept(&listener);
-                requests.push(read_request(&mut stream));
+                let mut stream = accept_within(&listener, wait);
+                requests.push(read_request_within(&mut stream, wait));
                 write!(
                     stream,
                     "HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
