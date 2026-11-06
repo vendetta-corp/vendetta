@@ -4176,6 +4176,12 @@ button.thinking__label {
   background: var(--color-paper-3);
   color: var(--color-ink);
 }
+/* Nothing to send yet, where no voice note stands in: quiet until something is typed. */
+.send-button:disabled {
+  background: var(--color-paper-3);
+  color: var(--color-muted);
+  cursor: default;
+}
 .tray {
   display: flex;
   gap: var(--space-xs);
