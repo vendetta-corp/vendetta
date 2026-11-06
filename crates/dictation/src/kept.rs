@@ -343,7 +343,7 @@ impl Item {
         read_private(
             &self.dir(),
             &format!("{index}.wav"),
-            muxscope_transcription::MAX_AUDIO_BYTES as u64,
+            crate::recorder::SEGMENT_BYTES as u64,
         )
     }
 
