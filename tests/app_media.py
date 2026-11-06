@@ -12,7 +12,11 @@ plugin's loopback port on one keep-alive connection; sends marks on the video
 and the photo with two pictures, and checks the exact prompt and images the
 model receives; restarts the plugin and checks the history copies carry the
 same media and marks, and that marks still go, by the kept copies, to a reply
-the plugin no longer holds; and that revoking the device ends its media URL.
+the plugin no longer holds; sends spoken mark notes and a spoken message through
+a stand-in `[transcription] command`, failing whole on a failing clip and
+serving another chat while a slow clip is heard, and checks the exact prompt
+and the transcripts on the owner's message; and that revoking the device ends
+its media URL.
 """
 import argparse
 import base64
@@ -35,6 +39,34 @@ from app_transport import Client, free_port, png, wait_for
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'fixtures/media/tiny.mp4'
 MEDIA_PROMPT = 'OWNED_MEDIA_PLEASE'
+# What the stand-in transcriber hears in a clip, by its length in tenths of a
+# second: a failure, or a wait for the gate file.
+HEARD = {2: 'slow this down', 4: 'make the intro calmer', 8: 'late but fine'}
+FAILS, WAITS = 6, 8
+STAND_IN = '''import sys, time, struct, pathlib
+wav = sys.stdin.buffer.read()
+rate = struct.unpack('<I', wav[24:28])[0]
+size = struct.unpack('<I', wav[wav.index(b'data') + 4:][:4])[0]
+tenths = round(size / 2 / rate * 10)
+here = pathlib.Path(sys.argv[1])
+if tenths == %d:
+    sys.exit(1)
+if tenths == %d:
+    (here / 'slow-started').touch()
+    while not (here / 'gate').exists():
+        time.sleep(.05)
+sys.stdout.write(%r[tenths])
+''' % (FAILS, WAITS, HEARD)
+
+
+def wav(tenths):
+    """A mono 16 kHz WAV of silence, `tenths` of a second long."""
+    data = b'\0\0' * (1600 * tenths)
+    return (b'RIFF' + (36 + len(data)).to_bytes(4, 'little') + b'WAVEfmt '
+            + (16).to_bytes(4, 'little') + (1).to_bytes(2, 'little') + (1).to_bytes(2, 'little')
+            + (16000).to_bytes(4, 'little') + (32000).to_bytes(4, 'little')
+            + (2).to_bytes(2, 'little') + (16).to_bytes(2, 'little')
+            + b'data' + len(data).to_bytes(4, 'little') + data)
 
 
 def text_of(message):
@@ -131,7 +163,11 @@ def main():
         port = free_port()
         tmux_socket = root / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
+        stand_in = root / 'transcribe.py'
+        stand_in.write_text(STAND_IN)
         (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+            f'[transcription]\nprovider = "command"\n'
+            f'command = ["python3", "{stand_in}", "{root}"]\ntimeout_seconds = 30\n'
             f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
@@ -386,6 +422,80 @@ def main():
             assert gone['type'] == 'sent', gone
             wait_for(lambda: received, 'marks on a message no longer held did not reach the agent', timeout=60)
             print('PASS marks go from a history copy, and from a message the plugin no longer holds')
+
+            # Spoken notes and a spoken message. The server says it can hear them.
+            probe, snapshot = connect()
+            probe.close()
+            assert snapshot['features'].get('transcription') is True, snapshot['features']
+            spoken_marks = [
+                {'number': 1, 'blob': video_blob['id'], 'note': '', 'at_ms': 500},
+                {'number': 2, 'blob': video_blob['id'], 'note': 'Typed too', 'start_ms': 100, 'end_ms': 900},
+            ]
+
+            def clip(tenths, marks):
+                return {'kind': 'voice', 'mime': 'audio/wav', 'data': base64.b64encode(wav(tenths)).decode(),
+                        'duration': 1, 'marks': marks}
+
+            def send_spoken(client_id, clips):
+                client.send({'type': 'send', 'client_id': client_id, 'topic': chat, 'reply_to': video['id'],
+                             'marks': spoken_marks, 'attachments': clips})
+                return client.until(lambda f: seen.append(f) or (f['type'] in ('sent', 'send_failed')
+                                                                 and f['client_id'] == client_id), 'send reply')
+
+            def frame(predicate, description, timeout=60):
+                found = next((f for f in seen if predicate(f)), None)
+                return found or client.until(lambda f: seen.append(f) or predicate(f), description, timeout)
+
+            def notice(start):
+                return frame(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
+                             and f['message']['text'].startswith(start), f'notice {start!r}')['message']
+
+            # One clip fails: the send fails whole and nothing reaches the agent.
+            received.clear()
+            failed = send_spoken('owned-spoken-fails', [clip(2, [1]), clip(FAILS, [2])])
+            assert failed['type'] == 'sent', failed
+            outcome = frame(lambda f: f['type'] == 'outcome' and f['id'] == failed['id'], 'outcome')
+            assert outcome['outcome'] == 'rejected', outcome
+            notice('Transcribing the spoken note of mark 2 failed')
+            assert not received, received
+            print('PASS a failing clip fails the spoken send whole; nothing reaches the agent')
+
+            # A slow clip holds only its own send: another chat is answered meanwhile.
+            spoken = send_spoken('owned-spoken', [clip(2, [1]), clip(4, []), clip(WAITS, [2])])
+            assert spoken['type'] == 'sent', spoken
+            wait_for(lambda: (root / 'slow-started').exists(), 'the slow clip did not start', timeout=30)
+            client.send({'type': 'send', 'client_id': 'owned-root', 'text': 'Anyone there?'})
+            root_reply = frame(lambda f: f['type'] == 'message' and f['message'].get('topic') is None
+                               and f['message']['from'] == 'agent', 'the root chat was not answered', timeout=15)
+            assert not received and (root / 'slow-started').exists(), received
+            print(f"PASS another chat is answered while a clip is heard: {root_reply['message']['text'][:60]!r}")
+            (root / 'gate').touch()
+            wait_for(lambda: received, 'the spoken prompt did not reach the agent', timeout=60)
+            expected = (
+                'make the intro calmer\n\n'
+                'Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. '
+                "The owner's message above was spoken. "
+                'Spoken notes and messages are transcriptions; read past misheard words.\n\n'
+                'Video 1 intro.mp4\n'
+                f'- Sent from: {video_path}\n'
+                f'- Pinned copy: {pinned_video} (what the owner saw)\n'
+                f'- 160x90, {clock(duration)} ({duration} ms)\n'
+                '- Mark 1 at 0:00.500 (500 ms). Spoken note: "slow this down"\n'
+                '- Mark 2 from 0:00.100 to 0:00.900 (100-900 ms). Note: "Typed too". '
+                'Spoken note: "late but fine"'
+            )
+            assert text_of(received[0]) == expected, f'{text_of(received[0])!r}\n!=\n{expected!r}'
+            print('PASS the spoken prompt reaches the agent:')
+            print(text_of(received[0]))
+            heard = frame(lambda f: f['type'] == 'edit' and f['message']['id'] == spoken['id']
+                          and all(s.get('transcript') for s in f['message'].get('spoken', [])),
+                          'the transcripts on the owner message')['message']
+            assert heard['text'] == '', heard
+            assert [(s.get('mark'), s['transcript'], s['blob']['mime']) for s in heard['spoken']] == [
+                (1, 'slow this down', 'audio/wav'), (None, 'make the intro calmer', 'audio/wav'),
+                (2, 'late but fine', 'audio/wav')], heard['spoken']
+            assert base64.b64decode(fetch(heard['spoken'][0]['blob']['id'])['data']) == wav(2)
+            print("PASS the owner's message plays its clips and shows each transcript")
 
             # Revoking the device ends its media URLs at once.
             granted = request('media', 'media_result', blob=video_blob['id'])
