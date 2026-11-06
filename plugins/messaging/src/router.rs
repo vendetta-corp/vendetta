@@ -1355,6 +1355,9 @@ pub(crate) struct Router {
     master_start_timeout: Duration,
     stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
+    /// The title each chat's agent had when its chat was last synced, by
+    /// conversation key: one that changed since is synced first.
+    synced_titles: HashMap<String, String>,
     /// Conversations whose transcript history this process already showed.
     history_shown: HashSet<String>,
     next_topic: usize,
@@ -1479,6 +1482,7 @@ impl Router {
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
+            synced_titles: HashMap::new(),
             history_shown: HashSet::new(),
             next_topic: 0,
             next_agent: 0,
@@ -6240,6 +6244,7 @@ impl Router {
         );
         let old_key = self.state.topics[index].conversation_key.clone();
         self.handles.remove(&old_key);
+        self.synced_titles.remove(&old_key);
         self.questions.remove(&old_key);
         self.live_text.remove(&old_key);
         self.delete_confirmations.remove(&old_key);
@@ -6331,19 +6336,55 @@ impl Router {
                 .map(|agent| agent.process_key.as_str())
                 .collect(),
         );
-        let fresh: Vec<usize> = (0..count)
+        let order: Vec<usize> = (0..count)
             .map(|step| (self.next_topic + step) % count)
             .filter(|&index| {
                 let topic = &self.state.topics[index];
-                !topic.deleted
-                    && !topic.superseded
-                    && agents.iter().any(|agent| {
-                        agent.conversation_key == topic.conversation_key
-                            && self.wrote(&agent.process_key)
-                    })
+                !topic.deleted && !topic.superseded
+            })
+            .collect();
+        let mut fresh: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|&index| {
+                agents.iter().any(|agent| {
+                    agent.conversation_key == self.state.topics[index].conversation_key
+                        && self.wrote(&agent.process_key)
+                })
             })
             .take(TOPICS_PER_TICK)
             .collect();
+        // And chats whose name changed, as by a rename, rather than wait for
+        // the rotation to reach them, however many agents are writing; never
+        // one whose last rename is still uncertain or deferred.
+        let names = self.owner_names().unwrap_or_default();
+        let renamed: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|index| !fresh.contains(index))
+            .filter(|&index| {
+                let topic = &self.state.topics[index];
+                if topic.rename.is_some() || topic.rename_after_ms.is_some() {
+                    return false;
+                }
+                let mut live = agents
+                    .iter()
+                    .filter(|agent| agent.conversation_key == topic.conversation_key)
+                    .peekable();
+                if live.peek().is_none() {
+                    return names
+                        .get(&topic.conversation_key)
+                        .is_some_and(|title| named_topic_name(topic, title).is_some());
+                }
+                live.any(|agent| {
+                    self.synced_titles
+                        .get(&agent.conversation_key)
+                        .is_some_and(|last| *last != agent.title)
+                })
+            })
+            .take(TOPICS_PER_TICK)
+            .collect();
+        fresh.extend(renamed);
         let rotation: Vec<usize> = (0..count.min(TOPICS_PER_TICK))
             .map(|step| (self.next_topic + step) % count)
             .filter(|index| !fresh.contains(index))
@@ -6759,6 +6800,7 @@ impl Router {
         topic.question_menus.clear();
         self.questions.remove(&key);
         self.handles.remove(&key);
+        self.synced_titles.remove(&key);
         self.live_text.remove(&key);
         self.state.update = None;
         self.save()
@@ -6870,6 +6912,7 @@ impl Router {
             } else {
                 let old_key = self.state.topics[index].conversation_key.clone();
                 self.handles.remove(&old_key);
+                self.synced_titles.remove(&old_key);
                 self.live_text.remove(&old_key);
                 let topic = &mut self.state.topics[index];
                 topic.conversation_key = agent.conversation_key.clone();
@@ -7263,6 +7306,7 @@ impl Router {
             "Conversation provider changed; routing is blocked"
         );
         let key = agent.conversation_key.clone();
+        self.synced_titles.insert(key.clone(), agent.title.clone());
         self.handles.insert(key, agent.clone());
         let destination = self.state.topics[index]
             .destination
@@ -7784,6 +7828,7 @@ impl Router {
         self.state.topics[index].closed = true;
         self.save()?;
         self.handles.remove(&key);
+        self.synced_titles.remove(&key);
         self.live_text.remove(&key);
         Ok(true)
     }
@@ -22045,6 +22090,87 @@ mod tests {
                 .iter()
                 .any(|(name, args)| name == "read_agent_messages" && args["id"] == id),
             "the chat whose agent wrote was not read this tick"
+        );
+    }
+
+    /// A router with 31 chats, ticked until each has been synced, and the
+    /// chat its rotation reaches last.
+    fn many_chats() -> (
+        tempfile::TempDir,
+        Arc<Mutex<Harness>>,
+        Router,
+        Arc<crate::inbox::Inbox>,
+        usize,
+    ) {
+        let (directory, harness, mut router) = fixture("idle");
+        {
+            let mut harness = harness.lock();
+            for n in 0..30 {
+                let mut extra = agent("idle");
+                extra["id"] = json!(format!("live-{n}"));
+                extra["conversation_key"] = json!(format!("conversation-{n}"));
+                extra["process_key"] = json!(format!("process-{n}"));
+                extra["session_id"] = json!(format!("session-{n}"));
+                extra["pane"] = json!(format!("%{}", n + 10));
+                harness.agents.push(extra);
+            }
+        }
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        for _ in 0..20 {
+            router.tick().unwrap();
+        }
+        let count = router.state.topics.len();
+        assert!(count > 2 * TOPICS_PER_TICK, "{count} chats");
+        let far = (router.next_topic + count - 1) % count;
+        (directory, harness, router, inbox, far)
+    }
+
+    #[test]
+    fn a_renamed_agent_s_chat_is_retitled_at_the_next_tick_however_many_chats_there_are() {
+        let (_directory, harness, mut router, inbox, far) = many_chats();
+        let key = router.state.topics[far].conversation_key.clone();
+        {
+            let mut harness = harness.lock();
+            let agent = harness
+                .agents
+                .iter_mut()
+                .find(|agent| agent["conversation_key"] == key.as_str())
+                .unwrap();
+            agent["title"] = json!("Owner name");
+        }
+        // A prompt sent right after the rename resolves the agent anew.
+        if let Some(handle) = router.handles.get_mut(&key) {
+            handle.title = "Owner name".into();
+        }
+        inbox.push(muxscope_protocol::Event::Agents);
+        router.tick().unwrap();
+        assert!(
+            router.state.topics[far].name.ends_with("/ Owner name"),
+            "{}",
+            router.state.topics[far].name
+        );
+    }
+
+    #[test]
+    fn a_renamed_exited_conversation_s_chat_is_retitled_at_the_next_tick() {
+        let (_directory, harness, mut router, inbox, far) = many_chats();
+        let key = router.state.topics[far].conversation_key.clone();
+        harness
+            .lock()
+            .agents
+            .retain(|agent| agent["conversation_key"] != key.as_str());
+        inbox.push(muxscope_protocol::Event::Agents);
+        harness.lock().history = vec![json!({
+            "conversation_key": key, "named": true, "title": "Owner name",
+            "state": "exited", "provider": "omp"
+        })];
+        inbox.push(muxscope_protocol::Event::History);
+        router.tick().unwrap();
+        assert!(
+            router.state.topics[far].name.ends_with("/ Owner name"),
+            "{}",
+            router.state.topics[far].name
         );
     }
 
