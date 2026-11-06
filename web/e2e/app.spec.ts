@@ -2766,7 +2766,8 @@ test("shows an agent still starting with a loader in its row, chat, history, and
 });
 
 test("shows loaders, never empty states, until history, the overview, schedules, and tasks arrive", async ({ page }) => {
-  await open(page, "#/", {}, { "agents.overview": 1500, "agents.history": 1500 });
+  // The chat list reads history at once for its exited counts: it is still loading when the tab opens.
+  await open(page, "#/", {}, { "agents.overview": 1500, "agents.history": 4000 });
   const overview = page.getByRole("main", { name: "Overview" });
   await expect(overview.getByRole("status", { name: "Reading the overview" })).toBeVisible();
   await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
@@ -4835,4 +4836,103 @@ test("a machine refusal shows the worker's sentence where it was asked, never as
   await chat.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
   await expect(page.locator(".toast")).toHaveText(sentence);
+});
+
+// MARK: The projects view
+
+const countsOf = (scope: ReturnType<Page["locator"]>) => scope.locator(".state-counts").first();
+const projectRow = (page: Page, name: string) => page.locator(".sidebar .project-row").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${name.replace(".", "\\.")}$`) }) });
+
+test("counts each project's agents by state beside its name in the tree, and starts an agent there from its +", async ({ page }) => {
+  await open(page);
+  const muxscope = projectGroup(page, "muxscope");
+  // What needs the owner first; exited chats and history's exited conversations after.
+  await expect(countsOf(muxscope.locator(".project"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
+  await expect(countsOf(muxscope.locator(".project")).locator(".state-dot")).toHaveCount(5);
+  await expect(countsOf(projectGroup(page, "acme-art.shop").locator(".project"))).toHaveAttribute("aria-label", "2 ready, 1 exited");
+  await muxscope.getByRole("button", { name: "Start an agent in muxscope" }).click();
+  const dialog = page.getByRole("dialog", { name: "New agent" });
+  await expect(dialog.getByRole("combobox", { name: "Find a project" })).toHaveValue("muxscope");
+  await expect(dialog.getByRole("option", { selected: true })).toContainText("muxscope");
+  // An agent or a manager, as from the main button.
+  await expect(dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" })).toBeVisible();
+  await dialog.getByRole("combobox", { name: "Find a project" }).press("Enter");
+  await expect(page.locator(".toast")).toContainText("Starting an agent in muxscope");
+  expect((await launched()).map((l) => l.project)).toEqual(["muxscope"]);
+});
+
+test("lists projects with their agents by state, remembered, and opens one to its agents and back", async ({ page }) => {
+  await open(page);
+  const layout = page.getByRole("radiogroup", { name: "Layout" });
+  await expect(layout.getByRole("radio", { name: "Tree" })).toHaveAttribute("aria-checked", "true");
+  await layout.getByRole("radio", { name: "Projects" }).click();
+  // The tree's order, then projects only history knows.
+  const names = page.locator(".sidebar .project-row .row__title");
+  await expect(names).toHaveText(["muxscope", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "recipes"]);
+  await expect(countsOf(projectRow(page, "muxscope"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
+  // Only exited conversations: a chat, or history alone.
+  await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
+  await expect(countsOf(projectRow(page, "recipes"))).toHaveAttribute("aria-label", "1 exited");
+  // A manager's member counts with its manager, as the tree lists it.
+  await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "2 ready");
+  // Unread messages stay visible on the project.
+  await expect(projectRow(page, "muxscope").locator(".unread-badge, .badge").first()).toBeVisible();
+  await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
+  // This device remembers the view.
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(layout.getByRole("radio", { name: "Projects" })).toHaveAttribute("aria-checked", "true");
+  // A search finds projects by name.
+  const search = page.getByRole("searchbox", { name: "Search projects" });
+  await search.fill("SHOP");
+  await expect(names).toHaveText(["acme-art.shop"]);
+  await search.fill("");
+  // Entered: its agents as the tree lists them, live first, then exited.
+  await projectRow(page, "muxscope").locator(".row__link").click();
+  const agents = page.locator(".sidebar").getByRole("region", { name: "muxscope", exact: true });
+  const titles = agents.locator(".row__title");
+  await expect(titles).toHaveText(["Release notes", "Fix the HUD resize", "Resumed audit", "Web client parity", "Health check", "Flaky test triage"]);
+  await expect(agents.locator(".row--member")).toHaveCount(2);
+  await expect(agents.locator(".row--member .team-tag")).toHaveCount(0);
+  await expect(agents.locator(".list__label")).toHaveText("Exited");
+  await expect(agents.locator(".project__toggle .state-counts")).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
+  // A search inside filters its agents: a member without its manager wears its tag.
+  const inside = page.getByRole("searchbox", { name: "Search agents in the project" });
+  await inside.fill("parity");
+  await expect(titles).toHaveText(["Web client parity"]);
+  await expect(agents.locator(".row").filter({ hasText: "Web client parity" }).locator(".team-tag--member")).toContainText("↳ Fix the HUD resize");
+  await inside.fill("");
+  // Opening an agent keeps the project open; reloading too.
+  await titled(agents, "Release notes").locator(".row__link").click();
+  await expect(page.getByRole("main", { name: "Release notes" })).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(titles.first()).toHaveText("Release notes");
+  // Back to the projects.
+  await page.getByRole("button", { name: "Back to projects" }).click();
+  await expect(names.first()).toHaveText("muxscope");
+  // A + on a project starts an agent there.
+  await projectRow(page, "docs-site").getByRole("button", { name: "Start an agent in docs-site" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("combobox", { name: "Find a project" })).toHaveValue("docs-site");
+  // A manager starts there too, the project already chosen.
+  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
+  await expect(dialog.getByRole("option", { name: /^docs-site/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("button", { name: "Start manager" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  // The tree, as before.
+  await layout.getByRole("radio", { name: "Tree" }).click();
+  await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(2);
+});
+
+test("a project needing the owner says so on its row, and an emptied project goes back to the list", async ({ page }) => {
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects"), chatsProject: JSON.stringify("peak-coach") });
+  await expect(page.locator(".sidebar").getByRole("region", { name: "peak-coach", exact: true }).locator(".row__title").first()).toHaveText("Training coach");
+  await fetch(`${MOCK}/ask?topic=t7&question=release`);
+  await page.getByRole("button", { name: "Back to projects" }).click();
+  await expect(projectRow(page, "peak-coach")).toHaveClass(/needs-you/);
+  await expect(countsOf(projectRow(page, "peak-coach"))).toHaveAttribute("aria-label", "1 question waiting, 1 exited");
+  // A remembered project that is gone shows the projects.
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects"), chatsProject: JSON.stringify("nowhere") });
+  await expect(page.locator(".sidebar .project-row").first()).toBeVisible();
 });

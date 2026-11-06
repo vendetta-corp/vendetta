@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import * as chat from "./chatState";
+import { stateLabel } from "./models";
+import { countsLabel, matchingProjects, projectSummaries } from "./projects";
+import { type HistoryEntry, arrange } from "./support";
+import type * as Wire from "./wire";
+
+const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ...fields });
+
+/**
+ * muxscope: lead (a manager) with a and b beneath it, c running, d exited.
+ * shop: cart idle, x asking, and lead's member y running there. The Master tops it all.
+ */
+function world(): chat.ChatState {
+  const [state] = chat.apply(chat.emptyState(), {
+    type: "snapshot",
+    epoch: "e1",
+    seq: 1,
+    device: "d1",
+    features: { personal_hub: false, narration: false, narration_rewrite: false },
+    groups: [
+      { id: "g1", name: "muxscope" },
+      { id: "g2", name: "shop" },
+    ],
+    topics: [
+      topic("lead", "idle", "g1", { manager: true, created_ms: 50 }),
+      topic("a", "running", "g1", { managed_by: "lead", created_ms: 10 }),
+      topic("b", "approval", "g1", { managed_by: "lead", created_ms: 20 }),
+      topic("c", "running", "g1", { created_ms: 30 }),
+      topic("d", "exited", "g1", { created_ms: 5 }),
+      topic("cart", "idle", "g2", { created_ms: 40 }),
+      topic("x", "question", "g2", { created_ms: 60 }),
+      topic("y", "running", "g2", { managed_by: "lead", created_ms: 70 }),
+      { ...topic("tm", "idle", "g9", { master: true }), title: "Master" },
+    ],
+    messages: [],
+    root_read: "0",
+    queues: [],
+  });
+  return state;
+}
+
+const entry = (id: string, project: string, state: HistoryEntry["state"], updatedMs: number, topicId?: string): HistoryEntry => ({ id, provider: "claude", project, title: id, state, updatedMs, exited: state === "exited", conversationKey: `k-${id}`, kept: false, ...(topicId ? { topic: topicId } : {}) });
+
+describe("the projects view", () => {
+  const history = [
+    entry("h-d", "muxscope", "exited", 900, "d"),
+    entry("h-old", "muxscope", "exited", 100),
+    entry("h-garden", "garden", "exited", 500),
+    entry("h-attic", "attic", "exited", 800),
+    entry("h-live", "shop", "idle", 1000, "cart"),
+  ];
+
+  it("counts each project's agents by state as the tree lists them, members with their manager", () => {
+    const state = world();
+    const summaries = projectSummaries(state, chat.tree(state), history);
+    const muxscope = summaries.find((p) => p.name === "muxscope")!;
+    // lead's member y runs in shop but is listed, and counted, beneath lead.
+    expect(muxscope.counts).toEqual({ idle: 1, running: 3, approval: 1 });
+    // d's chat and one conversation only history knows.
+    expect(muxscope.exited).toBe(2);
+    expect(muxscope.attention).toBe(1);
+    const shop = summaries.find((p) => p.name === "shop")!;
+    expect(shop.counts).toEqual({ idle: 1, question: 1 });
+    expect(shop.exited).toBe(0);
+    expect(shop.attention).toBe(1);
+  });
+
+  it("lists projects in the tree's order, pins first, then those only history knows, most recent first", () => {
+    const state = world();
+    const tree = chat.tree(state);
+    expect(projectSummaries(state, tree, history).map((p) => p.name)).toEqual([...tree.sections.map((s) => s.title), "attic", "garden"]);
+    const pinned = arrange(tree, { projects: ["shop"], chats: [] });
+    expect(projectSummaries(state, pinned, history)[0].name).toBe("shop");
+    const garden = projectSummaries(state, tree, history).find((p) => p.name === "garden")!;
+    expect(garden).toMatchObject({ counts: {}, exited: 1, attention: 0 });
+    expect(garden.section).toBeUndefined();
+    // Never the Master.
+    expect(projectSummaries(state, tree, history).some((p) => p.section?.topics.some((t) => t.master))).toBe(false);
+  });
+
+  it("finds projects by name, and says what a row counts", () => {
+    const state = world();
+    const all = projectSummaries(state, chat.tree(state), history);
+    expect(matchingProjects(all, "SHO").map((p) => p.name)).toEqual(["shop"]);
+    expect(matchingProjects(all, "  ")).toHaveLength(all.length);
+    expect(countsLabel(all.find((p) => p.name === "muxscope")!, stateLabel)).toBe("1 approval required, 3 running, 1 ready, 2 exited");
+    expect(countsLabel({ counts: {}, exited: 0 }, stateLabel)).toBe("No agents");
+    expect(countsLabel({ counts: { starting: 1 }, exited: 0 }, stateLabel)).toBe("1 starting");
+  });
+});

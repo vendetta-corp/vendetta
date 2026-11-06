@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, ChevronRight, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
@@ -9,6 +9,7 @@ import { type AgentState, type Topic, machineDown, needsAttention, preview, stat
 import { groupingQuestions } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
+import { type ProjectSummary, COUNTED_STATES, countsLabel, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn } from "../kit/tasks";
 import { type TeamFold, between, count, foldTeams, inTeams, managerChoices, teamSize } from "../kit/teams";
 import { relative } from "../kit/time";
@@ -22,6 +23,8 @@ import { ChoicePicker, TeamChoicesDialog, teamDefaults } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 
 type Tab = "chats" | "history";
+/** How the chat list shows projects: every agent in one tree, or a list of projects to open. */
+type Layout = "tree" | "projects";
 
 const PROVIDER_NAMES: Record<string, string> = { "": "Default", claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode" };
 
@@ -414,14 +417,82 @@ export function LaunchRow({ launch }: { launch: Launch }) {
   );
 }
 
-function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: chat.TreeSection; collapsed: boolean; pinned: boolean; onNewAgent: (project: string) => void }) {
-  const menu = useMenu();
-  const attention = section.topics.filter((t) => needsAttention(t.state)).length;
-  const scheduled = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === section.title).length ?? 0);
-  const todos = useApp((s) => countIn(s.tasks, section.title));
-  const personalHub = useApp((s) => s.state.personalHub);
+/** A project's agents by state beside its name: each count before its state's icon, only the states it has, then its exited conversations. */
+function StateCounts({ summary, className }: { summary?: ProjectSummary; className?: string }) {
+  if (!summary) return null;
+  const label = countsLabel(summary, stateLabel);
   return (
-    <div className={cx("project", (scheduled > 0 || todos > 0) && "has-counts")} onContextMenu={menu.fromContext}>
+    <span className={cx("state-counts", className)} role="img" aria-label={label} title={label}>
+      {COUNTED_STATES.filter((state) => summary.counts[state]).map((state) => (
+        <span key={state} className="state-count num" aria-hidden>
+          {summary.counts[state]}
+          <StateDot state={state} size={7} />
+        </span>
+      ))}
+      {summary.exited > 0 && (
+        <span className="state-count state-count--exited num" aria-hidden>
+          {summary.exited}
+          <StateDot state="exited" size={7} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Starts an agent or a manager in this project, from right where it is listed. */
+function NewHere({ project, onNewAgent, className }: { project: string; onNewAgent: (project: string) => void; className?: string }) {
+  return (
+    <button type="button" className={cx("icon-button", "project__new", className)} onClick={() => onNewAgent(project)} aria-label={`Start an agent in ${project}`} title={`New agent or manager in ${project}`}>
+      <Plus size={15} aria-hidden />
+    </button>
+  );
+}
+
+/** A project's task and schedule buttons, when it has any. */
+function ProjectLinks({ project }: { project: string }) {
+  const scheduled = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === project).length ?? 0);
+  const todos = useApp((s) => countIn(s.tasks, project));
+  return (
+    <>
+      {todos > 0 && (
+        <a className="project__link num" href={`#/${routePath({ kind: "tasks", project })}`} aria-label={`${project} tasks, ${todos}`} title={`${project} tasks`}>
+          <ListChecks size={14} aria-hidden />
+          {todos}
+        </a>
+      )}
+      {scheduled > 0 && (
+        <a className="project__link num" href={`#/${routePath({ kind: "schedules", project })}`} aria-label={`${project} schedules, ${scheduled}`} title={`${project} schedules`}>
+          <CalendarClock size={14} aria-hidden />
+          {scheduled}
+        </a>
+      )}
+    </>
+  );
+}
+
+/** A project's actions: open it, pin it, start an agent there, its tasks. */
+function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: string) => void) {
+  const menu = useMenu();
+  const personalHub = useApp((s) => s.state.personalHub);
+  const layer = menu.at && (
+    <Menu
+      at={menu.at}
+      onClose={menu.close}
+      items={[
+        { label: "Open project", icon: <Folder size={15} />, onSelect: () => store.show({ kind: "project", project }) },
+        { label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(project, !pinned) },
+        { label: "New agent here", icon: <Plus size={15} />, onSelect: () => onNewAgent(project) },
+        ...(personalHub ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project }) }] : []),
+      ]}
+    />
+  );
+  return { menu, layer };
+}
+
+function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { section: chat.TreeSection; summary?: ProjectSummary; collapsed: boolean; pinned: boolean; onNewAgent: (project: string) => void }) {
+  const { menu, layer } = useProjectMenu(section.title, pinned, onNewAgent);
+  return (
+    <div className="project" onContextMenu={menu.fromContext}>
       <button
         type="button"
         className="icon-button project__fold"
@@ -433,46 +504,44 @@ function ProjectHeader({ section, collapsed, pinned, onNewAgent }: { section: ch
       </button>
       <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents">
         <span className="project__name">{section.title}</span>
-        <span className="project__count num">{section.topics.length + (section.launches?.length ?? 0)}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
-        {attention > 0 && (
-          <span className="project__attention num" aria-label={`${attention} need attention`}>
-            {attention}
-          </span>
-        )}
+        <StateCounts summary={summary} className="project__counts" />
       </a>
-      {todos > 0 && (
-        <a className="project__link num" href={`#/${routePath({ kind: "tasks", project: section.title })}`} aria-label={`${section.title} tasks, ${todos}`} title={`${section.title} tasks`}>
-          <ListChecks size={14} aria-hidden />
-          {todos}
-        </a>
-      )}
-      {scheduled > 0 && (
-        <a
-          className="project__link num"
-          href={`#/${routePath({ kind: "schedules", project: section.title })}`}
-          aria-label={`${section.title} schedules, ${scheduled}`}
-          title={`${section.title} schedules`}
-        >
-          <CalendarClock size={14} aria-hidden />
-          {scheduled}
-        </a>
-      )}
+      <ProjectLinks project={section.title} />
+      <NewHere project={section.title} onNewAgent={onNewAgent} />
       <button type="button" className="icon-button project__more" onClick={menu.fromButton} aria-label={`Actions for ${section.title}`} aria-haspopup="menu">
         <MoreHorizontal size={15} />
       </button>
-      {menu.at && (
-        <Menu
-          at={menu.at}
-          onClose={menu.close}
-          items={[
-            { label: "Open project", icon: <Folder size={15} />, onSelect: () => store.show({ kind: "project", project: section.title }) },
-            { label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(section.title, !pinned) },
-            { label: "New agent here", icon: <Plus size={15} />, onSelect: () => onNewAgent(section.title) },
-            ...(personalHub ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project: section.title }) }] : []),
-          ]}
-        />
-      )}
+      {layer}
+    </div>
+  );
+}
+
+/** A project in the projects view: its agents by state; it opens to list them. */
+function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: ProjectSummary; pinned: boolean; onEnter: (project: string) => void; onNewAgent: (project: string) => void }) {
+  const { menu, layer } = useProjectMenu(summary.name, pinned, onNewAgent);
+  const machine = summary.section?.topics.find((t) => t.machine)?.machine;
+  return (
+    <div className={cx("row", "project-row", summary.attention > 0 && "needs-you", summary.unread > 0 && "is-unread")} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
+      <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}`}>
+        <span className="project-row__icon" aria-hidden>
+          <Folder size={18} />
+        </span>
+        <span className="row__body">
+          <span className="row__top">
+            <span className="row__title">{summary.name}</span>
+            {machine && <MachineMark machine={machine} named={false} className="row__machine" />}
+            {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
+          </span>
+          <span className="row__bottom">
+            <StateCounts summary={summary} className="project-row__counts" />
+            <UnreadBadge count={summary.unread} />
+          </span>
+        </span>
+        <ChevronRight size={16} className="project-row__enter" aria-hidden />
+      </button>
+      <NewHere project={summary.name} onNewAgent={onNewAgent} className="project-row__new" />
+      {layer}
     </div>
   );
 }
@@ -580,9 +649,26 @@ function HistoryList({ query, onResume, onConfirm }: { query: string; onResume: 
   );
 }
 
+/** Every project's agents counted by state, exited chats and history's exited conversations included. */
+function useSummaries() {
+  const state = useApp((s) => s.view);
+  const pins = useApp((s) => s.pins);
+  const history = useApp((s) => s.history);
+  const online = useApp((s) => s.link.kind === "online");
+  useEffect(() => {
+    // Exited conversations come from history: the counts wait for it.
+    if (online && !store.history && !store.historyLoading) store.refreshHistory();
+  }, [online]);
+  const all = useMemo(() => arrange(chat.tree(state, "", true), pins), [state, pins]);
+  const summaries = useMemo(() => projectSummaries(state, all, history ?? []), [state, all, history]);
+  return { all, summaries };
+}
+
 function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
   const s = useVersion();
   const state = s.view;
+  const { summaries } = useSummaries();
+  const summaryOf = useMemo(() => new Map(summaries.map((p) => [p.name, p])), [summaries]);
   const route = s.route;
   const selected = route.kind === "topic" ? route.topic : undefined;
   const searching = searchable(query);
@@ -649,7 +735,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           const limit = limitOf(section);
           return (
             <section key={section.id} className="group" aria-label={section.title}>
-              <ProjectHeader section={section} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
+              <ProjectHeader section={section} summary={summaryOf.get(section.title)} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
               {!hidden && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
               {!hidden &&
                 rowsOf(section)
@@ -708,6 +794,103 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           </Empty>
         ))}
     </div>
+  );
+}
+
+/**
+ * The projects view: every project as a row with its agents by state, or,
+ * entered, one project's agents as the tree lists them, live first, then
+ * exited, with a way back. A search filters the projects by name, or the
+ * entered project's agents by title.
+ */
+function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm }: { query: string; entered?: string; onEnter: (project?: string) => void; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
+  const s = useVersion();
+  const { all, summaries } = useSummaries();
+  const route = s.route;
+  const selected = route.kind === "topic" ? route.topic : undefined;
+  const summary = entered ? summaries.find((p) => p.name === entered) : undefined;
+  const pick = useCallback((topic: string, event: React.MouseEvent) => {
+    if (event.shiftKey) return;
+    store.select([topic], !store.selection?.includes(topic));
+  }, []);
+  if (!summary) {
+    const shown = matchingProjects(summaries, query);
+    const master = all.master;
+    return (
+      <div className="list" aria-label="Projects">
+        {master && !query.trim() && <TopicRow topic={master} title="Master" pinned={false} selected={selected === master.id} onConfirm={onConfirm} query="" />}
+        {shown.map((p) => (
+          <ProjectRow key={p.name} summary={p} pinned={s.pins.projects.includes(p.name)} onEnter={onEnter} onNewAgent={onNewAgent} />
+        ))}
+        {!shown.length &&
+          (query.trim() ? (
+            <Empty title="No matches">No project matches "{query}".</Empty>
+          ) : (
+            <Empty
+              title="No agents yet"
+              action={
+                <Button variant="primary" icon={<Plus size={16} />} onClick={() => onNewAgent()}>
+                  New agent
+                </Button>
+              }
+            >
+              Start one, or resume one from History.
+            </Empty>
+          ))}
+      </div>
+    );
+  }
+  const q = query.trim().toLowerCase();
+  const matches = (title: string) => !q || title.toLowerCase().includes(q);
+  const rows = chat.keepRows(summary.section?.rows ?? [], (t) => matches(t.title));
+  const filtering = !!q;
+  const live = foldTeams(chat.keepRows(rows, (t) => t.state !== "exited"), filtering ? [] : s.foldedTeams);
+  const exited = foldTeams(chat.keepRows(rows, (t) => t.state === "exited"), filtering ? [] : s.foldedTeams);
+  const launches = q ? [] : s.launches.filter((l) => l.project === summary.name);
+  // Exited conversations of this project without a chat here, ready to resume.
+  const resumable = (s.history ?? []).filter((e) => e.exited && e.project === summary.name && !(e.topic && s.state.topics[e.topic]) && matches(e.title)).map((e) => shownEntry(e, s.resuming, s.state.topics));
+  const row =
+    (teams: typeof live.teams) =>
+    ({ topic, depth }: chat.TreeRow) => (
+      <TopicRow
+        key={topic.id}
+        topic={topic}
+        title={topic.title}
+        pinned={s.pins.chats.includes(topic.id)}
+        selected={selected === topic.id}
+        onConfirm={onConfirm}
+        query={query}
+        depth={depth}
+        onPick={pick}
+        {...teamProps(teams.get(topic.id), !filtering)}
+      />
+    );
+  const pinned = s.pins.projects.includes(summary.name);
+  return (
+    <section className="list project-agents" aria-label={summary.name}>
+      <div className="project project--entered">
+        <button type="button" className="icon-button project__back" onClick={() => onEnter(undefined)} aria-label="Back to projects" title="Back to projects">
+          <ChevronLeft size={16} aria-hidden />
+        </button>
+        <a className="project__toggle" href={`#/${routePath({ kind: "project", project: summary.name })}`} title="Open the project with all its agents">
+          <span className="project__name">{summary.name}</span>
+          {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
+          <StateCounts summary={summary} className="project__counts" />
+        </a>
+        <ProjectLinks project={summary.name} />
+        <NewHere project={summary.name} onNewAgent={onNewAgent} />
+      </div>
+      {launches.map((launch) => (
+        <LaunchRow key={launch.id} launch={launch} />
+      ))}
+      {live.rows.map(row(live.teams))}
+      {exited.rows.length + resumable.length > 0 && <div className="list__label">Exited</div>}
+      {exited.rows.map(row(exited.teams))}
+      {resumable.map((e) => (
+        <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
+      ))}
+      {!rows.length && !resumable.length && !launches.length && (q ? <Empty title="No matches">No agent in {summary.name} matches "{query}".</Empty> : <Empty title="No agents here">Start one with New agent.</Empty>)}
+    </section>
   );
 }
 
@@ -1137,6 +1320,20 @@ export function Sidebar() {
     if (!value) setScope(INITIAL_SCOPE);
   };
   const [tab, setTabState] = useState<Tab>(() => readLocal("homeTab", "chats"));
+  const [layout, setLayoutState] = useState<Layout>(() => readLocal("chatsLayout", "tree"));
+  const [entered, setEnteredState] = useState<string | undefined>(() => readLocal<string | null>("chatsProject", null) ?? undefined);
+  const projectsLayout = layout === "projects";
+  const setLayout = (value: Layout) => {
+    setLayoutState(value);
+    writeLocal("chatsLayout", value);
+  };
+  const setEntered = (project?: string) => {
+    setEnteredState(project);
+    writeLocal("chatsProject", project ?? null);
+    // A search of the projects filters the agents of none of them.
+    setQuery("");
+    list.current?.scrollTo({ top: 0 });
+  };
   const [newAgent, setNewAgent] = useState<{ project?: string; members?: string[]; manager?: boolean } | null>(null);
   const [addingTo, setAddingTo] = useState<string[] | null>(null);
   const [pins, setPins] = useState(false);
@@ -1267,8 +1464,8 @@ export function Sidebar() {
                 else first.focus();
               }
             }}
-            placeholder={tab === "chats" ? searchPrompt(scope) : "History"}
-            aria-label={tab === "chats" ? "Search chats" : "Search history"}
+            placeholder={tab !== "chats" ? "History" : projectsLayout ? (entered ? `Agents in ${entered}` : "Projects") : searchPrompt(scope)}
+            aria-label={tab !== "chats" ? "Search history" : projectsLayout ? (entered ? "Search agents in the project" : "Search projects") : "Search chats"}
           />
           {query ? (
             <button type="button" className="search__clear" onClick={() => setQuery("")} aria-label="Clear search">
@@ -1278,7 +1475,7 @@ export function Sidebar() {
             <kbd className="kbd">{mod} K</kbd>
           )}
         </span>
-        {tab === "chats" && query && (
+        {tab === "chats" && !projectsLayout && query && (
           <Segmented
             size="sm"
             label="Search in"
@@ -1287,18 +1484,37 @@ export function Sidebar() {
             options={SCOPES}
           />
         )}
-        <Segmented
-          label="View"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "chats", label: "Chats" },
-            { value: "history", label: "History" },
-          ]}
-        />
+        <div className="sidebar__views">
+          <Segmented
+            label="View"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "chats", label: "Chats" },
+              { value: "history", label: "History" },
+            ]}
+          />
+          {tab === "chats" && (
+            <Segmented
+              label="Layout"
+              value={layout}
+              onChange={setLayout}
+              options={[
+                { value: "tree", label: <ListTree size={15} aria-label="Tree" />, title: "Tree: every project's agents in one list" },
+                { value: "projects", label: <Folders size={15} aria-label="Projects" />, title: "Projects: one row each, opening to its agents" },
+              ]}
+            />
+          )}
+        </div>
       </div>
       <div className="sidebar__list" ref={list}>
-        {tab === "chats" ? <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} /> : <HistoryList query={query} onResume={onResume} onConfirm={setConfirm} />}
+        {tab === "history" ? (
+          <HistoryList query={query} onResume={onResume} onConfirm={setConfirm} />
+        ) : layout === "projects" ? (
+          <ProjectsList query={query} entered={entered} onEnter={setEntered} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
+        ) : (
+          <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
+        )}
       </div>
       {selecting && <SelectionBar chosen={selection} onNewManager={(members) => setNewAgent({ members, manager: true })} onAddTo={setAddingTo} onConfirm={setConfirm} />}
       {newAgent && <NewAgentDialog project={newAgent.project} members={newAgent.members} manager={newAgent.manager} onClose={() => setNewAgent(null)} />}

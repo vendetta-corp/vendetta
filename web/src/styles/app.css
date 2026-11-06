@@ -1061,15 +1061,91 @@ input[type="range"] {
 .sidebar__search .segmented {
   width: 100%;
 }
+/* Chats or History, and beside them how the chats are laid out. */
+.sidebar__views {
+  display: flex;
+  gap: var(--space-xs);
+}
+.sidebar__views .segmented:last-child:not(:first-child) {
+  width: auto;
+  flex: none;
+}
+
+/* A project's agents by state: each count, then its state's icon. */
+.state-counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  /* One line: a count that does not fit goes whole, never half an icon. */
+  height: 1.2em;
+  line-height: 1.2;
+  column-gap: 8px;
+  row-gap: 1em;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  color: var(--color-ink-2);
+}
+.state-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.state-count--exited {
+  color: var(--color-muted);
+}
+/* The name keeps its room: the counts clip first, from their end, what needs the owner showing longest. */
+.project__counts {
+  margin-left: 4px;
+  flex-shrink: 1000;
+}
+.project__name {
+  flex: 0 0 auto;
+  max-width: 55%;
+}
+/* The projects view: a project per row, opening to its agents. */
+.project-row__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+  color: var(--color-muted);
+}
+.project-row.needs-you .project-row__icon {
+  color: var(--color-ink-2);
+}
+.project-row__counts {
+  flex: 1;
+  min-width: 0;
+}
+.project-row__enter {
+  flex: none;
+  color: var(--color-muted);
+  align-self: center;
+}
+.project-row__new {
+  align-self: center;
+}
+.project--entered {
+  margin-top: var(--space-xs);
+  margin-bottom: var(--space-2xs);
+}
 .sidebar__list {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-bottom: var(--space-md);
 }
 .list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
 }
 .list__label {
@@ -1491,6 +1567,7 @@ a.team-tag--member:hover {
 
 .group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .project {
   position: relative;
@@ -1537,35 +1614,19 @@ a.team-tag--member:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.project__count {
-  font-weight: 400;
-  font-size: var(--text-2xs);
-  color: var(--color-muted);
-}
 .project__pin {
   color: var(--color-muted);
 }
-.project__attention {
-  margin-left: auto;
-  display: inline-grid;
-  place-items: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: var(--radius-tag);
-  background: color-mix(in oklab, var(--tone-ask) 18%, transparent);
-  color: var(--tone-ask);
-  font-size: var(--text-2xs);
-}
-.project__more {
-  position: absolute;
-  right: var(--space-2xs);
-  top: 50%;
-  transform: translateY(-50%);
-  background: var(--color-paper);
-  transition: opacity var(--dur-micro) var(--ease-out);
+.project__more,
+.project__new,
+.project__back {
+  flex: none;
   width: 24px;
   height: 24px;
+  color: var(--color-muted);
+}
+.project__back {
+  margin-right: 2px;
 }
 :root.js .project__more {
   opacity: 0;
@@ -1589,12 +1650,6 @@ a.team-tag--member:hover {
 }
 .project__link:active {
   background: var(--color-press);
-}
-/* Beside the task and schedule buttons the actions button keeps its place instead of covering it. */
-.project.has-counts .project__more {
-  position: static;
-  transform: none;
-  background: transparent;
 }
 :root.js .project:hover .project__more,
 :root.js .project__more:focus-visible {
