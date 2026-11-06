@@ -128,6 +128,7 @@ struct MarkEditor: View {
                     SendPanel(
                         draft: $draft, sending: sending, problem: problem, recorder: recorder,
                         cancelling: $cancelRecording, slide: $recordingSlide, voice: model.state.transcription,
+                        voiceLeft: draft.voiceSecondsLeft(maxSeconds: model.voiceLimit),
                         recorded: { note in
                             if let old = draft.replyVoice { model.blobs.release(old.id) }
                             draft.replyVoice = model.keepClip(note)
@@ -378,7 +379,10 @@ struct MarkEditor: View {
                         .accessibilityIdentifier("note-done")
                         .padding(.bottom, 6)
                 }
-                micButton { note in setVoice(model.keepClip(note), on: id) }
+                // Its time is what the send's other recordings leave.
+                micButton(limit: draft.voiceSecondsLeft(maxSeconds: model.voiceLimit, replacing: mark.voice)) { note in
+                    setVoice(model.keepClip(note), on: id)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -394,9 +398,9 @@ struct MarkEditor: View {
 
     /// Hold to speak a note, as in the message box; dimmed where Muxscope can't transcribe.
     @ViewBuilder
-    private func micButton(_ recorded: @escaping (OutgoingAttachment) -> Void) -> some View {
+    private func micButton(limit: Int, _ recorded: @escaping (OutgoingAttachment) -> Void) -> some View {
         if model.state.transcription {
-            VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, send: recorded)
+            VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, limit: limit, send: recorded)
                 .accessibilityIdentifier("note-voice")
         } else {
             Button {
@@ -603,7 +607,7 @@ struct MarkEditor: View {
     // MARK: Sending
 
     private func send() async {
-        if let problem = draft.problem(media: items.map(\.blob)) ?? draft.voiceProblem() {
+        if let problem = draft.problem(media: items.map(\.blob)) ?? draft.voiceProblem(maxSeconds: model.voiceLimit) {
             self.problem = problem
             Haptics.error()
             return
@@ -668,6 +672,8 @@ struct SendPanel: View {
     @Binding var slide: CGFloat
     /// Muxscope can transcribe a spoken reply.
     var voice: Bool
+    /// The seconds the send's recordings leave for the reply.
+    var voiceLeft: Int
     var recorded: (OutgoingAttachment) -> Void
     var discardVoice: () -> Void
     var send: () -> Void
@@ -701,7 +707,7 @@ struct SendPanel: View {
                         .accessibilityIdentifier("marks-text")
                 }
                 if voice, draft.replyVoice == nil, draft.text.isEmpty || recorder.active {
-                    VoiceButton(recorder: recorder, cancelling: $cancelling, slide: $slide, send: recorded)
+                    VoiceButton(recorder: recorder, cancelling: $cancelling, slide: $slide, limit: voiceLeft, send: recorded)
                         .accessibilityIdentifier("marks-voice")
                 }
                 if sending {

@@ -145,11 +145,6 @@ struct Composer: View {
         .animation(.snappy(duration: 0.25), value: recorder.active)
         .animation(.snappy, value: replyTo?.id)
         .animation(.snappy, value: attachments.count)
-        .onChange(of: recorder.limitReached) { _, reached in
-            guard reached, let note = recorder.finish() else { return }
-            model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
-            replyTo = nil
-        }
         .onDisappear { _ = recorder.finish(cancel: true) }
         .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: 10, matching: .images)
         .onChange(of: picked) { _, items in load(items) }
@@ -415,8 +410,13 @@ struct VoiceButton: View {
     let recorder: VoiceRecorder
     @Binding var cancelling: Bool
     @Binding var slide: CGFloat
+    /// The seconds this recording may take; nil for Muxscope's whole limit.
+    var limit: Int? = nil
+    /// Called with the recording when it ends, by hand or at its limit.
     var send: (OutgoingAttachment) -> Void
     @State private var press: Press?
+    /// This button started the recording under way, so its limit ends here.
+    @State private var owns = false
     /// Where the held button sits, relative to its place: under the finger.
     @State private var offset: CGSize = .zero
     @Environment(AppModel.self) private var model
@@ -494,6 +494,17 @@ struct VoiceButton: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { recorder.locked ? sendLocked() : begin(locked: true) }
         .accessibilityIdentifier("record")
+        // At its limit the recording ends as if released: what was recorded is kept.
+        .onChange(of: recorder.limitReached) { _, reached in
+            guard reached, owns, let note = recorder.finish() else { return }
+            owns = false
+            press = nil
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { reset() }
+            send(note)
+        }
+        .onChange(of: recorder.active) { _, active in
+            if !active { owns = false }
+        }
     }
 
     private func changed(_ value: DragGesture.Value) {
@@ -553,8 +564,19 @@ struct VoiceButton: View {
     }
 
     private func begin(locked: Bool) {
+        let seconds = limit ?? model.voiceLimit
+        guard TimeInterval(seconds) >= VoiceRecorder.minDuration else {
+            // A send's recordings already take all of its time.
+            press?.settled = true
+            Haptics.error()
+            model.toast = .init(
+                text: "No recording time left: this send's recordings already take \(MarkFormat.duration(model.voiceLimit * 1000)).",
+                isError: true)
+            return
+        }
         Haptics.select()
-        recorder.limit = TimeInterval(model.voiceLimit)
+        recorder.limit = TimeInterval(seconds)
+        owns = true
         recorder.prepare()
         Task {
             if await !recorder.start() {
