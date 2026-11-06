@@ -1,7 +1,7 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
 import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, ChevronRight, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Choice, choiceArgs, keepChoice, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
@@ -417,24 +417,58 @@ export function LaunchRow({ launch }: { launch: Launch }) {
   );
 }
 
-/** A project's agents by state beside its name: each count before its state's icon, only the states it has, then its exited conversations. */
-function StateCounts({ summary, className }: { summary?: ProjectSummary; className?: string }) {
+/** Which counts a narrow place keeps, in the order it gives them up: exited first, then all but what needs the owner. */
+const COUNT_TIERS: ((state: AgentState) => boolean)[] = [() => true, (state) => state !== "exited", (state) => state === "approval" || state === "question", () => false];
+
+/**
+ * A project's agents by state beside its name: each count before its state's
+ * icon, only the states it has, then its exited conversations. With `fit`, it
+ * keeps only what fits beside its siblings at their full width, so the name
+ * stays whole; its label and tooltip always say every count.
+ */
+function StateCounts({ summary, className, fit = false }: { summary?: ProjectSummary; className?: string; fit?: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [tier, setTier] = useState(0);
+  const items: { state: AgentState; count: number }[] = summary
+    ? [...COUNTED_STATES.filter((state) => summary.counts[state]).map((state) => ({ state, count: summary.counts[state] ?? 0 })), ...(summary.exited ? [{ state: "exited" as const, count: summary.exited }] : [])]
+    : [];
+  const key = items.map((i) => `${i.state}${i.count}`).join(" ");
+  useLayoutEffect(() => {
+    const own = ref.current;
+    const parent = own?.parentElement;
+    if (!fit || !own || !parent) return;
+    const measure = () => {
+      const style = getComputedStyle(parent);
+      const gap = parseFloat(style.columnGap) || 0;
+      const siblings = [...parent.children].filter((el): el is HTMLElement => el !== own && el instanceof HTMLElement && el.offsetParent !== null);
+      // Each sibling at its whole width: a clipped name counts as unclipped.
+      const taken = siblings.reduce((sum, el) => sum + Math.max(el.scrollWidth, el.offsetWidth) + gap, 0) + gap;
+      const room = parent.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0) - taken - (parseFloat(getComputedStyle(own).marginLeft) || 0);
+      const cells = [...own.querySelectorAll<HTMLElement>("[data-state]")];
+      const inner = parseFloat(getComputedStyle(own).columnGap) || 0;
+      const width = (keep: (state: AgentState) => boolean) => {
+        const kept = cells.filter((cell) => keep(cell.dataset.state as AgentState));
+        return kept.reduce((sum, cell) => sum + cell.offsetWidth, 0) + Math.max(0, kept.length - 1) * inner;
+      };
+      const next = COUNT_TIERS.findIndex((keep) => width(keep) <= room + 0.5);
+      setTier(next < 0 ? COUNT_TIERS.length - 1 : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, [fit, key]);
   if (!summary) return null;
   const label = countsLabel(summary, stateLabel);
+  const keep = COUNT_TIERS[fit ? tier : 0];
   return (
-    <span className={cx("state-counts", className)} role="img" aria-label={label} title={label}>
-      {COUNTED_STATES.filter((state) => summary.counts[state]).map((state) => (
-        <span key={state} className="state-count num" aria-hidden>
-          {summary.counts[state]}
+    <span ref={ref} className={cx("state-counts", fit && "is-fitted", className)} role="img" aria-label={label} title={label}>
+      {items.map(({ state, count }) => (
+        <span key={state} data-state={state} className={cx("state-count", "num", state === "exited" && "state-count--exited", !keep(state) && "is-dropped")} aria-hidden>
+          {count}
           <StateDot state={state} size={7} />
         </span>
       ))}
-      {summary.exited > 0 && (
-        <span className="state-count state-count--exited num" aria-hidden>
-          {summary.exited}
-          <StateDot state="exited" size={7} />
-        </span>
-      )}
     </span>
   );
 }
@@ -505,7 +539,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
       <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents">
         <span className="project__name">{section.title}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
-        <StateCounts summary={summary} className="project__counts" />
+        <StateCounts summary={summary} className="project__counts" fit />
       </a>
       <ProjectLinks project={section.title} />
       <NewHere project={section.title} onNewAgent={onNewAgent} />
@@ -534,7 +568,7 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
             {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           </span>
           <span className="row__bottom">
-            <StateCounts summary={summary} className="project-row__counts" />
+            <StateCounts summary={summary} className="project-row__counts" fit />
             <UnreadBadge count={summary.unread} />
           </span>
         </span>
@@ -875,7 +909,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
         <a className="project__toggle" href={`#/${routePath({ kind: "project", project: summary.name })}`} title="Open the project with all its agents">
           <span className="project__name">{summary.name}</span>
           {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
-          <StateCounts summary={summary} className="project__counts" />
+          <StateCounts summary={summary} className="project__counts" fit />
         </a>
         <ProjectLinks project={summary.name} />
         <NewHere project={summary.name} onNewAgent={onNewAgent} />
