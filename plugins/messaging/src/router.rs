@@ -5661,8 +5661,11 @@ impl Router {
         if !same || question {
             return if marked {
                 self.refuse_settled(&update, "Agent changed or started a question while transcribing. The marked message was not sent.")
+            } else if !same {
+                // A Retry would be bound to the agent that is gone: none is offered.
+                self.refuse_voice(&update, "The agent changed while your voice note was transcribed. The voice prompt was not submitted; send it again.", None)
             } else {
-                self.refuse_voice(&update, "Agent changed or started a question while transcribing. The voice prompt was not submitted.", Some(agent))
+                self.refuse_voice(&update, "The agent started a question while your voice note was transcribed. The voice prompt was not submitted; answer the question first.", Some(agent))
             };
         }
         let mut heard = crate::marks::Heard {
@@ -10335,6 +10338,23 @@ mod tests {
             Vec::<Value>::new(),
             "the Retry resumed the ended conversation"
         );
+    }
+
+    #[test]
+    fn a_voice_note_whose_agent_changed_meanwhile_gets_no_retry() {
+        let (_directory, harness, mut router) = voice_fixture("idle", "heard");
+        harness.lock().telegram = true;
+        let mut replaced = harness.lock().agents.clone();
+        replaced[0]["id"] = json!("live-b");
+        replaced[0]["process_key"] = json!("process-b");
+        harness.lock().after_transcription = Some(replaced);
+        queue_voice(&router, &harness, 1);
+        let _ = tick_voice(&mut router);
+        assert!(mutations(&harness).is_empty());
+        assert!(retry_button(&harness).is_none());
+        assert!(sent_texts(&harness).iter().any(|text| text.contains(
+            "The agent changed while your voice note was transcribed. The voice prompt was not submitted; send it again."
+        )));
     }
 
     #[test]

@@ -480,27 +480,30 @@ impl Telegram {
             "Telegram file download HTTP failure"
         );
         if let Some(length) = response.headers().get("content-length") {
-            ensure!(
-                length
-                    .to_str()
-                    .ok()
-                    .and_then(|length| length.parse::<u64>().ok())
-                    .is_some_and(|length| length <= limit as u64),
-                "Telegram file download exceeds size limit"
-            );
+            let length = length
+                .to_str()
+                .ok()
+                .and_then(|length| length.parse::<u64>().ok())
+                .context("Telegram file download has an invalid length")?;
+            if length > limit as u64 {
+                return Err(FileTooBig.into());
+            }
         }
         // ureq's limit is exclusive: reserve an EOF probe byte, then enforce the bound.
+        // Only the error's kind is kept: its source can hold response fragments.
         let bytes = response
             .body_mut()
             .with_config()
             .limit(limit as u64 + 1)
             .read_to_vec()
-            .map_err(|_| anyhow!("Telegram file download invalid or oversized response"))?;
+            .map_err(|error| match error {
+                ureq::Error::BodyExceedsLimit(_) => anyhow::Error::new(FileTooBig),
+                _ => anyhow!("Telegram file download invalid or oversized response"),
+            })?;
         check_stop(&self.stop)?;
-        ensure!(
-            bytes.len() <= limit,
-            "Telegram file download exceeds size limit"
-        );
+        if bytes.len() > limit {
+            return Err(FileTooBig.into());
+        }
         Ok(bytes)
     }
     fn decode_updates(&self, result: &Value) -> Result<Vec<Incoming>> {
@@ -3642,6 +3645,22 @@ mod tests {
             assert!(crate::oversized_voice(&error), "{error:#}");
             // Only getFile went out; the file itself was never asked for.
             assert_eq!(server.requests().len(), 2);
+        }
+        // No size up front, and a body past the limit, said or streamed.
+        let mut sizeless = voice_file_info();
+        sizeless.as_object_mut().unwrap().remove("file_size");
+        for chunked in [false, true] {
+            let server = Server::new(vec![
+                identity(),
+                file_reply(sizeless.clone()),
+                Reply {
+                    chunked,
+                    ..Reply::bytes(vec![0; MAX_VOICE_DOWNLOAD + 1])
+                },
+            ]);
+            let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+            let error = bot.download_voice(&no_size).err().unwrap();
+            assert!(crate::oversized_voice(&error), "{error:#}");
         }
         // Another refusal is not mistaken for size.
         let server = Server::new(vec![
