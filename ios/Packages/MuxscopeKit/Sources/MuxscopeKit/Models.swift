@@ -267,7 +267,7 @@ public enum AlertSound: String, Codable, Sendable, CaseIterable {
 }
 
 public enum MessageKind: String, Codable, Sendable {
-    case text, image, audio, voice, document, album
+    case text, image, video, audio, voice, document, album
 }
 
 public enum MessageFormat: String, Codable, Sendable {
@@ -286,10 +286,12 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     public var height: Int?
     public var fileName: String?
     public var duration: Int?
+    /// A video's length.
+    public var durationMs: Int?
 
     public init(
         id: String, mime: String, size: Int, width: Int? = nil, height: Int? = nil,
-        fileName: String? = nil, duration: Int? = nil
+        fileName: String? = nil, duration: Int? = nil, durationMs: Int? = nil
     ) {
         self.id = id
         self.mime = mime
@@ -298,6 +300,7 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
         self.height = height
         self.fileName = fileName
         self.duration = duration
+        self.durationMs = durationMs
     }
 
     init(wire: WireBlobRef) {
@@ -310,6 +313,13 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
         guard let width, let height, width > 0, height > 0 else { return nil }
         return Double(width) / Double(height)
     }
+
+    public var isImage: Bool { mime.hasPrefix("image/") }
+    public var isVideo: Bool { mime.hasPrefix("video/") }
+    /// A photo or video: what the viewer and gallery show.
+    public var isMedia: Bool { isImage || isVideo }
+    /// Listed but no longer kept by Muxscope.
+    public var isGone: Bool { size == 0 }
 
     /// An interactive page an agent linked.
     public var isPage: Bool { mime == "text/html" }
@@ -446,6 +456,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// Muxscope, a schedule, or dictation. Such a message is never the
     /// owner's own, so it has no delivery, receipt, or Resend.
     public var origin: WireOrigin?
+    /// The owner's marks on the media of the message it replies to.
+    public var marks: [Mark]?
+    /// The media those marks are on, in first-mark order; not in the gallery.
+    public var marked: [Blob]?
 
     /// The message's revision, one more with each change; absent is 0. A
     /// `progress` event applies to the revision it names.
@@ -539,11 +553,13 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     /// Images alone, with nothing else to show.
     public var isImagesOnly: Bool {
-        (kind == .image || kind == .album) && text.isEmpty && buttons.isEmpty && replyTo == nil
-            && !images.isEmpty && images.count == blobs.count
+        (kind == .image || kind == .video || kind == .album) && text.isEmpty && buttons.isEmpty && replyTo == nil
+            && !media.isEmpty && media.count == blobs.count
     }
 
-    public var images: [Blob] { blobs.filter { $0.mime.hasPrefix("image/") } }
+    public var images: [Blob] { blobs.filter(\.isImage) }
+    /// Its photos and videos, in order: what the gallery lists.
+    public var media: [Blob] { blobs.filter(\.isMedia) }
 
     /// Runs of image-only messages from one sender become one album, so
     /// photos sent one after another share a single block. Anything else in
@@ -688,6 +704,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var preview: String {
         switch kind {
         case .image: return text.isEmpty ? "Photo" : "Photo · \(text)"
+        case .video: return text.isEmpty ? "Video" : "Video · \(text)"
         case .album: return text.isEmpty ? "\(blobs.count) attachments" : text
         case .audio: return "Spoken reply"
         case .voice: return transcript.map { "🎤 \($0)" } ?? "Voice message"
@@ -696,6 +713,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             // A turn's newest reply, never its thinking; one that has only
             // thought so far says so.
             if isThinking == true { return "Thinking…" }
+            if let marks, !marks.isEmpty, text.isEmpty { return marks.count == 1 ? "1 mark" : "\(marks.count) marks" }
             if alert != nil { return "🔔 \(text)" }
             if timer != nil { return "⏱ \(text)" }
             let shown = responses.map { spoken($0).last ?? "Thinking…" } ?? text
