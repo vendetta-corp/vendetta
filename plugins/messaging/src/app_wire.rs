@@ -8,6 +8,20 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use typeshare::typeshare;
 
+/// What a media key starts with; text keys are hex.
+pub(crate) const MEDIA_KEY: &str = "r";
+
+/// The content key of a photo or video a final reply attached: the same for
+/// its live message and its reply's history copy, which carries it as a blob.
+pub(crate) fn media_key(anchor: &str, blob: &str) -> String {
+    let digest = Sha256::digest(format!("agent\nmedia\n{anchor}\n{blob}"));
+    let hex: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{MEDIA_KEY}{hex}")
+}
+
 /// Milliseconds since the Unix epoch.
 pub(crate) type Millis = i64;
 /// An event sequence number.
@@ -1332,6 +1346,14 @@ impl Message {
                 anchor: reference.anchor,
             })
             .collect();
+        // Media keys tie a reply's photos and videos to it; they come from
+        // the reply, not from what the message shows, so they are kept.
+        let media: Vec<String> = self
+            .same
+            .iter()
+            .filter(|key| key.starts_with(MEDIA_KEY))
+            .cloned()
+            .collect();
         self.same = parts
             .iter()
             .map(|text| text.trim())
@@ -1343,6 +1365,7 @@ impl Message {
                     .map(|byte| format!("{byte:02x}"))
                     .collect()
             })
+            .chain(media)
             .collect();
     }
 

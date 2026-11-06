@@ -632,6 +632,7 @@ fn a_snapshot_leaves_out_history_the_device_already_holds() {
         thinking: false,
         anchor: None,
         origin: None,
+        files: Vec::new(),
     };
     app.show_history(
         &destination,
@@ -679,6 +680,7 @@ fn history_arrives_as_one_frame() {
         thinking: false,
         anchor: None,
         origin: None,
+        files: Vec::new(),
     };
     app.show_history(
         &destination,
@@ -1273,6 +1275,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
         thinking: false,
         anchor: None,
         origin: None,
+        files: Vec::new(),
     };
     app.show_history(&destination, std::slice::from_ref(&entry))
         .unwrap();
@@ -1885,4 +1888,136 @@ fn a_live_batch_keeps_one_delta_per_message_and_copies_several() {
     let events = state.events_after(&epoch, start).unwrap();
     let live = batch(&events, state.seq, &state.copies(&events, false));
     assert_eq!(types(&live), [json!("edit"), json!("progress")]);
+}
+
+#[test]
+fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let files = tempfile::tempdir().unwrap();
+    let video = files.path().join("intro.mp4");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"),
+        &video,
+    )
+    .unwrap();
+    let plot = files.path().join("plot.png");
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 3, 2);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[7; 6]).unwrap();
+    }
+    fs::write(&plot, &png).unwrap();
+    let text = format!(
+        "New intro ![plot]({}) [intro]({})",
+        plot.display(),
+        video.display()
+    );
+    let anchor = muxscope_protocol::reference::reply_anchor(&text);
+    for part in app.render_final(&text, &anchor).unwrap() {
+        app.send(&destination, &part).unwrap();
+    }
+    app.send_image(
+        &destination,
+        &muxscope_media::Image::read(&plot).unwrap(),
+        None,
+    )
+    .unwrap();
+    let pinned = app.pin_video(&destination, &anchor, &video).unwrap();
+    assert!(crate::media_store::is_pinned(&pinned.id));
+    assert_eq!(
+        (pinned.mime.as_str(), pinned.width, pinned.height),
+        ("video/mp4", Some(160), Some(90))
+    );
+    assert!(
+        pinned
+            .duration_ms
+            .is_some_and(|ms| (900..=1100).contains(&ms))
+    );
+    app.send_video(&destination, &anchor, &pinned).unwrap();
+    let live: Vec<wire::Message> = hub.lock().messages.values().flatten().cloned().collect();
+    let [_reply, image, shown] = live.as_slice() else {
+        panic!("{live:?}")
+    };
+    assert_eq!((image.kind, shown.kind), (Kind::Image, Kind::Video));
+    assert_eq!(shown.blobs, std::slice::from_ref(&pinned));
+    assert_eq!(image.same, [wire::media_key(&anchor, &image.blobs[0].id)]);
+    assert_eq!(shown.same, [wire::media_key(&anchor, &pinned.id)]);
+
+    // The agent rewrites its file: the same reply delivered again, and its
+    // history copy, show the copy first kept.
+    fs::write(&video, b"rewritten").unwrap();
+    assert_eq!(
+        app.pin_video(&destination, &anchor, &video).unwrap(),
+        pinned
+    );
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let mut app = App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
+    let entry = crate::HistoryEntry {
+        owner: false,
+        text: text.clone(),
+        ts_ms: 1_700_000_000_000,
+        key: 9,
+        response: false,
+        thinking: false,
+        anchor: Some(anchor.clone()),
+        origin: None,
+        files: vec![plot.clone(), video.clone()],
+    };
+    app.show_history(&destination, std::slice::from_ref(&entry))
+        .unwrap();
+    let history: Vec<wire::Message> = reopened
+        .lock()
+        .messages
+        .values()
+        .flatten()
+        .cloned()
+        .collect();
+    let [copy] = history.as_slice() else {
+        panic!("{history:?}")
+    };
+    assert_eq!(
+        copy.blobs.iter().map(|blob| &blob.id).collect::<Vec<_>>(),
+        [&image.blobs[0].id, &pinned.id]
+    );
+    // Every live message shares a key with the copy, so a client holding
+    // them drops it; the copy's blobs are exactly theirs.
+    for message in &live {
+        assert!(
+            message.same.iter().any(|key| copy.same.contains(key)),
+            "{message:?}"
+        );
+    }
+    // Images are fetched from the store, across the restart.
+    assert_eq!(&*app.blob(&image.blobs[0].id).unwrap(), &png);
+
+    // A reply never delivered live is kept from its file as it is now.
+    let other = files.path().join("again.mp4");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny-rotated.mov"),
+        &other,
+    )
+    .unwrap();
+    let fresh = crate::HistoryEntry {
+        text: format!("Again [clip]({})", other.display()),
+        key: 10,
+        ts_ms: 1_700_000_000_500,
+        anchor: Some(muxscope_protocol::reference::reply_anchor("Again")),
+        files: vec![other.clone()],
+        ..entry
+    };
+    app.show_history(&destination, &[fresh]).unwrap();
+    let state = reopened.lock();
+    let added = state.messages.values().flatten().last().unwrap();
+    assert_eq!(added.blobs.len(), 1);
+    assert_eq!(
+        (
+            added.blobs[0].mime.as_str(),
+            added.blobs[0].width,
+            added.blobs[0].height
+        ),
+        ("video/quicktime", Some(90), Some(160))
+    );
 }

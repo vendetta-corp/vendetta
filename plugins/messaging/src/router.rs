@@ -6462,6 +6462,15 @@ impl Router {
             })
             .and_then(|mut entries| {
                 self.label_prompts(&agent.conversation_key, &mut entries);
+                // A machine's files are inside it; its replies show as text.
+                if self.transport.takes_videos() && agent.machine.is_none() {
+                    for entry in entries
+                        .iter_mut()
+                        .filter(|entry| !entry.owner && !entry.response)
+                    {
+                        entry.files = super::replies::reply_files(&entry.text, &agent.cwd);
+                    }
+                }
                 self.transport.show_history(destination, &entries)
             });
         if let Err(error) = result {
@@ -6796,12 +6805,20 @@ impl Router {
                         Vec::new()
                     }
                 };
-                let total_chunks = parts.len() + images.len();
+                let videos =
+                    self.reply_videos(&destination, agent, &message.text, &anchor, &mut parts)?;
+                let total_chunks = parts.len() + images.len() + videos.len();
                 ensure!(
                     total_chunks <= 65536 && (!parts.is_empty() || message.text.trim().is_empty()),
                     "Invalid rendered reply"
                 );
                 let fingerprint = fingerprint(&parts, &images)?;
+                let fingerprint = if videos.is_empty() {
+                    fingerprint
+                } else {
+                    let ids: Vec<&str> = videos.iter().map(|video| video.id.as_str()).collect();
+                    format!("{fingerprint}+{}", ids.join(","))
+                };
                 let progress_index = if let Some(progress_index) = self.state.topics[index]
                     .progress
                     .iter()
@@ -6862,9 +6879,14 @@ impl Router {
                         } else {
                             self.transport.send(&destination, part)
                         }
+                    } else if let Some(image) = images.get(chunk - parts.len()) {
+                        self.transport.send_image(&destination, image, None)
                     } else {
-                        self.transport
-                            .send_image(&destination, &images[chunk - parts.len()], None)
+                        self.transport.send_video(
+                            &destination,
+                            &anchor,
+                            &videos[chunk - parts.len() - images.len()],
+                        )
                     };
                     self.transport.set_quiet(false);
                     if let Err(error) = delivery {
@@ -7465,6 +7487,66 @@ fn quote_excerpt(text: &str) -> String {
         .or_else(|| head[word..].rfind(char::is_whitespace).map(|at| word + at))
         .unwrap_or(head.len());
     format!("{}…", head[..cut].trim_end())
+}
+
+impl Router {
+    /// The videos a final reply links, kept by the transport; each one that
+    /// stays a link adds a line saying why to the reply's parts.
+    fn reply_videos(
+        &mut self,
+        destination: &Destination,
+        agent: &Agent,
+        text: &str,
+        anchor: &str,
+        parts: &mut Vec<super::Rendered>,
+    ) -> Result<Vec<super::app_wire::BlobRef>> {
+        if !self.transport.takes_videos() {
+            return Ok(Vec::new());
+        }
+        let mut videos = Vec::new();
+        let mut notes = Vec::new();
+        let references = match muxscope_media::video::video_references(text) {
+            Ok(references) => references,
+            Err(_) => {
+                notes.push("This reply links more than ten videos; none were attached.".to_owned());
+                Vec::new()
+            }
+        };
+        for target in references {
+            let Ok(Some(path)) = muxscope_media::video::video_reference_path(&target) else {
+                continue;
+            };
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| target.clone());
+            if agent.machine.is_some() {
+                notes.push(format!(
+                    "Video {name} was not attached: videos stay in the project machine."
+                ));
+                continue;
+            }
+            let path = if path.is_absolute() {
+                path
+            } else if agent.cwd.is_absolute() {
+                agent.cwd.join(path)
+            } else {
+                notes.push(format!(
+                    "Video {name} was not attached: {}.",
+                    muxscope_media::video::Refusal::Unreadable
+                ));
+                continue;
+            };
+            match self.transport.pin_video(destination, anchor, &path) {
+                Ok(video) => videos.push(video),
+                Err(refusal) => notes.push(format!("Video {name} was not attached: {refusal}.")),
+            }
+        }
+        if !notes.is_empty() {
+            parts.extend(self.transport.render(&notes.join("\n"), Format::Plain)?);
+        }
+        Ok(videos)
+    }
 }
 
 fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> Result<Vec<Image>> {

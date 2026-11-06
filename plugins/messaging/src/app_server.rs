@@ -850,6 +850,20 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
             }
             "fetch" => {
                 let id = value["blob"].as_str().context("Missing attachment")?;
+                if crate::media_store::is_pinned(id) {
+                    let media = shared.hub.media();
+                    let meta = media
+                        .meta(id)
+                        .context("The attachment is no longer available")?;
+                    ensure!(meta.mime.starts_with("image/"), "Use media for videos");
+                    let (bytes, meta) = media
+                        .read_image(id)
+                        .context("The attachment is no longer available")?;
+                    return Ok(Some(json!({
+                        "type":"blob","blob":id,"mime":meta.mime,"file_name":meta.name,
+                        "data":STANDARD.encode(bytes),
+                    })));
+                }
                 let blob = if id.starts_with("avatar-") {
                     shared.hub.lock().avatar(id)
                 } else {
