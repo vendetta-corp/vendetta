@@ -109,10 +109,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var running: Set<String> = []
     /// Each manager's team, by chat, as the worker keeps it: Release lead runs
     /// Fix flaky tests here and Deploy in shop.
-    nonisolated(unsafe) static var teams: [String: [String]] = ["t-lead": ["t-running", "t-approval", "t-checklist"]]
+    nonisolated(unsafe) static var teams: [String: [String]] = [
+        "t-lead": ["t-running", "t-approval", "t-checklist"],
+        // A manager with a long name, as the owner's, whose team is muted.
+        "t-boss": ["t-notes", "t-audit"],
+    ]
     /// Muted chats, as the worker keeps them: Release lead started Fix flaky
     /// tests, so it started muted.
-    nonisolated(unsafe) static var muted: Set<String> = ["t-running", "t-checklist"]
+    nonisolated(unsafe) static var muted: Set<String> = ["t-running", "t-checklist", "t-notes", "t-audit"]
     /// The projects new agents start in, most recently used first.
     static let sessions: [(name: String, cwd: String)] = [
         ("muxscope", "/home/me/projects/muxscope"), ("shop", "/home/me/projects/shop"),
@@ -1166,6 +1170,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topics.append(Self.topic("t-lead", "Release lead", "idle", group: "g-mux"))
         // A member with a long name, as History shows it.
         topics.append(Self.topic("t-checklist", "Review the release checklist and notes", "idle", group: "g-mux"))
+        topics.append(Self.topic("t-boss", "Review team agents and await requests", "running", group: "g-mux"))
+        topics.append(Self.topic("t-notes", "Wire the release notes into the docs site", "running", group: "g-mux"))
+        topics.append(Self.topic("t-audit", "Audit the voice limit across every client", "idle", group: "g-mux"))
         topics.append(Self.topic("t-grocery", "Grocery list", "idle", group: "g-groceries"))
         topics.append(Self.topic("t-pantry", "Pantry check", "exited", group: "g-groceries"))
         // A project whose only conversation ended.
@@ -1337,6 +1344,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             20, "t-docs", "agent", -2_870,
             "The docs are current except the cache section, which needs code first, so I started **Refactor** to wire the cache.",
             ["format": "markdown"]))
+        messages.append(message(95, "t-boss", "agent", 4, "The Video manager pushed its fixes; two members are still working."))
+        for (index, text) in ["Linked the notes page.", "Built the docs.", "Fixed two anchors.", "Waiting on the changelog."].enumerated() {
+            messages.append(message(96 + index, "t-notes", "agent", 3.5 + Double(index) * 0.1, text))
+        }
         // A muted member's unread messages: its row counts them, its project's total does not.
         for (index, text) in ["Checked the changelog.", "Release notes drafted.", "Two links in the notes are dead."].enumerated() {
             messages.append(message(90 + index, "t-checklist", "agent", 3 + Double(index) * 0.2, text))

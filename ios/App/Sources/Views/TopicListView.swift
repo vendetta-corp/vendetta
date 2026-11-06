@@ -1286,11 +1286,11 @@ struct TopicRow: View {
                 }
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
-                    TeamTagMark(topic: topic, nested: nested)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
                     MachineMark(machine: topic.machine)
                 }
+                HStack(spacing: 6) { TeamTagMark(topic: topic, nested: nested) }
                 DeletesIn(deletesMs: topic.deletesMs)
                 if topic.state.needsAttention {
                     StateChip(state: topic.state)
@@ -1322,7 +1322,6 @@ struct TopicRow: View {
                     Text(title)
                         .font(.body.weight(unread > 0 ? .semibold : .medium))
                         .lineLimit(1)
-                    TeamTagMark(topic: topic, nested: nested)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
                     MachineMark(machine: topic.machine)
@@ -1340,7 +1339,10 @@ struct TopicRow: View {
                             .foregroundStyle(unread > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     }
                 }
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    // The name keeps the first line; its team tag leads the second.
+                    TeamTagMark(topic: topic, nested: nested, followed: true)
+                        .font(.subheadline)
                     if topic.state.needsAttention {
                         StateChip(state: topic.state)
                     } else if topic.state == .starting {
@@ -1475,11 +1477,14 @@ struct TeamTagMark: View {
     var part = Part.all
     /// Before the tag on a details line, after what is already there.
     var separated = false
+    /// At the start of a second line, before what follows it there.
+    var followed = false
 
     var body: some View {
         if let topic, let tag = TeamTag.of(topic, in: model.listing.topics, nested: nested), shows(tag) {
-            if separated { Text("·") }
+            if separated { Text("·").foregroundStyle(.secondary) }
             TeamTagLabel(tag: tag, size: size)
+            if followed { Text("·").foregroundStyle(.secondary) }
         }
     }
 
@@ -1771,11 +1776,13 @@ struct SearchHitRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(model.state.displayName(hit.topic)).font(.caption.weight(.semibold)).lineLimit(1)
-                TeamTagMark(topic: hit.topic.flatMap { model.listing.topics[$0] }, size: 10)
                 Spacer()
                 Text(hit.message.date, style: .date).font(.caption2).foregroundStyle(.secondary)
             }
-            Text(highlighted).font(.subheadline).lineLimit(3)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TeamTagMark(topic: hit.topic.flatMap { model.listing.topics[$0] }, size: 10, followed: true)
+                Text(highlighted).font(.subheadline).lineLimit(3)
+            }
         }
     }
 

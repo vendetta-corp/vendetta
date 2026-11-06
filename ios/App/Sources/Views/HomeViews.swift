@@ -195,7 +195,6 @@ struct HistoryRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
                         .foregroundStyle(exited ? Color.secondary : Color.primary)
-                    TeamTagMark(topic: entry.topic.flatMap { model.listing.topics[$0] }, part: .manager)
                     KeptMark(kept: entry.kept)
                     MachineMark(machine: entry.machine)
                     if model.keeping.contains(model.keepKey(entry)) {
@@ -210,6 +209,7 @@ struct HistoryRow: View {
                     }
                 }
                 HStack(spacing: 6) {
+                    TeamTagMark(topic: entry.topic.flatMap { model.listing.topics[$0] }, part: .manager, followed: true)
                     Text(entry.project).lineLimit(1)
                     if !entry.provider.isEmpty {
                         Text("·")
@@ -605,10 +605,10 @@ struct NewAgentSheet: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(.medium)).lineLimit(1)
-                    TeamTagMark(topic: topic, part: .manager)
                 }
                 if let topic {
                     HStack(spacing: 4) {
+                        TeamTagMark(topic: topic, part: .manager, followed: true)
                         Text(model.state.projectName(topic)).lineLimit(1)
                         TeamTagMark(topic: topic, part: .member, separated: true)
                     }
@@ -965,13 +965,16 @@ struct ManagerPicker: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(topic.title).font(.body.weight(.medium)).lineLimit(1)
                             .foregroundStyle(exited ? Color.secondary : Color.primary)
-                        TeamTagMark(topic: topic)
                     }
-                    Text(
-                        [state.projectName(topic), topic.manager ? (team == 1 ? "1 member" : "\(team) members") : nil]
-                            .compactMap { $0 }.joined(separator: " · ")
-                    )
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    HStack(spacing: 6) {
+                        TeamTagMark(topic: topic, followed: true)
+                        Text(
+                            [state.projectName(topic), topic.manager ? (team == 1 ? "1 member" : "\(team) members") : nil]
+                                .compactMap { $0 }.joined(separator: " · ")
+                        )
+                        .lineLimit(1)
+                    }
+                    .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
                 if assigning == topic.id { ProgressView() }
@@ -1239,7 +1242,6 @@ struct OverviewLists: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
-                        TeamTagMark(topic: chat)
                         if let chat { MutedMark(topic: chat) }
                         KeptMark(kept: kept)
                         MachineMark(machine: machine)
@@ -1250,8 +1252,11 @@ struct OverviewLists: View {
                     if state == .starting {
                         StartingLabel()
                     }
-                    Text(agent.detail.isEmpty || exited ? meta : agent.detail)
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        TeamTagMark(topic: chat, followed: true)
+                        Text(agent.detail.isEmpty || exited ? meta : agent.detail).lineLimit(2)
+                    }
+                    .font(.subheadline).foregroundStyle(.secondary)
                     if !agent.detail.isEmpty && !exited {
                         Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
