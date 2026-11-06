@@ -1637,7 +1637,20 @@ pub(crate) struct App {
     quiet: bool,
     /// What history backfills copied into the store this router tick.
     backfilled: Backfilled,
+    /// Each reply video decided in this process, by chat, reply, and file.
+    videos: HashMap<
+        (Option<String>, String, PathBuf),
+        std::result::Result<wire::BlobRef, muxscope_media::video::Refusal>,
+    >,
 }
+
+/// Reply videos remembered in memory; the store's index keeps them too.
+const MAX_VIDEO_DECISIONS: usize = 1024;
+/// What one reply's videos may keep together.
+#[cfg(not(test))]
+const MAX_REPLY_VIDEO_BYTES: u64 = 1024 * 1024 * 1024;
+#[cfg(test)]
+const MAX_REPLY_VIDEO_BYTES: u64 = 10_000;
 
 /// One tick's history copying, bounded so a start with many agents never
 /// holds the router: the rest waits for later ticks.
@@ -1682,6 +1695,7 @@ impl App {
             public_url: None,
             quiet: false,
             backfilled: Backfilled::default(),
+            videos: HashMap::new(),
         }
     }
 
@@ -2956,30 +2970,20 @@ impl Transport for App {
         anchor: &str,
         path: &Path,
     ) -> std::result::Result<wire::BlobRef, muxscope_media::video::Refusal> {
-        use crate::media_store::{Exported, Store};
         use muxscope_media::video::Refusal;
         let topic = Self::check(&self.hub.lock(), destination).map_err(|_| Refusal::Unreadable)?;
-        let directory = {
-            let media = self.hub.media();
-            match media.exported(topic.as_deref(), anchor, path) {
-                // The same reply delivered again shows the copy it first got.
-                Some(Exported::Kept(id)) => {
-                    return media.blob_ref(&id).ok_or(Refusal::Unreadable);
-                }
-                Some(Exported::Gone(_)) => return Err(Refusal::Unreadable),
-                None => media.directory().to_owned(),
-            }
-        };
-        // Copying and hashing take the time; the store is locked only to keep it.
-        let staged = Store::stage_video(&directory, path)?;
-        let mut media = self.hub.media();
-        let id = media
-            .commit(staged, topic.as_deref())
-            .map_err(|_| Refusal::Unkept)?;
-        media
-            .record_export(topic.as_deref(), anchor, path, &id)
-            .map_err(|_| Refusal::Unkept)?;
-        media.blob_ref(&id).ok_or(Refusal::Unkept)
+        // A reply's videos are decided once, at its first render, so every
+        // later attempt to deliver it renders the same parts.
+        let key = (topic.clone(), anchor.to_owned(), path.to_owned());
+        if let Some(decided) = self.videos.get(&key) {
+            return decided.clone();
+        }
+        let decided = self.decide_video(topic.as_deref(), anchor, path);
+        if self.videos.len() >= MAX_VIDEO_DECISIONS {
+            self.videos.clear();
+        }
+        self.videos.insert(key, decided.clone());
+        decided
     }
 
     fn send_video(
@@ -3335,6 +3339,59 @@ impl Transport for App {
 }
 
 impl App {
+    /// A reply's video, as decided before (kept, kept and since removed, or
+    /// refused) or now; a decision is recorded with the store.
+    fn decide_video(
+        &self,
+        topic: Option<&str>,
+        anchor: &str,
+        path: &Path,
+    ) -> std::result::Result<wire::BlobRef, muxscope_media::video::Refusal> {
+        use crate::media_store::{Exported, Store};
+        use muxscope_media::video::Refusal;
+        let directory = {
+            let media = self.hub.media();
+            match media.exported(topic, anchor, path) {
+                Some(Exported::Kept(id)) => return media.blob_ref(&id).ok_or(Refusal::Unkept),
+                // Removed since: still the reply's video, listed unavailable.
+                Some(Exported::Gone(reference)) => return Ok(reference),
+                None => {}
+            }
+            if let Some(refusal) = media.reply_refusal(topic, anchor, path) {
+                return Err(refusal);
+            }
+            media.directory().to_owned()
+        };
+        let refuse = |refusal: Refusal| {
+            let _ = self
+                .hub
+                .media()
+                .record_reply_refusal(topic, anchor, path, refusal);
+            Err(refusal)
+        };
+        // A reply's videos together stay well below the store's bound, so
+        // keeping one never removes another before it is sent.
+        let size = match fs::metadata(path) {
+            Ok(metadata) => metadata.len(),
+            Err(_) => return refuse(Refusal::Unreadable),
+        };
+        if self.hub.media().reply_bytes(topic, anchor) + size > MAX_REPLY_VIDEO_BYTES {
+            return refuse(Refusal::ReplyTooLarge);
+        }
+        // Copying and hashing take the time; the store is locked only to keep it.
+        let staged = match Store::stage_video(&directory, path) {
+            Ok(staged) => staged,
+            Err(refusal) => return refuse(refusal),
+        };
+        let mut media = self.hub.media();
+        let kept = media.commit(staged, topic).and_then(|id| {
+            media.record_export(topic, anchor, path, &id)?;
+            media.blob_ref(&id).context("Unknown media copy")
+        });
+        drop(media);
+        kept.or_else(|_| refuse(Refusal::Unkept))
+    }
+
     fn blob(&self, id: &str) -> Result<Arc<Vec<u8>>> {
         if crate::media_store::is_pinned(id) {
             return self
