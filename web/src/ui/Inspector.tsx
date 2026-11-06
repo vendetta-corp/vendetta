@@ -132,12 +132,14 @@ export function Inspector({ topic }: { topic?: string }) {
         <div className="inspector__who">
           <h2>
             {name}
-            <TeamTags topic={topic} link className="inspector__tag" />
             <MachineMark machine={info.machine} />
             {info.muted && <MutedMark />}
             {info.kept && <KeptMark />}
           </h2>
-          <p className="muted small">{project ?? (info.master ? "Your personal agent" : "No project")}</p>
+          <p className="muted small">
+            <TeamTags topic={topic} link className="line-tag" />
+            {project ?? (info.master ? "Your personal agent" : "No project")}
+          </p>
         </div>
       </div>
       <dl className="facts">

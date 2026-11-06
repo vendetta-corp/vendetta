@@ -119,11 +119,11 @@ export function VoicePill() {
         <PhaseIcon phase={phase} />
       </span>
       <button type="button" className="voice-pill__text" onClick={() => store.show({ kind: "topic", topic: voice.topic })}>
-        <strong>
-          {name}
-          <TeamTags topic={voice.topic} className="voice-pill__tag" />
-        </strong>
-        <span>{status}</span>
+        <strong>{name}</strong>
+        <span>
+          <TeamTags topic={voice.topic} className="line-tag" />
+          {status}
+        </span>
       </button>
       <Button variant="ghost" size="sm" label="End voice mode" icon={<X size={15} />} onClick={() => store.endVoiceMode()} />
     </div>

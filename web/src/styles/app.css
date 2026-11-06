@@ -1451,6 +1451,22 @@ a.team-tag--member:hover {
   color: var(--color-ink-2);
   text-decoration: underline;
 }
+/* Leading a row's second line, so the name keeps the first: "Manager  Approval required". */
+.team-tag.line-tag {
+  margin-left: 0;
+  margin-right: var(--space-xs);
+  vertical-align: 1px;
+}
+.row__bottom .line-tag,
+.row__meta .line-tag,
+.chat__title p .line-tag {
+  align-self: center;
+}
+/* Those lines space their parts already. */
+.row__bottom > .team-tag.line-tag,
+.chat__title p > .team-tag.line-tag {
+  margin-right: 0;
+}
 /* Inline beside a name in running text. */
 :is(.overview__text strong, .inspector__who h2, .voice-pill__text strong, .voice-panel__who, .schedule-agent__tag, .canvas-prompt__to) .team-tag,
 .schedule-agent__tag {

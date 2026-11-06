@@ -323,7 +323,6 @@ export const TopicRow = memo(function TopicRow({
       <span className="row__body">
         <span className="row__top">
           <span className="row__title">{highlight(title, query)}</span>
-          <TeamTags topic={topic.id} nested={depth === 1} className="row__tag" />
           <MachineMark machine={topic.machine} className="row__machine" />
           {topic.muted && <MutedMark className="row__muted" />}
           {topic.kept && <KeptMark className="row__kept" />}
@@ -332,6 +331,8 @@ export const TopicRow = memo(function TopicRow({
           {latest && <span className="row__time num">{relative(latest.ts)}</span>}
         </span>
         <span className="row__bottom">
+          {/* The name keeps the first line: its team tag leads the second. */}
+          <TeamTags topic={topic.id} nested={depth === 1} className="line-tag" />
           {needsAttention(topic.state) ? (
             <span className={cx("chip", topic.state === "approval" ? "chip--alarm" : "chip--ask")}>
               <StateDot state={topic.state} size={7} />
@@ -614,7 +615,6 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
-            <TeamTags topic={live ? entry.topic : undefined} part="manager" className="row__tag" />
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
@@ -622,6 +622,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
           </span>
           <span className="row__bottom">
             <span className="row__subtitle row__meta">
+              <TeamTags topic={live ? entry.topic : undefined} part="manager" className="line-tag" />
               {/* A machine is named after its project: its badge stands where the project would. */}
               {entry.machine ? <MachineMark machine={entry.machine} /> : <span className="row__project">{highlight(entry.project, query)}</span>}
               {entry.provider && <span className="row__provider">{PROVIDER_NAMES[entry.provider] ?? entry.provider}</span>}
@@ -751,11 +752,13 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
               <span className="hit__top">
                 <span className="hit__chat">
                   <span className="hit__name">{hit.topic && state.topics[hit.topic]?.master ? "Master" : chat.displayName(state, hit.topic)}</span>
-                  <TeamTags topic={hit.topic} />
                 </span>
                 <span className="num muted">{relative(hit.message.ts)}</span>
               </span>
-              <span className="hit__text">{highlight(snippet(hit.message.text || hit.message.transcript || "", found.query), found.query)}</span>
+              <span className="hit__text">
+                <TeamTags topic={hit.topic} className="line-tag" />
+                {highlight(snippet(hit.message.text || hit.message.transcript || "", found.query), found.query)}
+              </span>
             </a>
           ))}
         </>
@@ -1237,11 +1240,9 @@ export function AddToManagerDialog({ members, onClose }: { members: string[]; on
             <button type="button" role="listitem" key={topic.id} className="project-option" disabled={adding !== null} onClick={() => void add(topic.id)}>
               <Avatar name={topic.title} state={topic.state} avatar={topic.avatar} size={28} />
               <span className="project-option__text">
-                <span className="project-option__who">
-                  <span className="project-option__title">{topic.title}</span>
-                  <TeamTags topic={topic.id} />
-                </span>
+                <span className="project-option__title">{topic.title}</span>
                 <span className="mono muted">
+                  <TeamTags topic={topic.id} className="line-tag" />
                   {where ?? "Other"}
                   {topic.manager && ` · manages ${count(size, "agent")}`}
                 </span>
