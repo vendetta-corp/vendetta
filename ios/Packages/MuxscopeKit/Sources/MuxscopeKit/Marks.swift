@@ -156,6 +156,21 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
         self.seq = seq
     }
 
+    init(wire: WireMark) {
+        let time: MarkTime? =
+            if let at = wire.at_ms { .at(Int(at)) }
+            else if let start = wire.start_ms, let end = wire.end_ms { .segment(start: Int(start), end: Int(end)) }
+            else { nil }
+        let region: MarkRegion? =
+            if let rect = wire.rect { .rect(MarkRect(x: rect.x, y: rect.y, w: rect.w, h: rect.h)) }
+            else if let stroke = wire.stroke {
+                .stroke(MarkStroke(width: stroke.width, points: stroke.points.compactMap { $0.count == 2 ? MarkPoint($0[0], $0[1]) : nil }))
+            } else { nil }
+        self.init(
+            id: "mark-\(wire.number)", number: Int(wire.number), blob: wire.blob, note: wire.note ?? "", time: time,
+            region: region, seq: Int(wire.number))
+    }
+
     /// As `send` takes it.
     public var json: JSON {
         var object: [String: JSON] = ["number": .number(Double(number)), "blob": .string(blob), "note": .string(note)]
