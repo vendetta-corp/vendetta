@@ -300,8 +300,10 @@ final class AppModel {
     /// Pending `media` requests by blob, and the grants this device holds.
     @ObservationIgnored var mediaWaiters: [String: [CheckedContinuation<MediaGrant, Never>]] = [:]
     @ObservationIgnored var mediaGrants: [String: MediaGrant] = [:]
-    /// Marked sends not yet confirmed, by client ID: their drafts, kept until Muxscope has them.
-    @ObservationIgnored var pendingMarks: [String: String] = [:]
+    /// Marked sends the agent hasn't accepted yet, by client ID, kept across
+    /// launches with their pictures and recordings, so one rejected or failed
+    /// goes again whole, and a restart still settles one accepted meanwhile.
+    @ObservationIgnored var markSends: [String: MarkSend] = AppModel.loadMarkSends()
     /// Sends out, by client ID, each keeping the app running in the background
     /// until Muxscope answers it, so leaving the app right after sending a
     /// voice note does not cut its upload short.
@@ -392,6 +394,8 @@ final class AppModel {
     // MARK: Connection
 
     func start() {
+        // Sends the agent accepted while the app was away settle from the saved state.
+        if !markSends.isEmpty { settleAcceptedMarks() }
         guard session == nil, let credentials = keychain.load() else { return }
         connect(url: credentials.server, credentials: .token(credentials.token))
     }
@@ -469,6 +473,8 @@ final class AppModel {
         drafts = [:]
         collapsed = []
         markDrafts = [:]
+        markSends = [:]
+        UserDefaults.standard.removeObject(forKey: Self.markSendsKey)
         mediaGrants = [:]
         Posters.clear()
         MediaFiles.clear()
@@ -541,13 +547,8 @@ final class AppModel {
         if next != before { state = next }
         applySuppression(events)
         if !launches.isEmpty && (state.topics != before.topics || state.groups != before.groups) { arriveLaunches() }
+        if !markSends.isEmpty, next != before { settleAcceptedMarks() }
         for event in events {
-            // Pictures of marks kept until Muxscope had them.
-            if event["type"] == "message", event["message"]["from"] == "owner", event["message"]["marks"].array != nil,
-                let client = event["message"]["client_id"].string
-            {
-                releaseMarkPictures(client)
-            }
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string,
                 let sent = event["message"]["blobs"].array, !sent.isEmpty
@@ -583,7 +584,6 @@ final class AppModel {
                 letSleep(client)
                 settleSend(client, .failed(message))
             case .sent(let client, let id):
-                if let key = pendingMarks.removeValue(forKey: client) { settleMarkDraft(key) }
                 letSleep(client)
                 settleSend(client, .accepted(id))
             case .alerted(let message):
@@ -771,19 +771,16 @@ final class AppModel {
         return true
     }
 
-    /// Sends marks on a message's media as a reply to it, with the pictures
-    /// that show them; the pictures are kept on this device until Muxscope has them.
+    /// Sends marks on media as a reply, with the pictures that show them and
+    /// the recordings that speak for them, all kept on this device until the
+    /// agent accepts it.
     @discardableResult
     func postMarks(
-        text: String, topic: String?, replyTo: String, marks: [Mark], marked: [Blob],
-        pictures: [(attachment: OutgoingAttachment, numbers: [Int])], voices: [(clip: Blob, mark: Int?)] = [],
-        draft: String? = nil, clientId: String = UUID().uuidString
+        _ send: MarkSend, pictures: [(attachment: OutgoingAttachment, numbers: [Int])], clientId: String = UUID().uuidString
     ) -> Bool {
-        guard !marks.isEmpty else { return false }
-        // A spoken reply stands for the text.
-        let trimmed = voices.contains { $0.mark == nil } ? "" : text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !send.marks.isEmpty else { return false }
         var spokenFiles: [JSON] = []
-        for voice in voices {
+        for voice in send.voices {
             guard let url = blobs.url(voice.clip.id), let data = try? Data(contentsOf: url) else { return false }
             var value: [String: JSON] = [
                 "kind": "voice", "mime": .string(voice.clip.mime), "data": .string(data.base64EncodedString()),
@@ -792,19 +789,21 @@ final class AppModel {
             if let mark = voice.mark { value["marks"] = [.number(Double(mark))] }
             spokenFiles.append(.object(value))
         }
-        if let draft { pendingMarks[clientId] = draft }
         for (index, picture) in pictures.enumerated() {
             blobs.store(id: "local-\(clientId)-m\(index)", data: picture.attachment.data, mime: picture.attachment.mime, keep: true)
         }
-        let spoken = voices.map { Spoken(mark: $0.mark, blob: $0.clip, transcript: nil) }
+        markSends[clientId] = send
+        saveMarkSends()
+        let text = send.sentText
+        let spoken = send.voices.map { Spoken(mark: $0.mark, blob: $0.clip, transcript: nil) }
         state.addOutgoing(
-            clientId: clientId, topic: topic, text: trimmed, replyTo: replyTo, marks: marks.map { var mark = $0; mark.voice = nil; return mark },
-            marked: marked, spoken: spoken.isEmpty ? nil : spoken)
+            clientId: clientId, topic: send.topic, text: text, replyTo: send.replyTo, marks: send.shownMarks,
+            marked: send.marked, spoken: spoken.isEmpty ? nil : spoken)
         var frame: [String: JSON] = [
-            "type": "send", "client_id": .string(clientId), "topic": topic.map(JSON.string) ?? .null,
-            "reply_to": .string(replyTo), "marks": .array(marks.map(\.json)),
+            "type": "send", "client_id": .string(clientId), "topic": send.topic.map(JSON.string) ?? .null,
+            "reply_to": .string(send.replyTo), "marks": .array(send.shownMarks.map(\.json)),
         ]
-        if !trimmed.isEmpty { frame["text"] = .string(trimmed) }
+        if !text.isEmpty { frame["text"] = .string(text) }
         let photos: [JSON] = pictures.map { picture in
             [
                 "kind": "photo", "mime": .string(picture.attachment.mime),
@@ -816,7 +815,7 @@ final class AppModel {
         Haptics.send()
         holdAwake(clientId)
         let online = isOnline
-        let task = send(.object(frame))
+        let task = self.send(.object(frame))
         Task { [weak self] in
             if await task.value == false {
                 self?.failLocal(clientId: clientId, message: online ? ChatState.unconfirmed : "Offline. Not sent.")
@@ -826,7 +825,56 @@ final class AppModel {
         return true
     }
 
-    /// A failed marked message's pictures, as this device kept them.
+    /// A marked send that went before, sent again whole: marks, pictures, recordings, and words.
+    private func resendMarks(_ message: Message) -> Bool {
+        guard let client = message.clientId, let send = markSends[client],
+            let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic)
+        else {
+            toast = Toast(text: "Its marked pictures or recordings are no longer on this iPhone.", isError: true)
+            return false
+        }
+        guard postMarks(send, pictures: pictures) else {
+            toast = Toast(text: "Its recordings are no longer on this iPhone.", isError: true)
+            return false
+        }
+        // The new send keeps the recordings; the old one's pictures go.
+        markSends[client] = nil
+        saveMarkSends()
+        releaseMarkPictures(client)
+        return true
+    }
+
+    /// Lets go of what the sends the agent accepted kept: their drafts,
+    /// pictures, and recordings.
+    func settleAcceptedMarks() {
+        for client in MarkSend.accepted(markSends, in: state) {
+            guard let send = markSends.removeValue(forKey: client) else { continue }
+            releaseMarkPictures(client)
+            if let key = send.draft { settleMarkDraft(key) }
+            let kept = Set(markDrafts.values.flatMap(\.clips).map(\.id) + markSends.values.flatMap(\.clips).map(\.id))
+            for clip in send.clips where !kept.contains(clip.id) { blobs.release(clip.id) }
+        }
+        saveMarkSends()
+    }
+
+    static let markSendsKey = "markSends"
+
+    static func loadMarkSends() -> [String: MarkSend] {
+        guard let data = UserDefaults.standard.object(forKey: markSendsKey) as? Data,
+            let sends = try? JSONDecoder().decode([String: MarkSend].self, from: data)
+        else { return [:] }
+        return sends
+    }
+
+    private func saveMarkSends() {
+        if markSends.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.markSendsKey)
+        } else if let data = try? JSONEncoder().encode(markSends) {
+            UserDefaults.standard.set(data, forKey: Self.markSendsKey)
+        }
+    }
+
+    /// A marked message's pictures, as this device kept them.
     private func savedMarkPictures(_ client: String, marks: [Mark], topic: String?) -> [(attachment: OutgoingAttachment, numbers: [Int])]? {
         let plan = MarkDraft(message: "", topic: topic, blobs: [], numbered: marks).pictures
         var pictures: [(attachment: OutgoingAttachment, numbers: [Int])] = []
@@ -885,24 +933,11 @@ final class AppModel {
         guard message.offersSendAgain else { return }
         switch message.delivery {
         case .failed where message.marks != nil:
-            guard let client = message.clientId, let marks = message.marks,
-                let pictures = savedMarkPictures(client, marks: marks, topic: message.topic)
-            else {
-                toast = Toast(text: "Its marked pictures are no longer on this iPhone.", isError: true)
-                return
-            }
-            let voices = (message.spoken ?? []).compactMap { spoken in spoken.blob.map { (clip: $0, mark: spoken.mark) } }
-            guard
-                postMarks(
-                    text: message.text, topic: message.topic, replyTo: message.replyTo ?? "", marks: marks,
-                    marked: message.marked ?? [], pictures: pictures, voices: voices,
-                    draft: pendingMarks.removeValue(forKey: client))
-            else {
-                toast = Toast(text: "Its recordings are no longer on this iPhone.", isError: true)
-                return
-            }
+            guard let client = message.clientId, resendMarks(message) else { return }
             state.discard(clientId: client)
-            releaseMarkPictures(client)
+        case .rejected where message.marks != nil:
+            // The rejected message stays as the server keeps it; the send goes again whole.
+            _ = resendMarks(message)
         case .failed:
             guard let client = message.clientId else { return }
             // Kept on this device until sent or discarded, across launches.
@@ -968,7 +1003,13 @@ final class AppModel {
     /// Lets go of the copies of a message's attachments kept until Muxscope had them.
     private func release(_ message: Message) {
         for blob in message.blobs where blob.id.hasPrefix("local-") { blobs.release(blob.id) }
-        if message.marks != nil, let client = message.clientId { releaseMarkPictures(client) }
+        // A marked send given up: its pictures go; its draft and recordings stay for the owner.
+        if message.marks != nil, let client = message.clientId, let send = markSends.removeValue(forKey: client) {
+            releaseMarkPictures(client)
+            let kept = Set(markDrafts.values.flatMap(\.clips).map(\.id) + markSends.values.flatMap(\.clips).map(\.id))
+            for clip in send.clips where !kept.contains(clip.id) { blobs.release(clip.id) }
+            saveMarkSends()
+        }
     }
 
     func press(_ button: Choice, on message: Message) {

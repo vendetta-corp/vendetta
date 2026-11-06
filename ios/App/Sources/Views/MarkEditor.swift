@@ -583,15 +583,12 @@ struct MarkEditor: View {
         for mark in draft.marks where !marked.contains(where: { $0.id == mark.blob }) {
             if let blob = items.first(where: { $0.id == mark.blob })?.blob { marked.append(blob) }
         }
-        let voices = draft.marks.compactMap { mark in mark.voice.map { (clip: $0, mark: Optional(mark.number)) } }
-            + (draft.replyVoice.map { [(clip: $0, mark: Int?.none)] } ?? [])
-        // The draft and its recordings stay until Muxscope has the send.
+        // The draft and its recordings stay until the agent accepts the send.
         save()
-        guard
-            model.postMarks(
-                text: draft.text, topic: draft.topic, replyTo: replyTo, marks: draft.marks, marked: marked, pictures: attachments,
-                voices: voices, draft: message)
-        else {
+        let send = MarkSend(
+            draft: message, topic: draft.topic, replyTo: replyTo, text: draft.text, marks: draft.marks, marked: marked,
+            replyVoice: draft.replyVoice)
+        guard model.postMarks(send, pictures: attachments) else {
             problem = "A recording is no longer on this iPhone. Record it again."
             return
         }

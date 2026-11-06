@@ -265,3 +265,44 @@ final class VoiceLimitTests: XCTestCase {
         XCTAssertFalse(MarkDraft(message: "1", topic: nil, blobs: []).isEmpty == false)
     }
 }
+
+final class MarkSendTests: XCTestCase {
+    func send(voice: Bool = true) -> MarkSend {
+        let clip = Blob(id: "local-voice-1", mime: "audio/mp4", size: 10, duration: 2)
+        return MarkSend(
+            draft: "g1", topic: "t", replyTo: "42", text: " Fix ",
+            marks: [Mark(id: "a", number: 1, blob: "m-a", region: .rect(MarkRect(x: 0, y: 0, w: 0.5, h: 0.5)), voice: voice ? clip : nil)],
+            marked: [Blob(id: "m-a", mime: "image/png", size: 1)],
+            replyVoice: nil)
+    }
+
+    func testOnlyAnAcceptedMessageSettlesItsSend() {
+        var state = ChatState()
+        state.addOutgoing(clientId: "c1", topic: "t", text: "Fix", replyTo: "42", marks: send().shownMarks)
+        state.addOutgoing(clientId: "c2", topic: "t", text: "Fix", replyTo: "42", marks: send().shownMarks)
+        let sends = ["c1": send(), "c2": send()]
+        XCTAssertEqual(MarkSend.accepted(sends, in: state), [])
+        // The hub took the send: still not settled.
+        _ = state.apply(["type": "sent", "client_id": "c1", "id": "100"])
+        _ = state.apply(["type": "sent", "client_id": "c2", "id": "101"])
+        XCTAssertEqual(MarkSend.accepted(sends, in: state), [])
+        _ = state.apply(["type": "message", "seq": 1, "message": ["id": "100", "topic": "t", "from": "owner", "ts": 1, "kind": "text", "text": "Fix", "format": "plain", "client_id": "c1"]])
+        _ = state.apply(["type": "message", "seq": 2, "message": ["id": "101", "topic": "t", "from": "owner", "ts": 2, "kind": "text", "text": "Fix", "format": "plain", "client_id": "c2"]])
+        _ = state.apply(["type": "outcome", "seq": 3, "topic": "t", "id": "101", "outcome": "rejected"])
+        XCTAssertEqual(MarkSend.accepted(sends, in: state), [])
+        _ = state.apply(["type": "outcome", "seq": 4, "topic": "t", "id": "100", "outcome": "accepted"])
+        XCTAssertEqual(MarkSend.accepted(sends, in: state), ["c1"])
+    }
+
+    func testASpokenSendCarriesItsClipsAndNoText() {
+        var spoken = send()
+        XCTAssertEqual(spoken.voices.map(\.mark), [1])
+        XCTAssertEqual(spoken.sentText, "Fix")
+        XCTAssertNil(spoken.shownMarks[0].voice)
+        spoken.replyVoice = Blob(id: "local-voice-2", mime: "audio/mp4", size: 10, duration: 3)
+        XCTAssertEqual(spoken.voices.map(\.mark), [1, nil])
+        XCTAssertEqual(spoken.sentText, "")
+        let saved = try? JSONDecoder().decode(MarkSend.self, from: JSONEncoder().encode(spoken))
+        XCTAssertEqual(saved, spoken)
+    }
+}

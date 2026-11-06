@@ -211,6 +211,20 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 return
             }
             if let chat = topic.string, let text = frame["text"].string, !text.isEmpty { Self.prompts[chat] = text }
+            // A marked send: kept for tests to read; a failed transcription
+            // refuses it whole, before it is taken.
+            let marked = frame["marks"].array != nil
+            if marked {
+                Self.markedSends.append(frame)
+                if Self.failsMarks || ProcessInfo.processInfo.environment["MUX_TRANSCRIBE_FAIL"] != nil,
+                    (frame["attachments"].array ?? []).contains(where: { $0["kind"] == "voice" })
+                {
+                    push(["type": "send_failed", "client_id": client, "message": "A spoken note couldn't be transcribed. Nothing was sent."])
+                    return
+                }
+            }
+            // The agent turns a marked send down after it was taken, as after a restart.
+            let rejecting = marked && (Self.rejectsMarks || ProcessInfo.processInfo.environment["MUX_REJECT_MARKS"] != nil)
             push(["type": "sent", "client_id": client, "id": .string(id)])
             var message: [String: JSON] = [
                 "id": .string(id), "topic": topic, "from": "owner", "ts": now(), "client_id": client,
@@ -226,12 +240,6 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             if let blob = frame["page"].string { message["page"] = Self.page(blob)["title"] }
             if let target = frame["reply_to"].string { message["reply_to"] = .string(target) }
-            if frame["marks"].array != nil, ProcessInfo.processInfo.environment["MUX_TRANSCRIBE_FAIL"] != nil,
-                (frame["attachments"].array ?? []).contains(where: { $0["kind"] == "voice" })
-            {
-                push(["type": "send_failed", "client_id": client, "message": "A spoken note couldn't be transcribed. Nothing was sent."])
-                return
-            }
             if let marks = frame["marks"].array {
                 // As the server keeps it: the marks and the media they are on, never the pictures.
                 var spoken: [JSON] = []
@@ -244,6 +252,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 if !spoken.isEmpty {
                     message["spoken"] = .array(spoken)
+                }
+                if !spoken.isEmpty, !rejecting {
                     // One edit, once the agent has it, brings every transcript.
                     var heard = message
                     heard["spoken"] = .array(spoken.map { entry in
@@ -271,11 +281,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // As the worker tracks a prompt: waiting, then read, or dropped when
             // its text says so. Photos and slash commands are untracked.
             let words = frame["text"].string ?? ""
-            let tracked = !words.hasPrefix("/") && (message["kind"] == "text" || message["kind"] == "voice")
+            // Marked sends get no receipt, as photos don't.
+            let tracked = !marked && !words.hasPrefix("/") && (message["kind"] == "text" || message["kind"] == "voice")
             if tracked { message["receipt"] = "waiting" }
             event(["type": "message", "message": .object(message)])
             event(["type": "delivered", "id": .string(id)])
-            event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "accepted"])
+            event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": rejecting ? "rejected" : "accepted"])
             if message["kind"] == "voice" {
                 // Like the server: the confirmed transcription lands on the voice note.
                 message["transcript"] = "Please check why the scheduler retries twice"
@@ -1035,6 +1046,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// The media chat's videos, by blob, as files under MUX_MEDIA.
     static let videoFiles = ["m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov"]
     nonisolated(unsafe) static var mediaRequests = 0
+    /// Marked sends as they came, and switches tests use to refuse them.
+    nonisolated(unsafe) static var markedSends: [JSON] = []
+    nonisolated(unsafe) static var rejectsMarks = false
+    nonisolated(unsafe) static var failsMarks = false
     /// Spoken notes by blob: those sent, and a seeded one read from MUX_AUDIO.
     nonisolated(unsafe) static var voiceData: [String: Data] = {
         guard let path = ProcessInfo.processInfo.environment["MUX_AUDIO"], let data = FileManager.default.contents(atPath: path) else {
