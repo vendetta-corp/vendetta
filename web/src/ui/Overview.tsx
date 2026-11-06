@@ -103,11 +103,13 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
       <span className="overview__text">
         <strong>
           {agent.title}
-          <TeamTags topic={agent.topic} className="overview__tag" />
           {muted && <MutedMark />}
           {kept && <KeptMark />}
         </strong>
-        <span className="muted small">{agent.detail && state !== "exited" ? agent.detail : meta}</span>
+        <span className="muted small">
+          <TeamTags topic={agent.topic} className="line-tag" />
+          {agent.detail && state !== "exited" ? agent.detail : meta}
+        </span>
       </span>
       <span className="overview__aside muted small" title={stateLabel[state]}>
         {agent.detail && state !== "exited" ? <span className="overview__meta">{meta} · </span> : null}

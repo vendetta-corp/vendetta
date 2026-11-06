@@ -4343,7 +4343,9 @@ test("tags managers wherever their names show, and members wherever they are not
   await expect(history("Web client parity").locator(".row__top .team-tag")).toHaveCount(0);
   await expect(history("Web client parity").locator(".row__subtitle")).toHaveText("muxscopeClaude↳ Fix the HUD resizeManaged by Fix the HUD resize");
   await expect(history("Changelog sweep").locator(".row__subtitle .team-tag--member")).toContainText("↳ Docs lead");
-  await expect(history("Fix the HUD resize").locator(".row__subtitle .team-tag")).toHaveCount(0);
+  // A manager's tag leads its second line, so the name keeps the first.
+  await expect(history("Fix the HUD resize").locator(".row__subtitle .team-tag--manager")).toHaveText("Manager");
+  await expect(history("Fix the HUD resize").locator(".row__top .team-tag")).toHaveCount(0);
   // The whole first line shows the member's own name.
   const name = history("Resumed audit").locator(".row__title");
   expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -4364,6 +4366,34 @@ test("tags managers wherever their names show, and members wherever they are not
   await expect(canvasWindow(page, "Fix the HUD resize").locator(".canvas-window__bar .team-tag--manager")).toHaveText("Manager");
   await expect(canvasWindow(page, "Web client parity").locator(".canvas-window__bar .team-tag--member")).toContainText("↳ Fix the HUD resize");
   await expect(canvasWindow(page, "Master").locator(".team-tag")).toHaveCount(0);
+});
+
+test("a manager's name keeps its row's first line at 1280 wide, its tag leading the second", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await fetch(`${MOCK}/retitle?topic=t2&title=${encodeURIComponent("Review team agents")}`);
+  const manager = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Review team agents$/ }) });
+  await expect(manager.locator(".row__bottom .team-tag--manager")).toHaveText("Manager");
+  await expect(manager.locator(".row__top .team-tag")).toHaveCount(0);
+  // The whole name shows beside only the time and its marks.
+  expect(await manager.locator(".row__title").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // A member listed alone leads its second line with its manager's name.
+  await page.getByLabel("Search chats").fill("parity");
+  const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Web client parity$/ }) });
+  await expect(alone.locator(".row__bottom .team-tag--member")).toContainText("↳ Review team agents");
+  await expect(alone.locator(".row__top .team-tag")).toHaveCount(0);
+});
+
+test("a chat header keeps the Manager tag beside a name that fits, and moves it beneath one that does not", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, "#/topic/t2");
+  const head = page.locator(".chat__head");
+  await expect(head.locator(".chat__name .team-tag--manager")).toHaveText("Manager");
+  await fetch(`${MOCK}/retitle?topic=t2&title=${encodeURIComponent("Review team agents and await requests from the owner, ".repeat(4).trim())}`);
+  await expect(head.locator("p .team-tag--manager")).toHaveText("Manager");
+  await expect(head.locator(".chat__name .team-tag")).toHaveCount(0);
+  await fetch(`${MOCK}/retitle?topic=t2&title=Lead`);
+  await expect(head.locator(".chat__name .team-tag--manager")).toHaveText("Manager");
 });
 
 test("a member's tag clips a long manager name, and none shows once its manager is gone", async ({ page }) => {

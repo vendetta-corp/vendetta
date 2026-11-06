@@ -82,6 +82,27 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const foldResponses = useApp((s) => s.foldResponses);
   const showThinking = useApp((s) => s.showThinking);
   const showCurrentTools = useApp((s) => s.showCurrentTools);
+  const nameRow = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  /** The team tag goes beneath the name, into the subtitle, when beside it the whole name would not fit. */
+  const [tagBelow, setTagBelow] = useState(false);
+  useLayoutEffect(() => {
+    const row = nameRow.current;
+    const heading = title.current;
+    if (!row || !heading) return;
+    const measure = () => {
+      // The tag wherever it is now: the same width either way.
+      const tag = row.parentElement?.querySelector<HTMLElement>(".chat__tag");
+      if (!tag) return setTagBelow(false);
+      const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+      const others = [...row.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== heading && el !== tag).reduce((sum, el) => sum + el.offsetWidth + gap, 0);
+      setTagBelow(heading.scrollWidth + gap + tag.offsetWidth + others > row.clientWidth + 0.5);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [name, topic]);
   /** Folded runs opened in this chat. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [replyTo, setReplyTo] = useState<Message>();
@@ -389,15 +410,16 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       <header className="chat__head">
         <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={30} dim={machineDown(info?.machine)} />
         <div className="chat__title">
-          <div className="chat__name">
-            <h1>{name}</h1>
-            <TeamTags topic={topic} link className="chat__tag" />
+          <div className="chat__name" ref={nameRow}>
+            <h1 ref={title}>{name}</h1>
+            {!tagBelow && <TeamTags topic={topic} link className="chat__tag" />}
             <MachineMark machine={info?.machine} />
             {info?.muted && <MutedMark />}
             {info?.kept && <KeptMark />}
             {busy && <Spinner size={13} label={busy} className="chat__busy" />}
           </div>
           <p>
+            {tagBelow && <TeamTags topic={topic} link className="chat__tag line-tag" />}
             {info ? (
               <>
                 <StateDot state={info.state} size={8} />
