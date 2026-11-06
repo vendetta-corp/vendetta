@@ -229,6 +229,16 @@ struct External {
     #[serde(flatten)]
     op: Operation,
 }
+/// How a prompt names its session: not at all (a manager's brief or team
+/// update), or from this text, the owner's request, rather than the prompt.
+/// Left out, the Mod names a fresh session from its first prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Naming {
+    None,
+    From(String),
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
@@ -240,6 +250,8 @@ enum Operation {
     Submit {
         text: String,
         require_idle: bool,
+        #[serde(default)]
+        naming: Option<Naming>,
     },
     Answer {
         question_id: String,
@@ -1249,7 +1261,11 @@ impl Host {
                 response["commands"] = json!(commands);
                 Ok(None)
             }
-            Operation::Submit { text, require_idle } => {
+            Operation::Submit {
+                text,
+                require_idle,
+                naming,
+            } => {
                 ensure!(
                     self.ready() && !text.trim().is_empty() && text.len() <= 64 * 1024,
                     "Submission unavailable"
@@ -1262,9 +1278,19 @@ impl Host {
                             .is_some_and(|s| s.state == State::Idle),
                     "Submission requires idle"
                 );
-                Ok(Some(
-                    json!({"op":"submit","text":text,"require_idle":require_idle}),
-                ))
+                let mut command = json!({"op":"submit","text":text,"require_idle":require_idle});
+                match naming {
+                    Some(Naming::None) => command["naming"] = json!("none"),
+                    Some(Naming::From(from)) => {
+                        ensure!(
+                            !from.trim().is_empty() && from.len() <= 64 * 1024,
+                            "Invalid naming text"
+                        );
+                        command["naming"] = json!({ "from": from });
+                    }
+                    None => {}
+                }
+                Ok(Some(command))
             }
             Operation::Answer {
                 question_id,
@@ -1737,10 +1763,36 @@ mod tests {
             op: Operation::Submit {
                 text: "synthetic".into(),
                 require_idle: true,
+                naming: None,
             },
         };
         assert!(host.operation(request, &mut host.response()).is_err());
         assert!(host.pending.is_none());
+    }
+    #[test]
+    fn a_prompt_tells_the_mod_how_it_names_the_session() {
+        let host = host();
+        let submit = |naming: Value| {
+            let mut request = json!({"v":1,"identity":host.identity,"op":"submit",
+                "text":"synthetic","require_idle":false});
+            if !naming.is_null() {
+                request["naming"] = naming;
+            }
+            serde_json::from_value::<External>(request)
+                .map_err(anyhow::Error::from)
+                .and_then(|request| host.operation(request, &mut host.response()))
+        };
+        assert_eq!(
+            submit(Value::Null).unwrap().unwrap(),
+            json!({"op":"submit","text":"synthetic","require_idle":false})
+        );
+        assert_eq!(submit(json!("none")).unwrap().unwrap()["naming"], "none");
+        assert_eq!(
+            submit(json!({"from":"Fix the login"})).unwrap().unwrap()["naming"],
+            json!({"from":"Fix the login"})
+        );
+        assert!(submit(json!({"from":"  "})).is_err());
+        assert!(submit(json!("other")).is_err());
     }
     #[test]
     fn interrupt_needs_a_running_turn_without_a_question() {
@@ -2125,6 +2177,7 @@ mod tests {
             op: Operation::Submit {
                 text: "synthetic".into(),
                 require_idle: false,
+                naming: None,
             },
         };
         assert!(host.operation(request, &mut host.response()).is_err());

@@ -37,6 +37,10 @@ pub struct Team {
     /// The manager took its brief: it knows it is one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub briefed: bool,
+    /// The manager started with no request: the first prompt someone sends
+    /// it after its brief names it, as an ordinary agent's first prompt does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
     /// What the agents it creates run with, by provider, unless its create
     /// names its own; a part left out is `[harnesses.PROVIDER] team`'s.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -213,6 +217,18 @@ impl Teams {
         if let Some(team) = self.managers.get_mut(manager) {
             team.briefed = true;
         }
+    }
+
+    /// Records that a manager waits for the prompt that names it, or no
+    /// longer does.
+    pub fn set_unnamed(&mut self, manager: &str, unnamed: bool) {
+        if let Some(team) = self.managers.get_mut(manager) {
+            team.unnamed = unnamed;
+        }
+    }
+
+    pub fn is_unnamed(&self, manager: &str) -> bool {
+        self.managers.get(manager).is_some_and(|team| team.unnamed)
     }
 
     /// Drops every key `gone` says is gone for good: a process that ended
@@ -535,6 +551,22 @@ mod tests {
         assert_eq!(teams.members("conv-m"), keys(&["conv-a"]));
         assert!(teams.forget(|key| key == "conv-m"));
         assert!(teams.managers.is_empty());
+    }
+
+    #[test]
+    fn a_manager_with_no_request_waits_for_the_prompt_that_names_it() {
+        let mut teams = Teams::default();
+        teams.assign("m", &[]).unwrap();
+        assert!(!teams.is_unnamed("m"));
+        teams.set_unnamed("m", true);
+        assert!(teams.is_unnamed("m"));
+        // It follows the conversation its provider names.
+        teams.rename(&[("m".into(), "conv-m".into())]);
+        assert!(teams.is_unnamed("conv-m"));
+        teams.set_unnamed("conv-m", false);
+        assert!(!teams.is_unnamed("conv-m"));
+        teams.set_unnamed("absent", true);
+        assert!(!teams.is_unnamed("absent"));
     }
 
     #[test]

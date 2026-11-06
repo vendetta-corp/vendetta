@@ -139,6 +139,8 @@ export class NativeBridge {
     // session last named so, once.
     this.naming = false;
     this.firstNamed = null;
+    // The session someone renamed in the terminal: no request renames it.
+    this.renamed = null;
     // The command list last delivered, and to which helper and session.
     this.commandsKey = null;
     this.commandsFor = null;
@@ -499,18 +501,25 @@ export class NativeBridge {
     if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
     const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(command.text.trim());
     if (slash) return this.runCommand(api, command, socket, slash[1], slash[2] ?? '');
+    // A manager's brief or team update never names it; the owner's request
+    // does, whenever it comes, unless the session has a name someone gave.
+    const unnamed = command.naming === 'none';
+    const from = typeof command.naming?.from === 'string' && command.naming.from.trim() &&
+      this.named !== this.session && this.renamed !== this.session ? command.naming.from : null;
     // Prompts sent while a fresh session is named wait with its first.
     if (this.naming) return this.hold(api, command, socket, false);
-    if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
-    if (this.named !== this.session && this.firstNamed !== this.session) {
+    if (this.currentTurn !== null && this.state === 'running')
+      return from ? this.holdNamed(api, command, socket, from) : this.hold(api, command, socket);
+    if (!unnamed && this.named !== this.session && (from || this.firstNamed !== this.session)) {
       this.pending = command;
-      let fresh = false;
-      try { fresh = await api.session.turns() === 0; } catch { /* Unknown is not fresh. */ }
+      let turns = null;
+      try { turns = await api.session.turns(); } catch { /* Unknown is not fresh. */ }
       if (this.pending === command) this.pending = null;
       // The guards above, again after the wait.
       if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle')) return this.settle(api, command, 'rejected', socket);
-      if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
-      if (fresh) return this.nameFirst(api, command, socket);
+      if (this.currentTurn !== null && this.state === 'running')
+        return from ? this.holdNamed(api, command, socket, from) : this.hold(api, command, socket);
+      if (turns === 0 || (from && Number.isSafeInteger(turns))) return this.nameFirst(api, command, socket, from ?? command.text, turns);
     }
     const before = { state: this.state, epoch: this.epoch, activity: this.activity };
     // No await between the final identity/readiness guard and native dispatch.
@@ -674,20 +683,34 @@ export class NativeBridge {
   // Sent after the prompt, the rename would wait for its whole first turn.
   // Launch-named sessions keep their names, and a prompt typed meanwhile
   // leaves the name to Claude.
-  async nameFirst(api, command, socket) {
+  // A manager's session is named so from its owner's request instead, the
+  // brief's turns before it left alone.
+  async nameFirst(api, command, socket, source = command.text, turns = 0) {
     const epoch = this.epoch;
     this.naming = true;
     try {
       if (await this.hold(api, command, socket, false) !== 'accepted') return;
       this.firstNamed = command.session_id;
       try {
-        const title = await generateTitle(api, command.text);
-        if (title && epoch === this.epoch && await api.session.turns() === 0)
+        const title = await generateTitle(api, source);
+        if (title && epoch === this.epoch && this.renamed !== this.session && await api.session.turns() === turns)
           await api.command.run({ command: 'rename', args: title });
       } catch { /* Integration failures never break native input. */ }
       // A turn typed meanwhile takes the held prompts, as it does any.
       if (this.currentTurn === null) await this.flushHeld(api);
     } finally { this.naming = false; }
+  }
+  // The owner's request reaching a manager mid-turn waits with the held
+  // prompts; Claude runs the rename once the turn ends.
+  async holdNamed(api, command, socket, from) {
+    const epoch = this.epoch;
+    if (await this.hold(api, command, socket) !== 'accepted') return;
+    this.firstNamed = command.session_id;
+    try {
+      const title = await generateTitle(api, from);
+      if (title && epoch === this.epoch && this.renamed !== this.session)
+        await api.command.run({ command: 'rename', args: title });
+    } catch { /* Integration failures never break native input. */ }
   }
   // Claude titles a session from its first ordinary prompt, but never from
   // /goal, nor after a /clear, which keeps the ended conversation's name. A
@@ -695,6 +718,7 @@ export class NativeBridge {
   // whose first prompt follows a /clear; Muxscope's own prompts are named
   // before they run instead.
   async goalTitle(api, e, epoch) {
+    if (e.command?.name === 'rename' && e.origin?.kind !== 'plugin' && epoch === this.epoch) this.renamed = this.session;
     if (e.isMeta || (e.command && e.command.name !== 'goal')) return;
     try {
       const id = await api.session.id();
